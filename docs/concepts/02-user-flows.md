@@ -20,7 +20,8 @@ planned design; the binary only prints its version today.
 - The user web UI is on the user port and the admin web UI is on the admin port
   ([decision 0015](../decisions/0015-three-ports.md)). The admin web UI also has every page of the user web UI. A
   step names the web UI it happens on.
-- A block or an error carries a reason code and a message as `docs/concepts/04-policy-model.md` defines them.
+- A block or an error carries a reason code and a message as `docs/concepts/04-policy-model.md` defines them. A
+  setting is named by its key in `docs/use/config-reference.md`.
 - Every step that changes something writes an entry to the audit log.
 - Every step on a screen can also be done in the config file, on the command line, or through the API of the same
   port ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)).
@@ -49,9 +50,10 @@ planned design; the binary only prints its version today.
    equal. This page and every other page of the two web UIs exist in English and German; the language follows the
    browser, and a user can choose the other one ([decision 0028](../decisions/0028-web-ui-languages.md)).
 5. `setup-wizard`, step 1: the setup code, then name and password of the first admin, a local account.
-6. `setup-wizard`, step 2: the names under which clients reach mirror, which go into the server certificate, and
-   how TLS runs on each port. The four modes are the CA of mirror, which is preselected, a certificate and key of
-   the operator, a reverse proxy in front of mirror that ends TLS, and plain HTTP.
+6. `setup-wizard`, step 2: the names under which clients reach mirror (`tls.names`), which go into the server
+   certificate, and how TLS runs on each port (`<port>.tls`). The four modes are the CA of mirror, which is
+   preselected, a certificate and key of the operator, a reverse proxy in front of mirror that ends TLS, and plain
+   HTTP.
 7. `setup-wizard`, step 3: the security defaults that are on, read only: login required, cooldown 3 days, block
    without a publish time, every port on loopback. There is nothing to choose. A security admin changes them later on
    `security-defaults`.
@@ -86,15 +88,16 @@ planned design; the binary only prints its version today.
    example "cooldown 3 days, from the global level". A value that relaxes the policy, such as a shorter cooldown,
    needs a reason ([decision 0017](../decisions/0017-operators-set-their-policy.md)). OCI and Linux distribution
    types have no cooldown field ([decision 0005](../decisions/0005-default-cooldown.md)). The mirror can start in dry
-   run. A security admin can change the policy later on `mirror-detail`.
+   run, which has an end time (`policy.dry_run_until`). A security admin can change the policy later on
+   `mirror-detail`.
 6. Save. mirror checks the input, sends one test request to the upstream through the SSRF-safe client, and stores
    the mirror.
 7. `mirror-detail` shows the mirror, its policy, and a link to `client-setup` ([flow 3](#3-connect-a-client)).
 
 | What can go wrong | Result |
 |---|---|
-| The upstream URL starts with `http://` | rejected. Plain HTTP has a setting only for a host on a private address that an admin named ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) |
-| The upstream host resolves to a loopback, private, or link-local address | rejected, unless an admin named this exact host as an upstream on a private address (the same decision); the check runs again on every request and every redirect |
+| The upstream URL starts with `http://` | rejected. Plain HTTP has a setting, `mirrors.<name>.upstream_plain_http`, only for a host on a private address that an admin named ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) |
+| The upstream host resolves to a loopback, private, or link-local address | rejected, unless an admin named this exact host in `mirrors.<name>.upstream_private_host` (the same decision); the check runs again on every request and every redirect |
 | The name is taken for this package type, or is not a valid path segment | rejected; nothing is saved |
 | The test request fails: timeout, TLS error, or an answer that is not the protocol of the package type | nothing is saved; the form names the reason (`upstream-unavailable` for a timeout or a TLS error) and shows no raw upstream response |
 | The mirror is defined in the config file | its keys from the file are read only on `mirror-detail`, marked "from the config file" |
@@ -156,7 +159,7 @@ login token
 password <token>
 ```
 
-A mirror can allow pulls without a token
+A mirror can allow pulls without a token, with `mirrors.<name>.pull_without_token`
 ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). For such a mirror `client-setup` shows
 the settings without a token and says that the audit log records only the address of the client.
 
@@ -171,7 +174,7 @@ With the CA of mirror, the client also needs the CA certificate:
 | What can go wrong | Result |
 |---|---|
 | The client does not trust the CA certificate | the client ends the connection before it sends the token; set the trust setting above and leave verification on |
-| The client uses a name that is not in the server certificate | the client ends the connection; an admin adds the name to the names of mirror, and mirror issues a new server certificate |
+| The client uses a name that is not in the server certificate | the client ends the connection; an admin adds the name to `tls.names`, and mirror issues a new server certificate |
 | The token is missing, wrong, expired, or revoked, and the mirror requires one | 401 on every request; the answer does not say whether the package exists |
 | The token was not copied while it was shown | it cannot be shown again; create a new one and revoke the old one |
 | A `go` client uses a repository port in plain HTTP mode | `go` sends credentials only over HTTPS ([Go modules reference](https://go.dev/ref/mod#private-module-proxy-auth)), so the request gets 401; choose another TLS mode for the port |
@@ -200,9 +203,9 @@ serves its wheel from 2025-06-12T16:43:05Z.
    Retry after 2025-06-12T16:43:05Z, or ask an admin for an exemption.
    ```
 
-   When the public address of the user port is configured, the error also carries a link to the page of this version
-   on the user web UI. Without that setting it has no link. Whether a client prints the text is decided per package
-   type (`docs/concepts/04-policy-model.md`).
+   When the public address of the user port (`user.public_url`) is set, the error also carries a link to the page
+   of this version on the user web UI. Without that setting it has no link. Whether a client prints the text is
+   decided per package type (`docs/concepts/04-policy-model.md`).
 3. The developer opens `blocked-page` on the user web UI, through the link or `package-detail`, after `login`. It
    shows "blocked: too new, 2 of 3 days", the code `cooldown-active`, the publish time, and the time the block ends.
    Waiting until then needs no action.
@@ -227,7 +230,7 @@ An exemption written in the config file skips steps 4 to 6: the review of the fi
 | The version has no publish time (`publish-time-missing`) | an exemption can be asked for and lifts the block; when it expires, the version is blocked again |
 | The request names a range or a tag, such as `2.32.*` or `latest` | rejected: an exemption is for one exact version |
 | The approval has no expiry time, or one in the past | rejected |
-| The requester tries to approve the request | rejected. An installation with one person can turn on the approval of an own request for a security admin or an admin; each such approval raises an alert ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) |
+| The requester tries to approve the request | rejected. An installation with one person can turn on the approval of an own request for a security admin or an admin, with `policy.approve_own_request`; each such approval raises an alert ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) |
 | The feed reports the version after the approval | blocked with `malware` from the next request in spite of the exemption; cached files go to quarantine |
 | Nobody decides | the version stays blocked; the request closes when the cooldown ends |
 | The user web UI is turned off | the error has no link; the developer asks outside mirror, and the operator writes the exemption into the config file ([flow 6](#6-headless-operation)) |
@@ -245,11 +248,13 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 
 1. Open `package-detail` for `axios` on the admin web UI. The user web UI has the page without the block action.
 2. "Block": choose the versions 1.14.1 and 0.30.4, or the whole package, and give the reason, which is required.
-   Saving adds one deny entry per version. No second person is needed.
+   Saving adds one deny entry per version (`policy.deny`). No second person is needed.
 3. A deny entry applies from the next request, without a restart. The versions leave the version lists, and a request
    for one of their files gets the error `deny-list` with the reason of the entry. Exemptions and allow entries for
    them have no effect. Files in the cache are not served. When the feed lists a version, its files go to quarantine
    and appear in `quarantine-queue`. The deny entry stays until a security admin removes it.
+   The release of one exact version that the feed reports (`policy.allow_malware_release`) is not part of this
+   flow; `docs/concepts/04-policy-model.md` defines it.
 4. `audit-log`, filtered by package and version, answers who pulled it: time, token, owner of the token, client
    address, and the decision with its reason code. With the default cooldown these two versions were never served.
    The rows with `cooldown-active` show which machines asked for them.
@@ -270,19 +275,21 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 - Precondition: mirror is installed and the operator has a shell on the host.
 - Screens: none.
 - Commands: `mirror config init`, `mirror config check`, `mirror config show`, `mirror config reload`,
-  `mirror user add`, `mirror token create`, `mirror serve`. `docs/concepts/07-configuration.md` has every command,
-  flag, and key.
+  `mirror user add`, `mirror token create`, `mirror serve`, `mirror update`. `docs/concepts/07-configuration.md` has
+  every command, flag, and key.
 
 1. `mirror config init --output <path>` writes a commented config file with the built-in defaults. Every later
    command finds the file through `--config <path>` or the environment variable `MIRROR_CONFIG`.
-2. Edit the file: turn off the user web UI and the admin web UI, then add mirrors, policies, allow and deny entries,
-   and exemptions. A secret is written as a reference to a file or an environment variable. The file is a strict
-   subset of TOML ([decision 0020](../decisions/0020-config-file-format.md)); the keys are not repeated here.
-3. Set the names under which clients reach mirror and an address for every port that other machines reach. The
-   port numbers 6477, 6478, and 7377 can be changed per port. TLS needs no setting: every port uses a certificate
-   from the CA of mirror. The other modes are set per port: a certificate and key of the operator, a reverse proxy
-   in front of mirror that ends TLS, or plain HTTP. In plain HTTP mode tokens, passwords, and session cookies cross
-   the network in clear text, and mirror logs a warning at every start and reload.
+2. Edit the file: turn off the user web UI and the admin web UI (`user.web_ui`, `admin.web_ui`), then add mirrors,
+   policies, allow and deny entries, and exemptions. A secret is written as a reference to a file or an environment
+   variable. The file is a strict subset of TOML ([decision 0020](../decisions/0020-config-file-format.md)); its
+   syntax is not repeated here.
+3. Set the names under which clients reach mirror (`tls.names`) and an address for every port that other machines
+   reach (`<port>.addresses`). The port numbers 6477, 6478, and 7377 can be changed (`<port>.port`). TLS needs no
+   setting: every port uses a certificate from the CA of mirror. The other modes are set per port (`<port>.tls`): a
+   certificate and key of the operator, a reverse proxy in front of mirror that ends TLS, or plain HTTP. In plain
+   HTTP mode tokens, passwords, and session cookies cross the network in clear text, and mirror logs a warning at
+   every start and reload.
 4. `mirror config check` reads the file and starts nothing. It exits with 0, or prints every finding with its line
    and exits with 1.
 5. `mirror token create --name ci-build` prints a pull token for a client, once. When a web UI or an API stays on,
@@ -297,6 +304,9 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 10. To change a setting later: edit the file, run `mirror config check`, then `mirror config reload` while mirror
     runs. The reload checks the whole file first and writes the changed keys to the audit log. The few keys that
     need a restart are in `docs/concepts/07-configuration.md`.
+11. mirror checks once a day for a new version and reports it in the log and as an alert. The operator installs it
+    with `mirror update` ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)); issue
+    [#105](https://github.com/tobias-nawa/mirror/issues/105) defines the steps.
 
 | What can go wrong | Result |
 |---|---|
@@ -318,7 +328,7 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 | 3. Connect a client | `login`, `client-setup`, `tokens` | `mirror token create` |
 | 4. A version is blocked | `login`, `blocked-page`, `package-detail`, `exemptions` | `mirror config check` for the entry in the file |
 | 5. Incident response | `package-detail`, `audit-log`, `tokens`, `quarantine-queue` | `mirror config check` for the entry in the file, `mirror token revoke` |
-| 6. Headless operation | none | `mirror config init`, `mirror config check`, `mirror config show`, `mirror config reload`, `mirror user add`, `mirror token create`, `mirror serve` |
+| 6. Headless operation | none | `mirror config init`, `mirror config check`, `mirror config show`, `mirror config reload`, `mirror user add`, `mirror token create`, `mirror serve`, `mirror update` |
 
 Each screen is planned as `docs/screens/<name>.md`. A screen on both web UIs shows on the user web UI only what a
 reader or a developer may do.
