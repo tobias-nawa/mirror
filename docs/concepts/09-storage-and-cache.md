@@ -67,7 +67,8 @@ to `cache.max_artifact_size` for each download in progress. A pin is refused for
 
 ## Storage folder
 
-The built-in layout. `storage.dir` is the storage folder; the database and its key file are outside it.
+The built-in layout. `storage.dir` is the storage folder; the database and its key file are outside it. The audit log
+is a table in the database ([decision 0027](../decisions/0027-audit-log-in-the-database.md)).
 
 ```text
 mirror-data/
@@ -98,7 +99,8 @@ mirror-data/
 
 ## Fixed rules
 
-No setting, role, or exemption turns these off ([decision 0011](../decisions/0011-local-cache-and-safety-rules.md)).
+No setting, role, or exemption turns rules 1 to 10 off
+([decision 0011](../decisions/0011-local-cache-and-safety-rules.md)). Rule 11 is a default with one setting.
 
 | # | Rule | Attack or failure it prevents |
 |---|---|---|
@@ -108,11 +110,11 @@ No setting, role, or exemption turns these off ([decision 0011](../decisions/001
 | 4 | Verify before every serve. mirror hashes the whole blob, compares the result with the name and the hash record, and sends the bytes from the same open file. | Bit rot, a failing disk, a wrong restore from a backup, or a blob changed by someone with write access reaches a client between two scrub passes. |
 | 5 | Background scrub over all stored files. | Damage in a blob that nobody requests stays unseen until the day it is needed, when the upstream may be down or may no longer have the file. |
 | 6 | The hash record survives eviction and is also written in `off`. A file that is fetched again must match it, or it is blocked. | An attacker who controls the upstream waits until a version is evicted, or fills the cache to force that, and then delivers other content for the same version. |
-| 7 | The audit log is never evicted. No cache limit and no cleanup run touches it. | After an incident nobody can tell who pulled the bad version, because filling the cache pushed the records out. |
+| 7 | The audit log is never evicted. It is a table in the database, outside the storage folder ([decision 0027](../decisions/0027-audit-log-in-the-database.md)). No cache limit and no cleanup run touches it, and the code has no function that changes or deletes an entry. | After an incident nobody can tell who pulled the bad version, because filling the cache pushed the records out. |
 | 8 | Quarantine. A file reported as malware moves from `blobs/` to `quarantine/`. No route on the repository port or the user port reads from there, and the file stays until it is deleted through the admin port. | The cached copy of a malicious version is still served after the upstream removed it. The file is gone before anyone analyzed it. |
 | 9 | Folders have mode 0700 and files 0600, owned by the service user. mirror refuses to start if the storage folder has another owner or is open to group or others. [Windows](#windows) uses an ACL. | Another account on the host reads private packages or replaces a blob. |
 | 10 | Archives are never extracted to disk, and upstream content is never executed ([decision 0021](../decisions/0021-archives-read-in-memory.md)). mirror reads inside an archive, or decompresses upstream data, only in memory, as a stream, in one package, with fixed limits on the number of entries, the size of one entry, the total size after decompression, and the time. No file path and no command is built from an entry name. What mirror reads inside is used for checks only; a client gets the stored file, byte for byte. No blob has an execute bit, and no blob path is passed to another program. | Not extracted, no path from an entry name: an entry named `../../x` writes outside its target folder. Not executed, no execute bit, no path to another program: code from a package runs on the host of mirror. In memory with limits: a small archive expands until the memory or the disk is full, or an archive with millions of entries stalls mirror. One package: a second reader of hostile archives that nobody audits. Checks only: a client gets bytes that mirror rebuilt and that differ from the verified file. |
-| 11 | Only authenticated clients trigger a fetch. A download from an upstream starts only for a request with a valid token. Whether the token can be turned off is open decision 1 of `docs/concepts/03-security-defaults.md`. The one exception is the repair of a blob that such a request stored before. | Anyone who reaches the repository port fills the disk, uses up the rate limit of the upstream, or uses mirror as an open proxy. |
+| 11 | Default: only authenticated clients trigger a fetch. A download from an upstream starts only for a request with a valid token. Per mirror, an admin can allow pulls without a token ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)); see [pulls without a token](#pulls-without-a-token). The repair of a blob is a fetch with no client request behind it. | Anyone who reaches the repository port fills the disk, uses up the rate limit of the upstream, or uses mirror as an open proxy. |
 
 ### What `os.Root` guarantees
 
@@ -137,12 +139,25 @@ Windows has no mode bits. `os.Chmod` uses only the owner-writable bit there
 parent ([CreateDirectoryW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createdirectoryw)).
 The storage folder has an ACL that grants access to the service account, `SYSTEM`, and `Administrators` only, with
 inheritance from the parent folder turned off. Files and folders below inherit it. mirror refuses to start if the ACL
-grants access to another account. How mirror sets and reads the ACL is an [open decision](#open-decisions).
+grants access to another account. mirror sets and reads the ACL with
+[`golang.org/x/sys/windows`](https://pkg.go.dev/golang.org/x/sys/windows)
+([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)).
+
+### Pulls without a token
+
+The setting is off by default and is set per mirror; its name is in `docs/concepts/07-configuration.md`. With it on:
+
+- A request without a token gets every file the mirror serves, also a file mirror has to fetch first.
+- Every check and rules 1 to 10 stay in force. The audit log names the address of the client in place of a token.
+- Three limits bound the use of the disk: the cache limits (`cache.max_size`, `cache.min_free_disk`, and eviction),
+  the size limit per file (`cache.max_artifact_size`), and the request limits of the repository port.
+- Filling the cache evicts the blobs of other requests. Their hash records stay (rule 6), and pinned blobs stay.
+- mirror warns at every start when such a mirror is served on an address that is not loopback.
 
 ## Write path
 
-The write path runs when a requested file is not in the cache. It starts only after the token was checked and the
-policy decided to serve (`docs/concepts/04-policy-model.md`).
+The write path runs when a requested file is not in the cache. It starts only after the token was checked, where the
+mirror requires one, and the policy decided to serve (`docs/concepts/04-policy-model.md`).
 
 | Step | Action | A crash here leaves | Removed by |
 |---|---|---|---|
@@ -171,7 +186,7 @@ policy decided to serve (`docs/concepts/04-policy-model.md`).
 
 | Step | Action | If it fails |
 |---|---|---|
-| 1 | Check the token. The policy decides again. | block with the reason |
+| 1 | Check the token, where the mirror requires one. The policy decides again. | block with the reason |
 | 2 | Look up the hash for mirror, package, version, and file in the database. | quarantined: the request fails with `quarantined`; no blob: write path |
 | 3 | Open the blob through the cage. | file missing: record it as absent, raise an alert, write path |
 | 4 | Hash the whole file and compare with the name and the hash record. | [mismatch](#on-a-mismatch); the request waits for the repair |
@@ -238,10 +253,10 @@ The same steps apply when the scrub or step 4 of the read path finds a blob whos
 1. Block. The file moves to `quarantine/` under the hash of the bytes found, and the database records the blob as
    absent. It is not served again.
 2. Alert. It names the file, the expected hash, the hash found, and whether the scrub or a serve found it.
-3. Fetch again. mirror fetches the file once through the write path. This is the exception of rule 11.
+3. Fetch again. mirror fetches the file once through the write path, with no client request behind it (rule 11).
 4. Compare with the hash record. A match stores the file, and the alert is marked as repaired. A different hash means
    the upstream now delivers other content: the file is blocked with `hash-mismatch`, and nothing is stored.
-5. If the upstream is down, the blob stays absent. The next request with a valid token starts the write path.
+5. If the upstream is down, the blob stays absent. The next request for the file starts the write path.
 
 ## Metadata cache and file cache
 
@@ -278,45 +293,27 @@ What stale metadata risks:
 The setting is off by default because an unknown state means block ([AGENTS.md](../../AGENTS.md), rule 2). An admin
 who turns it on accepts these risks so that clients can resolve versions during an outage.
 
+## Encrypted blobs
+
+mirror encrypts the blobs of an upstream that needs credentials, with AES-GCM from
+[`crypto/cipher`](https://pkg.go.dev/crypto/cipher), and stores all other blobs as they are
+([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)).
+
+- The feature ships together with credentials for upstreams. Until then mirror has no upstream with credentials and
+  stores no encrypted blob.
+- A metadata document of such an upstream is a blob and is encrypted like a file.
+- The key is in a second key file next to the database key. If it is lost, the encrypted blobs are fetched again and
+  must match their hash records.
+- Encryption protects a copy of the storage folder, such as a backup or a snapshot. An attacker who is the service
+  user or root on the running host has the key.
+- The `AEAD` interface seals one message as a whole ([package cipher](https://pkg.go.dev/crypto/cipher#AEAD)), so a
+  file of several GB is split into chunks. The chunk format, the key per file, and what the hash checks read get their
+  own decision record before any code.
+- Until that record exists, no blob is encrypted, and rules 1, 4, and 5 hash the stored bytes, which are the bytes the
+  upstream sent. The hash record is the sha256 of the bytes the upstream sent, with and without encryption.
+
 ## Open decisions
 
-### Encrypt blobs from upstreams that need credentials
-
-| Option | What it protects | Cost |
-|---|---|---|
-| A: no blob is encrypted | nothing beyond rule 9; disk encryption by the operator covers a removed disk | a backup or snapshot of the storage folder holds private packages in the clear |
-| B: only blobs from upstreams with credentials, AES-GCM from `crypto/cipher` | a copy of the storage folder without the key file reveals no private package | the list below, for private packages |
-| C: every blob | the same as B; public packages are not secret | the list below, on every serve and every scrub read |
-
-Neither B nor C protects against an attacker who is the service user or root on the running host: that attacker has
-the key. Costs of B and C:
-
-- The `AEAD` interface seals one message that is passed as a whole
-  ([package cipher](https://pkg.go.dev/crypto/cipher#AEAD)). A file of several GB has to be split into chunks, with
-  the order and the end of the file authenticated. The standard library has no format for that, so it is
-  security-critical code of our own or a dependency.
-- A key with random nonces must not seal more than 2^32 messages
-  ([NewGCMWithRandomNonce](https://pkg.go.dev/crypto/cipher#NewGCMWithRandomNonce)). With chunks, each file needs its
-  own key, derived from a master key.
-- The key file is a second secret next to the database key
-  ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)). If it is lost, the encrypted blobs are fetched again
-  and must match their hash records.
-- Rules 4 and 5 decrypt every byte before they hash it.
-- The same content from a public and a private mirror is stored once in the clear, or twice.
-
-Recommendation: option B, with the chunk format in its own decision record before any code, because backups of the
-storage folder leave the host and the database is encrypted for the same reason.
-
-Depends on this decision: what rules 1, 4, and 5 hash for an encrypted blob (the stored bytes or the decrypted bytes).
-Everything else in this document holds for each option.
-
-### Set and read the ACL on Windows
-
-| Option | Cost |
-|---|---|
-| A: the installer runs `icacls` | no dependency; the check at start has to parse the output of a tool |
-| B: the module `golang.org/x/sys/windows` | one dependency, with the steps of [decision 0001](../decisions/0001-go-static-binary-few-dependencies.md) |
-| C: calls into `advapi32.dll` through `syscall` | no dependency; unsafe code of our own |
-
-Recommendation: option B, because the check at start reads the ACL, and a pinned module of the Go project is easier
-to audit than unsafe code of our own.
+The two open decisions of this page are decided: blob encryption by
+[decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md) and the ACL on Windows by
+[decision 0025](../decisions/0025-windows-acl-with-x-sys.md). Still open: the chunk format of encrypted blobs.
