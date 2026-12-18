@@ -33,6 +33,8 @@ type repo struct {
 	root  string
 	files []string          // slash-separated paths relative to root, sorted
 	modes map[string]string // git index mode of tracked files, for example 100644 or 120000
+	// privateWords is the path of the local private word list; empty means there is none.
+	privateWords string
 }
 
 // loadRepo lists the files through git, so ignored files such as work/ never reach a gate.
@@ -64,6 +66,9 @@ func loadRepo(root string) (*repo, error) {
 		if ok {
 			r.modes[p] = strings.Fields(meta)[0]
 		}
+	}
+	if r.privateWords, err = privateWordsPath(root); err != nil {
+		return nil, err
 	}
 	return r, nil
 }

@@ -204,6 +204,6 @@ func TestCheckCommitMessage(t *testing.T) {
 		{"bad trailer", "docs: add x\n\nAssisted-by: Some Agent\n", "the form is Assisted-by"},
 	}
 	for _, tt := range tests {
-		problemsContain(t, tt.name, checkCommitMessage(tt.msg), tt.want)
+		problemsContain(t, tt.name, checkCommitMessage(tt.msg, privateWords{}), tt.want)
 	}
 }
