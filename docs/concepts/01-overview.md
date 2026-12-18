@@ -67,6 +67,7 @@ changes settings is reachable on the repository port.
 |---|---|
 | upstream | A registry or repository that mirror fetches from, such as `proxy.golang.org` or `pypi.org`. Everything an upstream sends is treated as hostile input. |
 | package type | The protocol family of a package: Go module, PyPI, npm, OCI, Cargo, Maven, NuGet, or a Linux distribution format. |
+| adapter | The part of mirror that speaks the protocol of one package type. |
 | mirror (the program) | This software. |
 | a mirror | One named entry an admin creates: a package type, an upstream, and a policy. Clients reach it at `/<type>/<name>/` on the repository port. |
 | package | A named unit in a package type, such as the npm package `left-pad`. |
@@ -77,19 +78,26 @@ changes settings is reachable on the repository port.
 | policy | The rules that decide whether a version is served: cooldown, allow and deny lists, exemptions, and feed results. Policies inherit: global, then package type, then mirror, then package. |
 | cooldown | The time a version must have been public before mirror serves it. |
 | decision | The result of the policy for one version: serve or block, always with a reason. |
+| reason code | The stable short name of a reason, such as `cooldown-active`. The client error, the web UI, the admin API, and the audit log use the same code. |
 | block | A version or file is not served. The client gets an error that names the reason. |
-| exemption | A recorded exception that lets one exact version through before its cooldown ends. It has an owner, a reason, and an expiry date. |
+| exemption | A recorded exception that lets one exact version through before its cooldown ends, or although the upstream gives no publish time. It has an owner, a reason, and an expiry date, and lifts no other check. |
+| deny entry | An entry in a deny list: a package, a name prefix, or one exact version that is never served. It has a reason. |
+| allow entry | An entry in an allow list that lets a version through before its cooldown ends, without an expiry date. It has a reason and lifts no other check. |
 | feed | An outside list of known malicious packages that mirror checks versions against. |
 | quarantine | The state of a file that is blocked for a security reason but kept for analysis. A quarantined file is never served. |
 | private namespace | A name or name prefix declared as internal. mirror never asks an upstream for it. |
 | blob | A stored file, named by the sha256 of its content. |
+| storage folder | The one folder that holds blobs, files that are being downloaded, and quarantined files. The database is outside it. |
 | hash record | The hash mirror stored for a file the first time it saw it. It outlives the cached copy. A later file with the same name and version must match it. |
 | pin | An admin's instruction to keep a version in the cache; cleanup never removes it. |
 | eviction | Removing a blob from the cache to stay within the cache limits. The hash record stays. |
 | token | A secret that identifies a machine or a pipeline to the repository port, or a script to the admin API. |
 | user | A person who logs in to the web UI or the admin API. |
 | role | A set of permissions given to a user or a token. |
+| operator | The person who runs mirror on its host: installs it, writes the config file, and uses the command line. |
+| setup code | A one-time secret that mirror writes to a file on the host at the first start. The setup wizard asks for it before it creates the first admin. |
 | audit log | The append-only record of decisions, changes, and downloads. |
+| alert | An audit log entry that mirror shows to admins until one of them acknowledges it. Other delivery channels are not defined yet. |
 | dry run | A policy mode that records what would be blocked and blocks nothing. |
 | repository port | The server that package clients use. Read only. |
 | admin port | The server for the web UI and the admin API. |
