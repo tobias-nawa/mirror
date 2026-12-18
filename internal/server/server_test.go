@@ -98,6 +98,7 @@ func TestSetServingFalseClosesListeners(t *testing.T) {
 	if resp := roundTrip(t, idle, idleReader, request("GET", "/")); resp.StatusCode != http.StatusOK {
 		t.Fatalf("first request: %d", resp.StatusCode)
 	}
+	waitAccepted(t, s, 2)
 	waitIdle(t)
 
 	if err := s.SetServing(false); err != nil {
@@ -288,6 +289,7 @@ func TestReloadToNewPort(t *testing.T) {
 	old := addr(t, s)
 	keep := dial(t, old)
 	keepReader := bufio.NewReader(keep)
+	waitAccepted(t, s, 1)
 	if err := s.Reload(plainConfig()); err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +411,7 @@ func TestRetiredGenerationsArePruned(t *testing.T) {
 		t.Fatalf("listener address %s, want %s", got, addr(t, s))
 	}
 	open := dial(t, addr(t, s))
-	waitIdle(t)
+	waitAccepted(t, s, 1)
 	if err := s.Reload(plainConfig()); err != nil {
 		t.Fatal(err)
 	}

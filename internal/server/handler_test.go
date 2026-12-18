@@ -74,7 +74,7 @@ func TestHealthWhileNotServing(t *testing.T) {
 	s := startServer(t, plainConfig(), echoHandler(), nil)
 	address := addr(t, s)
 	live, ready := dial(t, address), dial(t, address)
-	waitIdle(t)
+	waitAccepted(t, s, 2)
 	if err := s.SetServing(false); err != nil {
 		t.Fatal(err)
 	}

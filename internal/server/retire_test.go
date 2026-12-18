@@ -95,7 +95,7 @@ func TestRetiredGenerationIsClosedAfterDrain(t *testing.T) {
 	cfg.Limits.WriteTimeout = 300 * time.Millisecond
 	s := startServer(t, cfg, echoHandler(), nil)
 	silent := dial(t, addr(t, s))
-	waitIdle(t)
+	waitAccepted(t, s, 1)
 	if err := s.Reload(cfg); err != nil {
 		t.Fatal(err)
 	}

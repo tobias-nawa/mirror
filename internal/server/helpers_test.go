@@ -97,6 +97,29 @@ func addr(t *testing.T, s *Server) string {
 	return a[0].String()
 }
 
+// waitAccepted waits until the live generation of a server holds n connections. A dial returns once the system has
+// queued the connection, before the server accepted it, and closing a listener resets the queued ones; a test that
+// needs a connection to survive a reload or SetServing(false) waits here first.
+func waitAccepted(t *testing.T, s *Server, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.mu.Lock()
+		g := s.live
+		s.mu.Unlock()
+		g.mu.Lock()
+		got := len(g.conns)
+		g.mu.Unlock()
+		if got >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the server accepted %d connections, want %d", got, n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // dial opens a TCP connection to the server.
 func dial(t *testing.T, address string) net.Conn {
 	t.Helper()

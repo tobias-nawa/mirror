@@ -20,12 +20,19 @@ import (
 // generation is accepting, so a reload that keeps the address and port moves the socket to the new generation
 // without closing it.
 type socket struct {
-	ln    net.Listener
-	addr  netip.AddrPort
-	conns chan net.Conn
-	done  chan struct{}
-	once  sync.Once
+	ln      net.Listener
+	addr    netip.AddrPort
+	conns   chan net.Conn // closed when run returns
+	done    chan struct{} // closed when stop begins
+	abandon chan struct{} // closed when no generation took a held connection in time
+	exited  chan struct{} // closed when run returns
+	once    sync.Once
 }
+
+// stopWait bounds how long stop waits for a generation to take the connection that run holds. A generation reads its
+// socket in a loop and takes a connection within microseconds; the bound only guards against one that stopped
+// reading, so that stop never hangs.
+const stopWait = time.Second
 
 // bind opens a socket on one address. "tcp4" and "tcp6" keep the two families apart: "::" then covers IPv6 only,
 // as the config reference says.
@@ -46,12 +53,16 @@ func bind(addr netip.Addr, port uint16) (*socket, error) {
 	}
 	// A TCPAddr may hold an IPv4 address in its 16-byte form; Unmap keeps the key equal to the configured address.
 	bound := netip.AddrPortFrom(ta.AddrPort().Addr().Unmap(), ta.AddrPort().Port())
-	return &socket{ln: ln, addr: bound, conns: make(chan net.Conn), done: make(chan struct{})}, nil
+	return &socket{ln: ln, addr: bound, conns: make(chan net.Conn), done: make(chan struct{}),
+		abandon: make(chan struct{}), exited: make(chan struct{})}, nil
 }
 
-// run accepts connections until the socket is closed. Errors that are not a close are retried with a growing pause,
-// as net/http does, so a lack of file descriptors does not end the listener.
+// run accepts connections until the socket stops. Errors that are not a stop are retried with a growing pause, as
+// net/http does, so a lack of file descriptors does not end the listener. A connection that it accepted is handed to
+// a generation even when the socket stops meanwhile: the client has an established connection and gets an answer.
 func (s *socket) run(log *slog.Logger) {
+	defer close(s.exited)
+	defer close(s.conns)
 	var pause time.Duration
 	for {
 		c, err := s.ln.Accept()
@@ -69,17 +80,26 @@ func (s *socket) run(log *slog.Logger) {
 		pause = 0
 		select {
 		case s.conns <- c:
-		case <-s.done:
+		case <-s.abandon:
 			_ = c.Close()
 			return
 		}
 	}
 }
 
-func (s *socket) close() {
+// stop closes the listener and waits until run has handed over the connection it holds, if any. Call it before the
+// generation that reads the socket retires. A connection that the system has queued but run has not accepted yet is
+// reset by the close; no listener can avoid that.
+func (s *socket) stop() {
 	s.once.Do(func() {
 		close(s.done)
 		_ = s.ln.Close()
+		select {
+		case <-s.exited:
+		case <-time.After(stopWait):
+			close(s.abandon)
+			<-s.exited
+		}
 	})
 }
 
@@ -131,10 +151,12 @@ func (l *genListener) Accept() (net.Conn, error) {
 	for {
 		var c net.Conn
 		select {
-		case c = <-l.sock.conns:
+		case conn, ok := <-l.sock.conns:
+			if !ok {
+				return nil, net.ErrClosed
+			}
+			c = conn
 		case <-l.closed:
-			return nil, net.ErrClosed
-		case <-l.sock.done:
 			return nil, net.ErrClosed
 		}
 		peer := peerAddr(c)

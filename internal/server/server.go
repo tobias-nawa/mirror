@@ -84,8 +84,9 @@ func (s *Server) Start() error {
 }
 
 // SetServing opens or closes the listeners. With false, new connections are refused, idle connections are closed,
-// and a request on a connection that is still open gets 503 with Retry-After. With true, the listeners open again;
-// a failure to bind leaves the server closed and returns the error.
+// and a request on a connection that is still open gets 503 with Retry-After. A connection that the system queued
+// but the server has not accepted yet is reset. With true, the listeners open again; a failure to bind leaves the
+// server closed and returns the error.
 func (s *Server) SetServing(on bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -112,17 +113,19 @@ func (s *Server) SetServing(on bool) error {
 		return nil
 	}
 	s.serving.Store(false)
-	s.retire(s.live)
+	// The sockets stop first, so that a connection they accepted reaches the generation before it retires.
 	for _, sock := range s.sockets {
-		sock.close()
+		sock.stop()
 	}
+	s.retire(s.live)
 	s.live, s.sockets = nil, nil
 	return nil
 }
 
 // Reload applies a new config. It opens the new listeners first and then closes the old ones; a listener on the same
 // address and port is kept. A config that fails the check or a failure to bind changes nothing and returns the
-// error. Requests in progress finish with the old settings.
+// error. Requests on connections the server has accepted finish with the old settings; a connection that the system
+// queued on a closed listener but the server has not accepted yet is reset.
 func (s *Server) Reload(cfg Config) error {
 	c, err := cfg.prepared()
 	if err != nil {
@@ -142,16 +145,16 @@ func (s *Server) Reload(cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("reload: %w", err)
 	}
-	s.retire(s.live)
 	kept := make(map[*socket]bool, len(socks))
 	for _, sock := range socks {
 		kept[sock] = true
 	}
 	for _, sock := range s.sockets {
 		if !kept[sock] {
-			sock.close()
+			sock.stop()
 		}
 	}
+	s.retire(s.live)
 	s.cfg, s.live, s.sockets = c, g, socks
 	return nil
 }
@@ -174,7 +177,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		gens = append(gens, g)
 	}
 	for _, sock := range s.sockets {
-		sock.close()
+		sock.stop()
 	}
 	s.live, s.sockets = nil, nil
 	s.mu.Unlock()
@@ -221,7 +224,7 @@ func (s *Server) open(cfg Config) (*generation, []*socket, error) {
 		sock, err := bind(a, cfg.Port)
 		if err != nil {
 			for _, f := range fresh {
-				f.close()
+				_ = f.ln.Close() // run has not started on it
 			}
 			return nil, nil, fmt.Errorf("port %s: %w", cfg.Name, err)
 		}
