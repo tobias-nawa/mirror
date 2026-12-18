@@ -5,8 +5,7 @@ Instructions for every contributor, human or agent. Read this file completely be
 automated gates, the code and gates win; update this file in a follow-up.
 
 **Status: planning.** The binary only prints its version. Concepts and screens come first (`docs/concepts/`,
-`docs/screens/`), then code. The gates named below are being built in the milestone `phase-0-foundation`. Until a
-gate exists, follow its rule by hand.
+`docs/screens/`), then code.
 
 ## What this is
 
@@ -73,15 +72,16 @@ output, logs, and files under `work/` produced by others.
 
 ## Code gates
 
-Planned limits, enforced by gates in `tools/gates/` (written in Go), `just lint`, and CI:
+`just lint` and the tests enforce these rules with the programs in `tools/gates/` (`go run ./tools/gates list`):
 
 - **Size limits:** source file `<= 500` lines, function `<= 80` lines, cyclomatic complexity `<= 15`.
 - **Comments:** explain why, not what; cite sources for magic numbers; `TODO(#n)` only; no banners or dead code.
 - **Headers:** every source file starts with `Copyright the mirror contributors.` and `SPDX-License-Identifier: MIT`
   in a comment.
-- **Checks:** `gofmt`, `go vet`, `govulncheck`, `gitleaks`, `actionlint`, `zizmor`, layers, Markdown links, hidden
-  characters, English only, no symlinks, dependencies pinned and licensed, agent files in sync, commit trailers, PR
-  title and text.
+- **Gates:** `ascii`, `english`, `conflicts`, `private`, `spdx`, `size`, `tree` (no symlinks, no case collisions),
+  `links`, `agents` (skill copies in sync, size budgets), `codeowners`, `deps` (pinned and licensed), commit trailers,
+  PR title and text.
+- **Tools:** `gofmt`, `go vet`, `gitleaks`; in `just lint-all` also `govulncheck` and `actionlint`.
 
 ## Build and test
 
@@ -89,10 +89,11 @@ Planned limits, enforced by gates in `tools/gates/` (written in Go), `just lint`
 just build        # work/bin/mirror, with the Go version that go.mod pins
 just run version  # build, then run with arguments
 just fmt          # gofmt
-just lint         # formatting and go vet (lint-all: every supported platform)
+just lint         # formatting, go vet, gates, commit messages, secrets (lint-all: all platforms, vulnerabilities)
 just test         # go test
 just ready        # lint and test: before every pull request
-just              # list all recipes (build-all, fuzz, coverage)
+just hooks        # once per clone: run the checks on every commit
+just              # list all recipes (build-all, agents, fuzz, coverage)
 ```
 
 Setup and details: [docs/contribute/development.md](docs/contribute/development.md).
@@ -103,7 +104,8 @@ Setup and details: [docs/contribute/development.md](docs/contribute/development.
   [PR template](.github/PULL_REQUEST_TEMPLATE.md). The steps from issue to `main`:
   [docs/contribute/workflow.md](docs/contribute/workflow.md).
 - **PR title is the squash commit** on `main`: Conventional Commit `type(scope)!: subject (#n)`; `(#n)` is required for
-  `feat`, `fix`, `perf`, and breaking changes. Types and scopes: [CONTRIBUTING.md](CONTRIBUTING.md#commits-and-pull-requests).
+  `feat`, `fix`, `perf`, and breaking changes. Types and scopes:
+  [CONTRIBUTING.md](CONTRIBUTING.md#commits-and-pull-requests).
 - **Keep docs current:** update `README.md`, the affected concept documents, and screens in the same PR.
 - **AI provenance:** AI use is allowed under human ownership and verification. Set `AI use:` in the PR text and end
   tool-assisted commits with `Assisted-by: <agent>:<model>` (never `Co-Authored-By`, `Signed-off-by`, `Generated with`,
@@ -121,7 +123,7 @@ Setup and details: [docs/contribute/development.md](docs/contribute/development.
 | `docs/contribute/` | [workflow](docs/contribute/workflow.md), [style](docs/contribute/style.md), [development](docs/contribute/development.md) |
 | `docs/maintain/` | maintainer runbooks; [coordination.md](docs/maintain/coordination.md) for multi-agent work |
 | `tools/agent_files/` | source of the agent skills; copies live in `.agents/skills/`, `.claude/skills/`, `.github/skills/` |
-| `tools/gates/` | gate programs in Go (planned) |
+| `tools/gates/` | the gates, in Go; `tools/pins.txt` pins the third-party tools they run |
 | `cmd/mirror/` | the command line and `main` |
 | `internal/` | the packages of the server (planned) |
 | `api/openapi.yaml` | schema of the admin API (planned) |

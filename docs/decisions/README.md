@@ -13,7 +13,7 @@ decision in a pull request; open an issue with new facts instead.
 ## Format
 
 Copy [0000-template.md](0000-template.md) to the next free number and a short file name, for example
-`0013-short-title.md`. Sections:
+`0014-short-title.md`. Sections:
 
 - Context: the problem and the alternatives considered.
 - Decision: one sentence in the form "Decision: X, because Y", then details.
@@ -38,6 +38,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0010](0010-admin-api-versioning.md) | Admin API versioned in the path, with an OpenAPI schema | accepted |
 | [0011](0011-local-cache-and-safety-rules.md) | Local cache with limits and fixed safety rules | accepted |
 | [0012](0012-release-order-and-signing.md) | Releases after local operation, signed offline | accepted |
+| [0013](0013-pinned-development-tools.md) | Development tools run from pinned Go modules | accepted |
 
 ## Open decisions
 

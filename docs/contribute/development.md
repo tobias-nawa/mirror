@@ -31,8 +31,10 @@ Some Linux distributions set `GOTOOLCHAIN=local`, and then a plain `go` refuses 
 | `just build-all` | builds for Linux, macOS, and Windows on amd64 and arm64 into `work/dist/` |
 | `just run version` | builds, then runs the binary with the arguments you give |
 | `just fmt` | formats the Go sources |
-| `just lint` | checks formatting and runs `go vet` |
-| `just lint-all` | `lint`, plus `go vet` for every supported platform |
+| `just lint` | formatting, `go vet`, the gates, your commit messages, and secrets in staged changes |
+| `just lint-all` | `lint`, plus `go vet` for every platform, secrets in the whole history, `govulncheck`, `actionlint` |
+| `just hooks` | once per clone: runs `just lint` before every commit and checks every commit message |
+| `just agents` | writes the skill copies after you changed a file in `tools/agent_files/` |
 | `just test` | runs the tests |
 | `just ready` | `lint` and `test`; run it before every pull request |
 | `just fuzz 60` | runs every fuzz target for 60 seconds each |
@@ -40,11 +42,28 @@ Some Linux distributions set `GOTOOLCHAIN=local`, and then a plain `go` refuses 
 
 Everything a recipe writes goes to `work/`, which git ignores. Put your own scratch files in `work/tmp/`.
 
+## Gates
+
+A gate is a small Go program in `tools/gates/` that checks one rule of `AGENTS.md`. `just lint` runs them all, and so
+does `just test`, through a test that runs every gate on the repository.
+
+| Command | What it does |
+|---|---|
+| `go run ./tools/gates list` | names every gate with one line of explanation |
+| `go run ./tools/gates <gate>` | runs one gate |
+| `go run ./tools/gates pr-title "<title>"` | checks a pull request title |
+| `go run ./tools/gates pr-text <file>` | checks a pull request text; the title comes from `$PR_TITLE` |
+| `go run ./tools/gates tool <name> [args]` | runs a tool pinned in `tools/pins.txt` |
+
+There are no exception lists. When a gate is wrong, fix the gate in its own pull request. The third-party tools are
+built from pinned Go modules ([licenses](licenses.md)); nothing is installed.
+
 ## Layout
 
 | Path | Content |
 |---|---|
 | `cmd/mirror/` | the command line and `main` |
 | `internal/` | the packages of the server (not there yet) |
-| `tools/gates/` | checks that enforce the rules of `AGENTS.md` (not there yet) |
+| `tools/gates/` | the gates: checks that enforce the rules of `AGENTS.md` |
+| `tools/pins.txt` | the pinned third-party tools the gates run |
 | `docs/` | concepts, screens, decisions, and guides |

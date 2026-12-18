@@ -1,3 +1,6 @@
+# Copyright the mirror contributors.
+# SPDX-License-Identifier: MIT
+
 name: Package type
 description: Propose support for a new package type or registry protocol
 title: "Package type: "

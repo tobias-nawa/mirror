@@ -4,14 +4,15 @@
 [GOVERNANCE.md](GOVERNANCE.md) says how decisions are made, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) applies. Open
 the repository in your coding agent if you use one; you answer for every line you submit.
 
-**Status: planning.** The binary only prints its version. Right now the work is concept documents, screen mockups, and the repository
-setup. The open issues show what is planned and in which order.
+**Status: planning.** The binary only prints its version. Right now the work is concept documents, screen mockups,
+and the repository setup. The open issues show what is planned and in which order.
 
 ## Quick start
 
 ```sh
 git clone https://github.com/<you>/mirror && cd mirror      # your fork
-just ready                      # formatting, go vet, tests
+just hooks                      # once: run the checks on every commit
+just ready                      # formatting, go vet, gates, tests
 just run version                # build and run
 ```
 
@@ -42,8 +43,8 @@ go to Discussions.
 | Add a dependency | Feature or change | see [Rights and dependencies](#rights-and-dependencies) |
 | Anything else | Feature or change | the problem first |
 
-Architecture is decided by the maintainer and recorded in [docs/decisions/](docs/decisions/README.md). A pull request does not reopen a recorded
-decision; open an issue with new facts instead.
+Architecture is decided by the maintainer and recorded in [docs/decisions/](docs/decisions/README.md). A pull request
+does not reopen a recorded decision; open an issue with new facts instead.
 
 ## Commits and pull requests
 

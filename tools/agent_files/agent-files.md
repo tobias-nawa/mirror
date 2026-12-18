@@ -17,7 +17,7 @@ only one agent can read may hold a rule the others need.
 | Root plus any nested `AGENTS.md` chain | `<= 28 KiB` | stays below the 32 KiB combined limit at which some agents cut off silently |
 | Any skill (`tools/agent_files/*.md`) | `<= 12 KiB` (aim `<= 8 KiB`) | prevents context bloat when loaded on demand |
 
-Check with `wc -c AGENTS.md tools/agent_files/*.md` until the gate exists.
+The gate `agents` checks the budgets (`go run ./tools/gates agents`).
 
 ## 2. Acid test and progressive disclosure
 
@@ -35,7 +35,7 @@ Long instruction files cost context without improving results, and stale instruc
 ## 3. Cross-agent sync and stub rules
 
 - **Single source of truth:** author every skill in `tools/agent_files/<name>.md` with YAML frontmatter (`name` and a
-  trigger-rich `description`). Copy it byte for byte to `.agents/skills/<name>/SKILL.md`,
+  trigger-rich `description`), then run `just agents`. It writes the copies `.agents/skills/<name>/SKILL.md`,
   `.claude/skills/<name>/SKILL.md`, and `.github/skills/<name>/SKILL.md`. Never hand-edit a copy, and never use
   symlinks (git checks them out as text files on Windows).
 - **Pointer files stay one line:** root `CLAUDE.md` and `GEMINI.md` contain only `@AGENTS.md`. A nested `AGENTS.md`
@@ -47,12 +47,10 @@ Long instruction files cost context without improving results, and stale instruc
 
 ## 4. Verification before committing
 
-1. Copies are identical: `cmp tools/agent_files/<name>.md <dir>/skills/<name>/SKILL.md` prints nothing for each of
-   `.agents`, `.claude`, and `.github`.
-2. Sizes are within the budgets above.
-3. `grep -nP '[^\x00-\x7F]' AGENTS.md tools/agent_files/*.md` prints nothing (no hidden or non-ASCII characters).
-4. Plain US English, no em dashes, no AI slop.
-5. Commits end with `Assisted-by: <agent>:<model>` and nothing else about the tool.
+1. Run `just agents`, then `just lint`. The gates `agents`, `ascii`, `links`, and `codeowners` cover the copies, the
+   budgets, hidden characters, links, and ownership.
+2. Read the text once more against `docs/contribute/style.md`: plain US English, no AI slop.
+3. Commits end with `Assisted-by: <agent>:<model>` and nothing else about the tool.
 
 Edit `tools/agent_files/agent-files.md`, never the copies under `.agents/skills/`, `.claude/skills/`, and
 `.github/skills/`.
