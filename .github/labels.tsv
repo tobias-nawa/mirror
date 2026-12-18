@@ -15,5 +15,3 @@ ecosystem	1d76db	Support for a package type or registry protocol
 concept	c5def5	A concept document or screen mockup, written before the code
 docs	0075ca	Documentation only
 infra	bfd4f2	CI, gates, repository setup, agent files, release tooling
-author-unverified	fef2c0	The AI-use box of the issue form is not ticked (set by a bot)
-author-verified	c2e0c6	The author ticked the AI-use box (set by a bot)
