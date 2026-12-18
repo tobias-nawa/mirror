@@ -59,6 +59,10 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0031](0031-updates-are-installed-by-a-person.md) | mirror reports a new version, and a person installs it | accepted |
 | [0032](0032-built-in-database-only.md) | The built-in database is the only database | accepted |
 | [0033](0033-cluster-with-a-quorum-and-own-consensus-code.md) | Cluster mode uses a quorum, with consensus code of our own | accepted |
+| [0034](0034-local-socket-for-commands.md) | Commands and the terminal UI reach the running mirror through a local socket | accepted |
+| [0035](0035-terminal-ui-with-own-code.md) | A terminal UI from the first version, in our own code on golang.org/x/term | accepted |
+| [0036](0036-mirror-assigns-the-kinds-of-nodes.md) | mirror assigns the kinds of nodes from the number of nodes | accepted |
+| [0037](0037-a-node-serves-only-with-a-fresh-confirmation.md) | A node answers package requests only with a fresh confirmation of the leader | accepted |
 
 ## Open decisions
 
