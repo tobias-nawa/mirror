@@ -104,35 +104,3 @@ func (a Area) String() string {
 	}
 	return fmt.Sprintf("area(%d)", int(a))
 }
-
-// dir returns the folder of the area. A value outside the two areas maps to no folder.
-func (a Area) dir() (string, bool) {
-	switch a {
-	case AreaBlobs:
-		return dirBlobs, true
-	case AreaQuarantine:
-		return dirQuarantine, true
-	}
-	return "", false
-}
-
-// shardOf returns the folder of d in the area, named by the first two hex characters.
-func shardOf(a Area, d Digest) (string, error) {
-	if !d.ok {
-		return "", fmt.Errorf("%w: zero value", ErrInvalidDigest)
-	}
-	base, ok := a.dir()
-	if !ok {
-		return "", fmt.Errorf("unknown storage area %d", int(a))
-	}
-	return filepath.Join(base, d.String()[:2]), nil
-}
-
-// pathOf returns the name of d in the area, relative to the storage folder.
-func pathOf(a Area, d Digest) (string, error) {
-	shard, err := shardOf(a, d)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(shard, d.String()), nil
-}

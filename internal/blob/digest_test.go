@@ -77,11 +77,12 @@ func TestZeroDigest(t *testing.T) {
 	if !d.IsZero() || d.String() != "" || d.Bytes() != nil {
 		t.Fatalf("zero digest: %q %v", d, d.Bytes())
 	}
-	if _, err := pathOf(AreaBlobs, d); !errors.Is(err, ErrInvalidDigest) {
-		t.Errorf("pathOf(zero): %v", err)
+	s, _ := newStore(t)
+	if _, err := s.openShard(AreaBlobs, d, true); !errors.Is(err, ErrInvalidDigest) {
+		t.Errorf("openShard(zero): %v", err)
 	}
-	if _, err := pathOf(Area(9), sum(nil)); err == nil {
-		t.Error("pathOf(unknown area): no error")
+	if _, err := s.openShard(Area(9), sum(nil), true); err == nil {
+		t.Error("openShard(unknown area): no error")
 	}
 }
 

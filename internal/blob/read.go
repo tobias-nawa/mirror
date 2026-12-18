@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 )
 
@@ -20,8 +21,9 @@ type MismatchError struct {
 	Area  Area   // where the file was
 	Want  Digest // the digest of the name
 	Found Digest // the digest of the bytes found
-	// Quarantined is true when the file was moved to quarantine under Found. It is false for a file that was
-	// in quarantine already, and when the move failed; MoveErr then holds the reason.
+	// Quarantined is true when the file is out of blobs/ and its bytes are in quarantine under Found: moved there,
+	// or removed because quarantine held the same file already. It is false for a file that was in quarantine
+	// already, and when the move failed; MoveErr then holds the reason.
 	Quarantined bool
 	MoveErr     error
 }
@@ -48,7 +50,9 @@ const readBuf = 256 << 10
 
 // File is a stored file whose full content matched its digest when it was opened. It reads from the same open file
 // that was hashed, so a swap of the file on disk after the check is not served (rule 4 of
-// docs/concepts/09-storage-and-cache.md). It reads at most the bytes that were hashed.
+// docs/concepts/09-storage-and-cache.md). It reads at most the bytes that were hashed. A known limit: a process with
+// the rights of the service account can still write into the open file after the hash; the threat model leaves such
+// an attacker out of scope, and the scrub finds the change.
 type File struct {
 	f      *os.File
 	sr     *io.SectionReader
@@ -87,55 +91,95 @@ func (s *Store) ExportQuarantined(ctx context.Context, d Digest) (*File, error) 
 }
 
 func (s *Store) openVerified(ctx context.Context, a Area, d Digest) (*File, error) {
-	f, err := s.openRegular(a, d)
+	// A second try covers a blob that was evicted and fetched again while the first hash ran.
+	for attempt := 0; ; attempt++ {
+		h, err := s.hashOpen(ctx, a, d, nil)
+		if err != nil {
+			return nil, err
+		}
+		if h.found == d {
+			return &File{f: h.f, sr: io.NewSectionReader(h.f, 0, h.n), digest: d}, nil
+		}
+		err = s.mismatch(a, d, h)
+		_ = h.f.Close()
+		if errors.Is(err, errReplaced) && attempt == 0 {
+			continue
+		}
+		if errors.Is(err, errReplaced) {
+			return nil, fmt.Errorf("open %s file %s: %w", a, d, err)
+		}
+		return nil, err
+	}
+}
+
+// hashed is an open file of an area with the hash of its content. The handle stays open until the file was moved
+// or the check is done, so the file cannot be removed and its identity reused in between.
+type hashed struct {
+	f     *os.File
+	fi    fs.FileInfo
+	found Digest
+	n     int64
+}
+
+// hashOpen opens the file of d in an area and hashes its whole content.
+func (s *Store) hashOpen(ctx context.Context, a Area, d Digest, lim *limiter) (*hashed, error) {
+	f, fi, err := s.openRegular(a, d)
 	if err != nil {
 		return nil, err
 	}
-	found, n, err := hashFile(ctx, f, nil)
+	found, n, err := hashFile(ctx, f, lim)
 	if err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("check %s file %s: %w", a, d, err)
 	}
-	if found != d {
-		// Windows cannot move a file that is open.
-		_ = f.Close()
-		return nil, s.mismatch(a, d, found)
-	}
-	return &File{f: f, sr: io.NewSectionReader(f, 0, n), digest: d}, nil
+	return &hashed{f: f, fi: fi, found: found, n: n}, nil
 }
 
-// openRegular opens the file of d in an area through the root. A link in its place is refused even when it stays
-// inside the folder: the layout has no links, so one is the work of someone else.
-func (s *Store) openRegular(a Area, d Digest) (*os.File, error) {
-	name, err := pathOf(a, d)
+// openRegular opens the file of d in an area. Its folder is opened as a root of its own and must not be a link. The
+// file must be a regular file, not a link, the same file as the name showed before the open, and pass checkFile.
+// The layout has no links, so one is the work of someone else.
+func (s *Store) openRegular(a Area, d Digest) (*os.File, fs.FileInfo, error) {
+	sr, err := s.openShard(a, d, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	li, err := s.root.Lstat(name)
+	defer func() { _ = sr.Close() }()
+	name := d.String()
+	li, err := sr.Lstat(name)
 	if err != nil {
-		return nil, fmt.Errorf("open %s file %s: %w", a, d, err)
+		return nil, nil, fmt.Errorf("open %s file %s: %w", a, d, err)
 	}
 	if !li.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: %s file %s is not a regular file (%s)", ErrLayout, a, d, li.Mode().Type())
+		return nil, nil, fmt.Errorf("%w: %s file %s is not a regular file (%s)", ErrLayout, a, d, li.Mode().Type())
 	}
-	f, err := s.root.Open(name)
+	f, err := sr.Open(name)
 	if err != nil {
-		return nil, fmt.Errorf("open %s file %s: %w", a, d, err)
+		return nil, nil, fmt.Errorf("open %s file %s: %w", a, d, err)
 	}
 	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
-		_ = f.Close()
-		return nil, fmt.Errorf("%w: %s file %s is not a regular file", ErrLayout, a, d)
+	if err == nil && (!fi.Mode().IsRegular() || !os.SameFile(li, fi)) {
+		err = fmt.Errorf("%w: changed while it was opened", ErrLayout)
 	}
-	return f, nil
+	if err == nil {
+		err = checkFile(fi)
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, fmt.Errorf("open %s file %s: %w", a, d, err)
+	}
+	return f, fi, nil
 }
 
 // mismatch handles a file whose content does not match its name. A blob moves to quarantine under the digest of
-// the bytes found, so it is never served again (docs/concepts/09-storage-and-cache.md, "On a mismatch").
-func (s *Store) mismatch(a Area, want, found Digest) error {
-	e := &MismatchError{Area: a, Want: want, Found: found}
+// the bytes found, so it is never served again (docs/concepts/09-storage-and-cache.md, "On a mismatch"). It returns
+// errReplaced, not a *MismatchError, when the name refers to another file by now.
+func (s *Store) mismatch(a Area, want Digest, h *hashed) error {
+	e := &MismatchError{Area: a, Want: want, Found: h.found}
 	if a == AreaBlobs {
-		e.MoveErr = s.moveToQuarantine(want, found)
+		e.MoveErr = s.moveToQuarantine(want, h)
+		if errors.Is(e.MoveErr, errReplaced) {
+			return errReplaced
+		}
 		e.Quarantined = e.MoveErr == nil
 	}
 	return e

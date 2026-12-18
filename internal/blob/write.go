@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 )
@@ -42,8 +44,8 @@ func (s *Store) CreateTemp() (*Temp, error) {
 	var b [16]byte
 	// crypto/rand.Read never returns an error (package crypto/rand).
 	_, _ = rand.Read(b[:])
-	name := filepath.Join(dirTmp, hex.EncodeToString(b[:]))
-	f, err := s.root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, fileMode)
+	name := hex.EncodeToString(b[:])
+	f, err := s.tmp.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, fileMode)
 	if err != nil {
 		return nil, fmt.Errorf("create temp file: %w", err)
 	}
@@ -64,8 +66,13 @@ func (t *Temp) Fill(r io.Reader, maxSize int64) (Digest, int64, error) {
 	// TODO(#120): a blob of an upstream with credentials is encrypted here, between the hash of the plain bytes and
 	// the disk, once decision 0026 has its chunk format. File and the scrub then decrypt before they hash.
 	w := io.MultiWriter(t.f, h)
-	// One byte past the limit tells a file at the limit from a larger one.
-	n, err := io.Copy(w, io.LimitReader(r, maxSize+1))
+	// One byte past the limit tells a file at the limit from a larger one. No file reaches math.MaxInt64 bytes, so
+	// that limit is read as is instead of overflowing.
+	limit := maxSize
+	if limit < math.MaxInt64 {
+		limit++
+	}
+	n, err := io.Copy(w, io.LimitReader(r, limit))
 	if err != nil {
 		_ = t.Discard()
 		return Digest{}, n, fmt.Errorf("write temp file: %w", err)
@@ -108,14 +115,18 @@ func (t *Temp) Commit(want Digest) error {
 		_ = t.Discard()
 		return fmt.Errorf("sync temp file: %w", err)
 	}
-	// Windows cannot rename a file that is open.
+	fi, err := t.f.Stat()
+	if err != nil {
+		_ = t.Discard()
+		return fmt.Errorf("check temp file: %w", err)
+	}
 	t.closed = true
 	if err := t.f.Close(); err != nil {
-		_ = t.s.root.Remove(t.name)
+		_ = t.s.tmp.Remove(t.name)
 		return fmt.Errorf("close temp file: %w", err)
 	}
-	if err := t.s.place(t.name, t.digest); err != nil {
-		_ = t.s.root.Remove(t.name)
+	if err := t.s.place(t.name, t.digest, fi); err != nil {
+		_ = t.s.tmp.Remove(t.name)
 		return err
 	}
 	return nil
@@ -127,44 +138,49 @@ func (t *Temp) Discard() error {
 		return nil
 	}
 	t.closed = true
-	return errors.Join(t.f.Close(), t.s.root.Remove(t.name))
+	return errors.Join(t.f.Close(), t.s.tmp.Remove(t.name))
 }
 
-// place renames the temp file tmp to the name of d under blobs/. When the blob exists, from an earlier download or
-// one that ran at the same time, the temp file goes (step 7 of the write path): the name is the hash, so both hold
-// the same bytes, and the read path checks them anyway.
-func (s *Store) place(tmp string, d Digest) error {
-	shard, err := shardOf(AreaBlobs, d)
+// place renames the temp file tmp, which fi describes, to the name of d under blobs/. When the blob exists, from an
+// earlier download or one that ran at the same time, the temp file goes (step 7 of the write path): the name is the
+// hash, so both hold the same bytes, and the read path checks them anyway.
+func (s *Store) place(tmp string, d Digest, fi fs.FileInfo) error {
+	unlock := s.locks.lock(d)
+	defer unlock()
+	sr, err := s.openShard(AreaBlobs, d, true)
 	if err != nil {
 		return err
 	}
-	if err := s.mkShard(shard); err != nil {
+	defer func() { _ = sr.Close() }()
+	name := d.String()
+	if done, err := existingIn(sr, name); done || err != nil {
+		return errors.Join(err, s.tmp.Remove(tmp))
+	}
+	if err := sameName(s.tmp, tmp, fi); err != nil {
+		return fmt.Errorf("store blob %s: temp file: %w", d, err)
+	}
+	// os.Root renames only inside one root, so the rename goes through the main root, after a check that its path
+	// leads to the two folders in use.
+	shard := filepath.Join(dirBlobs, name[:2])
+	if err := errors.Join(s.rootDirIs(dirTmp, s.tmp), s.rootDirIs(shard, sr)); err != nil {
 		return err
 	}
-	dst := filepath.Join(shard, d.String())
-	if done, err := s.existing(dst); done || err != nil {
-		return errors.Join(err, s.root.Remove(tmp))
-	}
-	if err := s.root.Rename(tmp, dst); err != nil {
-		// A rename can fail on Windows while another writer's rename of the same blob runs.
-		if done, _ := s.existing(dst); done {
-			return s.root.Remove(tmp)
-		}
+	if err := s.root.Rename(filepath.Join(dirTmp, tmp), filepath.Join(shard, name)); err != nil {
 		return fmt.Errorf("store blob %s: %w", d, err)
 	}
-	return syncDir(s.root, shard)
+	return syncDir(sr, ".")
 }
 
-// existing reports whether a regular file has the name dst. Anything else in its place is an error.
-func (s *Store) existing(dst string) (bool, error) {
-	li, err := s.root.Lstat(dst)
+// existingIn reports whether a regular file has the name in r. Anything else in its place is an error.
+func existingIn(r *os.Root, name string) (bool, error) {
+	li, err := r.Lstat(name)
 	switch {
-	case errors.Is(err, os.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist):
 		return false, nil
 	case err != nil:
-		return false, fmt.Errorf("check %s: %w", filepath.Base(dst), err)
+		return false, fmt.Errorf("check %s: %w", name, err)
 	case !li.Mode().IsRegular():
-		return false, fmt.Errorf("%w: blob %s is not a regular file (%s)", ErrLayout, filepath.Base(dst), li.Mode().Type())
+		return false, fmt.Errorf("%w: %s is not a regular file (%s)", ErrLayout, name, li.Mode().Type())
 	}
 	return true, nil
 }

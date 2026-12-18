@@ -61,8 +61,11 @@ func (s *Store) Scrub(ctx context.Context, opts ScrubOptions) error {
 }
 
 func (s *Store) scrubArea(ctx context.Context, a Area, lim *limiter, visit func(Finding) error) error {
-	base, _ := a.dir()
-	shards, err := s.readDir(base)
+	ar, err := s.area(a)
+	if err != nil {
+		return err
+	}
+	shards, err := readDir(ar, ".")
 	if err != nil {
 		return err
 	}
@@ -81,8 +84,11 @@ func (s *Store) scrubArea(ctx context.Context, a Area, lim *limiter, visit func(
 }
 
 func (s *Store) scrubShard(ctx context.Context, a Area, shard string, lim *limiter, visit func(Finding) error) error {
-	base, _ := a.dir()
-	entries, err := s.readDir(filepath.Join(base, shard))
+	ar, err := s.area(a)
+	if err != nil {
+		return err
+	}
+	entries, err := readDir(ar, shard)
 	if err != nil {
 		return err
 	}
@@ -111,11 +117,17 @@ func (s *Store) scrubShard(ctx context.Context, a Area, shard string, lim *limit
 	return nil
 }
 
-// scrubFile hashes one file. ok is false for a file that was removed since the folder was listed, such as an evicted
-// blob. The returned error is only the end of ctx; other errors go into the Finding.
+// scrubFile hashes one file. ok is false for a file that was removed or replaced since the folder was listed,
+// such as an evicted blob. The returned error is only the end of ctx; other errors go into the Finding.
 func (s *Store) scrubFile(ctx context.Context, a Area, d Digest, lim *limiter) (Finding, bool, error) {
 	out := Finding{Area: a, Digest: d}
-	f, err := s.openRegular(a, d)
+	h, err := s.hashOpen(ctx, a, d, lim)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if h != nil {
+			_ = h.f.Close()
+		}
+		return out, false, ctxErr
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return out, false, nil
 	}
@@ -123,22 +135,18 @@ func (s *Store) scrubFile(ctx context.Context, a Area, d Digest, lim *limiter) (
 		out.Err = err
 		return out, true, nil
 	}
-	found, n, err := hashFile(ctx, f, lim)
-	// Windows cannot move a file that is open.
-	_ = f.Close()
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return out, false, ctxErr
-	}
-	if err != nil {
-		out.Err = fmt.Errorf("read %s file %s: %w", a, d, err)
+	defer func() { _ = h.f.Close() }()
+	out.Found, out.Size = h.found, h.n
+	if h.found == d {
 		return out, true, nil
 	}
-	out.Found, out.Size = found, n
-	if found != d {
-		var me *MismatchError
-		if errors.As(s.mismatch(a, d, found), &me) {
-			out.Quarantined, out.Err = me.Quarantined, me.MoveErr
-		}
+	err = s.mismatch(a, d, h)
+	if errors.Is(err, errReplaced) {
+		return out, false, nil
+	}
+	var me *MismatchError
+	if errors.As(err, &me) {
+		out.Quarantined, out.Err = me.Quarantined, me.MoveErr
 	}
 	return out, true, nil
 }

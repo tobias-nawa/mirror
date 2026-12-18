@@ -35,14 +35,17 @@ func sum(data []byte) Digest {
 
 // diskPath returns the real path of d in an area, for a test that changes the folder behind the store's back.
 func diskPath(dir string, a Area, d Digest) string {
-	name, _ := pathOf(a, d)
-	return filepath.Join(dir, name)
+	base := dirBlobs
+	if a == AreaQuarantine {
+		base = dirQuarantine
+	}
+	return filepath.Join(dir, base, d.String()[:2], d.String())
 }
 
 // mustWrite stores data and returns its digest.
 func mustWrite(t *testing.T, s *Store, data []byte) Digest {
 	t.Helper()
-	d, n, err := s.Write(bytes.NewReader(data), WriteOptions{MaxSize: 1 << 20, Expect: sum(data)})
+	d, n, err := s.Write(bytes.NewReader(data), WriteOptions{MaxSize: 64 << 20, Expect: sum(data)})
 	if err != nil || n != int64(len(data)) {
 		t.Fatalf("Write: %d bytes, %v", n, err)
 	}

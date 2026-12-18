@@ -14,49 +14,69 @@ import (
 // under the digest of the bytes found, which is d unless the file is damaged; it returns that digest. If quarantine
 // holds the same file already, the blob is removed. A missing blob returns an error that matches fs.ErrNotExist.
 func (s *Store) Quarantine(ctx context.Context, d Digest) (Digest, error) {
-	f, err := s.openRegular(AreaBlobs, d)
-	if err != nil {
-		return Digest{}, err
+	// A second try covers a blob that was evicted and fetched again while the first hash ran.
+	for attempt := 0; ; attempt++ {
+		h, err := s.hashOpen(ctx, AreaBlobs, d, nil)
+		if err != nil {
+			return Digest{}, err
+		}
+		err = s.moveToQuarantine(d, h)
+		_ = h.f.Close()
+		if errors.Is(err, errReplaced) && attempt == 0 {
+			continue
+		}
+		if err != nil {
+			return Digest{}, fmt.Errorf("quarantine blob %s: %w", d, err)
+		}
+		return h.found, nil
 	}
-	found, _, err := hashFile(ctx, f, nil)
-	// Windows cannot move a file that is open.
-	_ = f.Close()
-	if err != nil {
-		return Digest{}, fmt.Errorf("check blob %s: %w", d, err)
-	}
-	if err := s.moveToQuarantine(d, found); err != nil {
-		return Digest{}, err
-	}
-	return found, nil
 }
 
-// moveToQuarantine renames blobs/.../want to quarantine/.../found. The folders are on one file system, so the rename
-// copies no data (docs/concepts/09-storage-and-cache.md).
-func (s *Store) moveToQuarantine(want, found Digest) error {
-	src, err := pathOf(AreaBlobs, want)
+// moveToQuarantine renames blobs/.../want, the file h hashed, to quarantine/.../h.found. It returns errReplaced when
+// the name refers to another file by now. The folders are on one file system, so the rename copies no data
+// (docs/concepts/09-storage-and-cache.md).
+func (s *Store) moveToQuarantine(want Digest, h *hashed) error {
+	unlock := s.locks.lock(want, h.found)
+	defer unlock()
+	src, err := s.openShard(AreaBlobs, want, false)
 	if err != nil {
 		return err
 	}
-	shard, err := shardOf(AreaQuarantine, found)
+	defer func() { _ = src.Close() }()
+	if err := sameName(src, want.String(), h.fi); err != nil {
+		return err
+	}
+	dst, err := s.openShard(AreaQuarantine, h.found, true)
 	if err != nil {
 		return err
 	}
-	if err := s.mkShard(shard); err != nil {
+	defer func() { _ = dst.Close() }()
+	done, err := existingIn(dst, h.found.String())
+	if err != nil {
 		return err
 	}
-	dst := filepath.Join(shard, found.String())
-	if li, err := s.root.Lstat(dst); err == nil && li.Mode().IsRegular() {
-		// The same content is in quarantine already. Removing the blob is all that is left to do.
-		return s.remove(AreaBlobs, want)
+	if done {
+		// Quarantine holds the same bytes already; the name still refers to the hashed file, so it can go.
+		if err := src.Remove(want.String()); err != nil {
+			return fmt.Errorf("remove blob %s: %w", want, err)
+		}
+		return syncDir(src, ".")
 	}
-	if err := s.root.Rename(src, dst); err != nil {
+	// os.Root renames only inside one root, so the move goes through the main root, after a check that its path
+	// leads to the two folders opened above.
+	srcDir := filepath.Join(dirBlobs, want.String()[:2])
+	dstDir := filepath.Join(dirQuarantine, h.found.String()[:2])
+	if err := errors.Join(s.rootDirIs(srcDir, src), s.rootDirIs(dstDir, dst)); err != nil {
+		return err
+	}
+	if err := s.root.Rename(filepath.Join(srcDir, want.String()), filepath.Join(dstDir, h.found.String())); err != nil {
 		return fmt.Errorf("move blob %s to quarantine: %w", want, err)
 	}
-	return errors.Join(syncDir(s.root, shard), syncDir(s.root, filepath.Dir(src)))
+	return errors.Join(syncDir(dst, "."), syncDir(src, "."))
 }
 
-// Remove deletes the blob d, for eviction. The caller skips a blob that is being sent; on Windows the removal of an
-// open file fails. A missing blob returns an error that matches fs.ErrNotExist.
+// Remove deletes the blob d, for eviction. The caller skips a blob that is being sent. A missing blob returns an
+// error that matches fs.ErrNotExist.
 func (s *Store) Remove(d Digest) error {
 	return s.remove(AreaBlobs, d)
 }
@@ -67,19 +87,26 @@ func (s *Store) DeleteQuarantined(d Digest) error {
 }
 
 func (s *Store) remove(a Area, d Digest) error {
-	name, err := pathOf(a, d)
+	if d.IsZero() {
+		return fmt.Errorf("%w: zero value", ErrInvalidDigest)
+	}
+	unlock := s.locks.lock(d)
+	defer unlock()
+	sr, err := s.openShard(a, d, false)
 	if err != nil {
 		return err
 	}
-	li, err := s.root.Lstat(name)
+	defer func() { _ = sr.Close() }()
+	name := d.String()
+	li, err := sr.Lstat(name)
 	if err != nil {
 		return fmt.Errorf("remove %s file %s: %w", a, d, err)
 	}
 	if li.IsDir() {
 		return fmt.Errorf("%w: %s file %s is a folder", ErrLayout, a, d)
 	}
-	if err := s.root.Remove(name); err != nil {
+	if err := sr.Remove(name); err != nil {
 		return fmt.Errorf("remove %s file %s: %w", a, d, err)
 	}
-	return syncDir(s.root, filepath.Dir(name))
+	return syncDir(sr, ".")
 }

@@ -45,6 +45,9 @@ var layoutDirs = []string{"blobs", dirBlobs, dirTmp, "quarantine", dirQuarantine
 type Store struct {
 	root   *os.Root
 	marker *os.File
+	// One root per folder of the layout, opened by Open once the folders are checked.
+	tmp, blobs, quar *os.Root
+	locks            digestLocks
 }
 
 // Open checks and prepares the storage folder at dir, an absolute path. It creates the folder if its parent exists,
@@ -91,12 +94,20 @@ func (s *Store) prepare(dir string) error {
 	if err := s.checkEntries(); err != nil {
 		return err
 	}
+	if err := s.openAreas(); err != nil {
+		return err
+	}
 	return s.cleanTmp()
 }
 
-// Close releases the lock and the folder. A File or Temp that is still open keeps working until it is closed.
+// Close releases the lock and the folder. A File that is still open stays readable; a Temp can only be discarded.
 func (s *Store) Close() error {
 	var errs []error
+	for _, r := range []*os.Root{s.tmp, s.blobs, s.quar} {
+		if r != nil {
+			errs = append(errs, r.Close())
+		}
+	}
 	if s.marker != nil {
 		errs = append(errs, s.marker.Close())
 	}
@@ -116,7 +127,7 @@ func (s *Store) checkMarker() error {
 	if len(got) != 0 {
 		return fmt.Errorf("%w: %s holds %q, this mirror knows layout %q", ErrLayout, markerName, got, layoutVersion)
 	}
-	entries, err := s.readDir(".")
+	entries, err := readDir(s.root, ".")
 	if err != nil {
 		return err
 	}
@@ -132,8 +143,9 @@ func (s *Store) checkMarker() error {
 	return syncDir(s.root, ".")
 }
 
-// checkMarkerFile refuses a marker that is not a regular file, or that is a link. A link could point to a blob, and
-// the first start would then write the marker into it.
+// checkMarkerFile refuses a marker that is not a regular file, that is a link, or that is not the file the root
+// sees under its name. A link could point to a blob, and the first start would then write the marker into it. On
+// Windows the marker is opened by path, so the comparison ties the lock to the folder of the root.
 func checkMarkerFile(root *os.Root, f *os.File) error {
 	fi, err := f.Stat()
 	if err != nil {
@@ -145,6 +157,9 @@ func checkMarkerFile(root *os.Root, f *os.File) error {
 	}
 	if !fi.Mode().IsRegular() || !li.Mode().IsRegular() {
 		return fmt.Errorf("%w: %s is not a regular file (%s)", ErrLayout, markerName, li.Mode().Type())
+	}
+	if !os.SameFile(fi, li) {
+		return fmt.Errorf("%w: %s changed while it was opened", ErrLayout, markerName)
 	}
 	return nil
 }
@@ -172,7 +187,7 @@ func (s *Store) makeDirs() error {
 
 // checkEntries refuses a folder that holds an entry the layout does not define.
 func (s *Store) checkEntries() error {
-	entries, err := s.readDir(".")
+	entries, err := readDir(s.root, ".")
 	if err != nil {
 		return err
 	}
@@ -188,22 +203,22 @@ func (s *Store) checkEntries() error {
 
 // cleanTmp removes every entry in tmp/. Nothing in it was verified, and no download runs before Open returns.
 func (s *Store) cleanTmp() error {
-	entries, err := s.readDir(dirTmp)
+	entries, err := readDir(s.tmp, ".")
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
 		// RemoveAll removes a link itself, not its target.
-		if err := s.root.RemoveAll(filepath.Join(dirTmp, e.Name())); err != nil {
+		if err := s.tmp.RemoveAll(e.Name()); err != nil {
 			return fmt.Errorf("remove leftover temp file: %w", err)
 		}
 	}
 	return nil
 }
 
-// readDir lists a folder of the layout in name order.
-func (s *Store) readDir(name string) ([]fs.DirEntry, error) {
-	f, err := s.root.Open(name)
+// readDir lists a folder in name order.
+func readDir(r *os.Root, name string) ([]fs.DirEntry, error) {
+	f, err := r.Open(name)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", name, err)
 	}
@@ -214,25 +229,4 @@ func (s *Store) readDir(name string) ([]fs.DirEntry, error) {
 	}
 	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	return entries, nil
-}
-
-// mkShard creates the folder of a digest if it is missing and syncs its parent, so the new folder survives a crash
-// together with the file renamed into it.
-func (s *Store) mkShard(shard string) error {
-	err := s.root.Mkdir(shard, dirMode)
-	if err == nil {
-		return syncDir(s.root, filepath.Dir(shard))
-	}
-	if !errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("create %s: %w", shard, err)
-	}
-	// A link in place of the folder could point to another area, such as quarantine.
-	fi, err := s.root.Lstat(shard)
-	if err != nil {
-		return fmt.Errorf("check %s: %w", shard, err)
-	}
-	if !fi.IsDir() {
-		return fmt.Errorf("%w: %s is not a folder (%s)", ErrLayout, shard, fi.Mode().Type())
-	}
-	return nil
 }

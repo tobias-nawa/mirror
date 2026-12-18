@@ -8,6 +8,7 @@ package blob
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"syscall"
 )
@@ -19,16 +20,36 @@ func checkMode(root *os.Root, name string) error {
 	if err != nil {
 		return fmt.Errorf("check %s: %w", name, err)
 	}
+	if err := checkOwner(fi); err != nil {
+		return fmt.Errorf("check %s: %w", name, err)
+	}
+	return nil
+}
+
+// checkFile runs the checks of checkMode on a stored file and refuses a second link to it. A hard link from a folder
+// outside the storage folder lets whoever owns that folder's entry change the blob.
+func checkFile(fi fs.FileInfo) error {
+	if err := checkOwner(fi); err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || st.Nlink != 1 {
+		return fmt.Errorf("%w: file has more than one link", ErrLayout)
+	}
+	return nil
+}
+
+func checkOwner(fi fs.FileInfo) error {
 	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
-		return fmt.Errorf("%w: %s has mode %04o, want no rights for group and others; run chmod go-rwx on it",
-			ErrPermissions, name, perm)
+		return fmt.Errorf("%w: mode %04o grants rights to group or others; run chmod go-rwx on it",
+			ErrPermissions, perm)
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return fmt.Errorf("check %s: no owner information", name)
+		return fmt.Errorf("%w: no owner information", ErrPermissions)
 	}
 	if uid := os.Geteuid(); int64(st.Uid) != int64(uid) {
-		return fmt.Errorf("%w: %s belongs to user %d, mirror runs as user %d", ErrPermissions, name, st.Uid, uid)
+		return fmt.Errorf("%w: owner is user %d, mirror runs as user %d", ErrPermissions, st.Uid, uid)
 	}
 	return nil
 }
