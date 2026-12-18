@@ -86,7 +86,9 @@ func containsAny(s string, subs []string) bool {
 
 // mirrorConfig is the config.json mirror sends. "dl" points every download to mirror. "auth-required" makes cargo
 // send its token for this registry with every request, downloads included (registry-index.html, "Index
-// Configuration"): the repository port asks for a pull token by default. "api" is left out, so cargo refuses
+// Configuration"). It is true unless the mirror serves pulls without a token, because cargo refuses to fetch from
+// such a registry without a token configured. mirror checks the token on every request either way. "api" is left
+// out, so cargo refuses
 // publish, yank, owner, and search for this registry before it connects anywhere; a mirror answers none of them,
 // and an "api" that named the upstream would hand that upstream the pull token of mirror.
 type mirrorConfig struct {
@@ -95,14 +97,14 @@ type mirrorConfig struct {
 }
 
 // renderConfig returns the config.json of mirror for base, an absolute http or https URL.
-func renderConfig(base string) ([]byte, error) {
+func renderConfig(base string, anonymous bool) ([]byte, error) {
 	u, err := url.Parse(base)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.RawQuery != "" ||
 		u.Fragment != "" || strings.Contains(base, "{") {
 		return nil, errors.New("cargo: base is not an absolute http or https URL without query and markers")
 	}
 	dl := strings.TrimSuffix(base, "/") + "/" + downloadPrefix + markCrate + "/" + markVersion + downloadSuffix
-	cfg := mirrorConfig{DL: dl, AuthRequired: true}
+	cfg := mirrorConfig{DL: dl, AuthRequired: !anonymous}
 	// json.Marshal fails only on values such as channels and functions, which mirrorConfig does not hold.
 	body, _ := json.Marshal(cfg)
 	return append(body, '\n'), nil

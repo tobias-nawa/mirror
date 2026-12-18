@@ -25,7 +25,7 @@ func (a *Adapter) Render(w io.Writer, req ecosystem.Request, md ecosystem.Metada
 	var out []byte
 	switch t.ep {
 	case epConfig:
-		out, err = renderConfig(base)
+		out, err = renderConfig(base, req.AnonymousPull)
 	case epIndex:
 		out, err = a.renderIndex(t.name, req.Package, md, hidden)
 	default:

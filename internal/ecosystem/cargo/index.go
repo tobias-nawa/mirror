@@ -30,6 +30,7 @@ const (
 
 var (
 	errDuplicateVersion = errors.New("the index file lists one version twice")
+	errSpellings        = errors.New("the index file names the crate in more than one spelling")
 	errDuplicateKey     = errors.New("a key appears twice in one object")
 	errNotObject        = errors.New("a value is not a JSON object")
 	errTrailing         = errors.New("data follows the JSON object")
@@ -50,7 +51,9 @@ type line struct {
 // version (registry-index.html, "JSON schema"). A line that mirror cannot read, that names another crate, or that
 // has a schema version cargo does not read is left out, so it is never listed and never fetched. Two usable lines
 // with one version key make the whole file unusable: the index must list a version once, and mirror could not say
-// which of the two lines cargo takes. It returns the usable lines and the number of non-empty lines.
+// which of the two lines cargo takes. Usable lines that name the crate in two spellings, such as "Foo" and "foo",
+// make it unusable too: cargo keeps them apart as two package names, and the policy would decide them as one
+// package. It returns the usable lines and the number of non-empty lines.
 func (a *Adapter) parseIndex(raw []byte, file string) ([]line, int, error) {
 	var out []line
 	keys := make(map[string]bool)
@@ -76,6 +79,9 @@ func (a *Adapter) parseIndex(raw []byte, file string) ([]line, int, error) {
 		}
 		if keys[l.key] {
 			return nil, 0, errDuplicateVersion
+		}
+		if len(out) > 0 && l.name != out[0].name {
+			return nil, 0, errSpellings
 		}
 		keys[l.key] = true
 		out = append(out, l)

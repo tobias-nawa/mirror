@@ -159,6 +159,14 @@ func TestParseIndexErrors(t *testing.T) {
 			}
 		}
 	}
+	// cargo keeps Foo and foo apart; the policy would decide them as one package.
+	for _, names := range [][2]string{{"foo", "Foo"}, {"foo_bar", "Foo_bar"}} {
+		raw := mk("name", `"`+names[0]+`"`, "vers", `"1.0.0"`) + "\n" + mk("name", `"`+names[1]+`"`, "vers", `"2.0.0"`)
+		file := strings.ToLower(names[0])
+		if _, _, err := a.parseIndex([]byte(raw), file); !errors.Is(err, errSpellings) {
+			t.Errorf("%s and %s: err = %v, want %v", names[0], names[1], err, errSpellings)
+		}
+	}
 	// A duplicate among lines that are left out does not count: cargo ignores those lines too.
 	raw := line("1.0.0") + "\n" + mk("name", `"foo"`, "vers", `"1.0.0"`, "v", `3`)
 	if lines, _, err := a.parseIndex([]byte(raw), "foo"); err != nil || len(lines) != 1 {

@@ -83,7 +83,7 @@ func TestMetadataDownload(t *testing.T) {
 func TestMetadataNamesAndExternal(t *testing.T) {
 	raw := mk("name", `"My_Crate"`, "vers", `"1.0.0"`, "cksum", zeroSum, "deps",
 		`[{"name":"x","req":"^1","registry":"https://r.example/index"}]`) + "\n" +
-		mk("name", `"my_crate"`, "vers", `"1.1.0"`, "cksum", zeroSum) + "\n"
+		mk("name", `"My_Crate"`, "vers", `"1.1.0"`, "cksum", zeroSum) + "\n"
 	f := fetcherWith(map[string]string{"my/_c/my_crate": raw})
 	f.docs[configPath] = `{"dl":"https://r.example/{lowerprefix}/{crate}/{crate}-{version}.crate"}`
 	md, err := metadata(t, newAdapter(t), f, "my/_c/my_crate")
@@ -98,7 +98,7 @@ func TestMetadataNamesAndExternal(t *testing.T) {
 		v0.Files[0].Source != "https://r.example/my/_c/My_Crate/My_Crate-1.0.0.crate" || !v0.Published.IsZero() {
 		t.Errorf("version 0 = %+v", v0)
 	}
-	if v1.Package != "my-crate" || v1.Files[0].Path != "crates/my_crate/1.1.0/download" || v1.ExternalSources {
+	if v1.Package != "my-crate" || v1.Files[0].Path != "crates/My_Crate/1.1.0/download" || v1.ExternalSources {
 		t.Errorf("version 1 = %+v", v1)
 	}
 }
@@ -155,6 +155,8 @@ func TestMetadataErrors(t *testing.T) {
 		{"download of a version without URL", "crates/foo/1.0.0/download", map[string]string{"3/f/foo": mk("name",
 			`"foo"`, "vers", `"1.0.0"`), configPath: `{"dl":"https://r.example/{sha256-checksum}"}`}, nil,
 			ecosystem.CodeUpstreamUnavailable},
+		{"two spellings", "3/f/foo", map[string]string{"3/f/foo": mk("name", `"foo"`, "vers", `"1.0.0"`, "cksum",
+			sum) + "\n" + mk("name", `"Foo"`, "vers", `"2.0.0"`, "cksum", sum)}, nil, ecosystem.CodeUpstreamUnavailable},
 		{"download twice listed", "crates/foo/1.0.0/download", map[string]string{"3/f/foo": mk("name", `"foo"`,
 			"vers", `"1.0.0"`, "cksum", sum) + "\n" + mk("name", `"foo"`, "vers", `"1.0.0+b"`, "cksum", sum)}, nil,
 			ecosystem.CodeUpstreamUnavailable},
@@ -201,20 +203,18 @@ func TestMetadataRefusesForeignRequest(t *testing.T) {
 }
 
 // TestMetadataLeavesOutOtherPackages uses a name rule that keeps the case: a line whose name the rule maps to
-// another package than the request is not a version of the request.
+// another package than the request is not a version of the request. The index path is lower case, so the line
+// MyCrate is no version of the package mycrate, and the file has no usable line.
 func TestMetadataLeavesOutOtherPackages(t *testing.T) {
 	a, err := New(Options{Normalize: func(n string) (string, error) { return n, nil }, VersionKey: testKey})
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := mk("name", `"MyCrate"`, "vers", `"1.0.0"`, "cksum", zeroSum) + "\n" +
-		mk("name", `"mycrate"`, "vers", `"1.1.0"`, "cksum", zeroSum) + "\n"
+	raw := mk("name", `"MyCrate"`, "vers", `"1.0.0"`, "cksum", zeroSum) + "\n"
 	f := fetcherWith(map[string]string{"my/cr/mycrate": raw})
-	md, err := metadata(t, a, f, "my/cr/mycrate")
-	if err != nil || len(md.Versions) != 1 || md.Versions[0].Version != "1.1.0" {
-		t.Errorf("Metadata = %+v, %v", md.Versions, err)
-	}
-	md, err = metadata(t, a, f, "crates/MyCrate/1.0.0/download")
+	_, err = metadata(t, a, f, "my/cr/mycrate")
+	wantCode(t, err, ecosystem.CodeUpstreamUnavailable)
+	md, err := metadata(t, a, f, "crates/MyCrate/1.0.0/download")
 	if err != nil || len(md.Versions) != 1 || md.Versions[0].Package != "MyCrate" {
 		t.Errorf("Metadata = %+v, %v", md.Versions, err)
 	}

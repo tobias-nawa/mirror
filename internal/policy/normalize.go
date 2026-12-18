@@ -83,10 +83,13 @@ func NormalizePyPI(name string) (string, error) {
 // (https://doc.rust-lang.org/cargo/reference/registry-index.html, "Name restrictions").
 const maxCargoName = 64
 
-// NormalizeCargo lowercases a crate name and writes every "_" as "-". The index compares names that way: crates.io
-// has "case-insensitive collision detection" and "prevent[s] differences of - vs _" (registry-index.html, "Name
-// restrictions"), and cargo asks for the index file of the lower-case name. It refuses a name that crates.io
-// refuses: only ASCII, only alphanumeric, "-", and "_", the first character alphabetic, and at most 64 characters.
+// NormalizeCargo lowercases a crate name and writes every "_" as "-". The folding follows the name rules of
+// crates.io, which has "case-insensitive collision detection" and "prevent[s] differences of - vs _"
+// (registry-index.html, "Name restrictions"); cargo asks for the index file of the lower-case name. It refuses a
+// name that crates.io refuses: only ASCII, only alphanumeric, "-", and "_", the first character alphabetic, and at
+// most 64 characters. Another registry may hold two crates that fold to one name, such as foo_bar and foo-bar.
+// They are never merged: the Cargo adapter refuses an index file that names its crate in two spellings, and two
+// crates with one name and version end in a hash mismatch in the core.
 func NormalizeCargo(name string) (string, error) {
 	if name == "" || len(name) > maxCargoName || !isASCIILetter(name[0]) {
 		return "", errCargoName

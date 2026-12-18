@@ -60,7 +60,7 @@ func TestDownloadURL(t *testing.T) {
 
 func TestRenderConfig(t *testing.T) {
 	for _, base := range []string{mirrorBase, mirrorBase + "/"} {
-		body, err := renderConfig(base)
+		body, err := renderConfig(base, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,7 +78,7 @@ func TestRenderConfig(t *testing.T) {
 	}
 	for _, base := range []string{"", "mirror.example", "ftp://mirror.example", "https://", "https://m.example/?a=b",
 		"https://m.example/#x", "https://m.example/{crate}", "https://m.example/%zz"} {
-		if body, err := renderConfig(base); err == nil {
+		if body, err := renderConfig(base, false); err == nil {
 			t.Errorf("renderConfig(%q) = %s", base, body)
 		}
 	}

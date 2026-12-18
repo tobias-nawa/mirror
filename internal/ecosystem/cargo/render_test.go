@@ -87,6 +87,24 @@ func TestRenderConfigAnswer(t *testing.T) {
 	}
 }
 
+// TestRenderConfigAnonymous checks that a mirror that serves pulls without a token does not make cargo demand one.
+func TestRenderConfigAnonymous(t *testing.T) {
+	a := newAdapter(t)
+	req, err := a.Parse("GET", "config.json", "")
+	if err != nil || req.AnonymousPull {
+		t.Fatalf("Parse = %+v, %v", req, err)
+	}
+	req.AnonymousPull = true
+	var b bytes.Buffer
+	if err := a.Render(&b, req, ecosystem.Metadata{}, nil, mirrorBase); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"dl":"` + mirrorBase + `/crates/{crate}/{version}/download","auth-required":false}` + "\n"
+	if b.String() != want {
+		t.Errorf("Render(config.json) = %q, want %q", b.String(), want)
+	}
+}
+
 func TestRenderErrors(t *testing.T) {
 	a := newAdapter(t)
 	var b bytes.Buffer
