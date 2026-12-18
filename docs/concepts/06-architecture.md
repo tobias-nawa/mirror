@@ -3,13 +3,12 @@
 Which package owns what, which package may import which, and where each control acts on a request. This page describes
 the planned design; today the binary only prints its version.
 
-The terms are defined in `docs/concepts/01-overview.md`. One word is local to this page: the core is
-`internal/service`.
+The terms are defined in `docs/concepts/01-overview.md`. On this page, the core is `internal/service`.
 
 ## Packages
 
 All server code is under `internal/`. `cmd/mirror` holds `main` and the command line: `mirror serve` loads the
-config, builds every package, gives each one its settings, and starts the two servers.
+config, builds every package, gives each one its settings, and starts the three servers.
 
 | Package | Owns | Must not |
 |---|---|---|
@@ -25,10 +24,16 @@ config, builds every package, gives each one its settings, and starts the two se
 | `audit` | the audit log: the event types and the one function that appends | change or remove an event, record a secret |
 | `feed` | fetching the malware feed, and the answer to "is this version reported" | decide: it reports, `policy` decides |
 | `auth` | users, password hashes, roles, tokens, sessions, OIDC login: who is calling and what may they do | register a route, keep a password or a token readable |
-| `service` | every operation: the package request, the admin operations, the background jobs (feed update, cache cleanup, check of stored files). It alone calls `auth` and writes the audit log. | render HTML or JSON, name a concrete adapter |
-| `repoapi` | the routes of the repository port, its limits on request size and rate, and the interface with the one function through which it reaches the core | change a setting, import any package but `ecosystem` |
-| `adminapi` | the routes of the admin API under `/api/v1`, metrics, detailed health | hold logic: one route calls one operation of `service` |
-| `web` | the web UI: handlers, templates, embedded static files | hold logic, or build HTML outside `html/template` |
+| `service` | the core: the package request; the steps every operation runs (who is calling, permission, input check, one transaction with the audit log entry); the background jobs (feed update, cache cleanup, check of stored files); applying a reloaded config. It alone calls `auth` and writes the audit log. | render HTML or JSON, name a concrete adapter |
+| `service/user` | the user operations: see mirrors, packages, versions, and decisions with their reasons; the client setup; one's own tokens, password, and sessions; ask for an exemption | change policy, mirrors, users, login settings, or the tokens of another user |
+| `service/admin` | the admin operations: every change of policy, mirrors, users, login settings, or the tokens of other users; approving an exemption; metrics and detailed health | run a change outside the steps of the core |
+| `server` | one HTTP server per port: listener, address, TLS, the client address from a trusted reverse proxy, limits and timeouts, the bare health route. It opens no listener off loopback that has no TLS mode (decision 0018). | know a route other than the bare health route |
+| `repoapi` | the routes of the repository port, and the interface with the one function through which it reaches the core | change a setting, import any package but `ecosystem` |
+| `web` | what both web UIs share: layout templates, embedded static files, rendering | register a route, call an operation |
+| `userapi` | the routes of the user API | hold logic: one route calls one operation of `service/user` |
+| `userweb` | the pages of the user web UI | hold logic, or build HTML outside `html/template` |
+| `adminapi` | the routes of the admin API under `/api/v1`, metrics, detailed health | hold logic: one route calls one operation of `service/admin` |
+| `adminweb` | the pages of the admin web UI | the same as `userweb` |
 
 ## Layer rules
 
@@ -49,19 +54,26 @@ row. Every row names only rows above it, so the table has no cycle.
 | `audit` | `store` | |
 | `feed` | `store`, `upstream` | a feed update that is pointed at an internal address |
 | `auth` | `store`, `upstream` | a login that is pointed at an internal address |
-| `repoapi` | `ecosystem` | an admin operation, a user or token function, or a database call linked into the repository port |
+| `repoapi` | `ecosystem` | an operation of a user or an admin, a token function, or a database call linked into the repository port |
+| `server` | nothing | |
+| `web` | nothing | |
 | `service` | `config`, `store`, `blob`, `upstream`, `policy`, `ecosystem`, `audit`, `feed`, `auth` | |
-| `adminapi` | `service` | a handler that changes something without the permission check and the audit event |
-| `web` | `service` | the same |
+| `service/user` | `store`, `service` | a user operation that skips the permission check or the audit log entry of the core |
+| `service/admin` | `store`, `service` | the same, for an admin operation |
+| `userapi` | `service/user` | an admin operation linked into the user port: a stolen admin password changes nothing there |
+| `userweb` | `web`, `service/user` | the same |
+| `adminapi` | `service/admin` | a handler that changes something without the permission check and the audit log entry |
+| `adminweb` | `web`, `service/user`, `service/admin` | the same |
 
 - A key is a path under `internal/`. `<type>` and `<format>` match every directory at that depth; a literal row wins.
+  A row covers its own directory only: `service` does not cover `service/user`.
 - A directory under `internal/` without a row fails the test. So does a row without a directory.
-- `cmd/mirror` may import every package and passes the core to `repoapi`. No package under `internal/` imports `cmd/`.
+- `cmd/mirror` may import every package. It passes the core to `repoapi` and the routers to `server`. No package
+  under `internal/` imports `cmd/`.
 - Test files follow the same rows. A test that needs several packages lives next to `layers_test.go`.
-- Imports of the standard library and of dependencies are in [Rules a gate can check](#rules-a-gate-can-check).
-- The feed and the OIDC provider are not upstreams, and their calls still go through `upstream`. The OIDC provider is
-  a host the operator names, so `upstream` allows that exact host on a private address, HTTPS only. This is the
-  mechanism of option b in open decision 3 of `docs/concepts/03-security-defaults.md`.
+- Calls to the feed and to the OIDC provider go through `upstream`. The operator names the host of the OIDC provider,
+  so `upstream` allows that exact host on a private address, HTTPS only: the mechanism of option b in open decision 3
+  of `docs/concepts/03-security-defaults.md`.
 
 ## The adapter interface
 
@@ -120,16 +132,12 @@ What the core does with the answers:
 
 - It decides for every `Version` through `policy`. An adapter never sees a decision, only `hidden`.
 - It fetches a file only when the metadata has a `File` with that `Path`. Any other path is never asked upstream.
+  It moves the bytes from `upstream` to `blob` itself: no method of an adapter gets them.
 - It checks the file against every entry of `Hashes` with the algorithm the entry names, and always computes the
   sha256 for the blob name and the hash record. A file without a hash in the metadata is blocked.
 - `Source` is data from the upstream. `upstream` applies its address check to it as to any other URL.
-
-| An adapter never | Attack or failure it prevents | Checked by |
-|---|---|---|
-| opens a connection or builds an HTTP client | a URL from metadata reaches an internal address without the address check | layer table; gate |
-| writes or names a file on disk | a name from metadata leaves the storage directory | gate: no `os` in `internal/ecosystem/` |
-| reads rules or decides | the same version is hidden for one package type and served for another | layer table |
-| reads the bytes of a package file | a crafted archive is unpacked; the core moves file bytes from `upstream` to `blob` | interface: no method gets them |
+- The message it gives to `Refuse` for a block carries a link to the page of that version on the user web UI when the
+  public address of the user port is set (`docs/concepts/07-configuration.md`). Without that setting it has no link.
 
 ### Checked against two package types
 
@@ -141,33 +149,40 @@ What the core does with the answers:
 | `Render` | drops hidden versions, points `dist-tags.latest` to a version that is left, rewrites `dist.tarball` to the mirror, builds the abbreviated form when `Form` asks for it | never called: `Rewrites` is false and the bytes go out unchanged, so the signature stays valid. A block acts on the file request only. |
 | `Hashes` | one tarball; algorithm and hash from `dist.integrity` | one package file, hash from the index (`SHA256` in an APT `Packages` entry) |
 
-The check added four things to the sketch: an empty `Package`, `Rewrites` with `Raw`, the algorithm of a hash, and
-the `Accept` header for `Parse`. Two things stay open: APT and RPM indexes are compressed (see the `compress/*` rule
-below), and whether `repodata/repomd.xml` is signed is not verified here.
+Two things stay open: APT and RPM indexes are compressed (see the `compress/*` rule below), and whether
+`repodata/repomd.xml` is signed is not verified here.
 
-## Two servers in one binary
+## Three servers in one binary
 
-`cmd/mirror` starts two `http.Server` values, each with its own listener and router
-([decision 0004](../decisions/0004-two-ports.md)).
+`cmd/mirror` builds three routers and `server` starts one `http.Server` for each, with its own listener, address, TLS
+settings, and limits ([decision 0015](../decisions/0015-three-ports.md)).
 
-| | Repository port | Admin port |
-|---|---|---|
-| Routes from | `repoapi` | `adminapi`, `web` |
-| Routes | `/<type>/<name>/...` for every configured mirror, and a bare `/healthz` that answers without a token and carries no information | `/api/v1/...`, the web UI and its static files, metrics, detailed health |
-| Callers | package clients; every route but `/healthz` needs a token, unless open decision 1 of `docs/concepts/03-security-defaults.md` changes it | users with a session, scripts with a token |
-| Changes settings, users, or tokens | never | yes, through `service` |
-| Default address | all addresses; depends on open decision 2 of `docs/concepts/03-security-defaults.md` | loopback |
-| TLS, limits, timeouts | its own | its own |
-| Browser protection | none: no cookies, no forms | state-changing cross-origin requests are rejected ([`http.CrossOriginProtection`](https://pkg.go.dev/net/http#CrossOriginProtection)) |
-| Can be turned off | no | web UI and admin API separately; with both off the port is not opened |
-| Where a developer sees a block and asks for an exemption | | open decision in `docs/concepts/02-user-flows.md`: the web UI is on this port |
+| | Repository port | User port | Admin port |
+|---|---|---|---|
+| Routes from | `repoapi` | `userapi`, `userweb` | `userapi`, `userweb`, `adminapi`, `adminweb` |
+| Serves | the package endpoints `/<type>/<name>/...` of every configured mirror | the user web UI and the user API | everything the user port serves, the admin web UI, the admin API, metrics, detailed health |
+| Callers | package clients with a pull token, unless open decision 1 of `docs/concepts/03-security-defaults.md` changes it | readers and developers; every user can use it | security admins and admins |
+| Routes that change policy, mirrors, users, login settings, or the tokens of other users | none | none | all of them, and approving an exemption |
+| Bare `/healthz`: no token, no information | yes | yes | detailed health instead, with a login |
+| Default address | loopback | loopback | loopback |
+| Off loopback | one of three TLS modes, set for this port: a certificate and key, a reverse proxy that ends TLS, or plain HTTP that the operator turns on in writing. With none set, mirror does not start (decision 0018). | the same | the same |
+| Browser protection | none: no cookies, no forms | state-changing cross-origin requests are rejected ([`http.CrossOriginProtection`](https://pkg.go.dev/net/http#CrossOriginProtection)) | the same |
+| Can be turned off | no | web UI and API each; with both off the port is not opened | the same |
 
-Admin routes do not exist on the repository port. Three things hold this:
+- A web UI and its API share a port and are separated by path. `docs/concepts/08-api.md` defines the paths.
+- Every call into the core carries the port it came in on. How a session is bound to its port is defined in
+  `docs/concepts/05-roles-and-auth.md`.
+- In the reverse proxy mode, `server` takes the client address from the header of a proxy it trusts. No other
+  package reads that header. In the plain HTTP mode, `server` logs a warning for that port at every start.
 
-1. The layer table: `repoapi` cannot import `adminapi`, `web`, `service`, or `auth`.
-2. A test builds both routers the way `cmd/mirror` does, sends every admin route (the paths of `api/openapi.yaml` and
-   the routes of `web`) to the repository router, and expects 404 for each.
-3. Neither server uses the default router of `net/http` (see the gate rules).
+Routes that change settings exist only on the admin port. Three things hold this:
+
+1. The layer table: `repoapi` imports only `ecosystem`, and `userapi` and `userweb` cannot import `service/admin`,
+   `adminapi`, or `adminweb`.
+2. A test builds the three routers the way `cmd/mirror` does and sends every route of `adminapi` and `adminweb`, by
+   method and path, to the repository router and to the user router. No handler may answer: it expects 404, or 405
+   where the path exists for another method.
+3. No server uses the default router of `net/http` (see the gate rules).
 
 ## One package request
 
@@ -207,7 +222,7 @@ sequenceDiagram
 
 | Step | Control | Acts in | When it fails (codes of `docs/concepts/04-policy-model.md`) |
 |---|---|---|---|
-| 1 | Authentication, unless open decision 1 of `docs/concepts/03-security-defaults.md` changes it. Only the limits on request size and rate in `repoapi` come before it. | `auth`, called by `service` | rejected; nothing is parsed or fetched |
+| 1 | Authentication, unless open decision 1 of `docs/concepts/03-security-defaults.md` changes it. Only the limits on request size and rate in `server` come before it. | `auth`, called by `service` | rejected; nothing is parsed or fetched |
 | 2 | Permission of the token for this mirror | `auth`, called by `service` | rejected |
 | 3 | Only paths the protocol knows | adapter | `not-found`; no upstream is asked |
 | 4 | Policy before any upstream request: private namespaces | `policy` | block `private-namespace`; the name is never sent to an upstream |
@@ -222,16 +237,21 @@ sequenceDiagram
 - A cached file skips steps 8 and 9. Steps 1 to 7, 10, and 11 run on every request.
 - A metadata request runs steps 1 to 7 with a decision for every version, then `Render` hides the blocked ones.
 
-## One admin change
+## One change by a user and by an admin
 
-An admin adds an exemption for `left-pad 1.3.0`.
+A developer asks for an exemption for `left-pad 1.3.0` on the user port. A security admin approves it on the admin
+port. Both operations run the same six steps in the core.
 
 ```mermaid
 flowchart TD
-    W["web UI form"] --> S
-    J["admin API request"] --> S
-    K["command line"] --> S
-    S["service runs one operation"] --> P1["1 auth says who is calling"]
+    A1["user web UI form"] --> U["user operation, ask for an exemption"]
+    A2["user API request"] --> U
+    B1["admin web UI form"] --> D["admin operation, approve the exemption"]
+    B2["admin API request"] --> D
+    B3["command line"] --> D
+    U --> S["service runs the operation"]
+    D --> S
+    S --> P1["1 auth says who is calling"]
     P1 --> P2["2 auth says the role may do this"]
     P2 --> P3["3 the input is valid"]
     P3 --> P4["4 the config file does not fix this setting"]
@@ -240,11 +260,21 @@ flowchart TD
 ```
 
 - A step that fails stops the operation: nothing is written, and the caller gets the reason.
-- Web UI, admin API, and command line call the same operation
+- A web UI, its API, and the command line call the same operation
   ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)). How a command on the host is authorized is
   open decision 3 of `docs/concepts/05-roles-and-auth.md`.
 - Step 5 is one transaction, so no change exists without its audit event (depends on the open decision on the log).
-- The change is live for the next package request, without a restart.
+- The change is live for the next request, without a restart.
+
+## A changed config file
+
+1. `cmd/mirror` receives the reload request; `docs/concepts/07-configuration.md` names the command.
+2. `config` reads and checks the whole file.
+3. `service` applies the new settings in one step and writes the audit log entry with the keys that changed.
+   `server` applies the listener settings that can change in a running process.
+
+A file that fails the check in step 2 changes nothing: the running settings stay in force, and the error names the
+line and the reason. Which settings need a restart is listed in `docs/concepts/07-configuration.md`.
 
 ## Rules a gate can check
 
@@ -259,14 +289,16 @@ All rules in this section are proposed. They apply to `cmd/` and `internal/`, no
 | No `archive/*` and no `compress/*` for upstream content | 4 | archive entries that leave the directory; a small file that expands until disk or memory is full | `archive/*` yes, with one open case; `compress/*` no, see 2 |
 | No `InsecureSkipVerify` | 1, 4 | someone on the network path replaces the metadata and the hashes in it, and the hash check passes | yes, in tests too: a test server brings a client that trusts it |
 | No `text/template` for HTML | 4 | a package description from an upstream runs as script in the browser of an admin | no, see 3 |
-| No default router: no `http.DefaultServeMux`, `http.Handle`, `http.HandleFunc`, no import of `net/http/pprof` or `expvar` (added here) | 5 | an import [registers debug routes](https://pkg.go.dev/net/http/pprof) on the default router, and they appear on the repository port | yes |
+| No default router: no `http.DefaultServeMux`, `http.Handle`, `http.HandleFunc`, no import of `net/http/pprof` or `expvar` (added here) | 5 | an import [registers debug routes](https://pkg.go.dev/net/http/pprof) on the default router, and they appear on every port | yes |
 | No `os`, `net`, `net/http`, `path/filepath` in `internal/ecosystem/` and `internal/policy` (added here) | 4 | the same as the layer rows for adapters and `policy`, for the standard library | yes |
+| Listeners only in `internal/server`: no `net.Listen*`, `http.Server`, `http.ListenAndServe*` elsewhere (added here) | 5; decision 0018 | a listener opened elsewhere skips the loopback default and the check for a TLS mode, and speaks plain HTTP on the network without the operator's choice | yes |
 
 The narrow forms:
 
-1. HTTP clients. Both servers import `net/http` and `net`, so the gate matches names: `http.Client`, `http.Transport`,
-   `http.DefaultClient`, `http.DefaultTransport`, `http.Get`, `http.Head`, `http.Post*`, `httputil.ReverseProxy`,
-   `net.Dial*`, `net.Resolver`, `net.Lookup*`, `tls.Dial*`. Test files are exempt: a test talks to its own test server.
+1. HTTP clients. The servers import `net/http` and `net`, so the gate matches names: `http.Client`, `http.Transport`,
+   `http.DefaultClient`, `http.Get`, `http.Post*`, `httputil.ReverseProxy`, `net.Dial*`, `net.Resolver`, `tls.Dial*`,
+   and the like. Test files are exempt: a test talks to its own test server. An OIDC library that builds its own
+   client breaks this rule and cannot be used.
 2. Decompression. The gate matches reader constructors such as `gzip.NewReader`, `zip.NewReader`, and
    `tar.NewReader`; compressing a response for a client is not unpacking. Four cases:
    - `net/http` decodes a gzip response by itself when it asked for gzip
@@ -288,20 +320,17 @@ The narrow forms:
 | State | Where | What | Read and written by |
 |---|---|---|---|
 | Database | one encrypted SQLite file outside the storage folder ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)) | settings that are not in the config file: mirrors, policies, lists, exemptions; users, roles, tokens; upstream credentials; hash records; parsed metadata; the list of blobs with size, last use, pin, and quarantine; feed entries; the audit log (open decision) | `store` only |
-| Blob files | the storage folder | package files, files that are being downloaded, quarantined files | `blob` only |
-| Config file | a path the operator chooses | settings, and references to secrets, never the secrets | read by `config` at start; written only by `mirror config init` |
+| Blob files | the storage folder | package files, files that are being downloaded, quarantined files. Their encryption is an open decision in `docs/concepts/09-storage-and-cache.md`; every option lives in `blob`. | `blob` only |
+| Config file | a path the operator chooses | settings, and references to secrets, never the secrets | read by `config` at start and at a reload; written only by `mirror config init` |
 | Key file | its own file outside the storage folder, mode 0600 | the key of the database | read by `store` at start. `mirror serve` creates it at the first start, when neither the database nor the key file exists; the installer may create it earlier ([decision 0009](../decisions/0009-installer-subcommand.md)). A database without its key file: mirror refuses to start. |
 
-Tables, cache limits, cleanup, and the place of raw metadata documents are defined in
-`docs/concepts/09-storage-and-cache.md`; the settings and the default paths are defined in
-`docs/concepts/07-configuration.md`.
+`docs/concepts/09-storage-and-cache.md` defines tables, cache limits, cleanup, and the place of raw metadata
+documents. `docs/concepts/07-configuration.md` defines the settings and the default paths.
 
 ## Open decisions
 
 | Decision | Options | Recommendation |
 |---|---|---|
-| Where the package request runs | (a) in `service`, reached by `repoapi` through an interface, as written above; (b) a package of its own below `service`; (c) in `repoapi` | (a): the package detail screen needs the same decisions, and no package is added. (b) is equal in safety and adds one package. (c) puts the core into an HTTP package. |
+| Where the package request runs | (a) in `service`, reached by `repoapi` through an interface, as written above; (b) a package of its own below `service`; (c) in `repoapi` | (a): the pages that show a decision need the same code, and no package is added. (b) is equal in safety and adds one package. (c) puts the core into an HTTP package. |
 | Where the audit log is stored | (a) a table in the database; (b) an append-only file next to it | (a): one transaction for a change and its event, encrypted, searchable after an incident. (b) survives a lost database but needs its own search and encryption. |
-| OIDC: a library or own code | open decision 1 of `docs/concepts/05-roles-and-auth.md` | Whichever is chosen takes its HTTP client from `upstream`. A library that builds its own client breaks the rule on HTTP clients and cannot be used. |
 | xz and zstd for APT and RPM indexes | (a) a dependency for each; (b) own decoders; (c) only upstreams that also offer gzip | none yet: decide before the RPM and APT adapters are built. (c) needs no new code, but the Debian format tells servers to offer only xz. |
-| Encryption of cached files | open decision in `docs/concepts/09-storage-and-cache.md` | Every option lives in `blob`; no row of the layer table changes. |
