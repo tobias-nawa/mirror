@@ -1,0 +1,178 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package certs
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// serverValidity is the life of a server certificate. Its key lives only in memory and a new certificate costs one
+// signature, so a short life costs nothing and limits how long a leaked server key is useful.
+const serverValidity = 30 * 24 * time.Hour
+
+// Server issues the server certificate from the CA and renews it after two thirds of its life, so a client never
+// gets a certificate with less than 10 days left. It is safe for concurrent use.
+type Server struct {
+	ca *CA
+	// mu lets one goroutine at a time issue a certificate; readers of cur never wait for it.
+	mu  sync.Mutex
+	cur atomic.Pointer[issued]
+}
+
+// issued is one server certificate and the names it was issued for.
+type issued struct {
+	cert    *tls.Certificate
+	names   nameSet
+	renewAt time.Time
+}
+
+// NewServer checks names and issues the first server certificate for them. A name is a host name or an IP
+// address; an empty list, an empty name, a wildcard, a duplicate, and anything else are errors.
+func (c *CA) NewServer(names []string) (*Server, error) {
+	s := &Server{ca: c}
+	if err := s.SetNames(names); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// SetNames checks names and issues a new server certificate for them; new connections get it at once. On an error
+// the current certificate and names stay in force.
+func (s *Server) SetNames(names []string) error {
+	set, err := parseNames(names)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next, err := s.ca.issue(set)
+	if err != nil {
+		return err
+	}
+	s.cur.Store(next)
+	return nil
+}
+
+// Names returns the names of the current server certificate in normalized form.
+func (s *Server) Names() []string { return slices.Clone(s.cur.Load().names.all) }
+
+// GetCertificate returns the current server certificate and renews it when it is due. It fits
+// tls.Config.GetCertificate and does not depend on the client hello: every name is in the one certificate.
+func (s *Server) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	if cur := s.cur.Load(); s.ca.now().Before(cur.renewAt) {
+		return cur.cert, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Another goroutine may have renewed it while this one waited.
+	cur := s.cur.Load()
+	if s.ca.now().Before(cur.renewAt) {
+		return cur.cert, nil
+	}
+	next, err := s.ca.issue(cur.names)
+	if err != nil {
+		return nil, err
+	}
+	s.cur.Store(next)
+	return next.cert, nil
+}
+
+// issue signs a new server certificate with a new key. It never outlives the CA certificate.
+func (c *CA) issue(names nameSet) (*issued, error) {
+	now := c.now()
+	if !now.Before(c.cert.NotAfter) {
+		return nil, fmt.Errorf("certs: cannot issue a server certificate: the CA certificate expired on %s; "+
+			"move ca.crt and ca.key away, restart mirror to create a new CA, and give every client the new ca.crt",
+			c.cert.NotAfter.UTC().Format(time.RFC3339))
+	}
+	// P-256 for the reason given in create.
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("certs: create a server key: %w", err)
+	}
+	serial, err := newSerial()
+	if err != nil {
+		return nil, err
+	}
+	notBefore := maxTime(now.Add(-backdate), c.cert.NotBefore)
+	notAfter := minTime(now.Add(serverValidity), c.cert.NotAfter)
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		// Clients check the names in DNSNames and IPAddresses; a fixed short common name stays within the 64
+		// characters that RFC 5280, appendix A.1, allows, where a long host name would not.
+		Subject:               pkix.Name{CommonName: "mirror"},
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
+		BasicConstraintsValid: true,
+		// An ECDSA key signs the handshake and encrypts nothing (RFC 5480, section 3).
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:    names.dns,
+		IPAddresses: names.ips,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, c.cert, &key.PublicKey, c.key)
+	if err != nil {
+		return nil, fmt.Errorf("certs: sign the server certificate: %w", err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, fmt.Errorf("certs: read the new server certificate: %w", err)
+	}
+	return &issued{
+		cert:    &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf},
+		names:   names,
+		renewAt: now.Add(notAfter.Sub(now) * 2 / 3),
+	}, nil
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+// String returns the names of the server certificate and never its key.
+func (s *Server) String() string {
+	if s == nil {
+		return "certs.Server(nil)"
+	}
+	return "certs.Server(" + strings.Join(s.Names(), ", ") + ", key redacted)"
+}
+
+// GoString is String, so %#v does not print a key.
+func (s *Server) GoString() string { return s.String() }
+
+// Format prints String for every verb, so no verb prints a key.
+func (s *Server) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
+
+// MarshalJSON writes the names and never a key.
+func (s *Server) MarshalJSON() ([]byte, error) {
+	if s == nil {
+		return []byte("null"), nil
+	}
+	return json.Marshal(struct {
+		Names []string `json:"names"`
+	}{s.Names()})
+}

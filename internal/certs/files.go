@@ -1,0 +1,142 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package certs
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+)
+
+// maxFileSize bounds a read of a CA file. The files mirror writes are under 1 KiB; the bound stops a wrong file,
+// such as a log or a disk image, from being read whole into memory.
+const maxFileSize = 64 << 10
+
+// fileError wraps err for the file name. A path error is unwrapped, so the message has the file name and not the
+// full path of the CA folder.
+func fileError(name string, err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		err = pathErr.Err
+	}
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) {
+		err = linkErr.Err
+	}
+	return fmt.Errorf("certs: %s: %w", name, err)
+}
+
+// ensureDir creates dir with mode 0700 when it is missing, then checks it.
+func ensureDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fileError("CA folder", err)
+	}
+	return checkDirAt(dir)
+}
+
+// checkDirAt checks the CA folder itself; a link is refused, as for the files in it.
+func checkDirAt(dir string) error {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: the folder does not exist", ErrNotFound)
+	}
+	if err != nil {
+		return fileError("CA folder", err)
+	}
+	if !info.IsDir() {
+		return errors.New("certs: the CA folder is not a folder; give the path of a folder, not of a file or a link")
+	}
+	return checkDirMode(info)
+}
+
+// exists reports whether name exists, without following a link.
+func exists(path, name string) (bool, error) {
+	_, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fileError(name, err)
+	}
+	return true, nil
+}
+
+// readFile reads a regular file of at most maxFileSize bytes. A link is refused, so the CA files cannot point
+// elsewhere. With private set, the file must be readable by the user mirror runs as only.
+func readFile(path, name string, private bool) ([]byte, error) {
+	before, err := os.Lstat(path)
+	if err != nil {
+		return nil, fileError(name, err)
+	}
+	if !before.Mode().IsRegular() {
+		return nil, fmt.Errorf("certs: %s: not a regular file; replace the link or special file with the file itself",
+			name)
+	}
+	if private {
+		if err := checkPrivate(name, before); err != nil {
+			return nil, err
+		}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fileError(name, err)
+	}
+	defer func() { _ = f.Close() }()
+	// The file that was opened must be the file that was checked, not one that replaced it in between.
+	after, err := f.Stat()
+	if err != nil {
+		return nil, fileError(name, err)
+	}
+	if !os.SameFile(before, after) {
+		return nil, fmt.Errorf("certs: %s: the file changed while it was read; start again", name)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	if err != nil {
+		return nil, fileError(name, err)
+	}
+	if len(data) > maxFileSize {
+		return nil, fmt.Errorf("certs: %s: larger than %d bytes, so not a file that mirror wrote", name, maxFileSize)
+	}
+	return data, nil
+}
+
+// writeAtomic writes data to dir/name through a temporary file in the same folder, so a reader sees the old file
+// or the whole new one, never a part.
+func writeAtomic(dir, name string, data []byte, perm fs.FileMode) error {
+	f, err := os.CreateTemp(dir, "."+name+".tmp-*")
+	if err != nil {
+		return fileError(name, err)
+	}
+	tmp := f.Name()
+	if err := writeSync(f, data, perm); err != nil {
+		_ = os.Remove(tmp)
+		return fileError(name, err)
+	}
+	if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
+		_ = os.Remove(tmp)
+		return fileError(name, err)
+	}
+	if err := syncDir(dir); err != nil {
+		return fileError("CA folder", err)
+	}
+	return nil
+}
+
+// writeSync sets the mode, writes, flushes to disk, and closes f.
+func writeSync(f *os.File, data []byte, perm fs.FileMode) error {
+	err := f.Chmod(perm)
+	if err == nil {
+		_, err = f.Write(data)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
