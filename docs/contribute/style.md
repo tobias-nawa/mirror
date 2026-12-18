@@ -15,7 +15,7 @@ commits, and release notes. Readers give a text a few seconds. Write for that.
    before `%` (`91.1%`).
 7. Describe how the project works now. Do not narrate removed behavior ("X is no longer Y"); history belongs in git.
    Do not describe planned things as if they exist; mark them "planned". Describe a feature directly, not as
-   "like <other product>"; comparisons with other tools belong in `docs/research/`.
+   "like <other product>", and do not compare mirror with other products.
 8. Lines wrap at 120 characters. Headings and table rows may run longer when wrapping would break them.
 9. ASCII only in docs and code: no em dashes, curly quotes, arrows, or emoji. Write `->` or words, not symbols. The
    only exception is a test that needs non-ASCII input, which builds it from escapes.
@@ -32,7 +32,8 @@ commits, and release notes. Readers give a text a few seconds. Write for that.
 | Facts | tables and lists over paragraphs; commands in code blocks |
 | Details | on their own page, linked once |
 | README | title, one sentence, install commands, a few usage commands, short tables, links; under 100 lines |
-| Research and comparisons | in `docs/research/`, with a source for every claim |
+| Research notes, plans, comparisons with other products | not in the repository ([AGENTS.md](../../AGENTS.md#what-goes-into-the-repository)) |
+| Sources | a link to the specification or official documentation next to the claim it supports |
 | Decisions | in `docs/decisions/` as "Decision: X, because Y", not in user docs |
 | Anchors | keep every heading that another file links to |
 
