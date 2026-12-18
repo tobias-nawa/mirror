@@ -11,24 +11,24 @@ import (
 
 // The rules of TOML 1.0.0 for keys and tables that are defined twice. Each case has exactly one finding.
 var treeCases = []parseCase{
-	{"key twice", "a = 1\na = 2", "2:1: key `a` is defined twice; the first is on line 1. Remove one of them."},
-	{"key twice, once in quotes", "a = 1\n\"a\" = \"x\"", "2:1: key `a` is defined twice"},
-	{"key twice, once as an escape", "ab = 1\n\"a\\u0062\" = 1", "2:1: key `ab` is defined twice"},
-	{"key twice in a list entry", "[[p]]\nm = 1\nm = 2", "3:1: key `m` is defined twice; the first is on line 2."},
-	{"table twice", "[a]\n[a]", "2:1: table [a] is defined twice; the first header is on line 1."},
-	{"table twice with quotes", "[a.b]\n[a.\"b\"]", "2:1: table [a.b] is defined twice"},
-	{"table twice after its sub-table", "[a.b]\n[a]\n[a]", "3:1: table [a] is defined twice; the first header is on line 2."},
-	{"sub-table twice in one list entry", "[[a]]\n[a.b]\n[a.b]", "3:1: table [a.b] is defined twice"},
-	{"key redefined as a table", "a = 1\n[a]", "2:1: a is an integer from line 1, not a table."},
-	{"key redefined as a deeper table", "[a]\nb = \"x\"\n[a.b.c]", "3:1: a.b is a string from line 2, not a table."},
-	{"key below a table of the same name", "[a.b]\n[a]\nb = 1", "3:1: key `b` is defined twice; the first is on line 1."},
-	{"list of strings redefined as a table", "a = []\n[a]", "2:1: a is a list of strings from line 1, not a table."},
-	{"table redefined as a list of tables", "[a]\n[[a]]", "2:1: [[a]] names a table from line 1."},
-	{"list of strings extended as a list of tables", "a = []\n[[a]]", "2:1: [[a]] names a list of strings from line 1."},
-	{"implicit table redefined as a list of tables", "[[a.b]]\n[[a]]", "2:1: [[a]] names a table from line 1."},
-	{"list of tables redefined as a table", "[[a]]\n[a]", "2:1: [a] is a list of tables from line 1. Write [[a]] for a new entry."},
-	{"key redefined as a list of tables", "a = true\n[[a]]", "2:1: [[a]] names a boolean from line 1."},
-	{"key in a list entry redefined as a table", "[[a]]\nb = 1\n[a.b]", "3:1: a.b is an integer from line 2, not a table."},
+	{"key twice", "a = 1\na = 2", "2:1: the key is defined twice; the first is on line 1. Remove one of them."},
+	{"key twice, once in quotes", "a = 1\n\"a\" = \"x\"", "2:1: the key is defined twice"},
+	{"key twice, once as an escape", "ab = 1\n\"a\\u0062\" = 1", "2:1: the key is defined twice"},
+	{"key twice in a list entry", "[[p]]\nm = 1\nm = 2", "3:1: the key is defined twice; the first is on line 2."},
+	{"table twice", "[a]\n[a]", "2:1: the table is defined twice; the first header is on line 1."},
+	{"table twice with quotes", "[a.b]\n[a.\"b\"]", "2:1: the table is defined twice"},
+	{"table twice after its sub-table", "[a.b]\n[a]\n[a]", "3:1: the table is defined twice; the first header is on line 2."},
+	{"sub-table twice in one list entry", "[[a]]\n[a.b]\n[a.b]", "3:1: the table is defined twice"},
+	{"key redefined as a table", "a = 1\n[a]", "2:1: the header names an integer from line 1, not a table."},
+	{"key redefined as a deeper table", "[a]\nb = \"x\"\n[a.b.c]", "3:1: a name in the header is a string from line 2, not a table."},
+	{"key below a table of the same name", "[a.b]\n[a]\nb = 1", "3:1: the key is defined twice; the first is on line 1."},
+	{"list of strings redefined as a table", "a = []\n[a]", "2:1: the header names a list of strings from line 1, not a table."},
+	{"table redefined as a list of tables", "[a]\n[[a]]", "2:1: the [[list]] header names a table from line 1."},
+	{"list of strings extended as a list of tables", "a = []\n[[a]]", "2:1: the [[list]] header names a list of strings from line 1."},
+	{"implicit table redefined as a list of tables", "[[a.b]]\n[[a]]", "2:1: the [[list]] header names a table from line 1."},
+	{"list of tables redefined as a table", "[[a]]\n[a]", "2:1: the header names a list of tables from line 1. Write [[ ]] for a new entry."},
+	{"key redefined as a list of tables", "a = true\n[[a]]", "2:1: the [[list]] header names a boolean from line 1."},
+	{"key in a list entry redefined as a table", "[[a]]\nb = 1\n[a.b]", "3:1: the header names an integer from line 2, not a table."},
 }
 
 func TestParseTreeRules(t *testing.T) {
@@ -101,10 +101,11 @@ func TestParseStopsAfterMaxErrors(t *testing.T) {
 }
 
 func TestErrorFormat(t *testing.T) {
-	// The message of docs/concepts/07-configuration.md for a dotted key on line 18.
+	// A dotted key on line 18, the line of the example in docs/concepts/07-configuration.md.
 	in := strings.Repeat("\n", 17) + "policy.cooldown = \"7d\"\n"
 	_, err := Parse("mirror.toml", []byte(in))
-	want := "mirror.toml:18:1: dotted key `policy.cooldown`. Write cooldown under the header [policy]."
+	want := "mirror.toml:18:1: dotted key left of =. Write the last name of the key under a [table] header with " +
+		"the names before it."
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v, want %s", err, want)
 	}

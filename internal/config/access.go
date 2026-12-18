@@ -17,7 +17,7 @@ func (t *Table) Keys() []string { return slices.Clone(t.order) }
 func (t *Table) Has(key string) bool { return t.entries[key] != nil }
 
 // Text returns the string of key. ok is false when the key is not set. A value of another type is an error at the
-// position of the value; nothing is converted.
+// position of the value that names key; nothing is converted.
 func (t *Table) Text(key string) (s string, ok bool, err error) {
 	v, ok, err := t.lookup(key, kindString)
 	return v.str, ok, err
@@ -59,7 +59,7 @@ func (t *Table) lookup(key string, want kind) (value, bool, error) {
 		return value{}, false, nil
 	}
 	if e.val.kind != want {
-		return value{}, true, t.Errorf(key, "%s is %s and must be %s. %s", t.keyPath(key), e.val.kind, want, want.hint())
+		return value{}, true, t.Errorf(key, "%s is %s and must be %s. %s", quoteKey(key), e.val.kind, want, want.hint())
 	}
 	return e.val, true, nil
 }
@@ -76,18 +76,17 @@ func (t *Table) Errorf(key string, format string, args ...any) *Error {
 
 // CheckKeys returns an ErrorList with one finding for each key of the table that allowed does not name, in the
 // order of the file, or nil. Keys are compared exactly: a key in another case is unknown, and the finding names the
-// spelling to write.
+// allowed spelling. A finding never repeats a key from the file, which could be a pasted secret; the position
+// points to it.
 func (t *Table) CheckKeys(allowed ...string) error {
 	var errs ErrorList
 	for _, k := range t.order {
 		if slices.Contains(allowed, k) {
 			continue
 		}
-		msg := fmt.Sprintf("unknown key `%s` %s.", quoteKey(k), t.where())
+		msg := "unknown key. Fix the key and start again."
 		if i := slices.IndexFunc(allowed, func(a string) bool { return strings.EqualFold(a, k) }); i >= 0 {
-			msg += " Keys are matched exactly. Write " + quoteKey(allowed[i]) + "."
-		} else {
-			msg += " Fix the key and start again."
+			msg = "unknown key. Keys are matched exactly. Write " + quoteKey(allowed[i]) + "."
 		}
 		errs = append(errs, &Error{File: t.file, Pos: t.entries[k].keyPos, Msg: msg})
 	}

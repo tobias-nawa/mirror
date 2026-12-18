@@ -92,7 +92,6 @@ type Table struct {
 	path    []string
 	pos     Pos
 	defined bool // by its own header; a table that only a deeper header names can still get one
-	element bool // one entry of a [[list]]
 	order   []string
 	entries map[string]*entry
 }
@@ -112,22 +111,6 @@ func (t *Table) Name() string { return joinPath(t.path) }
 
 // Pos returns the position of the header of the table, or 1:1 for the top level.
 func (t *Table) Pos() Pos { return t.pos }
-
-// where names the table in a message: "in [policy]", "in [[exemptions]]", or "at the top level".
-func (t *Table) where() string {
-	switch {
-	case len(t.path) == 0:
-		return "at the top level"
-	case t.element:
-		return "in [[" + t.Name() + "]]"
-	}
-	return "in [" + t.Name() + "]"
-}
-
-// keyPath names a key of the table by its path, such as policy.cooldown.
-func (t *Table) keyPath(key string) string {
-	return joinPath(append(slices.Clone(t.path), key))
-}
 
 func joinPath(path []string) string {
 	parts := make([]string, len(path))
@@ -218,8 +201,8 @@ func (p *parser) descend(t *Table, path []string, pos Pos) (*Table, *Error) {
 	case kindTables:
 		return e.val.tables[len(e.val.tables)-1], nil
 	}
-	return nil, p.errAt(pos, "%s is %s from line %d, not a table. Rename the table or the key.",
-		joinPath(path), e.val.kind, e.keyPos.Line)
+	return nil, p.errAt(pos, "a name in the header is %s from line %d, not a table. Rename the table or the key.",
+		e.val.kind, e.keyPos.Line)
 }
 
 func (p *parser) defineTable(t *Table, e *entry, path []string, pos Pos) (*Table, *Error) {
@@ -235,28 +218,27 @@ func (p *parser) defineTable(t *Table, e *entry, path []string, pos Pos) (*Table
 		e.val.table.pos = pos
 		return e.val.table, nil
 	case e.val.kind == kindTable:
-		return nil, p.errAt(pos, "table [%s] is defined twice; the first header is on line %d. Merge the two tables.",
-			joinPath(path), e.val.table.pos.Line)
+		return nil, p.errAt(pos, "the table is defined twice; the first header is on line %d. Merge the two tables.",
+			e.val.table.pos.Line)
 	case e.val.kind == kindTables:
-		return nil, p.errAt(pos, "[%s] is a list of tables from line %d. Write [[%s]] for a new entry.",
-			joinPath(path), e.keyPos.Line, joinPath(path))
+		return nil, p.errAt(pos, "the header names a list of tables from line %d. Write [[ ]] for a new entry.",
+			e.keyPos.Line)
 	}
-	return nil, p.errAt(pos, "%s is %s from line %d, not a table. Rename the table or the key.",
-		joinPath(path), e.val.kind, e.keyPos.Line)
+	return nil, p.errAt(pos, "the header names %s from line %d, not a table. Rename the table or the key.",
+		e.val.kind, e.keyPos.Line)
 }
 
 func (p *parser) openListEntry(t *Table, e *entry, path []string, pos Pos) (*Table, *Error) {
 	elem := newTable(p.name, path, pos)
 	elem.defined = true
-	elem.element = true
 	switch {
 	case e == nil:
 		t.add(&entry{key: path[len(path)-1], keyPos: pos, val: value{kind: kindTables, pos: pos, tables: []*Table{elem}}})
 	case e.val.kind == kindTables:
 		e.val.tables = append(e.val.tables, elem)
 	default:
-		return nil, p.errAt(pos, "[[%s]] names %s from line %d. A [[list]] needs a name of its own.",
-			joinPath(path), e.val.kind, e.keyPos.Line)
+		return nil, p.errAt(pos, "the [[list]] header names %s from line %d. A [[list]] needs a name of its own.",
+			e.val.kind, e.keyPos.Line)
 	}
 	return elem, nil
 }
@@ -268,8 +250,8 @@ func (p *parser) setKey(key string, keyPos Pos, v value) *Error {
 		return nil
 	}
 	if old := p.cur.entries[key]; old != nil {
-		return p.errAt(keyPos, "key `%s` is defined twice; the first is on line %d. Remove one of them.",
-			quoteKey(key), old.keyPos.Line)
+		return p.errAt(keyPos, "the key is defined twice; the first is on line %d. Remove one of them.",
+			old.keyPos.Line)
 	}
 	p.cur.add(&entry{key: key, keyPos: keyPos, val: v})
 	return nil

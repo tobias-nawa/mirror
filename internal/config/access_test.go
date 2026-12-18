@@ -87,15 +87,15 @@ func TestAccessorWrongType(t *testing.T) {
 		want string
 	}{
 		{"integer for a string", func() (bool, error) { _, ok, err := policy.Text("reason"); return ok, err },
-			"f.toml:6:10: policy.reason is an integer and must be a string. Write it in quotes."},
+			"f.toml:6:10: reason is an integer and must be a string. Write it in quotes."},
 		{"string for an integer", func() (bool, error) { _, ok, err := policy.Int("cooldown"); return ok, err },
-			"f.toml:4:12: policy.cooldown is a string and must be an integer. Write a whole number without quotes."},
+			"f.toml:4:12: cooldown is a string and must be an integer. Write a whole number without quotes."},
 		{"string for a boolean", func() (bool, error) { _, ok, err := policy.Bool("cooldown"); return ok, err },
-			"f.toml:4:12: policy.cooldown is a string and must be a boolean. Write true or false without quotes."},
+			"f.toml:4:12: cooldown is a string and must be a boolean. Write true or false without quotes."},
 		{"boolean for a list", func() (bool, error) { _, ok, err := policy.List("dry_run"); return ok, err },
-			"f.toml:5:11: policy.dry_run is a boolean and must be a list of strings. Write strings in square brackets."},
+			"f.toml:5:11: dry_run is a boolean and must be a list of strings. Write strings in square brackets."},
 		{"list for a table", func() (bool, error) { _, ok, err := policy.Table("deny"); return ok, err },
-			"f.toml:7:8: policy.deny is a list of strings and must be a table. Write it as a [table] header."},
+			"f.toml:7:8: deny is a list of strings and must be a table. Write it as a [table] header."},
 		{"table for a list of tables", func() (bool, error) { _, ok, err := root.Tables("policy"); return ok, err },
 			"f.toml:3:1: policy is a table and must be a list of tables. Write each entry under a [[list]] header."},
 		{"list of tables for a table", func() (bool, error) { _, ok, err := root.Table("exemptions"); return ok, err },
@@ -123,13 +123,13 @@ func TestCheckKeys(t *testing.T) {
 		want  string
 	}{
 		{"top level", root, []string{"version", "policy", "exemptions"},
-			"f.toml:1:1: unknown key `verison` at the top level. Fix the key and start again."},
+			"f.toml:1:1: unknown key. Fix the key and start again."},
 		{"misspelled and in another case", policy, []string{"cooldown"},
-			"f.toml:3:1: unknown key `cooldwon` in [policy]. Fix the key and start again.\n" +
-				"f.toml:4:1: unknown key `Cooldown` in [policy]. Keys are matched exactly. Write cooldown."},
-		{"list entry", entries[0], []string{"mirror"}, "f.toml:7:1: unknown key `x` in [[exemptions]]. Fix the key and start again."},
+			"f.toml:3:1: unknown key. Fix the key and start again.\n" +
+				"f.toml:4:1: unknown key. Keys are matched exactly. Write cooldown."},
+		{"list entry", entries[0], []string{"mirror"}, "f.toml:7:1: unknown key. Fix the key and start again."},
 		{"table named only by a deeper header", mustParse(t, "[mirrors.a]").Root(), nil,
-			"f.toml:1:1: unknown key `mirrors` at the top level. Fix the key and start again."},
+			"f.toml:1:1: unknown key. Fix the key and start again."},
 		{"all known", policy, []string{"cooldwon", "Cooldown", "cooldown"}, ""},
 	}
 	for _, c := range cases {

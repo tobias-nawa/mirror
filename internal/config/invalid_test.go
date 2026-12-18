@@ -11,9 +11,9 @@ import (
 // Each case has exactly one finding. Non-ASCII and control characters are built from escapes.
 var invalidCases = []parseCase{
 	// Keys.
-	{"dotted key", "a.b = 1", "1:1: dotted key `a.b`. Write b under the header [a]."},
+	{"dotted key", "a.b = 1", "1:1: dotted key left of =. Write the last name of the key under a [table] header"},
 	{"dotted key in a table", "[x]\npolicy . \"cool down\" = 1",
-		"2:1: dotted key `policy.\"cool down\"`. Write \"cool down\" under the header [x.policy]."},
+		"2:1: dotted key left of =."},
 	{"dotted key without =", "a.b", "1:4: expected = after the key."},
 	{"broken dotted key", "a. = 1", "1:4: expected a key after the dot."},
 	{"missing =", "a 1", "1:3: expected = after the key."},
@@ -132,6 +132,37 @@ func TestParseInvalid(t *testing.T) {
 		})
 	}
 }
+
+// secretKeyDocs put a pasted token where a key or a table name goes, in every form that gives a finding.
+var secretKeyDocs = []string{
+	"ghp_abc123", "ghp_abc123 x", "ghp_abc123.x = 1", "x.ghp_abc123 = 1", "\"ghp_abc123\".\"x\" = 1",
+	"ghp_abc123 = 1\nghp_abc123 = 2", "[ghp_abc123]\n[ghp_abc123]", "ghp_abc123 = 1\n[ghp_abc123]",
+	"ghp_abc123 = 1\n[ghp_abc123.x]", "[[ghp_abc123]]\n[ghp_abc123]", "[ghp_abc123]\n[[ghp_abc123]]",
+	"[ghp_abc123.x]\nx = 1\n[ghp_abc123.x]", "[ghp_abc123 x]", "[[ghp_abc123]",
+}
+
+func TestFindingsDoNotRepeatKeys(t *testing.T) {
+	for _, in := range secretKeyDocs {
+		_, err := Parse("f.toml", []byte(in))
+		if err == nil || strings.Contains(err.Error(), "ghp_abc123") {
+			t.Errorf("Parse(%q) = %v, want a finding without the key", in, err)
+		}
+	}
+	d := mustParse(t, "ghp_abc123 = 1\nGHP_ABC123 = 2\n[ghp_abc123x]\nk = \"v\"")
+	root := d.Root()
+	sub, _, _ := root.Table("ghp_abc123x")
+	errs := []error{root.CheckKeys(), root.CheckKeys("other"), sub.CheckKeys(), errOnly(sub.Int("k"))}
+	for _, err := range errs {
+		if err == nil || strings.Contains(err.Error(), "ghp_abc123") || strings.Contains(err.Error(), "GHP_ABC123") {
+			t.Errorf("finding %v names a key that the caller did not pass", err)
+		}
+	}
+	if err := root.CheckKeys("GHP_abc123"); err == nil || !strings.Contains(err.Error(), "Write GHP_abc123.") {
+		t.Errorf("CheckKeys does not name the allowed spelling: %v", err)
+	}
+}
+
+func errOnly[T any](_ T, _ bool, err error) error { return err }
 
 func TestFindingsDoNotRepeatValues(t *testing.T) {
 	for _, in := range []string{"s = hunter2", "s = hunter2.x", "hunter2", "hunter2 x", "s = [hunter2]", "s = 1hunter2"} {

@@ -10,13 +10,11 @@
 // It refuses the rest of TOML with a message that says how to write the value.
 package config
 
-import "slices"
-
 // Parse reads a config file. name is the file name that each finding starts with, as given; data is the content,
 // at most MaxFileSize bytes.
 //
 // On failure the error is an ErrorList with every finding, up to 20, each with line, column, and reason. No finding
-// repeats a value, so a secret in a broken line does not reach the output.
+// repeats a value, a key, or a table name from the file: a secret pasted in a broken line must not reach the output.
 func Parse(name string, data []byte) (*Document, error) {
 	return parse(name, data, defaultLimits)
 }
@@ -73,7 +71,7 @@ func (p *parser) keyValue() *Error {
 	}
 	p.skipSpace()
 	if p.peekIs('.') {
-		return p.dottedKey(key, keyPos)
+		return p.dottedKey(keyPos)
 	}
 	if !p.peekIs('=') {
 		return p.errAt(p.pos(), "expected = after the key. Write key = value on one line.")
@@ -91,30 +89,22 @@ func (p *parser) keyValue() *Error {
 	return p.endOfLine()
 }
 
-// dottedKey refuses a dotted key left of "=" and says which header to use instead. The key is named only when an
-// "=" follows, so a line with a pasted token is not repeated.
-func (p *parser) dottedKey(first string, pos Pos) *Error {
-	parts := []string{first}
-	for p.peekIs('.') && len(parts) <= p.lim.depth {
+// dottedKey refuses a dotted key left of "=" and says how to write it. The message names no key: a key from the
+// file could be a pasted secret.
+func (p *parser) dottedKey(pos Pos) *Error {
+	for names := 1; p.peekIs('.') && names <= p.lim.depth; names++ {
 		p.off++
 		p.skipSpace()
-		k, _, err := p.simpleKey("a key after the dot")
-		if err != nil {
+		if _, _, err := p.simpleKey("a key after the dot"); err != nil {
 			return err
 		}
-		parts = append(parts, k)
 		p.skipSpace()
 	}
 	if !p.peekIs('=') {
 		return p.errAt(p.pos(), "expected = after the key. Write key = value on one line.")
 	}
-	var header []string
-	if p.cur != nil {
-		header = slices.Clone(p.cur.path)
-	}
-	header = append(header, parts[:len(parts)-1]...)
-	return p.errAt(pos, "dotted key `%s`. Write %s under the header [%s].",
-		joinPath(parts), quoteKey(parts[len(parts)-1]), joinPath(header))
+	return p.errAt(pos, "dotted key left of =. Write the last name of the key under a [table] header with the "+
+		"names before it.")
 }
 
 // header reads a [table] or [[list]] header and makes its table the current one.
