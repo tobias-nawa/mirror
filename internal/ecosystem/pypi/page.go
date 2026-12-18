@@ -39,7 +39,7 @@ const (
 // HTML attribute, or a JSON string after the usual escaping.
 type distFile struct {
 	filename       string
-	version        string // normalized
+	version        string // the version key
 	source         string // where the core fetches the file
 	sha256         string // lower-case hex; empty when the upstream states no valid sha256
 	requiresPython string // empty when the upstream states none
@@ -170,8 +170,15 @@ func absoluteSource(u *url.URL) (string, bool) {
 	return u.String(), true
 }
 
+// relativeSource resolves a relative URL against the project page. The path must not hold an encoded ".", "/", or
+// "\": path.Join does not decode them, so "%2e%2e/" passes the climb check here, and a server that decodes them
+// later climbs out of the upstream path anyway. A raw "\" comes out of EscapedPath as "%5C".
 func relativeSource(project string, u *url.URL) (string, bool) {
 	if u.Host != "" || u.Path == "" || strings.HasPrefix(u.Path, "/") {
+		return "", false
+	}
+	escaped := strings.ToLower(u.EscapedPath())
+	if strings.Contains(escaped, "%2e") || strings.Contains(escaped, "%2f") || strings.Contains(escaped, "%5c") {
 		return "", false
 	}
 	joined := path.Join(simplePrefix+project, u.EscapedPath())

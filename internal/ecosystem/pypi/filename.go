@@ -42,8 +42,8 @@ func validFilename(s string) bool {
 	return true
 }
 
-// fileVersion returns the normalized version of a distribution file of project, read from its name as pip reads
-// it. The simple API lists files without their version, so the name is the only place it is stated.
+// fileVersion returns the version key of a distribution file of project, read from its name as pip reads it. The
+// simple API lists files without their version, so the name is the only place it is stated.
 func (a *Adapter) fileVersion(project, filename string) (string, error) {
 	if !validFilename(filename) {
 		return "", errFilename
@@ -78,11 +78,7 @@ func (a *Adapter) wheelVersion(project, stem string) (string, error) {
 	if !a.sameName(parts[0], project) {
 		return "", errOtherName
 	}
-	v, ok := normalizeVersion(parts[1])
-	if !ok {
-		return "", errFileVersion
-	}
-	return v, nil
+	return a.key(parts[1])
 }
 
 // sdistVersion reads "{name}-{version}". An old source distribution can have a "-" in its name, as in
@@ -94,11 +90,17 @@ func (a *Adapter) sdistVersion(project, stem string) (string, error) {
 		if stem[i] != '-' || !a.sameName(stem[:i], project) {
 			continue
 		}
-		v, ok := normalizeVersion(stem[i+1:])
-		if !ok {
-			return "", errFileVersion
-		}
-		return v, nil
+		return a.key(stem[i+1:])
 	}
 	return "", errOtherName
+}
+
+// key returns the version key of a version from a file name. A string that is no version gives errFileVersion:
+// pip ignores such files, and the policy cannot match an entry against one.
+func (a *Adapter) key(v string) (string, error) {
+	k, err := a.versionKey(v)
+	if err != nil || k == "" {
+		return "", errFileVersion
+	}
+	return k, nil
 }

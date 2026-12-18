@@ -69,7 +69,7 @@ func TestDenyEntryIsNormalized(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			l, in := baseCase()
-			l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: tt.norm,
+			l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: tt.norm, VersionKey: VersionExact,
 				Deny: []Entry{{Package: tt.entry, Version: tt.version, Reason: "incident"}}}
 			p, err := Merge(l)
 			if !errors.Is(err, tt.wantErr) {

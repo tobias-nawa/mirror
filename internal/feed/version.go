@@ -6,6 +6,8 @@ package feed
 import (
 	"regexp"
 	"strings"
+
+	"github.com/tobias-nawa/mirror/internal/version"
 )
 
 // versionKey returns a form of version v of package type typ in which two versions are equal when the client of
@@ -31,7 +33,8 @@ func typeKey(typ, v string) (string, bool) {
 	case "nuget":
 		return nugetKey(v)
 	case "pypi":
-		return pep440Key(v)
+		k, err := version.PEP440Key(v)
+		return k, err == nil
 	case "maven":
 		return mavenKey(v)
 	}

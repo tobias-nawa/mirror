@@ -45,7 +45,7 @@ type target struct {
 	ep       endpoint
 	project  string // normalized; empty for the project list
 	filename string // the distribution file, also for its core metadata
-	version  string // the normalized version of filename
+	version  string // the version key of filename
 }
 
 // path is the request path of t, built from the checked values.

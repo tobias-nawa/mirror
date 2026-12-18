@@ -32,9 +32,30 @@ func testNormalize(name string) (string, error) {
 	return strings.ToLower(separators.ReplaceAllString(name, "-")), nil
 }
 
+// testVersion is the part of PEP 440 these tests need: an optional "v" and epoch, a release, and a suffix of
+// lower-case letters, digits, ".", and "+". Like the key of the core, it is lower case and drops the trailing zeros
+// of the release (https://peps.python.org/pep-0440/#version-matching). The full key is version.PEP440Key, which
+// internal/pypi_policy_test.go passes to the adapter.
+var testVersion = regexp.MustCompile(`^v?(?:([0-9]+)!)?([0-9]+(?:\.[0-9]+)*)([a-z0-9.+]*)$`)
+
+func testKey(v string) (string, error) {
+	m := testVersion.FindStringSubmatch(strings.ToLower(v))
+	if m == nil {
+		return "", errors.New("not a version")
+	}
+	release := m[2]
+	for strings.HasSuffix(release, ".0") {
+		release = strings.TrimSuffix(release, ".0")
+	}
+	if m[1] != "" {
+		release = m[1] + "!" + release
+	}
+	return release + m[3], nil
+}
+
 func newAdapter(t testing.TB) *Adapter {
 	t.Helper()
-	a, err := New(Options{Normalize: testNormalize})
+	a, err := New(Options{Normalize: testNormalize, VersionKey: testKey})
 	if err != nil {
 		t.Fatal(err)
 	}

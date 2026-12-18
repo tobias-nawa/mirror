@@ -6,6 +6,8 @@ package policy
 import (
 	"testing"
 	"time"
+
+	"github.com/tobias-nawa/mirror/internal/version"
 )
 
 // The current time and the feed read time of every example in docs/concepts/04-policy-model.md.
@@ -34,6 +36,7 @@ func npmType() TypeLayer {
 	return TypeLayer{
 		Kind:              TypeNPM,
 		Normalize:         NormalizeNPM,
+		VersionKey:        VersionExact,
 		PrivateNamespaces: []string{"@acme/*"},
 		Deny:              []Entry{{Package: "event-stream", Version: "3.3.6", Reason: "incident"}},
 		Allow:             []Entry{{Package: "typescript", Reason: "trusted publisher"}},
@@ -51,11 +54,11 @@ func exampleLayers(mirror string) Layers {
 	case "npm-internal":
 		l.Mirror = MirrorLayer{ServePrivateNamespaces: []string{"@acme/*"}}
 	case "go-main":
-		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact}
+		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact, VersionKey: VersionExact}
 	case "pypi-html":
-		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizePyPI}
+		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizePyPI, VersionKey: version.PEP440Key}
 	case "oci-main":
-		l.Type = TypeLayer{Kind: TypeWithoutCooldown, Normalize: NormalizeExact}
+		l.Type = TypeLayer{Kind: TypeWithoutCooldown, Normalize: NormalizeExact, VersionKey: VersionExact}
 	}
 	return l
 }

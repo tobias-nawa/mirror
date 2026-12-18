@@ -42,7 +42,7 @@ var (
 func requestsVersions() []ecosystem.Version {
 	sha := func(v string) []ecosystem.Hash { return []ecosystem.Hash{{Algorithm: HashSHA256, Value: v}} }
 	return []ecosystem.Version{
-		{Package: "requests", Version: "0.2.0", Published: oldTime, Files: []ecosystem.File{
+		{Package: "requests", Version: "0.2", Published: oldTime, Files: []ecosystem.File{
 			{Path: "files/requests/requests-0.2.0.tar.gz", Source: filesURL + "requests-0.2.0.tar.gz",
 				Hashes: sha(oldSum), Published: oldTime},
 		}},
@@ -124,6 +124,32 @@ func TestPublishedPerFile(t *testing.T) {
 	files := md.Versions[1].Files
 	if !files[0].Published.Equal(day(1, 2)) || !files[1].Published.IsZero() || files[1].Hashes != nil {
 		t.Fatalf("files of 2.0 = %+v", files)
+	}
+}
+
+// TestSpellingsOfOneVersion lists one version in two spellings and a local variant of it. The adapter reports the
+// key of the version, so the core decides "1.0" and "1.0.0" once, and hiding that key hides both files.
+func TestSpellingsOfOneVersion(t *testing.T) {
+	page := pageDoc(t, "foo",
+		fileEntry("foo-1.0.tar.gz", oldSum, "2026-12-17T00:00:00Z"),
+		fileEntry("foo-1.0.0-py3-none-any.whl", whlHash, "2026-12-17T00:00:00Z"),
+		fileEntry("foo-1.0+local-py3-none-any.whl", whlHash, "2026-12-17T00:00:00Z"),
+	)
+	f := newFakeFetcher()
+	f.docs["simple/foo/"] = page
+	a := newAdapter(t)
+	md, err := metadata(t, a, f, "simple/foo/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(md.Versions) != 2 || md.Versions[0].Version != "1" || len(md.Versions[0].Files) != 2 ||
+		md.Versions[1].Version != "1+local" {
+		t.Fatalf("Versions = %+v, want 1 with two files and 1+local", md.Versions)
+	}
+	got, err := render(t, a, "simple/foo/", pipAccept, md, map[string]bool{"1": true})
+	if err != nil || strings.Contains(got, "foo-1.0.0-") || strings.Contains(got, "foo-1.0.tar.gz") ||
+		!strings.Contains(got, "foo-1.0+local-") {
+		t.Fatalf("Render with 1 hidden = %s, %v, want only the local version", got, err)
 	}
 }
 

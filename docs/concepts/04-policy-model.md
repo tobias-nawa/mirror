@@ -94,6 +94,12 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   and the install script block still apply to it.
 - A name prefix is written with a trailing `*`, in a deny entry and in a private namespace. There are no version
   ranges. How names are normalized and where a prefix may end is decided in the adapter research of each package type.
+- A version is compared in the form its package type compares it. For PyPI that is the key of PEP 440: `1.0`,
+  `1.0.0`, and `v1.0` are one version, and `1.0RC1` is `1.0rc1`. npm and Go modules compare versions as text. The
+  policy refuses an entry, an exemption, or a release whose version the package type cannot read.
+- A deny entry for a version without a `+` also blocks every variant of it with a `+`: the local versions of PyPI
+  (`1.0` blocks `1.0+ubuntu.1`), SemVer build metadata, and `+incompatible` of Go. Blocking more is the safe side. An
+  allow entry, an exemption, and a release name only the exact version.
 - A version without a publish time is released only by an allow entry or an exemption. When that exemption expires,
   the version is blocked again.
 - By default a request for an exemption is approved by another user than the one who made it. With

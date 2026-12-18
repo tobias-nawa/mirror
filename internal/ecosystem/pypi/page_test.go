@@ -18,7 +18,7 @@ func TestParsePage(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []distFile{
-		{filename: "requests-0.2.0.tar.gz", version: "0.2.0", source: filesURL + "requests-0.2.0.tar.gz",
+		{filename: "requests-0.2.0.tar.gz", version: "0.2", source: filesURL + "requests-0.2.0.tar.gz",
 			sha256: oldSum, size: 5533, uploaded: time.Date(2011, 2, 14, 8, 49, 42, 641660000, time.UTC)},
 		{filename: "requests-2.34.2-py3-none-any.whl", version: "2.34.2",
 			source: filesURL + "requests-2.34.2-py3-none-any.whl", sha256: whlHash, requiresPython: ">=3.10",
@@ -175,7 +175,13 @@ func TestResolveSource(t *testing.T) {
 		{"../../packages/x.whl", "packages/x.whl"},
 		{"../../packages/x.whl?v=1#sha256=abc", "packages/x.whl?v=1"},
 		{"x.whl", "simple/foo/x.whl"},
-		{"./a/../x%2Fy.whl", "simple/foo/x%2Fy.whl"},
+		{"./a/../x%20y.whl", "simple/foo/x%20y.whl"},
+		{"./a/../x%2Fy.whl", ""},
+		{"%2e%2e/%2e%2e/%2e%2e/admin/x.tar.gz", ""},
+		{"%2E./x.tar.gz", ""},
+		{"..%2F..%2F..%2Fadmin%2Fx.tar.gz", ""},
+		{"..%5c..%5cx.tar.gz", ""},
+		{"..\\..\\x.tar.gz", ""},
 		{"", ""},
 		{"../../../x.whl", ""},
 		{"..", "simple"},

@@ -1,12 +1,22 @@
 // Copyright the mirror contributors.
 // SPDX-License-Identifier: MIT
 
-package feed
+// Package version holds the version rules of the package types whose versions are equal in more than one
+// spelling. It imports only the standard library, so the policy, the feed, and the core compare versions by one rule.
+package version
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 )
+
+// maxLen bounds a version, as the feed bounds one in a record. The longest version on the pages of requests and
+// botocore on pypi.org had 11 bytes on 2026-12-18. Starting value.
+const maxLen = 256
+
+// ErrPEP440 is the error PEP440Key returns for a string that is not a PEP 440 version.
+var ErrPEP440 = errors.New("not a PEP 440 version")
 
 // pep440Pattern is the pattern of a version in PEP 440, Appendix B
 // (https://peps.python.org/pep-0440/#appendix-b-parsing-version-strings-with-regular-expressions), matched
@@ -24,15 +34,20 @@ var pep440Pre = map[string]string{
 	"a": "a", "alpha": "a", "b": "b", "beta": "b", "c": "rc", "rc": "rc", "pre": "rc", "preview": "rc",
 }
 
-// pep440Key is the normal form of a PyPI version (https://peps.python.org/pep-0440/#normalization): lower case,
-// no "v", integers without leading zeros, one spelling and separator per part, implicit numbers written as 0. The
-// trailing zeros of the release are dropped, because releases compare with zero padding, so "1.0" equals "1.0.0"
-// (https://peps.python.org/pep-0440/#version-matching). The local version label stays; its numeric segments
-// compare as integers (https://peps.python.org/pep-0440/#local-version-identifiers).
-func pep440Key(v string) (string, bool) {
+// PEP440Key returns the form of a PyPI version in which two versions are equal exactly when PEP 440 calls them
+// equal (https://peps.python.org/pep-0440/#normalization): lower case, no "v", integers without leading zeros, one
+// spelling and separator per part, implicit numbers written as 0. The trailing zeros of the release are dropped,
+// because releases compare with zero padding, so "1.0" equals "1.0.0"
+// (https://peps.python.org/pep-0440/#version-matching). The local version label stays, "." between its segments;
+// its numeric segments compare as integers and lose their leading zeros
+// (https://peps.python.org/pep-0440/#local-version-identifiers). Surrounding whitespace is ignored.
+func PEP440Key(v string) (string, error) {
+	if len(v) > maxLen {
+		return "", ErrPEP440
+	}
 	m := pep440Pattern.FindStringSubmatch(strings.TrimSpace(v))
 	if m == nil {
-		return "", false
+		return "", ErrPEP440
 	}
 	for i := range m {
 		m[i] = strings.ToLower(m[i])
@@ -50,7 +65,7 @@ func pep440Key(v string) (string, bool) {
 	}
 	b.WriteString(strings.Join(release, "."))
 	b.WriteString(pep440Suffix(m))
-	return b.String(), true
+	return b.String(), nil
 }
 
 // pep440Suffix is the normal form of the pre-release, post release, development release, and local version parts
@@ -87,4 +102,23 @@ func number(s string) string {
 		return "0"
 	}
 	return trimZeros(s)
+}
+
+// isDigits reports whether a segment of a local label, which is never empty, is all ASCII digits.
+func isDigits(s string) bool {
+	for _, c := range []byte(s) {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// trimZeros removes leading zeros from a run of digits and keeps one zero for zero.
+func trimZeros(s string) string {
+	s = strings.TrimLeft(s, "0")
+	if s == "" {
+		return "0"
+	}
+	return s
 }

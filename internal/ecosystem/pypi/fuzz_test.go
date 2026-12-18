@@ -6,6 +6,7 @@ package pypi
 import (
 	"bytes"
 	"encoding/json"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -39,8 +40,8 @@ func FuzzParse(f *testing.F) {
 			if !validFilename(tg.filename) {
 				t.Fatalf("accepted file name %q", tg.filename)
 			}
-			if v, ok := normalizeVersion(req.Version); !ok || v != req.Version {
-				t.Fatalf("version %q is not normalized", req.Version)
+			if v, err := testKey(req.Version); err != nil || v != req.Version {
+				t.Fatalf("version %q is not a key", req.Version)
 			}
 		}
 		if strings.ContainsAny(path, "\x00\\%?# ") {
@@ -59,23 +60,6 @@ func FuzzNegotiate(f *testing.F) {
 		case MediaJSON, MediaHTML, MediaText:
 		default:
 			t.Fatalf("negotiate(%q) = %q", accept, negotiate(accept))
-		}
-	})
-}
-
-// FuzzNormalizeVersion feeds version strings to normalizeVersion. A normal form is stable and has no upper case.
-func FuzzNormalizeVersion(f *testing.F) {
-	for _, s := range []string{"1.0", "v1.0RC1", "1!2.0.post1.dev2+Local-1", "1.0-1", "09.00", "1.0-"} {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, s string) {
-		v, ok := normalizeVersion(s)
-		if !ok {
-			return
-		}
-		again, ok := normalizeVersion(v)
-		if !ok || again != v || strings.ToLower(v) != v {
-			t.Fatalf("normalizeVersion(%q) = %q, which normalizes to %q", s, v, again)
 		}
 	})
 }
@@ -147,7 +131,8 @@ func checkHTMLPage(t *testing.T, a *Adapter, data []byte, files int) {
 // FuzzResolveSource feeds file URLs to resolveSource. An accepted source is an http or https URL or a path that
 // stays below the upstream URL.
 func FuzzResolveSource(f *testing.F) {
-	for _, s := range []string{filesURL + "x.whl", "../../x.whl", "/x", "//h/x", "../../../x", "https://u@h/x", "x?y#z"} {
+	for _, s := range []string{filesURL + "x.whl", "../../x.whl", "/x", "//h/x", "../../../x", "https://u@h/x", "x?y#z",
+		"%2e%2e/%2e%2e/%2e%2e/x"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
@@ -159,8 +144,9 @@ func FuzzResolveSource(f *testing.F) {
 		abs := strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://")
 		// A query may hold any text, "://" included; the path decides where the core goes.
 		p, _, _ := strings.Cut(src, "?")
-		if !abs && (strings.HasPrefix(p, "/") || strings.HasPrefix(p, "../") || p == ".." ||
-			strings.Contains(p, "://")) {
+		decoded, err := url.PathUnescape(p)
+		climbs := strings.HasPrefix(decoded, "/") || strings.Contains("/"+decoded+"/", "/../")
+		if !abs && (err != nil || climbs || strings.Contains(decoded, "://") || strings.Contains(decoded, "\\")) {
 			t.Fatalf("resolveSource(%q) = %q", raw, src)
 		}
 		if strings.Contains(src, "#") || strings.ContainsAny(src, "\x00\r\n") {

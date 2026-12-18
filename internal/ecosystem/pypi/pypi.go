@@ -30,9 +30,14 @@ const HashSHA256 = "sha256"
 // refuses a name that holds a character a project name cannot hold. It has the signature of policy.Normalizer.
 type Normalizer func(name string) (string, error)
 
+// VersionKey maps a version to the form in which two spellings of one version are equal, and refuses a string that
+// is no version. It has the signature of version.PEP440Key.
+type VersionKey func(version string) (string, error)
+
 // Adapter is the PyPI adapter. It is safe for concurrent use.
 type Adapter struct {
-	normalize Normalizer
+	normalize  Normalizer
+	versionKey VersionKey
 }
 
 var _ ecosystem.Adapter = (*Adapter)(nil)
@@ -41,16 +46,20 @@ var _ ecosystem.Adapter = (*Adapter)(nil)
 type Options struct {
 	// Normalize is the name rule of the policy for PyPI. The core passes the same function to the policy and to
 	// the adapter, so a file name and a policy entry are matched by one rule. The layer rules forbid this package
-	// to import the policy package.
+	// to import the policy package and the version package.
 	Normalize Normalizer
+	// VersionKey is the version rule of the policy for PyPI, version.PEP440Key. The adapter groups the files of a
+	// project page by the key of the version in their names and reports the key as the version, so "1.0" and
+	// "1.0.0" are one version, as PEP 440 says, and the core decides them once.
+	VersionKey VersionKey
 }
 
-// New returns the adapter. It refuses options without a normalizer.
+// New returns the adapter. It refuses options without a normalizer or a version key.
 func New(opts Options) (*Adapter, error) {
-	if opts.Normalize == nil {
-		return nil, errors.New("pypi: the adapter needs a name normalizer")
+	if opts.Normalize == nil || opts.VersionKey == nil {
+		return nil, errors.New("pypi: the adapter needs a name normalizer and a version key")
 	}
-	return &Adapter{normalize: opts.Normalize}, nil
+	return &Adapter{normalize: opts.Normalize, versionKey: opts.VersionKey}, nil
 }
 
 // Type returns "pypi".
