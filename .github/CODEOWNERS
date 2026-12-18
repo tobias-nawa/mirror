@@ -1,0 +1,76 @@
+# Who reviews what. GitHub requests a review from the owner of every changed path. The last matching line wins, which is
+# why the unanchored rules for agent and tool configs sit at the bottom: they stay with the maintainer under every
+# folder owner that may be added above them later.
+
+# Default owner
+*                                          @tobias-nawa
+
+# Policy documents
+/CONTRIBUTING.md                           @tobias-nawa
+/SECURITY.md                               @tobias-nawa
+/GOVERNANCE.md                             @tobias-nawa
+/docs/decisions/                           @tobias-nawa
+/docs/concepts/03-security-defaults.md     @tobias-nawa
+/docs/maintain/                            @tobias-nawa
+
+# CI, gates, and everything that runs on the machine of whoever checks the change out
+/.github/                                  @tobias-nawa
+/tools/gates/                              @tobias-nawa
+/tools/agent_files/                        @tobias-nawa
+/scripts/                                  @tobias-nawa
+/.pre-commit-config.yaml                   @tobias-nawa
+
+# The public interface and the dependency set
+/api/                                      @tobias-nawa
+go.mod                                     @tobias-nawa
+go.sum                                     @tobias-nawa
+go.work                                    @tobias-nawa
+go.work.sum                                @tobias-nawa
+
+# Task runner, MCP, direnv, editor, git hook, and agent configs at any depth (last match wins)
+justfile                                   @tobias-nawa
+.justfile                                  @tobias-nawa
+Justfile                                   @tobias-nawa
+.Justfile                                  @tobias-nawa
+.mcp.json                                  @tobias-nawa
+mcp.json                                   @tobias-nawa
+.envrc                                     @tobias-nawa
+.vscode/                                   @tobias-nawa
+.idea/                                     @tobias-nawa
+.devcontainer/                             @tobias-nawa
+.devcontainer.json                         @tobias-nawa
+.husky/                                    @tobias-nawa
+.githooks/                                 @tobias-nawa
+.claude/                                   @tobias-nawa
+.agents/                                   @tobias-nawa
+.cursor/                                   @tobias-nawa
+.windsurf/                                 @tobias-nawa
+.codex/                                    @tobias-nawa
+.gemini/                                   @tobias-nawa
+.continue/                                 @tobias-nawa
+.roo/                                      @tobias-nawa
+.clinerules/                               @tobias-nawa
+.junie/                                    @tobias-nawa
+.opencode/                                 @tobias-nawa
+.zed/                                      @tobias-nawa
+.cursorrules                               @tobias-nawa
+.windsurfrules                             @tobias-nawa
+.clinerules                                @tobias-nawa
+.aider*                                    @tobias-nawa
+AGENTS.md                                  @tobias-nawa
+AGENTS.override.md                         @tobias-nawa
+CLAUDE.md                                  @tobias-nawa
+CLAUDE.local.md                            @tobias-nawa
+GEMINI.md                                  @tobias-nawa
+SKILL.md                                   @tobias-nawa
+
+# Security linter configs at any depth (last match wins)
+.gitleaks.toml                             @tobias-nawa
+.gitleaksignore                            @tobias-nawa
+zizmor.yml                                 @tobias-nawa
+.zizmor.yml                                @tobias-nawa
+zizmor.yaml                                @tobias-nawa
+.zizmor.yaml                               @tobias-nawa
+.shellcheckrc                              @tobias-nawa
+.golangci.yml                              @tobias-nawa
+.golangci.yaml                             @tobias-nawa

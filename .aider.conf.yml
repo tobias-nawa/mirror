@@ -1,0 +1,4 @@
+# Copyright the mirror contributors.
+# SPDX-License-Identifier: MIT
+# Aider does not read AGENTS.md on its own; this loads it read-only into every session.
+read: AGENTS.md
