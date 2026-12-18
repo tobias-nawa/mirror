@@ -49,6 +49,14 @@ func pep440Key(v string) (string, bool) {
 		release = release[:len(release)-1]
 	}
 	b.WriteString(strings.Join(release, "."))
+	b.WriteString(pep440Suffix(m))
+	return b.String(), true
+}
+
+// pep440Suffix is the normal form of the pre-release, post release, development release, and local version parts
+// of a match of pep440Pattern.
+func pep440Suffix(m []string) string {
+	var b strings.Builder
 	if m[3] != "" {
 		b.WriteString(pep440Pre[m[3]] + number(m[4]))
 	}
@@ -70,7 +78,7 @@ func pep440Key(v string) (string, bool) {
 		}
 		b.WriteString("+" + strings.Join(segs, "."))
 	}
-	return b.String(), true
+	return b.String()
 }
 
 // number is an optional number of a version part: absent means 0.
