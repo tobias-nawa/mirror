@@ -37,7 +37,7 @@ planned design; the binary only prints its version today.
    (`docs/concepts/03-security-defaults.md` lists them). The defaults contain no mirror.
 2. mirror creates the encrypted database, its key file, and the file with the setup code. Then it opens the
    repository port, the user port, and the admin port. Without a config file each of them listens on loopback and
-   speaks plain HTTP ([decision 0016](../decisions/0016-tls-off-loopback.md)).
+   speaks plain HTTP (decision 0018).
 3. No user exists, so mirror is in setup mode: every page on the admin port leads to `setup-wizard`. The repository
    port answers every package request with 401, because no token exists, and nobody can log in on the user port.
 4. The operator reads the setup code from its file on the host and opens the admin port in a browser on the host, or
@@ -50,7 +50,7 @@ planned design; the binary only prints its version today.
 8. The wizard ends on `login`. After the login the admin sees `dashboard`. Setup mode ends when the first admin
    exists; mirror deletes the setup code.
 9. To serve other machines, the operator gives the repository port and the user port an address in the config file,
-   each with a certificate or the reverse proxy setting ([flow 6](#6-headless-operation)).
+   each with one of the three TLS modes ([flow 6](#6-headless-operation)).
 
 | What can go wrong | Result |
 |---|---|
@@ -96,7 +96,8 @@ planned design; the binary only prints its version today.
 
 - Actor: developer for their own machine, admin for a pipeline.
 - Precondition: a mirror exists. A client on another machine needs the repository port on an address it can reach,
-  which takes TLS (decision 0016).
+  which takes one of the three TLS modes ([flow 6](#6-headless-operation)). Such a client uses `https`, as in the
+  snippets, unless the operator chose plain HTTP.
 - Screens: `login`, `client-setup`, `tokens`. A developer uses the user web UI, an admin the admin web UI.
 - Commands: `mirror token create --name <name>`.
 
@@ -146,7 +147,7 @@ password <token>
 |---|---|
 | The token is missing, wrong, expired, or revoked | 401 on every request; the answer does not say whether the package exists |
 | The token was not copied while it was shown | it cannot be shown again; create a new one and revoke the old one |
-| A `go` client on the host uses the repository port over plain HTTP on loopback | `go` sends credentials only over HTTPS ([Go modules reference](https://go.dev/ref/mod#private-module-proxy-auth)), so the request gets 401; give the port a certificate |
+| A `go` client uses the repository port over plain HTTP, on loopback or on a port in plain HTTP mode | `go` sends credentials only over HTTPS ([Go modules reference](https://go.dev/ref/mod#private-module-proxy-auth)), so the request gets 401; give the port a certificate or a reverse proxy that ends TLS |
 | `GOPROXY` lists a second entry, such as `direct` | `go` asks the next entry after a 404 or 410 ([Go modules reference](https://go.dev/ref/mod#goproxy-protocol)), so a module that mirror answers with `not-found` comes from a source that mirror neither checks nor records; the snippet has one entry |
 | The client keeps another index, such as `extra-index-url` in pip | those requests bypass mirror; blocking direct access to registries is a network setting of the operator |
 
@@ -250,8 +251,10 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 2. Edit the file: turn off the user web UI and the admin web UI, then add mirrors, policies, allow and deny entries,
    and exemptions. A secret is written as a reference to a file or an environment variable. The file format is an
    open decision, so no syntax is shown here.
-3. For every port that other machines reach, set its address and either a certificate with its key or the reverse
-   proxy setting (decision 0016).
+3. For every port that other machines reach, set its address and one of three TLS modes (decision 0018): a
+   certificate with its key, a reverse proxy in front of mirror that ends TLS, or plain HTTP by an explicit setting.
+   In plain HTTP mode tokens, passwords, and session cookies cross the network in clear text, and mirror logs a
+   warning at every start.
 4. `mirror config check` reads the file and starts nothing. It exits with 0, or prints every finding with its line
    and exits with 1.
 5. `mirror token create --name ci-build` prints a pull token for a client, once. When a web UI or an API stays on,
@@ -269,7 +272,7 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 | The file has an unknown key such as `cooldwon`, or a value of the wrong type | the check fails and `mirror serve` does not start; both print the line and the reason |
 | `version` is missing or not known to this binary | the same |
 | A secret is written as a plain value, or its reference points to a missing file or an unset environment variable | the same; the message names the key and never the value |
-| A port has an address other than loopback and neither a certificate nor the reverse proxy setting | the same; the message names the port and both ways to fix it |
+| A port has an address other than loopback and none of the three TLS modes is set | the same; the message names the port and the three settings. Nothing falls back to plain HTTP by itself |
 | An exemption in the file has no expiry time or names a version range | the check fails |
 | An exemption in the file has expired | a warning; the exemption has no effect |
 | `mirror config init` finds a file at the path | it writes nothing and exits with 1 |
