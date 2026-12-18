@@ -24,4 +24,4 @@ interface that package clients use.
 
 ## Status
 
-Accepted.
+Superseded by [0015](0015-three-ports.md).
