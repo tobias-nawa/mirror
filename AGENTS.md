@@ -37,8 +37,9 @@ UI that can be turned off, and a config file with safe defaults.
 3. **Security defaults change only by decision.** A change to a default in `docs/concepts/03-security-defaults.md` needs
    an accepted issue and a record in `docs/decisions/`.
 4. **Upstream input is hostile.** Registry responses, package metadata, redirects, and archive contents are attacker
-   controlled: enforce size and time limits, never build a file path from them, never unpack or execute them, and reach
-   upstreams only through the SSRF-safe client.
+   controlled: enforce size and time limits, never build a file path from them, never execute them, never extract an
+   archive to disk, read inside an archive only in memory with fixed limits, and reach upstreams only through the
+   SSRF-safe client.
 5. **Three ports stay separate.** Routes that change settings exist only on the admin port, never on the repository
    port or the user port. Every port binds to loopback by default.
 6. **No secrets in the open.** No token, key, or password in logs, API responses, error messages, the config file, or
