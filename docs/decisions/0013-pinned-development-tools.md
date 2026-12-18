@@ -18,7 +18,8 @@ builds an exact version and checks it against the checksum database, with no ins
 
 ## Consequences
 
-- Only tools written in Go can be pinned this way. A tool in another language runs in CI only, as a pinned action.
+- Only tools written in Go can be pinned this way. A tool in another language needs its own pin by hash: `zizmor`
+  comes from a wheel pinned in `tools/requirements.txt`.
 - The first run of a tool compiles it; later runs come from the build cache.
 - The tools are not linked into the `mirror` binary, so they do not count against
   [0001](0001-go-static-binary-few-dependencies.md) for the product, but they are still dependencies of the project.

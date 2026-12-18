@@ -1,0 +1,59 @@
+# Copyright the mirror contributors.
+# SPDX-License-Identifier: MIT
+
+name: CodeQL
+
+# Advanced setup instead of the default setup, so the configuration lives in the repository. Go has no build mode
+# `none`, so the Go code is built by hand with the toolchain that go.mod pins.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * 1" # weekly: new queries find old code
+
+# No default permissions; every job below asks for what it needs.
+permissions: {}
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CGO_ENABLED: "0"
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # check out the code
+      security-events: write # upload the results to code scanning
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: go
+            build-mode: manual
+          - language: actions
+            build-mode: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Go toolchain that go.mod pins
+        if: matrix.language == 'go'
+        run: echo "GOTOOLCHAIN=go$(awk '$1 == "go" {print $2}' go.mod)" >> "$GITHUB_ENV"
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
+      - name: Build
+        if: matrix.language == 'go'
+        run: go build ./...
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}

@@ -34,6 +34,7 @@ Some Linux distributions set `GOTOOLCHAIN=local`, and then a plain `go` refuses 
 | `just lint` | formatting, `go vet`, the gates, your commit messages, and secrets in staged changes |
 | `just lint-all` | `lint`, plus `go vet` for every platform, secrets in the whole history, `govulncheck`, `actionlint` |
 | `just hooks` | once per clone: runs `just lint` before every commit and checks every commit message |
+| `just workflows` | audits the workflow files with `zizmor` (needs `python3`) |
 | `just agents` | writes the skill copies after you changed a file in `tools/agent_files/` |
 | `just test` | runs the tests |
 | `just ready` | `lint` and `test`; run it before every pull request |
@@ -57,6 +58,20 @@ does `just test`, through a test that runs every gate on the repository.
 
 There are no exception lists. When a gate is wrong, fix the gate in its own pull request. The third-party tools are
 built from pinned Go modules ([licenses](licenses.md)); nothing is installed.
+
+## Continuous integration
+
+Every pull request runs these workflows from `.github/workflows/`:
+
+| Workflow | What it does |
+|---|---|
+| `check.yml` | gates, build, and tests on Linux, macOS, and Windows; `zizmor`; dependency review. Summary job: `check-ok` |
+| `pr-meta.yml` | title and text of the pull request, with the gate of the base branch. Summary job: `pr-meta-ok` |
+| `codeql.yml` | code scanning for Go and for the workflow files |
+
+`scorecard.yml` (OpenSSF Scorecard) and `labels.yml` (labels from `.github/labels.tsv`) run on `main`. Every workflow
+starts without permissions, pins its actions by commit SHA, and passes pull request data only through `env:`.
+`just lint-all` and `just workflows` run the same checks on your machine.
 
 ## Layout
 

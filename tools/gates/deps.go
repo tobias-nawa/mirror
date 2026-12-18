@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"regexp"
 	"strings"
 )
@@ -22,6 +23,7 @@ var (
 	shaPinRE  = regexp.MustCompile(`^([\w.-]+/[\w.-]+)(?:/[\w./-]+)?@[0-9a-f]{40}$`)
 	semverRE  = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 	versionRE = regexp.MustCompile(`#\s*v\d`)
+	pipPinRE  = regexp.MustCompile(`^([A-Za-z0-9._-]+)==\d[\w.]*((\s+--hash=sha256:[0-9a-f]{64})+)$`)
 )
 
 // pin is one line of tools/pins.txt: a tool that `go run` builds from a module at an exact version. The go command
@@ -76,9 +78,45 @@ func gateDeps(r *repo) []finding {
 		}
 	}
 	for _, p := range r.files {
-		if strings.HasPrefix(p, ".github/") && hasExt(p, ".yml", ".yaml") {
-			data, _ := r.read(p)
+		data, _ := r.read(p)
+		switch {
+		case strings.HasPrefix(p, ".github/") && hasExt(p, ".yml", ".yaml"):
 			out = append(out, workflowFindings(p, string(data), listed)...)
+		case isPipFile(p):
+			out = append(out, pipFindings(p, string(data), listed)...)
+		}
+	}
+	return out
+}
+
+// isPipFile names the requirement files of pip: requirements.txt, requirements-dev.txt, and so on.
+func isPipFile(p string) bool {
+	base := path.Base(p)
+	return strings.HasPrefix(base, "requirements") && hasExt(p, ".txt")
+}
+
+// pipFindings checks that every pip requirement has an exact version and at least one sha256 hash. With a hash, pip
+// refuses a file that was swapped on the index.
+func pipFindings(p, text string, listed func(string) bool) []finding {
+	var out []finding
+	lines := strings.Split(text, "\n")
+	for i := 0; i < len(lines); i++ {
+		start := i
+		req, _, _ := strings.Cut(lines[i], "#")
+		for strings.HasSuffix(strings.TrimSpace(req), "\\") && i+1 < len(lines) {
+			i++
+			req = strings.TrimSuffix(strings.TrimSpace(req), "\\") + " " + strings.TrimSpace(lines[i])
+		}
+		req = strings.Join(strings.Fields(req), " ")
+		if req == "" {
+			continue
+		}
+		m := pipPinRE.FindStringSubmatch(req)
+		switch {
+		case m == nil:
+			out = append(out, finding{p, start + 1, "the form is: name==version --hash=sha256:<64 hex digits>"})
+		case !listed(m[1]):
+			out = append(out, finding{p, start + 1, m[1] + " is not listed in " + licensesFile})
 		}
 	}
 	return out

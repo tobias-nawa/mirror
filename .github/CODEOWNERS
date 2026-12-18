@@ -17,6 +17,8 @@
 /.github/                                  @tobias-nawa
 /tools/gates/                              @tobias-nawa
 /tools/agent_files/                        @tobias-nawa
+/tools/pins.txt                            @tobias-nawa
+/tools/requirements.txt                    @tobias-nawa
 /scripts/                                  @tobias-nawa
 /.pre-commit-config.yaml                   @tobias-nawa
 

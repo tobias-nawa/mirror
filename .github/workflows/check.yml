@@ -1,0 +1,158 @@
+# Copyright the mirror contributors.
+# SPDX-License-Identifier: MIT
+
+name: check
+
+# What runs here: the gates, the build and the tests on Linux, macOS, and Windows, the audit of the workflow files, and
+# the dependency review. The checks of the pull request title and text are in pr-meta.yml, so editing the text never
+# reruns the builds. The ruleset of main requires the job check-ok and nothing else from this file.
+
+on:
+  pull_request:
+    # No `edited`: see pr-meta.yml. ready_for_review: a draft that turns ready gets a full run.
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+# No default permissions; every job below asks for what it needs.
+permissions: {}
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash # the same shell on all three operating systems
+
+env:
+  CGO_ENABLED: "0"
+
+jobs:
+  gates:
+    # The same checks as `just lint-all`. Code of a pull request runs here, so the job has no secrets and can only read.
+    name: gates
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # check out the code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # gitleaks reads the whole history; the commit check needs the base branch
+      - name: Go toolchain that go.mod pins
+        run: echo "GOTOOLCHAIN=go$(awk '$1 == "go" {print $2}' go.mod)" >> "$GITHUB_ENV"
+      - name: Formatting
+        run: |
+          unformatted=$("$(go env GOROOT)/bin/gofmt" -l .)
+          if [ -n "$unformatted" ]; then
+            echo "not formatted, run \`just fmt\`:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: go vet
+        run: go vet ./...
+      - name: Gates
+        run: go run ./tools/gates all
+      - name: Ownership rules, checked by the gate of the base branch
+        # A pull request must not be able to loosen the rule that protects the gates, so this one gate is built from
+        # the base branch and run on the files of the pull request.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" "refs/remotes/origin/${BASE_REF}"
+          (
+            cd "$RUNNER_TEMP/base"
+            GOTOOLCHAIN="go$(awk '$1 == "go" {print $2}' go.mod)" go build -o "$RUNNER_TEMP/gates-base" ./tools/gates
+          )
+          "$RUNNER_TEMP/gates-base" codeowners
+      - name: Commit messages
+        # Dependabot signs its commits off; its commits never reach main, the squash commit is the pull request title.
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        # HEAD is the merge commit GitHub made; its second parent is the head of the pull request.
+        run: go run ./tools/gates commits "refs/remotes/origin/${BASE_REF}..HEAD^2"
+      - name: Secrets in the history (gitleaks)
+        run: go run ./tools/gates tool gitleaks git --redact --no-banner
+      - name: Known vulnerabilities (govulncheck)
+        run: go run ./tools/gates tool govulncheck ./...
+      - name: Workflow syntax (actionlint)
+        run: go run ./tools/gates tool actionlint
+
+  workflows:
+    # zizmor audits the workflow files and dependabot.yml for supply-chain mistakes. It is not a Go tool, so it comes
+    # from the wheel that tools/requirements.txt pins by hash.
+    name: workflows
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # check out the code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install zizmor
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zizmor"
+          "$RUNNER_TEMP/zizmor/bin/pip" install --quiet --disable-pip-version-check --require-hashes --no-deps \
+            --only-binary :all: -r tools/requirements.txt
+      - name: Audit the workflow files
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only; lets zizmor check that every pinned SHA belongs to its repository
+        run: |
+          "$RUNNER_TEMP/zizmor/bin/zizmor" --no-progress --pedantic --strict-collection .
+
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read # check out the code
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Go toolchain that go.mod pins
+        run: echo "GOTOOLCHAIN=go$(awk '$1 == "go" {print $2}' go.mod)" >> "$GITHUB_ENV"
+      - name: Build
+        run: go build ./...
+      - name: Test
+        run: go test -count=1 ./...
+      - name: Run the binary
+        run: go run ./cmd/mirror version
+
+  dependency-review:
+    # Fails a pull request that adds a dependency with a known vulnerability or a copyleft license.
+    name: dependency-review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # read the dependency changes of the pull request
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: low
+          fail-on-scopes: runtime, development, unknown
+          deny-licenses: GPL-2.0, GPL-3.0, AGPL-3.0, SSPL-1.0
+
+  check-ok:
+    # The one check the ruleset requires for this workflow: skipped jobs count as fine, failed or cancelled ones do not.
+    name: check-ok
+    if: always()
+    needs: [gates, workflows, test, dependency-review]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Every needed job passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          case " $RESULTS " in *" failure "* | *" cancelled "*) exit 1 ;; esac

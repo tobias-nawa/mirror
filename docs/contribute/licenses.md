@@ -1,7 +1,7 @@
 # Licenses
 
 mirror is under the [MIT license](../../LICENSE). Every dependency is listed here with its pin and its license. The
-gate `deps` fails when a Go module, a pinned tool, or a workflow action is used but not listed.
+gate `deps` fails when a Go module, a pinned tool, a pip package, or a workflow action is used but not listed.
 
 Adding a dependency needs an accepted issue, a pin, a row here, and a
 [decision record](../decisions/README.md) ([CONTRIBUTING.md](../../CONTRIBUTING.md#rights-and-dependencies)).
@@ -24,10 +24,20 @@ These run on a developer machine and in CI. They are not part of the binary.
 | `github.com/zricethezav/gitleaks/v8` | `tools/pins.txt` | MIT | finds committed secrets |
 | `github.com/rhysd/actionlint/cmd/actionlint` | `tools/pins.txt` | MIT | checks workflow files |
 | `golang.org/x/vuln/cmd/govulncheck` | `tools/pins.txt` | BSD-3-Clause | finds known vulnerabilities in Go code |
+| `zizmor` | `tools/requirements.txt` | MIT | audits the workflow files |
 
 The go command builds each tool from its module at the pinned version and checks the module and its own dependencies
-against the Go checksum database. `just`, `git`, and `bash` come from the developer's system and are not pinned.
+against the Go checksum database. `zizmor` is not a Go tool; pip installs its wheel and refuses a file whose hash is
+not in `tools/requirements.txt`. `just`, `git`, `bash`, and `python3` come from the developer's system and are not
+pinned.
 
 ## Workflow actions
 
-None yet.
+Pinned by full commit SHA in `.github/workflows/`. They run on GitHub's runners and are not part of the binary.
+
+| Dependency | License | Used for |
+|---|---|---|
+| `actions/checkout` | MIT | checks out the code |
+| `actions/dependency-review-action` | MIT | fails a pull request that adds a vulnerable or copyleft dependency |
+| `github/codeql-action` | MIT | code scanning for Go and the workflow files; uploads Scorecard results |
+| `ossf/scorecard-action` | Apache-2.0 | OpenSSF Scorecard |

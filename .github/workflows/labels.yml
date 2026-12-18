@@ -1,0 +1,39 @@
+# Copyright the mirror contributors.
+# SPDX-License-Identifier: MIT
+
+name: Labels
+
+# Makes the labels of the repository equal to .github/labels.tsv: creates and updates the ones in the file and deletes
+# every other one. No action beyond checkout; gh is preinstalled on the runners.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/labels.tsv
+      - scripts/sync-labels.sh
+  workflow_dispatch:
+
+# No default permissions; every job below asks for what it needs.
+permissions: {}
+
+concurrency:
+  group: labels
+  cancel-in-progress: false # a sync that was started finishes
+
+jobs:
+  sync:
+    name: sync
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # check out the code
+      issues: write # create, update, and delete labels
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sync labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: scripts/sync-labels.sh "$REPO" --apply

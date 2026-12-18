@@ -97,6 +97,7 @@ func TestCodeowners(t *testing.T) {
 
 func TestDeps(t *testing.T) {
 	sha := strings.Repeat("0123456789", 4)
+	hash := strings.Repeat("0123456789abcdef", 4)
 	licenses := "| `example.org/mod` | MIT |\n| `actions/checkout` | MIT |\n| `example.org/tool/cmd/tool` | MIT |\n"
 	files := func(change map[string]string) map[string]string {
 		out := map[string]string{licensesFile: licenses}
@@ -122,6 +123,13 @@ func TestDeps(t *testing.T) {
 		{"action without version", gateDeps, files(map[string]string{".github/workflows/a.yml": "      - uses: actions/checkout@" + sha + "\n"}), "add the version as a comment"},
 		{"action not listed", gateDeps, files(map[string]string{".github/workflows/a.yml": "      - uses: evil/action@" + sha + " # v1.0.0\n"}), "evil/action is not listed"},
 		{"image by tag", gateDeps, files(map[string]string{".github/workflows/a.yml": "    container: ubuntu:24.04\n"}), "not pinned by @sha256 digest"},
+		{"pip clean", gateDeps, files(map[string]string{
+			licensesFile:             licenses + "| `piptool` | MIT |\n",
+			"tools/requirements.txt": "# tools\npiptool==1.2.3 \\\n    --hash=sha256:" + hash + " \\\n    --hash=sha256:" + hash + "\n",
+		}), ""},
+		{"pip without hash", gateDeps, files(map[string]string{"requirements.txt": "piptool==1.2.3\n"}), "requirements.txt:1: the form is"},
+		{"pip floating", gateDeps, files(map[string]string{"requirements-dev.txt": "piptool>=1.2 --hash=sha256:" + hash + "\n"}), "the form is"},
+		{"pip not listed", gateDeps, files(map[string]string{"requirements.txt": "piptool==1.2.3 --hash=sha256:" + hash + "\n"}), "piptool is not listed"},
 		{"docker action by tag", gateDeps, files(map[string]string{".github/workflows/a.yml": "      - uses: docker://alpine:3\n"}), "not pinned by @sha256 digest"},
 	})
 }
