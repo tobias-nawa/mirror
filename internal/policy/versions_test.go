@@ -84,24 +84,61 @@ func TestVersionKeys(t *testing.T) {
 	}
 }
 
-// TestExactVersions keeps npm and Go versions as text: "1.0.0" and "1.0" are two versions. A deny entry still
-// blocks the variants with "+", which are build metadata in SemVer and "+incompatible" in Go.
-func TestExactVersions(t *testing.T) {
+// TestSemVerAndGoKeys decides npm and Go versions by their strict keys. npm drops build metadata, so it never
+// tells two versions apart; Go keeps "+incompatible", which a deny entry without it also blocks.
+func TestSemVerAndGoKeys(t *testing.T) {
 	tests := []struct {
+		goType         bool
 		entry, version string
 		want           Code
 	}{
-		{"16.5.2", "16.5.2", CodeDenyList},
-		{"16.5", "16.5.2", CodeCooldownActive},
-		{"16.5.2", "16.5.2+build.1", CodeDenyList},
-		{"16.5.2+build.1", "16.5.2", CodeCooldownActive},
+		{false, "16.5.2", "16.5.2", CodeDenyList},
+		{false, "16.5.2", "16.5.2+build.1", CodeDenyList},
+		{false, "16.5.2+build.1", "16.5.2", CodeDenyList},
+		{false, "16.5.2", "16.5.2-rc.1", CodeCooldownActive},
+		{false, "16.5.2", "v16.5.2", CodePolicyUnavailable},
+		{true, "v2.0.0", "v2.0.0", CodeDenyList},
+		{true, "v2.0.0", "v2.0.0+incompatible", CodeDenyList},
+		{true, "v2.0.0+incompatible", "v2.0.0", CodeCooldownActive},
+		{true, "v2.0.0", "2.0.0", CodePolicyUnavailable},
 	}
 	for _, tt := range tests {
 		got := decideWith(t, func(l *Layers) {
+			if tt.goType {
+				l.Type = goType()
+			}
 			l.Mirror.Deny = []Entry{{Package: "next", Version: tt.entry, Reason: "incident"}}
 		}, func(in *Input) { in.Version.Version = tt.version })
 		if got.Code != tt.want {
 			t.Errorf("deny %q, version %q: Decide = %+v, want code %q", tt.entry, tt.version, got, tt.want)
+		}
+	}
+}
+
+// TestMergeRefusesLooseVersions refuses npm and Go entries in a spelling the client never sends: such an entry would
+// load and block nothing.
+func TestMergeRefusesLooseVersions(t *testing.T) {
+	tests := []struct {
+		goType bool
+		entry  string
+		want   error
+	}{
+		{false, "v1.2.3", version.ErrSemVer},
+		{false, "=1.2.3", version.ErrSemVer},
+		{false, " 1.2.3", version.ErrSemVer},
+		{false, "1.2", version.ErrSemVer},
+		{true, "2.0.0", version.ErrGo},
+		{true, "v1.2", version.ErrGo},
+		{true, "v1.2.3+meta", version.ErrGo},
+	}
+	for _, tt := range tests {
+		l, _ := baseCase()
+		if tt.goType {
+			l.Type = goType()
+		}
+		l.Mirror.Deny = []Entry{{Package: "next", Version: tt.entry, Reason: "incident"}}
+		if _, err := Merge(l); !errors.Is(err, tt.want) {
+			t.Errorf("deny %q: Merge error = %v, want %v", tt.entry, err, tt.want)
 		}
 	}
 }
@@ -114,7 +151,9 @@ func TestMergeVersionKeys(t *testing.T) {
 	}
 	for _, change := range []func(*Layers){
 		func(l *Layers) { l.Mirror.Deny = []Entry{{Package: "requests", Version: "latest", Reason: "r"}} },
-		func(l *Layers) { l.Mirror.Allow = []Entry{{Package: "requests", Version: "1.*", Reason: "r"}} },
+		func(l *Layers) {
+			l.Mirror.Allow = []Entry{{Package: "requests", Version: "1.0.dev.post1", Reason: "r"}}
+		},
 		exemption("requests", "not a version", "2026-12-31T00:00:00Z"),
 	} {
 		l, _ := baseCase()

@@ -31,12 +31,10 @@ func (c fuzzCase) normalizer() Normalizer {
 	return []Normalizer{nil, NormalizeExact, NormalizeNPM, NormalizePyPI}[c.bits(24, 2)]
 }
 
-// versionKey is the PEP 440 key with the PyPI normalizer and the exact version otherwise.
+// versionKey is the version key of the package type of the normalizer: Go, npm, or PyPI. Without a normalizer
+// Merge fails, whatever the key.
 func (c fuzzCase) versionKey() VersionKey {
-	if c.bits(24, 2) == 3 {
-		return version.PEP440Key
-	}
-	return VersionExact
+	return []VersionKey{version.SemVerKey, version.GoKey, version.SemVerKey, version.PEP440Key}[c.bits(24, 2)]
 }
 
 func (c fuzzCase) layers() Layers {
@@ -217,7 +215,7 @@ func richLayers() Layers {
 		Type: TypeLayer{
 			Kind:              TypeNPM,
 			Normalize:         NormalizeNPM,
-			VersionKey:        VersionExact,
+			VersionKey:        version.SemVerKey,
 			PrivateNamespaces: []string{"@acme/*", "@acme/billing-*", "internal"},
 			Deny: []Entry{
 				{Package: "event-stream", Version: "3.3.6", Reason: "r"}, {Package: "evil*", Reason: "r"},

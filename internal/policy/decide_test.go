@@ -89,9 +89,9 @@ var ageCases = []decideCase{
 		l.Mirror.Cooldown = new(time.Duration)
 	}, input: func(in *Input) { in.Version.PublishedKnown = false }, want: serve(CodeOK, 5)},
 	{name: "cooldown 0 on a Go mirror ends after check 4", layers: func(l *Layers) {
-		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact, VersionKey: VersionExact,
-			Cooldown: new(time.Duration)}
-	}, want: serve(CodeOK, 4)},
+		l.Type = goType()
+		l.Type.Cooldown = new(time.Duration)
+	}, input: func(in *Input) { in.Version.Version = "v16.5.2" }, want: serve(CodeOK, 4)},
 	{name: "package cooldown shorter than the mirror", layers: func(l *Layers) {
 		l.Mirror.Cooldown = days(7)
 		l.Packages = []PackageLayer{{Package: "next", Cooldown: days(2)}}
@@ -116,8 +116,11 @@ var walkCases = []decideCase{
 		l.Mirror.InstallScripts = ScriptsFlag
 	}, input: func(in *Input) { in.Version.InstallScript = true }, want: block(CodeInstallScript, 5)},
 	{name: "install script check is npm only", layers: func(l *Layers) {
-		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact, VersionKey: VersionExact}
-	}, input: func(in *Input) { in.Version.InstallScript = true }, want: cooldownBlock},
+		l.Type = goType()
+	}, input: func(in *Input) {
+		in.Version.Version = "v16.5.2"
+		in.Version.InstallScript = true
+	}, want: cooldownBlock},
 	{name: "hash missing", input: func(in *Input) { in.Version.Hash = HashMissing }, want: block(CodeHashMissing, 4)},
 	{name: "hash seen first", input: func(in *Input) { in.Version.Hash = HashFirstSeen }, want: cooldownBlock},
 	{name: "release expires now", layers: func(l *Layers) {

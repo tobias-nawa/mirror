@@ -11,10 +11,6 @@ import (
 	"strings"
 )
 
-// maxLen bounds a version, as the feed bounds one in a record. The longest version on the pages of requests and
-// botocore on pypi.org had 11 bytes on 2026-12-18. Starting value.
-const maxLen = 256
-
 // ErrPEP440 is the error PEP440Key returns for a string that is not a PEP 440 version.
 var ErrPEP440 = errors.New("not a PEP 440 version")
 
@@ -37,7 +33,8 @@ var pep440Pre = map[string]string{
 // PEP440Normal returns the normal form of a PyPI version (https://peps.python.org/pep-0440/#normalization), the
 // form pip and uv print: lower case, no "v", integers without leading zeros, one spelling and separator per part,
 // implicit numbers written as 0, epoch 0 left out, "." between the segments of the local version label. Surrounding
-// whitespace is ignored. "1.0" and "1.0.0" have different normal forms; PEP440Key compares them.
+// whitespace is ignored. "1.0" and "1.0.0" have different normal forms; PEP440Key compares them. The caller bounds
+// the length of v.
 func PEP440Normal(v string) (string, error) {
 	return pep440(v, false)
 }
@@ -52,9 +49,16 @@ func PEP440Key(v string) (string, error) {
 }
 
 // pep440 returns the normal form of v, without the trailing zeros of the release when dropZeros is set.
+//
+// It sets no length limit: the caller bounds the raw input, and a key can be longer than its input ("1c" is
+// "1rc0"), so a limit here would refuse the key of a version it accepted. It refuses a non-ASCII byte before the
+// pattern runs, because (?i) folds U+017F to "s" and the Kelvin sign to "k", and strings.TrimSpace removes Unicode
+// spaces: PEP 440 versions are ASCII.
 func pep440(v string, dropZeros bool) (string, error) {
-	if len(v) > maxLen {
-		return "", ErrPEP440
+	for i := 0; i < len(v); i++ {
+		if v[i] >= 0x80 {
+			return "", ErrPEP440
+		}
 	}
 	m := pep440Pattern.FindStringSubmatch(strings.TrimSpace(v))
 	if m == nil {

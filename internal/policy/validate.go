@@ -158,10 +158,7 @@ func checkEntry(e Entry, deny bool) error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case strings.Contains(e.Version, "*"):
-		return errVersionStar
-	case prefix && e.Version != "":
+	if prefix && e.Version != "" {
 		return errPrefixVersion
 	}
 	return nil
@@ -203,8 +200,6 @@ func checkGrant(g Grant) error {
 	switch {
 	case g.Version == "":
 		return errEmptyVersion
-	case strings.Contains(g.Version, "*"):
-		return errVersionStar
 	case strings.TrimSpace(g.Owner) == "" || strings.TrimSpace(g.Reason) == "":
 		return errEmptyField
 	case g.Expires.IsZero():

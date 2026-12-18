@@ -57,10 +57,23 @@ func TestPEP440Key(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", "1.0-", "latest", "1..0", "1.0+", "1.0+a..b", "vv1.0", "1.0.dev.post1", "1!",
-		"a1", "1.0_", "1.0+local+x", "1.0.*", "1" + strings.Repeat("0", maxLen)} {
+		"a1", "1.0_", "1.0+local+x", "1.0.*",
+		"1.0+\u212a", "1.0po\u017ft1", "\u00a01.0\u00a0", "\uff11.0", "1.0\xff"} {
 		if got, err := PEP440Key(bad); err == nil {
 			t.Errorf("PEP440Key(%q) = %q, want an error", bad, got)
 		}
+	}
+}
+
+// TestPEP440KeyOfALongVersion keys a key that is longer than its version, as the feed does with a listed version.
+func TestPEP440KeyOfALongVersion(t *testing.T) {
+	v := strings.Repeat("1.", 122) + "1crdev"
+	k, err := PEP440Key(v)
+	if err != nil || len(k) <= len(v) {
+		t.Fatalf("PEP440Key(%q) = %q, %v, want a longer key", v, k, err)
+	}
+	if again, err := PEP440Key(k); err != nil || again != k {
+		t.Fatalf("PEP440Key(%q) = %q, %v, want itself", k, again, err)
 	}
 }
 
