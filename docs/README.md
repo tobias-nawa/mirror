@@ -7,7 +7,8 @@ The [project README](../README.md) comes first. The rules for contributors and a
 |---|---|---|
 | Contributors | [contribute/](contribute/) | [development](contribute/development.md), [workflow](contribute/workflow.md), [style](contribute/style.md), [testing](contribute/testing.md), [licenses](contribute/licenses.md), [GitHub settings](contribute/github.md) |
 | Maintainers | [maintain/](maintain/) | [coordination](maintain/coordination.md) |
-| Everyone | [concepts/](concepts/) | [overview, terms, and threat model](concepts/01-overview.md) |
+| Everyone | [concepts/](concepts/) | [overview, terms, and threat model](concepts/01-overview.md), [user flows](concepts/02-user-flows.md), [security defaults](concepts/03-security-defaults.md), [policy model](concepts/04-policy-model.md), [roles and authentication](concepts/05-roles-and-auth.md), [architecture](concepts/06-architecture.md), [configuration](concepts/07-configuration.md), [storage and cache](concepts/09-storage-and-cache.md) |
+| Operators | [use/](use/) | [config reference](use/config-reference.md) |
 | Everyone | [decisions/](decisions/) | [index of decision records](decisions/README.md) |
 
-Planned folders, not there yet: `use/` for users and `screens/` for ASCII screen mockups.
+Planned folder, not there yet: `screens/` for ASCII screen mockups.
