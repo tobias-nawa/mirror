@@ -65,13 +65,14 @@ type Global struct {
 	AllowMalwareRelease bool
 	// FeedMaxAge is feed.max_age.
 	FeedMaxAge time.Duration
-	// ConfirmationMaxAge is the age of the confirmation a node needs to decide. 0 is allowed (decision 0037).
-	ConfirmationMaxAge time.Duration
 }
 
 // TypeLayer holds the settings and entries of the package type of the mirror.
 type TypeLayer struct {
-	Kind              TypeKind
+	Kind TypeKind
+	// Normalize is the name rule of the package type. Merge applies it to every name in the layers and refuses the
+	// policy when it refuses a name; Decide refuses a name it would change. Nil makes Merge fail.
+	Normalize         Normalizer
 	Cooldown          *time.Duration
 	DryRun            *DryRun
 	InstallScripts    InstallScripts
@@ -125,15 +126,14 @@ type Policy struct {
 	releases            []Grant
 	allowMalwareRelease bool
 	feedMaxAge          time.Duration
-	confirmationMaxAge  time.Duration
+	normalize           Normalizer
 }
 
-// The defaults of the global level, from docs/concepts/03-security-defaults.md: the cooldown of decision 0005, the
-// starting value of feed.max_age, and the confirmation age of decision 0037.
+// The defaults of the global level, from docs/concepts/03-security-defaults.md: the cooldown of decision 0005 and the
+// starting value of feed.max_age.
 const (
-	DefaultCooldown           = 3 * 24 * time.Hour
-	DefaultFeedMaxAge         = 24 * time.Hour
-	DefaultConfirmationMaxAge = 5 * time.Second
+	DefaultCooldown   = 3 * 24 * time.Hour
+	DefaultFeedMaxAge = 24 * time.Hour
 )
 
 // DefaultGlobal returns the global level with the default values: a cooldown of 3 days, dry run off, releases of
@@ -141,17 +141,21 @@ const (
 func DefaultGlobal() Global {
 	cooldown := DefaultCooldown
 	return Global{
-		Cooldown:           &cooldown,
-		DryRun:             &DryRun{},
-		FeedMaxAge:         DefaultFeedMaxAge,
-		ConfirmationMaxAge: DefaultConfirmationMaxAge,
+		Cooldown:   &cooldown,
+		DryRun:     &DryRun{},
+		FeedMaxAge: DefaultFeedMaxAge,
 	}
 }
 
 // Merge applies the inheritance rules of the policy model to the layers of one mirror. A setting comes from the
 // first level that has it, looked up on the package, the mirror, the package type, and the global level. Entries of
-// all levels add up. Merge fails on any value it cannot read; the caller then decides with a nil policy, which blocks.
+// all levels add up. Every name is normalized by the normalizer of the package type first. Merge fails on any value
+// it cannot read; the caller then decides with a nil policy, which blocks.
 func Merge(l Layers) (*Policy, error) {
+	l, err := normalizeLayers(l)
+	if err != nil {
+		return nil, err
+	}
 	if err := validate(l); err != nil {
 		return nil, err
 	}
@@ -161,13 +165,13 @@ func Merge(l Layers) (*Policy, error) {
 		packageCooldown:     map[string]time.Duration{},
 		deny:                concat(l.Type.Deny, l.Mirror.Deny),
 		allow:               concat(l.Type.Allow, l.Mirror.Allow),
-		exemptions:          concat(l.Mirror.Exemptions),
-		privateNamespaces:   concat(l.Type.PrivateNamespaces),
-		servedNamespaces:    concat(l.Mirror.ServePrivateNamespaces),
-		releases:            concat(l.Mirror.MalwareReleases),
+		exemptions:          l.Mirror.Exemptions,
+		privateNamespaces:   l.Type.PrivateNamespaces,
+		servedNamespaces:    l.Mirror.ServePrivateNamespaces,
+		releases:            l.Mirror.MalwareReleases,
 		allowMalwareRelease: l.Global.AllowMalwareRelease,
 		feedMaxAge:          l.Global.FeedMaxAge,
-		confirmationMaxAge:  l.Global.ConfirmationMaxAge,
+		normalize:           l.Type.Normalize,
 	}
 	if l.Type.Kind != TypeWithoutCooldown {
 		p.cooldown = *first(l.Mirror.Cooldown, l.Type.Cooldown, l.Global.Cooldown)
@@ -188,7 +192,8 @@ func Merge(l Layers) (*Policy, error) {
 	return p, nil
 }
 
-// concat copies the slices into a new one, so a later change by the caller does not change the policy.
+// concat joins the lists of two levels into a new slice. normalizeLayers already copied them, so a later change by
+// the caller does not change the policy.
 func concat[T any](parts ...[]T) []T {
 	var out []T
 	for _, part := range parts {

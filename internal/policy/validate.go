@@ -59,7 +59,7 @@ func validateDurations(l Layers) error {
 	if l.Type.Kind == TypeUnknown || l.Type.Kind > TypeWithoutCooldown {
 		return errUnknownType
 	}
-	if l.Global.FeedMaxAge < 0 || l.Global.ConfirmationMaxAge < 0 {
+	if l.Global.FeedMaxAge < 0 {
 		return fmt.Errorf("global: %w", errNegative)
 	}
 	for i, d := range []*time.Duration{l.Global.Cooldown, l.Type.Cooldown, l.Mirror.Cooldown} {

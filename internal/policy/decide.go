@@ -9,10 +9,19 @@ import (
 )
 
 // Decide walks checks 0 to 9 of the policy model for one version and returns the result of the first check that
-// gives one. Every input it cannot use blocks with the reason of its check.
+// gives one. It runs the checks of DecideName first, so a name is decided the same way with or without the facts
+// of the upstream. Names are compared in their normalized form only: the caller passes the package name normalized
+// by the rule of the package type, and a name that rule would change or refuse blocks. Every input it cannot use
+// blocks with the reason of its check.
 func Decide(in Input) Decision {
-	if d, done := checkZero(in); done {
+	name := NameInput{Now: in.Now, Confirmation: in.Confirmation, Policy: in.Policy, Package: in.Version.Package}
+	if d, done := DecideName(name); done {
 		return d
+	}
+	// The rest of check 0: a later check that lacks its input cannot finish.
+	v := in.Version
+	if v.Version == "" || v.Hash == HashUnknown || v.Hash > HashFirstSeen {
+		return block(CodePolicyUnavailable, 0)
 	}
 	w := walk{in: in, p: in.Policy}
 	if d, done := w.beforeAge(); done {
@@ -26,7 +35,28 @@ func Decide(in Input) Decision {
 	return d
 }
 
-// walk holds the state of one walk through checks 1 to 9.
+// DecideName runs the checks that need no fact of the upstream: check 0, check 1, and the deny entries that name a
+// whole package or a name prefix. The core calls it before it asks an upstream, so a name in a private namespace
+// is never sent there. It returns false when the name passed and Decide must run for each version.
+func DecideName(in NameInput) (Decision, bool) {
+	c := in.Confirmation
+	if !c.Held || c.Age < 0 || c.MaxAge < 0 || c.Age > c.MaxAge {
+		return Decision{Action: ActionNone, Code: CodeNoQuorum}, true
+	}
+	p := in.Policy
+	if p == nil || !p.valid || in.Now.IsZero() || !p.isNormalized(in.Package) {
+		return block(CodePolicyUnavailable, 0), true
+	}
+	if p.privateBlocked(in.Package) {
+		return block(CodePrivateNamespace, 1), true
+	}
+	if p.denied(in.Package, "") {
+		return block(CodeDenyList, 2), true
+	}
+	return Decision{}, false
+}
+
+// walk holds the state of one walk through checks 2 to 9.
 type walk struct {
 	in       Input
 	p        *Policy
@@ -41,33 +71,10 @@ func serve(code Code, check int) Decision {
 	return Decision{Action: ActionServe, Code: code, Check: check}
 }
 
-// checkZero is check 0. A node without a fresh confirmation decides nothing. A policy that cannot be read, or an
-// input that a later check needs and does not have, blocks with policy-unavailable.
-func checkZero(in Input) (Decision, bool) {
-	c := in.Confirmation
-	if !c.Held || c.Age < 0 {
-		return Decision{Action: ActionNone, Code: CodeNoQuorum}, true
-	}
-	p := in.Policy
-	if p == nil || !p.valid {
-		return block(CodePolicyUnavailable, 0), true
-	}
-	if c.Age > p.confirmationMaxAge {
-		return Decision{Action: ActionNone, Code: CodeNoQuorum}, true
-	}
-	v := in.Version
-	if in.Now.IsZero() || v.Package == "" || v.Version == "" || v.Hash == HashUnknown || v.Hash > HashFirstSeen {
-		return block(CodePolicyUnavailable, 0), true
-	}
-	return Decision{}, false
-}
-
-// beforeAge runs checks 1 to 5. Nothing lifts them: no allow entry, no exemption, and no dry run.
+// beforeAge runs checks 2 to 5; DecideName ran check 1. Nothing lifts them: no allow entry, no exemption, and no dry
+// run.
 func (w *walk) beforeAge() (Decision, bool) {
 	v := w.in.Version
-	if w.p.privateBlocked(v.Package) {
-		return block(CodePrivateNamespace, 1), true
-	}
 	if w.p.denied(v.Package, v.Version) {
 		return block(CodeDenyList, 2), true
 	}
@@ -178,7 +185,7 @@ func contains(list []string, s string) bool {
 }
 
 // matchEntry reports whether an entry names the version: the package or a prefix with every version, or the
-// package with one exact version.
+// package with one exact version. An empty version matches only the entries for every version.
 func matchEntry(e Entry, pkg, version string) bool {
 	return matchName(e.Package, pkg) && (e.Version == "" || e.Version == version)
 }

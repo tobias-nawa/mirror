@@ -24,12 +24,18 @@ func (c fuzzCase) bit(n uint) bool { return c.flags&(1<<n) != 0 }
 
 func (c fuzzCase) bits(n, width uint) uint64 { return c.flags >> n & (1<<width - 1) }
 
+// normalizer picks one of the normalizers, or none, which Merge refuses.
+func (c fuzzCase) normalizer() Normalizer {
+	return []Normalizer{nil, NormalizeExact, NormalizeNPM, NormalizePyPI}[c.bits(24, 2)]
+}
+
 func (c fuzzCase) layers() Layers {
 	now := exampleNow
 	expires := now.Add(time.Duration(c.expSec) * time.Second)
 	l := Layers{Global: DefaultGlobal()}
 	l.Global.AllowMalwareRelease = c.bit(0)
 	l.Type.Kind = TypeKind(c.bits(1, 2))
+	l.Type.Normalize = c.normalizer()
 	l.Type.Deny = []Entry{{Package: c.denyPkg, Version: c.denyVersion, Reason: "r"}}
 	if c.bit(3) {
 		l.Mirror.Allow = []Entry{{Package: c.pkg, Reason: "r"}}
@@ -61,10 +67,11 @@ func (c fuzzCase) layers() Layers {
 func (c fuzzCase) input(p *Policy) Input {
 	now := exampleNow
 	return Input{
-		Now:          now,
-		Confirmation: Confirmation{Held: !c.bit(12), Age: time.Duration(c.bits(13, 3)) * time.Second},
-		Policy:       p,
-		Feed:         Feed{Status: FeedStatus(c.bits(16, 2)), ReadAt: now.Add(-time.Duration(c.feedSeconds) * time.Second)},
+		Now: now,
+		Confirmation: Confirmation{Held: !c.bit(12), Age: time.Duration(c.bits(13, 3)) * time.Second,
+			MaxAge: DefaultConfirmationMaxAge},
+		Policy: p,
+		Feed:   Feed{Status: FeedStatus(c.bits(16, 2)), ReadAt: now.Add(-time.Duration(c.feedSeconds) * time.Second)},
 		Version: Version{
 			Package:        c.pkg,
 			Version:        c.version,
@@ -84,15 +91,34 @@ func denyMatches(entryPkg, entryVersion, pkg, version string) bool {
 	return entryPkg != "" && entryPkg == pkg && (entryVersion == "" || entryVersion == version)
 }
 
+// checkServed fails when a served version is not in normalized form or is named by the deny entry after the
+// normalizer of the package type ran on the entry.
+func checkServed(t *testing.T, c fuzzCase, d Decision) {
+	norm := c.normalizer()
+	if got, err := norm(c.pkg); err != nil || got != c.pkg {
+		t.Fatalf("served %q, which is not normalized: %+v", c.pkg, d)
+	}
+	entry, err := normalizeName(norm, c.denyPkg)
+	if err != nil {
+		t.Fatalf("served %q although the deny entry %q is refused: %+v", c.pkg, c.denyPkg, d)
+	}
+	if denyMatches(entry, c.denyVersion, c.pkg, c.version) {
+		t.Fatalf("served %q %q, which the deny entry %q %q names: %+v", c.pkg, c.version, c.denyPkg,
+			c.denyVersion, d)
+	}
+}
+
 func FuzzDecide(f *testing.F) {
-	f.Add("next", "16.5.2", "event-stream", "3.3.6", uint64(0b0100_0000_0000_0000_0010), int64(234900), int64(3600),
-		int64(86400), uint32(0))
-	f.Add("event-stream", "3.3.6", "event-stream", "3.3.6", uint64(0b0100_0000_0000_0001_0010), int64(1),
+	f.Add("next", "16.5.2", "event-stream", "3.3.6", uint64(1<<24|0b0100_0000_0000_0000_0010), int64(234900),
 		int64(3600), int64(86400), uint32(0))
-	f.Add("@acme/x", "1.0.0", "@acme/*", "", uint64(0b0110_0000_1100_0000_0010), int64(9999999), int64(0),
+	f.Add("event-stream", "3.3.6", "event-stream", "3.3.6", uint64(2<<24|0b0100_0000_0000_0001_0010), int64(1),
+		int64(3600), int64(86400), uint32(0))
+	f.Add("@acme/x", "1.0.0", "@acme/*", "", uint64(2<<24|0b0110_0000_1100_0000_0010), int64(9999999), int64(0),
 		int64(-5), uint32(60))
-	f.Add("chalk", "5.6.1", "x", "", uint64(0b1000_0000_0000_0000_0010_0000_1011_0011), int64(-30), int64(90000),
+	f.Add("chalk", "5.6.1", "x", "", uint64(3<<24|0b1000_0000_0000_0010_0000_1011_0011), int64(-30), int64(90000),
 		int64(100), uint32(7))
+	f.Add("event-stream", "3.3.6", "Event_Stream", "3.3.6", uint64(3<<24|0b0100), int64(400000), int64(60),
+		int64(0), uint32(0))
 	f.Fuzz(func(t *testing.T, pkg, version, denyPkg, denyVersion string, flags uint64, pubSeconds, feedSeconds,
 		expSec int64, cooldownSec uint32,
 	) {
@@ -113,8 +139,8 @@ func FuzzDecide(f *testing.F) {
 		if d.Action != wantAction {
 			t.Fatalf("code %q with action %v", d.Code, d.Action)
 		}
-		if d.Action == ActionServe && denyMatches(denyPkg, denyVersion, pkg, version) {
-			t.Fatalf("served %q %q, which the deny entry %q %q names: %+v", pkg, version, denyPkg, denyVersion, d)
+		if d.Action == ActionServe {
+			checkServed(t, c, d)
 		}
 		if again := Decide(in); again != d {
 			t.Fatalf("Decide is not deterministic: %+v, then %+v", d, again)
@@ -142,7 +168,7 @@ func TestDecideIgnoresOrder(t *testing.T) {
 		}
 		in := Input{
 			Now:          exampleNow.Add(time.Duration(rng.IntN(10*24*3600)-5*24*3600) * time.Second),
-			Confirmation: Confirmation{Held: true},
+			Confirmation: selfConfirmed,
 			Policy:       p,
 			Feed:         Feed{Status: FeedStatus(1 + rng.IntN(2)), ReadAt: exampleNow.Add(-time.Hour)},
 			Version: Version{Package: pkgs[rng.IntN(len(pkgs))], Version: versions[rng.IntN(len(versions))],
@@ -163,6 +189,7 @@ func richLayers() Layers {
 		Global: DefaultGlobal(),
 		Type: TypeLayer{
 			Kind:              TypeNPM,
+			Normalize:         NormalizeNPM,
 			PrivateNamespaces: []string{"@acme/*", "@acme/billing-*", "internal"},
 			Deny: []Entry{
 				{Package: "event-stream", Version: "3.3.6", Reason: "r"}, {Package: "evil*", Reason: "r"},

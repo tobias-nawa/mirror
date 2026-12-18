@@ -31,19 +31,18 @@ var mergeRejectCases = []struct {
 	{"unknown package type", func(l *Layers) { l.Type.Kind = TypeUnknown }, errUnknownType},
 	{"package type out of range", func(l *Layers) { l.Type.Kind = TypeWithoutCooldown + 1 }, errUnknownType},
 	{"negative feed age", func(l *Layers) { l.Global.FeedMaxAge = -1 }, errNegative},
-	{"negative confirmation age", func(l *Layers) { l.Global.ConfirmationMaxAge = -1 }, errNegative},
 	{"negative global cooldown", func(l *Layers) { l.Global.Cooldown = &negative }, errNegative},
 	{"negative mirror cooldown", func(l *Layers) { l.Mirror.Cooldown = &negative }, errNegative},
 	{"cooldown with a fraction", func(l *Layers) { l.Type.Cooldown = &fraction }, errFraction},
 	{"cooldown on an OCI type", func(l *Layers) {
-		l.Type = TypeLayer{Kind: TypeWithoutCooldown, Cooldown: days(1)}
+		l.Type = TypeLayer{Kind: TypeWithoutCooldown, Normalize: NormalizeExact, Cooldown: days(1)}
 	}, errNoCooldownType},
 	{"cooldown on an OCI mirror", func(l *Layers) {
-		l.Type = TypeLayer{Kind: TypeWithoutCooldown}
+		l.Type = TypeLayer{Kind: TypeWithoutCooldown, Normalize: NormalizeExact}
 		l.Mirror.Cooldown = days(1)
 	}, errNoCooldownType},
 	{"cooldown on an OCI package", func(l *Layers) {
-		l.Type = TypeLayer{Kind: TypeWithoutCooldown}
+		l.Type = TypeLayer{Kind: TypeWithoutCooldown, Normalize: NormalizeExact}
 		l.Packages = []PackageLayer{{Package: "pause", Cooldown: days(1)}}
 	}, errNoCooldownType},
 	{"dry run without an end", func(l *Layers) { l.Mirror.DryRun = &DryRun{On: true} }, errNoEnd},
@@ -56,7 +55,7 @@ var mergeRejectCases = []struct {
 	{"install scripts out of range", func(l *Layers) { l.Mirror.InstallScripts = ScriptsBlock + 1 },
 		errScriptsValue},
 	{"install scripts on a Go type", func(l *Layers) {
-		l.Type = TypeLayer{Kind: TypeWithCooldown, InstallScripts: ScriptsBlock}
+		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact, InstallScripts: ScriptsBlock}
 	}, errScriptsType},
 	{"deny entry without a reason", func(l *Layers) { l.Mirror.Deny = []Entry{{Package: "x"}} }, errEmptyField},
 	{"deny entry without a name", func(l *Layers) { l.Type.Deny = []Entry{{Reason: "r"}} }, errEmptyName},
@@ -142,7 +141,7 @@ func TestMergeCopiesTheEntries(t *testing.T) {
 
 func TestDefaultGlobal(t *testing.T) {
 	g := DefaultGlobal()
-	if *g.Cooldown != 72*time.Hour || g.FeedMaxAge != 24*time.Hour || g.ConfirmationMaxAge != 5*time.Second ||
+	if *g.Cooldown != 72*time.Hour || g.FeedMaxAge != 24*time.Hour ||
 		g.AllowMalwareRelease || g.DryRun == nil || g.DryRun.On {
 		t.Errorf("DefaultGlobal = %+v, want the values of the security defaults", g)
 	}

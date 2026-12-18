@@ -105,6 +105,21 @@ type Confirmation struct {
 	Held bool
 	// Age is the time since the node sent the question that the confirmation answers, on its own clock.
 	Age time.Duration
+	// MaxAge is the agreed confirmation age of the cluster, DefaultConfirmationMaxAge unless an operator set it. It
+	// is agreed cluster state, not mirror policy, so it is checked before the policy is read. 0 is allowed.
+	MaxAge time.Duration
+}
+
+// DefaultConfirmationMaxAge is the age of the confirmation a node needs to decide (decision 0037).
+const DefaultConfirmationMaxAge = 5 * time.Second
+
+// NameInput is what a decision by name depends on: the facts that exist before mirror asks an upstream.
+type NameInput struct {
+	Now          time.Time
+	Confirmation Confirmation
+	Policy       *Policy
+	// Package is the package name, normalized by the rule of the package type (see Normalizer).
+	Package string
 }
 
 // FeedStatus says whether the feed data lists a version. The zero value is unknown and blocks.
@@ -142,7 +157,8 @@ const (
 )
 
 // Version holds the facts of one version, or of one file where the package type gives the publish time per file.
-// Names and versions are compared byte for byte; the adapter normalizes them before.
+// Package is the normalized name: a name that the normalizer of the package type would change or refuse blocks.
+// Versions are compared byte for byte.
 type Version struct {
 	Package string
 	Version string

@@ -14,6 +14,9 @@ var (
 	exampleFeedAt = at("2026-12-18T11:00:00Z")
 )
 
+// selfConfirmed is the confirmation of a single node: its own, with the default age limit.
+var selfConfirmed = Confirmation{Held: true, MaxAge: DefaultConfirmationMaxAge}
+
 func at(s string) time.Time {
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil {
@@ -30,6 +33,7 @@ func days(n int) *time.Duration {
 func npmType() TypeLayer {
 	return TypeLayer{
 		Kind:              TypeNPM,
+		Normalize:         NormalizeNPM,
 		PrivateNamespaces: []string{"@acme/*"},
 		Deny:              []Entry{{Package: "event-stream", Version: "3.3.6", Reason: "incident"}},
 		Allow:             []Entry{{Package: "typescript", Reason: "trusted publisher"}},
@@ -46,10 +50,12 @@ func exampleLayers(mirror string) Layers {
 		l.Mirror = MirrorLayer{DryRun: &DryRun{On: true, Until: at("2026-12-31T00:00:00Z")}}
 	case "npm-internal":
 		l.Mirror = MirrorLayer{ServePrivateNamespaces: []string{"@acme/*"}}
-	case "go-main", "pypi-html":
-		l.Type = TypeLayer{Kind: TypeWithCooldown}
+	case "go-main":
+		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact}
+	case "pypi-html":
+		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizePyPI}
 	case "oci-main":
-		l.Type = TypeLayer{Kind: TypeWithoutCooldown}
+		l.Type = TypeLayer{Kind: TypeWithoutCooldown, Normalize: NormalizeExact}
 	}
 	return l
 }
@@ -152,7 +158,7 @@ func exampleInput(t testing.TB, e example) Input {
 	if feed == (Feed{}) {
 		feed = Feed{Status: FeedNotListed, ReadAt: exampleFeedAt}
 	}
-	return Input{Now: exampleNow, Confirmation: Confirmation{Held: true}, Policy: p, Feed: feed, Version: e.version}
+	return Input{Now: exampleNow, Confirmation: selfConfirmed, Policy: p, Feed: feed, Version: e.version}
 }
 
 func TestExamples(t *testing.T) {

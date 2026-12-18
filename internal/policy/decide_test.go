@@ -12,7 +12,7 @@ import (
 func baseCase() (Layers, Input) {
 	in := Input{
 		Now:          exampleNow,
-		Confirmation: Confirmation{Held: true},
+		Confirmation: selfConfirmed,
 		Feed:         Feed{Status: FeedNotListed, ReadAt: exampleFeedAt},
 		Version:      published("next", "16.5.2", "2026-12-15T18:55:01Z"),
 	}
@@ -89,7 +89,7 @@ var ageCases = []decideCase{
 		l.Mirror.Cooldown = new(time.Duration)
 	}, input: func(in *Input) { in.Version.PublishedKnown = false }, want: serve(CodeOK, 5)},
 	{name: "cooldown 0 on a Go mirror ends after check 4", layers: func(l *Layers) {
-		l.Type = TypeLayer{Kind: TypeWithCooldown, Cooldown: new(time.Duration)}
+		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact, Cooldown: new(time.Duration)}
 	}, want: serve(CodeOK, 4)},
 	{name: "package cooldown shorter than the mirror", layers: func(l *Layers) {
 		l.Mirror.Cooldown = days(7)
@@ -114,8 +114,9 @@ var walkCases = []decideCase{
 		l.Type.InstallScripts = ScriptsBlock
 		l.Mirror.InstallScripts = ScriptsFlag
 	}, input: func(in *Input) { in.Version.InstallScript = true }, want: block(CodeInstallScript, 5)},
-	{name: "install script check is npm only", layers: func(l *Layers) { l.Type = TypeLayer{Kind: TypeWithCooldown} },
-		input: func(in *Input) { in.Version.InstallScript = true }, want: cooldownBlock},
+	{name: "install script check is npm only", layers: func(l *Layers) {
+		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact}
+	}, input: func(in *Input) { in.Version.InstallScript = true }, want: cooldownBlock},
 	{name: "hash missing", input: func(in *Input) { in.Version.Hash = HashMissing }, want: block(CodeHashMissing, 4)},
 	{name: "hash seen first", input: func(in *Input) { in.Version.Hash = HashFirstSeen }, want: cooldownBlock},
 	{name: "release expires now", layers: func(l *Layers) {
@@ -255,7 +256,17 @@ func TestDecideCheckZero(t *testing.T) {
 		{name: "unknown hash state on a private name", input: func(in *Input) {
 			in.Version.Package = "@acme/billing-client"
 			in.Version.Hash = HashUnknown
-		}, want: unavailable},
+		}, want: block(CodePrivateNamespace, 1)},
+		{name: "stale confirmation without a policy", input: func(in *Input) {
+			in.Confirmation.Age = time.Hour
+			in.Policy = nil
+		}, want: noQuorum},
+		{name: "negative confirmation limit", input: func(in *Input) { in.Confirmation.MaxAge = -1 }, want: noQuorum},
+		{name: "confirmation limit 0 with age 0", input: func(in *Input) { in.Confirmation.MaxAge = 0 },
+			want: cooldownBlock},
+		{name: "name not normalized", input: func(in *Input) { in.Version.Package = "Next" }, want: unavailable},
+		{name: "name with a space", input: func(in *Input) { in.Version.Package = "next " }, want: unavailable},
+		{name: "name with a star", input: func(in *Input) { in.Version.Package = "next*" }, want: unavailable},
 	}
 	runDecideCases(t, tests)
 }
