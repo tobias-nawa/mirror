@@ -1,0 +1,108 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+// Package ecosystem holds the interface that every package type implements and the types of a package request
+// (docs/concepts/06-architecture.md, "The adapter interface"). It knows no single package type.
+//
+// An adapter parses hostile input. It reaches an upstream only through a Fetcher that the core gives it, and it
+// never sees the bytes of a package file: the core fetches, hashes, and stores those itself.
+package ecosystem
+
+import (
+	"context"
+	"io"
+	"time"
+)
+
+// Adapter is one package type, such as Go modules or npm. Its methods must be safe for concurrent use.
+type Adapter interface {
+	// Type is the first path segment on the repository port, for example "npm".
+	Type() string
+
+	// Rewrites is false when the upstream signs its metadata. The core then serves Metadata.Raw unchanged and
+	// never calls Render.
+	Rewrites() bool
+
+	// Parse maps the path after /<type>/<name>/ to a request, with no I/O. path is the decoded URL path, so a
+	// percent-encoded byte arrives as that byte. An unknown path is an error with the code CodeNotFound, and no
+	// upstream is asked.
+	Parse(method, path, accept string) (Request, error)
+
+	// Metadata fetches, through f only, the documents that answer req and parses them. An error carries a code
+	// (see Error); an error without one is an upstream-unavailable error.
+	Metadata(ctx context.Context, f Fetcher, req Request) (Metadata, error)
+
+	// Render writes the metadata in the form req asks for, without the versions in hidden, and with file URLs
+	// that point to base, the URL of this mirror. It returns ErrHidden, and writes nothing, when every version
+	// the answer could name is hidden. The core then answers with the block of the newest hidden version.
+	Render(w io.Writer, req Request, md Metadata, hidden map[string]bool, base string) error
+
+	// Refuse returns the answer for a block or an error, in the form the client of this type shows it. code is a
+	// reason code or an error code of docs/concepts/04-policy-model.md, and message is the text for the user.
+	Refuse(req Request, code, message string) Reply
+}
+
+// Kind says whether a request asks for metadata or for a package file.
+type Kind int
+
+// The kinds of a request. The zero value is not a kind, so a Request that Parse did not fill is never valid.
+const (
+	KindMetadata Kind = iota + 1
+	KindFile
+)
+
+// Request is a parsed package request.
+type Request struct {
+	Kind    Kind
+	Package string // empty when the metadata covers a whole repository
+	Version string // empty when the request names no version, as a version list does
+	Path    string // what the client asked for, after /<type>/<name>/
+	Form    string // the variant of the metadata the client asked for; empty when the type has one form
+}
+
+// Metadata is what an adapter read from the upstream for one request.
+type Metadata struct {
+	Raw      []byte    // the upstream document, byte for byte
+	Versions []Version // every version the document lists
+}
+
+// Version is one version of a package with its publish time and its files.
+type Version struct {
+	Package, Version string
+	Published        time.Time // zero when the upstream gives none
+	// Files is nil when the document that was read lists no files of the version, as a version list does. The
+	// files are then read and checked on the request for a file.
+	Files []File
+}
+
+// File is one file of a version.
+type File struct {
+	Path   string // where a client asks for the file
+	Source string // where the core fetches it: relative to the upstream URL, or absolute
+	Hashes []Hash // algorithm and value, as the upstream metadata or a trusted log states them
+}
+
+// Hash is one stated hash of a file. The algorithm names how the core computes the value; an adapter documents
+// each name it uses.
+type Hash struct {
+	Algorithm string
+	Value     string
+}
+
+// Reply is a complete answer to a client that the core sends as it is.
+type Reply struct {
+	Status      int
+	ContentType string
+	Body        []byte
+}
+
+// Fetcher is the only way an adapter reaches an upstream. The core implements it on internal/upstream and adds the
+// metadata cache, the limits, the credentials, and, where the adapter asks for it, decompression through
+// internal/archive. It must be safe for concurrent use: an adapter may fetch several documents at once.
+//
+// When the upstream answers that the document does not exist, Get returns an error for which
+// errors.Is(err, ErrNotFound) is true. Every other failure is an error of the core, which the adapter returns
+// as it is.
+type Fetcher interface {
+	Get(ctx context.Context, source, accept string) (io.ReadCloser, error)
+}
