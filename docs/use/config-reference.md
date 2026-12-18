@@ -2,9 +2,10 @@
 
 Every setting of the mirror config file: key, type, default, allowed values, and one example.
 
-Planned: the binary only prints its version today. Every example block is in the proposed format, decision open
-([open decisions](../concepts/07-configuration.md#open-decisions)). How the file, the database, and the admin web UI
-work together, and what happens on an error, is in [configuration](../concepts/07-configuration.md).
+Planned: the binary only prints its version today. The file is a strict subset of TOML
+([the format of the file](../concepts/07-configuration.md#the-format-of-the-file)). How the file, the database, and
+the admin web UI work together, and what happens on an error, is in
+[configuration](../concepts/07-configuration.md).
 
 ```sh
 mirror config init --output /etc/mirror/mirror.toml    # write the default file at the end of this page
@@ -14,22 +15,26 @@ mirror config reload --config /etc/mirror/mirror.toml  # apply a changed file to
 
 ## Types
 
-The types use only what every candidate format has, so the keys hold for each.
+A key is named by its path, such as `policy.cooldown`: in the file that is the key `cooldown` under the header
+`[policy]`. A value of another type is an error with line and column; nothing is converted.
 
 | Type | Written as | Example |
 |---|---|---|
 | boolean | `true` or `false` | `true` |
-| integer | a whole number | `1` |
-| string | text in double quotes | `"npm"` |
+| integer | a decimal number without a sign, an underscore, or a prefix | `1` |
+| string | text on one line, in double or single quotes | `"npm"` |
 | duration | a string: a whole number and one unit, `m` (minutes), `h` (hours), or `d` (24 hours); `"0"` needs no unit | `"3d"` |
 | size | a string: a whole number and `MB`, `GB`, `TB` (powers of 1000) or `MiB`, `GiB`, `TiB` (powers of 1024) | `"50GB"` |
 | percent | a string: a whole number from 0 to 99 and `%` | `"10%"` |
-| time | a string: date and time with a zone, as in [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) | `"2026-12-19T00:00:00Z"` |
+| time | a string, not a TOML date: date and time with a zone, as in [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) | `"2026-12-19T00:00:00Z"` |
 | path | a string; a relative path counts from the working directory of the process | `"/var/lib/mirror/storage"` |
 | IP address | a string: an IPv4 or IPv6 address, no host name and no port | `"127.0.0.1"` |
 | URL | a string: `https` only, no user, password, query, or fragment | `"https://pypi.org/simple/"` |
 | secret reference | a string: `"file:<absolute path>"` or `"env:<NAME>"` ([rules](../concepts/07-configuration.md#secrets)) | `"env:MIRROR_OIDC_CLIENT_SECRET"` |
-| list | values of one type in square brackets | `["openid", "email"]` |
+| list | strings in square brackets; a list holds nothing but strings | `["openid", "email"]` |
+
+Names: a mirror name or a role that does not exist stops the start. A package name with a character outside ASCII is
+accepted and reported as a warning.
 
 ## Levels
 

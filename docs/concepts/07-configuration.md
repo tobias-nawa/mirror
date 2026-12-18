@@ -3,8 +3,9 @@
 How mirror gets its settings from a config file, the database, and the admin web UI, and how to run it without a
 web UI.
 
-Planned design: the binary only prints its version today. Every example block is in the proposed format, decision
-open ([Open decisions](#open-decisions)). Every key is in the [config reference](../use/config-reference.md).
+Planned design: the binary only prints its version today. The file is a strict subset of TOML
+([The format of the file](#the-format-of-the-file)). Every key is in the
+[config reference](../use/config-reference.md).
 
 ## Run without a web UI
 
@@ -52,7 +53,7 @@ For each key, the first source in this order that has a value
 
 | Order | Source | Example for the global cooldown | Effective | In the admin web UI |
 |---|---|---|---|---|
-| 1 | config file | the file has `policy.cooldown = "7d"` | 7 days | read-only, marked "from the config file" |
+| 1 | config file | the file has `cooldown = "7d"` under `[policy]` | 7 days | read-only, marked "from the config file" |
 | 2 | database | the file does not set it; an admin saved 5 days in the UI | 5 days | can be changed |
 | 3 | built-in default | nobody set it | 3 days | can be changed, marked "default" |
 
@@ -63,9 +64,33 @@ For each key, the first source in this order that has a value
 | Lists are merged by entry. | `[[exemptions]]`, `[[pins]]`, `policy.allow`, `policy.deny`, and `private_namespaces`: entries from the file are read-only, and the UI adds and removes its own. If both hold the same entry, the one from the file counts. |
 | Start settings exist only in the file. | Storage, database, the three servers with their switches, and logging are needed before the database is open, or decide what can be reached at all. The UI shows them read-only. |
 | Users and tokens exist only in the database. | The file has no key for a password or a token. |
-| The source is decided per key, before inheritance. | The file sets `policy.cooldown = "7d"`. An admin sets the cooldown of the mirror `npmjs` to 1 day in the UI. These are two keys, so both are in force; `docs/concepts/04-policy-model.md` defines which one applies to a request. To fix the cooldown of a mirror, set it for that mirror in the file. |
+| The source is decided per key, before inheritance. | The file sets `cooldown = "7d"` under `[policy]`. An admin sets the cooldown of the mirror `npmjs` to 1 day in the UI. These are two keys, so both are in force; `docs/concepts/04-policy-model.md` defines which one applies to a request. To fix the cooldown of a mirror, set it for that mirror in the file. |
 | A write to a key from the file is refused. | The UI disables the field. The admin API answers with an error that names the key and the file, and stores nothing. |
-| An entry that points to nothing has no effect. | An exemption in the file for a mirror that was removed in the UI is ignored and listed as a warning at start, at a reload, and in `mirror config show`. |
+| A name in the file must exist. | An exemption or a pin in the file for a mirror that neither the file nor the database has is refused, at the start and at a reload. What `mirror config check` reports without the database is an [open decision](#others). |
+
+## The format of the file
+
+The config file is a strict subset of [TOML 1.0.0](https://toml.io/en/v1.0.0), read by a parser of mirror's own on
+the standard library ([decision 0020](../decisions/0020-config-file-format.md)). Every file that mirror accepts is
+valid TOML, and a TOML tool reads it with the same values. mirror refuses some valid TOML, and the message says how
+to write it.
+
+| Accepted | Refused |
+|---|---|
+| comments | dotted keys left of `=` |
+| `[table]` and `[[list]]` headers with dotted names | inline tables |
+| bare and double-quoted keys | strings over several lines |
+| strings on one line, in double or single quotes | floats, dates, and times |
+| unsigned decimal integers | integers with a sign, an underscore, or a base prefix |
+| `true` and `false` | lists of anything but strings |
+| lists of strings | |
+
+- An unknown key, a key in another case, a key defined twice, and a value of the wrong type are errors with line and
+  column, at the start and at a reload. Nothing is converted from one type to another.
+- A file that mirror reads differently from what the operator wrote can turn a control off without a message.
+  `Cooldown = "0"` after `cooldown = "7d"` must not set the cooldown to 0.
+- A key is named by its path here and in the reference, such as `policy.cooldown`. In the file that is the key
+  `cooldown` under the header `[policy]`.
 
 ## A broken file stops the start
 
@@ -76,26 +101,32 @@ entry or the longer cooldown that the operator wrote.
 | Check | Refused |
 |---|---|
 | The named file can be read | `MIRROR_CONFIG` points to a path that does not exist |
-| Syntax | a missing quote; a key that is defined twice |
+| Syntax, inside the subset | a missing quote; a key that is defined twice; an inline table |
 | The database has its key file | the database exists and the file of `database.key_file` does not |
 | `version` | missing; `version = 2` on a binary that reads version 1 |
-| Every key and table is known | `cooldwon = "7d"` |
+| Every key and table is known, in the exact spelling | `cooldwon = "7d"`; `Cooldown = "7d"` |
 | Types and allowed values | `cooldown = 3`; `mode = "auto"` in `[cache]`; an upstream that is not an `https` URL |
+| Names are known | a role in `[oidc.role_map]` that does not exist; an exemption for a mirror that does not exist |
 | Keys fit together | a mirror without `upstream`; a cooldown on an OCI mirror; `tls = "certificate"` without the two files; a shorter cooldown without `reason` |
 | The CA is complete | the folder of `tls.ca_dir` holds the CA certificate without the CA key |
 | Secret references | a plain value where a reference is required; an unset environment variable |
 
-Each finding is one line: the file, the line, what is wrong, and what to do.
+Each finding is one line: the file, the line and column, what is wrong, and what to do.
 
 ```text
-mirror.toml:1: unsupported config version 2. This mirror reads version 1. Use a file with version = 1.
-mirror.toml:14: unknown key `cooldwon` in [policy]. Fix the key and start again.
-mirror.toml:9: user.tls is "certificate" and tls_cert_file is not set. Set both files, or remove the tls line.
-mirror.toml:27: mirrors.docker-hub.policy.cooldown: the package type oci has no cooldown. Remove the key.
-mirror.toml:33: oidc.client_secret must be a reference (file: or env:). Move the value to a file and name the file.
+mirror.toml:1:11: unsupported config version 2. This mirror reads version 1. Use a file with version = 1.
+mirror.toml:14:1: unknown key `cooldwon` in [policy]. Fix the key and start again.
+mirror.toml:15:1: unknown key `Cooldown` in [policy]. Keys are matched exactly. Write cooldown.
+mirror.toml:18:1: dotted key `policy.cooldown`. Write cooldown under the header [policy].
+mirror.toml:9:7: user.tls is "certificate" and tls_cert_file is not set. Set both files, or remove the tls line.
+mirror.toml:27:1: mirrors.docker-hub.policy.cooldown: the package type oci has no cooldown. Remove the key.
+mirror.toml:33:17: oidc.client_secret must be a reference (file: or env:). Move the value to a file, name the file.
 ```
 
 The last message does not repeat the value: a pasted password must not reach the terminal or the log.
+
+A package name with a character outside ASCII is accepted and reported as a warning, by `mirror config check`, at
+the start, and at a reload: a look-alike letter in a deny entry would block nothing.
 
 Every port uses TLS without any setting, with a certificate from the CA of mirror
 ([decision 0019](../decisions/0019-tls-on-by-default.md)). Plain HTTP is never a fallback: a port with `tls = "off"`
@@ -132,7 +163,7 @@ SHA-256 fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 
 | Case | Result |
 |---|---|
-| A check fails, in step 1 or 2 | Nothing changes and the running settings stay in force. The findings name line and reason. Exit code 1. |
+| A check fails, in step 1 or 2 | Nothing changes and the running settings stay in force. The findings name line, column, and reason. Exit code 1. |
 | A new listener cannot be opened, for example because the port is in use | Nothing changes, and the old listeners stay open. Exit code 1. |
 | A key that needs a restart has another value | The reload is refused as a whole and names the key. After a reload, the running settings always equal the file. |
 | No mirror runs with this file | Exit code 1. |
@@ -149,8 +180,8 @@ SHA-256 fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 - An unknown version stops the start. A newer file can hold rules that this binary cannot apply.
 - Within version 1, keys are only added, each with a default that keeps the behavior. Removing or renaming a key, or
   changing what it means, needs version 2. mirror never rewrites the file.
-- An unknown key stops the start, and the message names the key and the line. A misspelled `cooldown` or `deny` would
-  otherwise leave the default in force while the operator believes the stricter rule applies.
+- An unknown key stops the start, and the message names the key, the line, and the column. A misspelled `cooldown`
+  or `deny` would otherwise leave the default in force while the operator believes the stricter rule applies.
 
 ## Secrets
 
@@ -212,7 +243,7 @@ of that document.
 | `mirror config check [--skip-secrets]` | Runs every check of the start, including reading the secret references. Opens no port and no database, and contacts no upstream. `--skip-secrets` checks only the form of the references, for a machine that does not hold the secrets. | `ok: <path>, version 1, <n> mirrors`, or the findings; expired exemptions as warnings, which keep exit code 0 | a secret, also not in a finding |
 | `mirror config reload` | Applies a changed file to the running mirror, as [Reload](#reload) says. | `reloaded <path>: <n> keys changed`, then one line per key | a secret, also not as an old or new value |
 | `mirror config ca` | Prints where the CA certificate is. Exit 1 if no CA exists yet. | the path of the CA certificate and its SHA-256 fingerprint | the CA key or its content |
-| `mirror config show` | Prints the effective value of every setting from the file, the database, and the defaults. | one line per key: `<key> = <value>  # default`, `# file`, or `# database` | a secret: it prints the reference, or `(set in the database)`; no user, token, or key file content |
+| `mirror config show` | Prints the effective value of every setting from the file, the database, and the defaults. | one line per key: its path, its value, and `default`, `file`, or `database`; the output is a list, not a config file | a secret: it prints the reference, or `(set in the database)`; no user, token, or key file content |
 | `mirror token create --kind pull --name <name> [--mirror <name>]... [--expires <duration>]` | Creates a machine pull token for all mirrors, or for the named ones. It expires after `auth.token_expiry` unless `--expires` says otherwise. | the token on stdout and nothing else there; its ID and expiry on stderr | the token a second time: no command, log, or API shows it again |
 | `mirror token create --kind api --name <name> --scope <scope>... [--expires <duration>]` | Creates a machine API token with the named scopes. Exit 1 for a scope that no token may hold. | as above | as above |
 | `mirror token rotate <id>` | Creates the successor of a token. The old one works for `auth.token_rotation_overlap` more. | the new token on stdout | the old token |
@@ -229,33 +260,8 @@ Every `mirror token` and `mirror user` command that changes something writes an 
 
 ### File format
 
-| | TOML | JSON | JSON with comments |
-|---|---|---|---|
-| Comments | yes: `#` to the end of the line ([TOML 1.1.0](https://toml.io/en/v1.1.0#comment)) | none in the grammar ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)); `mirror config init` could not write a commented file | `//` and `/* */`; a pass of our own replaces them with spaces before the parser runs |
-| Parser | a third-party module; the Go 1.27.5 standard library has no TOML parser | [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) from the standard library | our pass, then `encoding/json/v2` |
-| A key defined twice | invalid by the [specification](https://toml.io/en/v1.1.0#keys) | rejected: `duplicate object member name` | as JSON |
-| Unknown key | both modules below report it | rejected with the option `RejectUnknownMembers` | as JSON |
-| Line in a message | from the module; for an unknown key see the table below | both errors carry a byte offset and the path of the key; mirror computes the line | as JSON; the spaces keep every offset |
-| Editing by hand | one line per value; lists of entries need no brackets or commas | every key in quotes, braces and commas, no comma after the last entry | as JSON |
-| Other tools | every TOML tool reads the file | every JSON tool reads the file | not a standard format: JSON tools refuse the file |
-| Cost | an accepted issue, a hash pin, a row in [licenses.md](../contribute/licenses.md), and a decision record ([decision 0001](../decisions/0001-go-static-binary-few-dependencies.md)) | none | code of our own that needs tests and a fuzz target |
-
-The JSON rows were checked with Go 1.27.5: a test program got both errors from `json.UnmarshalRead`, and a comment in
-the input is a syntax error. The other formats with comments in the Go standard library are `encoding/xml` and
-comment lines in `encoding/csv`.
-
-TOML modules, read from their sources on 2026-12-18:
-
-| Module | Version | License | Requires | Lines of Go without tests | Unknown key |
-|---|---|---|---|---|---|
-| [`github.com/BurntSushi/toml`](https://github.com/BurntSushi/toml) | v1.6.0 (2025-12-18) | MIT | no other module | about 5,600 | `MetaData.Undecoded` lists the keys, without a line |
-| [`github.com/pelletier/go-toml/v2`](https://github.com/pelletier/go-toml) | v2.4.3 (2026-07-05) | MIT | no other module | about 8,700 | `Decoder.DisallowUnknownFields` gives line and column for each key |
-
-Both state support for TOML 1.1.0, report the line of a syntax error, and do not import `unsafe`.
-
-Recommendation: TOML, because operators write deny entries and exemptions by hand, also during an incident, and a
-standard format with comments costs one module that requires no other; JSON with comments is the choice if the config
-file must add no dependency. The key names and types in the reference hold for every option.
+Decided: [decision 0020](../decisions/0020-config-file-format.md). The file is a strict subset of TOML 1.0.0, read by
+a parser of mirror's own with no dependency. The rule is in [The format of the file](#the-format-of-the-file).
 
 ### Others
 
@@ -267,6 +273,7 @@ file must add no dependency. The key names and types in the reference hold for e
 | A setting or list entry in the database, with the admin web UI and the admin API off | a start setting that makes mirror ignore every setting in the database (users and tokens stay), or a command that removes one | without either, an exemption or a mirror that was once added in the UI stays in force and only `mirror config show` reveals it | the start setting: the file is then the whole truth |
 | Name constraints on the CA certificate | none, or limit the CA to the names of `tls.names` | without them a stolen CA key signs a certificate for any name that a client of this mirror then trusts; whether the package clients and browsers enforce them is not tested | test with the real clients, then decide |
 | Port numbers | any three free ports | `repository.port`, `user.port`, and `admin.port` have no default until the decision; on Linux a port below 1024 needs an extra right to bind ([ip(7)](https://man7.org/linux/man-pages/man7/ip.7.html)) | three fixed ports above 1023 |
+| A mirror name in the file that the file does not define | `mirror config check` reports it as a warning, or every mirror that an entry in the file names must be defined in the file | `mirror config check` opens no database, so with a warning a wrong name passes the check and then stops the start or fails the reload; with the requirement the check finds every wrong name, and an exemption for a mirror made in the UI is added in the UI | the requirement, because a file that passed the check must not stop the start |
 | OIDC library; encryption of cached files | open decision 1 of `docs/concepts/05-roles-and-auth.md`; the open decision of `docs/concepts/09-storage-and-cache.md` | the `[oidc]` keys hold for either OIDC option; cache encryption has no key in version 1 | none here |
 
 ## Web UI actions and their equivalents
