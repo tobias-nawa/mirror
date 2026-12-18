@@ -13,7 +13,7 @@ trusting the build machine.
 
 ## Consequences
 
-- No tag and no release exist until then. A tag ruleset protects release tags in the meantime.
+- No tag and no release exist until then. A tag ruleset will protect release tags from the start.
 - Reproducible builds use `CGO_ENABLED=0` ([0001](0001-go-static-binary-few-dependencies.md)) and fixed build settings.
 - The release process is documented before the first release.
 

@@ -8,8 +8,8 @@ releases, including security fixes, arrive later.
 
 ## Decision
 
-Decision: the default cooldown for new versions is 3 days, because it balances protection against delayed fixes: a
-longer period delays more fixes.
+Decision: the default cooldown for new versions is 3 days, because most hijacked releases are found and removed
+within that time, and a longer period mainly delays more security fixes.
 
 Alternative considered: 7 days. A longer cooldown blocks slightly more hijacked releases, but it delays about twice as
 many security fixes. Exemptions exist for urgent fixes.
