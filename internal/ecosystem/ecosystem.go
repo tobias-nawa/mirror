@@ -108,6 +108,10 @@ type Reply struct {
 	Status      int
 	ContentType string
 	Body        []byte
+	// Notice is one line of printable ASCII that the client prints to its user when it finds it in the response
+	// header NoticeHeader, for a client that ignores the body of an error answer, as NuGet prints X-NuGet-Warning.
+	// The core sends the header when both are set and NoticeHeader starts with "X-".
+	NoticeHeader, Notice string
 }
 
 // Fetcher is the only way an adapter reaches an upstream. The core implements it on internal/upstream and adds the

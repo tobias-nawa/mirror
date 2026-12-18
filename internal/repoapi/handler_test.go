@@ -293,3 +293,40 @@ func TestNewPanics(t *testing.T) {
 		})
 	}
 }
+
+// A refusal sends the notice header of the adapter when its name and value are safe, and never lets it replace a
+// header that every answer has.
+func TestRefuseNotice(t *testing.T) {
+	cases := []struct {
+		name, header, value, want string
+	}{
+		{"sent", "X-NuGet-Warning", "mirror: cooldown-active: wait 2 days", "mirror: cooldown-active: wait 2 days"},
+		{"lower-case prefix", "x-nuget-warning", "w", "w"},
+		{"not X-", "Warning", "w", ""},
+		{"no name after X-", "X-", "w", ""},
+		{"space in name", "X-A B", "w", ""},
+		{"line feed in value", "X-NuGet-Warning", "a\nSet-Cookie: x", ""},
+		{"non-ASCII value", "X-NuGet-Warning", "caf\u00e9", ""},
+		{"empty value", "X-NuGet-Warning", "", ""},
+		{"too long", "X-NuGet-Warning", strings.Repeat("a", maxNotice+1), ""},
+		{"common header", "X-Content-Type-Options", "sniff", "nosniff"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := ecosystem.Reply{Status: 403, Body: []byte("x"), NoticeHeader: tc.header, Notice: tc.value}
+			core := &fakeCore{answer: func(Request) Answer {
+				return Answer{Outcome: OutcomeRefuse, Code: "cooldown-active", Message: "m"}
+			}}
+			h := New(core, Options{Adapters: []ecosystem.Adapter{&fakeAdapter{typ: "go", reply: &reply}}})
+			w := do(h, "GET", "/go/main/x")
+			name := tc.header
+			if name == "" || strings.ContainsAny(name, " ") {
+				name = "X-NuGet-Warning"
+			}
+			if got := w.Header().Get(name); got != tc.want {
+				t.Fatalf("header %s = %q, want %q", name, got, tc.want)
+			}
+			checkCommon(t, w)
+		})
+	}
+}

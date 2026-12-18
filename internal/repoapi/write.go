@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 )
@@ -104,7 +105,26 @@ func writeReply(w http.ResponseWriter, r *http.Request, reply ecosystem.Reply, c
 	if ct == "" {
 		ct = octetStream
 	}
+	if noticeAllowed(reply.NoticeHeader, reply.Notice) {
+		w.Header().Set(reply.NoticeHeader, reply.Notice)
+	}
 	writeBody(w, r, reply.Status, ct, reply.Body)
+}
+
+// maxNotice bounds the value of a notice header. Starting value.
+const maxNotice = 2048
+
+// noticeAllowed reports whether the notice of a reply may be sent: a header name of "X-" and ASCII letters, digits,
+// and "-", and a value of printable ASCII, so no value can end the header or reach a terminal as a control
+// character. writeBody sets the headers of every answer after it, so a notice cannot replace one of them.
+func noticeAllowed(name, value string) bool {
+	if len(name) < 3 || len(name) > 64 || !strings.EqualFold(name[:2], "X-") || value == "" || len(value) > maxNotice {
+		return false
+	}
+	badName := strings.ContainsFunc(name, func(r rune) bool {
+		return !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || r == '-')
+	})
+	return !badName && !strings.ContainsFunc(value, func(r rune) bool { return r < ' ' || r > '~' })
 }
 
 // replyAllowed reports whether a refusal may have status. It must be an error status (RFC 9110, section 15). It
