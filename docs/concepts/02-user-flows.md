@@ -17,41 +17,47 @@ planned design; the binary only prints its version today.
 - The roles are reader, developer, security admin, and admin; files and commands write `reader`, `developer`,
   `security-admin`, and `admin`. `docs/concepts/05-roles-and-auth.md` defines their rights. Each role includes the
   rights of the one before it, and a flow names the lowest role that may do a step.
+- The user web UI is on the user port and the admin web UI is on the admin port
+  ([decision 0015](../decisions/0015-three-ports.md)). The admin web UI also has every page of the user web UI. A
+  step names the web UI it happens on.
 - A block or an error carries a reason code and a message as `docs/concepts/04-policy-model.md` defines them.
 - Every step that changes something writes an entry to the audit log.
-- Every step on a screen can also be done in the config file, on the command line, or through the admin API under
-  `/api/v1` ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)).
+- Every step on a screen can also be done in the config file, on the command line, or through the API of the same
+  port ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)).
 
 ## 1. First start and setup
 
 - Actor: operator, who becomes the first admin.
 - Precondition: mirror is installed and no database exists.
-- Screens: `setup-wizard`, `login`, `dashboard`.
-- Commands: `mirror serve`. Without the web UI, `mirror user add <name> --role admin` creates the first admin
+- Screens: `setup-wizard`, `login`, `dashboard`, all on the admin web UI.
+- Commands: `mirror serve`. Without the admin web UI, `mirror user add <name> --role admin` creates the first admin
   ([flow 6](#6-headless-operation)).
 
 1. The operator runs `mirror serve`. No config file is needed: the built-in defaults apply
    (`docs/concepts/03-security-defaults.md` lists them). The defaults contain no mirror.
 2. mirror creates the encrypted database, its key file, and the file with the setup code. Then it opens the
-   repository port and the admin port. The admin port listens on loopback only.
+   repository port, the user port, and the admin port. Without a config file each of them listens on loopback and
+   speaks plain HTTP ([decision 0016](../decisions/0016-tls-off-loopback.md)).
 3. No user exists, so mirror is in setup mode: every page on the admin port leads to `setup-wizard`. The repository
-   port answers every package request with 401, because no token exists.
+   port answers every package request with 401, because no token exists, and nobody can log in on the user port.
 4. The operator reads the setup code from its file on the host and opens the admin port in a browser on the host, or
    through an SSH tunnel from another machine.
 5. `setup-wizard`, step 1: the setup code, then name and password of the first admin, a local account.
 6. `setup-wizard`, step 2: the security defaults that are on, read only: login required, cooldown 3 days, block
-   without a publish time, admin port on loopback. There is nothing to choose. A security admin changes them later on
+   without a publish time, every port on loopback. There is nothing to choose. A security admin changes them later on
    `security-defaults`.
 7. `setup-wizard`, step 3, optional: add the first mirror ([flow 2](#2-add-an-upstream-as-a-mirror)).
 8. The wizard ends on `login`. After the login the admin sees `dashboard`. Setup mode ends when the first admin
    exists; mirror deletes the setup code.
+9. To serve other machines, the operator gives the repository port and the user port an address in the config file,
+   each with a certificate or the reverse proxy setting ([flow 6](#6-headless-operation)).
 
 | What can go wrong | Result |
 |---|---|
 | The config file has an error | mirror does not start and prints the line and the reason |
 | A database exists and its key file is missing or unreadable | mirror does not start; it never creates a new key for an existing database |
-| One of the two ports is in use | mirror does not start; it never runs with one port |
-| The browser runs on another machine | no connection; binding the admin port to another address is an explicit setting ([decision 0004](../decisions/0004-two-ports.md)) |
+| One of the ports is in use | mirror does not start; it never runs without a port that is turned on |
+| The browser runs on another machine | no connection: the admin port is on loopback until the operator sets another address for it |
 | The setup code is wrong | the wizard creates no account |
 | Another account on the host opens the wizard first | it cannot read the file with the setup code, so it creates no account |
 | The password breaks a rule of `docs/concepts/05-roles-and-auth.md` | the wizard names the rule and creates no account |
@@ -60,8 +66,8 @@ planned design; the binary only prints its version today.
 ## 2. Add an upstream as a mirror
 
 - Actor: admin.
-- Precondition: logged in on the admin port.
-- Screens: `mirrors-list`, `mirror-add`, `mirror-detail`.
+- Precondition: logged in on the admin web UI.
+- Screens: `mirrors-list`, `mirror-add`, `mirror-detail`, on the admin web UI.
 - Commands: `mirror config check`, when the mirror is an entry in the config file ([flow 6](#6-headless-operation)).
 
 1. `mirrors-list`: "Add mirror" opens `mirror-add`.
@@ -70,9 +76,10 @@ planned design; the binary only prints its version today.
 4. Upstream URL, for example `https://registry.npmjs.org`. A credential is entered only when the upstream needs one.
    It is stored as a secret and never shown again.
 5. Policy: inherit, or override single values. The form shows each effective value and where it comes from, for
-   example "cooldown 3 days, from the global level". OCI and Linux distribution types have no cooldown field
-   ([decision 0005](../decisions/0005-default-cooldown.md)). The mirror can start in dry run. A security admin can
-   change the policy later on `mirror-detail`.
+   example "cooldown 3 days, from the global level". A value that relaxes the policy, such as a shorter cooldown,
+   needs a reason ([decision 0017](../decisions/0017-operators-set-their-policy.md)). OCI and Linux distribution
+   types have no cooldown field ([decision 0005](../decisions/0005-default-cooldown.md)). The mirror can start in dry
+   run. A security admin can change the policy later on `mirror-detail`.
 6. Save. mirror checks the input, sends one test request to the upstream through the SSRF-safe client, and stores
    the mirror.
 7. `mirror-detail` shows the mirror, its policy, and a link to `client-setup` ([flow 3](#3-connect-a-client)).
@@ -88,15 +95,16 @@ planned design; the binary only prints its version today.
 ## 3. Connect a client
 
 - Actor: developer for their own machine, admin for a pipeline.
-- Precondition: a mirror exists and the actor can log in to the web UI ([open decisions](#open-decisions)).
-- Screens: `login`, `client-setup`, `tokens`.
+- Precondition: a mirror exists. A client on another machine needs the repository port on an address it can reach,
+  which takes TLS (decision 0016).
+- Screens: `login`, `client-setup`, `tokens`. A developer uses the user web UI, an admin the admin web UI.
 - Commands: `mirror token create --name <name>`.
 
 1. `client-setup`, open to every role: choose the mirror. The page shows the snippet for its package type, with the
    address under which clients reach the repository port.
-2. `tokens`: a developer creates a personal pull token. An admin creates a machine pull token with a name, for
-   example `ci-build`. A pull token is read only, works on the repository port only, and expires after 90 days unless
-   another date is set. It is shown once.
+2. `tokens`: a developer creates a personal pull token on the user web UI. An admin creates a machine pull token on
+   the admin web UI, with a name such as `ci-build`. A pull token is read only, works on the repository port only,
+   and expires after 90 days unless another date is set. It is shown once.
 3. Put the snippet and the token on the client.
 4. Run an install. The row of the token on `tokens` shows its last use.
 
@@ -138,7 +146,7 @@ password <token>
 |---|---|
 | The token is missing, wrong, expired, or revoked | 401 on every request; the answer does not say whether the package exists |
 | The token was not copied while it was shown | it cannot be shown again; create a new one and revoke the old one |
-| The client reaches the repository port over HTTP | `go` sends credentials only over HTTPS ([Go modules reference](https://go.dev/ref/mod#private-module-proxy-auth)), so the request gets 401; TLS on the ports is open decision 2 of `docs/concepts/03-security-defaults.md` |
+| A `go` client on the host uses the repository port over plain HTTP on loopback | `go` sends credentials only over HTTPS ([Go modules reference](https://go.dev/ref/mod#private-module-proxy-auth)), so the request gets 401; give the port a certificate |
 | `GOPROXY` lists a second entry, such as `direct` | `go` asks the next entry after a 404 or 410 ([Go modules reference](https://go.dev/ref/mod#goproxy-protocol)), so a module that mirror answers with `not-found` comes from a source that mirror neither checks nor records; the snippet has one entry |
 | The client keeps another index, such as `extra-index-url` in pip | those requests bypass mirror; blocking direct access to registries is a network setting of the operator |
 
@@ -146,7 +154,8 @@ password <token>
 
 - Actor: a developer asks, a security admin decides.
 - Precondition: the client is connected ([flow 3](#3-connect-a-client)) and the cooldown blocks the version.
-- Screens: `blocked-page`, `login`, `package-detail`, `exemptions`.
+- Screens: `login`, `blocked-page`, and `package-detail` on the user web UI; `exemptions` on the user web UI for
+  the request and on the admin web UI for the decision.
 - Commands: `mirror config check`, when the exemption is an entry in the config file.
 
 Example: the files of `requests` 2.32.4 were uploaded to PyPI on 2025-06-09 at 16:43 UTC
@@ -163,17 +172,20 @@ serves its wheel from 2025-06-12T16:43:05Z.
    Retry after 2025-06-12T16:43:05Z, or ask an admin for an exemption.
    ```
 
-   Whether a client prints this text is decided per package type (`docs/concepts/04-policy-model.md`).
-3. A developer who can reach the web UI ([open decisions](#open-decisions)) opens `blocked-page` after `login`. It
+   When the public address of the user port is configured, the error also carries a link to the page of this version
+   on the user web UI. Without that setting it has no link. Whether a client prints the text is decided per package
+   type (`docs/concepts/04-policy-model.md`).
+3. The developer opens `blocked-page` on the user web UI, through the link or `package-detail`, after `login`. It
    shows "blocked: too new, 2 of 3 days", the code `cooldown-active`, the publish time, and the time the block ends.
-   `package-detail` shows the same for every version. Waiting until then needs no action.
+   Waiting until then needs no action.
 4. The developer chooses "Ask for an exemption" and gives a reason, here "fixes CVE-2024-47081". This creates an
-   exemption request: a recorded ask that lets nothing through. The version stays blocked.
-5. A security admin opens `exemptions`, which lists open requests first. `package-detail` shows the publish time, the
-   files with their hashes, and the feed result of the version.
-6. A security admin who is not the requester approves with an expiry time, or rejects with a reason. The form
-   proposes the end of the cooldown as the expiry. The exemption covers exactly `requests` 2.32.4 in the mirror
-   `pypi-org`. Its owner is the developer who asked.
+   exemption request: a recorded ask that lets nothing through. The version stays blocked. The developer sees the
+   request and its state on `exemptions`.
+5. A security admin opens `exemptions` on the admin web UI, which lists open requests first. `package-detail` shows
+   the publish time, the files with their hashes, and the feed result of the version.
+6. A security admin who is not the requester approves with an expiry time, or rejects with a reason. This works on
+   the admin port only. The form proposes the end of the cooldown as the expiry. The exemption covers exactly
+   `requests` 2.32.4 in the mirror `pypi-org`. Its owner is the developer who asked.
 7. The developer runs the install again. For each file mirror verifies the hash, writes the audit log entry with the
    code `exemption`, and then sends the file.
 8. When the exemption expires, the version is decided as if the exemption did not exist.
@@ -183,48 +195,47 @@ An exemption written in the config file skips steps 4 to 6: the review of the fi
 
 | What can go wrong | Result |
 |---|---|
-| The block has the code `private-namespace`, `deny-list`, `malware`, `feed-unavailable`, `hash-missing`, or `hash-mismatch` | no exemption is offered: an exemption lifts the publish time check and the cooldown, nothing else. A changed hash has no override in the web UI |
+| The block has the code `private-namespace`, `deny-list`, `malware`, `feed-unavailable`, `hash-missing`, or `hash-mismatch` | no exemption is offered: an exemption lifts the publish time check and the cooldown, nothing else. A changed hash has no override in a web UI |
 | The version has no publish time (`publish-time-missing`) | an exemption can be asked for and lifts the block; when it expires, the version is blocked again |
 | The request names a range or a tag, such as `2.32.*` or `latest` | rejected: an exemption is for one exact version |
 | The approval has no expiry time, or one in the past | rejected |
 | The requester tries to approve the request | rejected; an installation with one person is open decision 4 of `docs/concepts/05-roles-and-auth.md` |
 | The feed reports the version after the approval | blocked with `malware` from the next request in spite of the exemption; cached files go to quarantine |
 | Nobody decides | the version stays blocked; the request closes when the cooldown ends |
-| The developer cannot reach the web UI | the developer asks outside mirror, and the operator writes the exemption into the config file ([flow 6](#6-headless-operation)) |
+| The user web UI is turned off | the error has no link; the developer asks outside mirror, and the operator writes the exemption into the config file ([flow 6](#6-headless-operation)) |
 
 ## 5. Incident response
 
 - Actor: security admin.
 - Precondition: a report names a version as malicious. The feed does not have to list it yet.
-- Screens: `package-detail`, `audit-log`, `tokens`, `quarantine-queue`.
+- Screens: `package-detail`, `audit-log`, `tokens`, `quarantine-queue`, on the admin web UI.
 - Commands: `mirror config check`, when the deny entry is in the config file, and `mirror token revoke <id>`.
 
 Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the malicious dependency
 `plain-crypto-js` 4.2.1 and removed about 3 hours later
 ([post mortem of the axios project](https://github.com/axios/axios/issues/10636)).
 
-1. Open `package-detail` for `axios`.
+1. Open `package-detail` for `axios` on the admin web UI. The user web UI has the page without the block action.
 2. "Block": choose the versions 1.14.1 and 0.30.4, or the whole package, and give the reason, which is required.
    Saving adds one deny entry per version. No second person is needed.
 3. A deny entry applies from the next request, without a restart. The versions leave the version lists, and a request
    for one of their files gets the error `deny-list` with the reason of the entry. Exemptions and allow entries for
    them have no effect. Files in the cache are not served. When the feed lists a version, its files go to quarantine
-   and appear in `quarantine-queue`.
+   and appear in `quarantine-queue`. The deny entry stays until a security admin removes it.
 4. `audit-log`, filtered by package and version, answers who pulled it: time, token, owner of the token, client
    address, and the decision with its reason code. With the default cooldown these two versions were never served.
    The rows with `cooldown-active` show which machines asked for them.
 5. Repeat steps 1 to 4 for every package the report names as a dependency, here `plain-crypto-js`.
-6. Where a machine got a file, the owner of its pull token or an admin revokes the token on `tokens`. Cleaning the
-   machine happens outside mirror.
-7. The deny entry stays until a security admin removes it.
+6. Where a machine got a file, its pull token is revoked on `tokens`: by its owner on the user web UI, or by an
+   admin on the admin web UI. Cleaning the machine happens outside mirror.
 
 | What can go wrong | Result |
 |---|---|
 | mirror has never seen the package | the block form takes package type, name, and version typed by hand; the deny entry applies to the first request |
 | A version was served before the block | mirror cannot take it back from a client; the audit log lists every token that pulled it |
 | Several mirrors of the package type serve the package | a deny entry on the package type covers all of them; one on a mirror covers that mirror |
-| The deny list has entries from the config file | they are read only in the web UI; the web UI adds entries of its own, and all of them apply |
-| The web UI is off | the operator writes the deny entry into the config file, runs `mirror config check`, and restarts mirror; the audit log is read through the admin API. With both off, see the [open decisions](#open-decisions) |
+| The deny list has entries from the config file | they are read only in the admin web UI; the admin web UI adds entries of its own, and all of them apply |
+| The admin web UI is off | the operator writes the deny entry into the config file, runs `mirror config check`, and reloads the file; the audit log is read through the admin API. With the admin API off as well, see the [open decisions](#open-decisions) |
 
 ## 6. Headless operation
 
@@ -232,68 +243,67 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 - Precondition: mirror is installed and the operator has a shell on the host.
 - Screens: none.
 - Commands: `mirror config init`, `mirror config check`, `mirror config show`, `mirror user add`,
-  `mirror token create`, `mirror serve`. `docs/concepts/07-configuration.md` has every command and flag.
+  `mirror token create`, `mirror serve`. `docs/concepts/07-configuration.md` has every command, flag, and key.
 
 1. `mirror config init --output <path>` writes a commented config file with the built-in defaults. Every later
    command finds the file through `--config <path>` or the environment variable `MIRROR_CONFIG`.
-2. Edit the file: set `web.enabled` to false, then add mirrors, policies, allow and deny entries, and exemptions. A
-   secret is written as a reference to a file or an environment variable. The file format is an open decision, so no
-   syntax is shown here.
-3. `mirror config check` reads the file and starts nothing. It exits with 0, or prints every finding with its line
+2. Edit the file: turn off the user web UI and the admin web UI, then add mirrors, policies, allow and deny entries,
+   and exemptions. A secret is written as a reference to a file or an environment variable. The file format is an
+   open decision, so no syntax is shown here.
+3. For every port that other machines reach, set its address and either a certificate with its key or the reverse
+   proxy setting (decision 0016).
+4. `mirror config check` reads the file and starts nothing. It exits with 0, or prints every finding with its line
    and exits with 1.
-4. `mirror token create --name ci-build` prints a pull token for a client, once. When the admin API stays on,
-   `mirror user add <name> --role admin` creates the first admin.
-5. `mirror serve` starts mirror. With `web.enabled` false the routes of the web UI are not registered. With the admin
-   API off as well, the admin port is not opened.
-6. `mirror config show` prints the effective value of every setting and where it comes from, without secrets.
-7. Connect a client with the snippets of [flow 3](#3-connect-a-client) and run an install.
-8. To change a setting later: edit the file, run `mirror config check`, and restart mirror. The file is read once,
-   at the start.
+5. `mirror token create --name ci-build` prints a pull token for a client, once. When a web UI or an API stays on,
+   `mirror user add <name> --role <role>` creates its users.
+6. `mirror serve` starts mirror. The routes of a web UI that is turned off are not registered. A port with its web
+   UI and its API both off is not opened. The repository port cannot be turned off.
+7. `mirror config show` prints the effective value of every setting and where it comes from, without secrets.
+8. Connect a client with the snippets of [flow 3](#3-connect-a-client) and run an install.
+9. To change a setting later: edit the file, run `mirror config check`, and reload it while mirror runs. The reload
+   checks the whole file first and writes the changed keys to the audit log. The few settings that need a restart
+   and the reload command are in `docs/concepts/07-configuration.md`.
 
 | What can go wrong | Result |
 |---|---|
 | The file has an unknown key such as `cooldwon`, or a value of the wrong type | the check fails and `mirror serve` does not start; both print the line and the reason |
 | `version` is missing or not known to this binary | the same |
 | A secret is written as a plain value, or its reference points to a missing file or an unset environment variable | the same; the message names the key and never the value |
+| A port has an address other than loopback and neither a certificate nor the reverse proxy setting | the same; the message names the port and both ways to fix it |
 | An exemption in the file has no expiry time or names a version range | the check fails |
 | An exemption in the file has expired | a warning; the exemption has no effect |
 | `mirror config init` finds a file at the path | it writes nothing and exits with 1 |
-| The operator skips the check | `mirror serve` runs the same check |
-| A key is in the file and was changed in the web UI before | the file wins; the web UI shows the key read only |
+| The operator skips the check | `mirror serve` and the reload run the same check |
+| The file is broken at a reload | nothing changes: the running settings stay in force, and the error names the line and the reason |
+| A key is in the file and was changed in a web UI before | the file wins; the web UI shows the key read only |
 
 ## Flows, screens, and commands
 
-| Flow | Screens, as planned files | Commands |
+| Flow | Screens | Commands |
 |---|---|---|
-| 1. First start and setup | `docs/screens/setup-wizard.md`, `docs/screens/login.md`, `docs/screens/dashboard.md` | `mirror serve`, `mirror user add` |
-| 2. Add an upstream as a mirror | `docs/screens/mirrors-list.md`, `docs/screens/mirror-add.md`, `docs/screens/mirror-detail.md` | `mirror config check` for the entry in the file |
-| 3. Connect a client | `docs/screens/client-setup.md`, `docs/screens/tokens.md`, `docs/screens/login.md` | `mirror token create` |
-| 4. A version is blocked | `docs/screens/blocked-page.md`, `docs/screens/package-detail.md`, `docs/screens/exemptions.md`, `docs/screens/login.md` | `mirror config check` for the entry in the file |
-| 5. Incident response | `docs/screens/package-detail.md`, `docs/screens/audit-log.md`, `docs/screens/tokens.md`, `docs/screens/quarantine-queue.md` | `mirror config check` for the entry in the file, `mirror token revoke` |
+| 1. First start and setup | `setup-wizard`, `login`, `dashboard` | `mirror serve`, `mirror user add` |
+| 2. Add an upstream as a mirror | `mirrors-list`, `mirror-add`, `mirror-detail` | `mirror config check` for the entry in the file |
+| 3. Connect a client | `login`, `client-setup`, `tokens` | `mirror token create` |
+| 4. A version is blocked | `login`, `blocked-page`, `package-detail`, `exemptions` | `mirror config check` for the entry in the file |
+| 5. Incident response | `package-detail`, `audit-log`, `tokens`, `quarantine-queue` | `mirror config check` for the entry in the file, `mirror token revoke` |
 | 6. Headless operation | none | `mirror config init`, `mirror config check`, `mirror config show`, `mirror user add`, `mirror token create`, `mirror serve` |
 
-`docs/screens/security-defaults.md` appears in flow 1 as the place for later changes. `docs/screens/storage.md` and
-`docs/screens/users-roles.md` belong to no flow here.
+Each screen is planned as `docs/screens/<name>.md`. A screen on both web UIs shows on the user web UI only what a
+reader or a developer may do.
+
+| Screen | Web UI | On the user web UI |
+|---|---|---|
+| `setup-wizard`, `dashboard`, `mirror-add`, `quarantine-queue`, `security-defaults`, `storage`, `users-roles`, `audit-log` | admin | |
+| `login`, `client-setup`, `blocked-page` | both | the same page |
+| `mirrors-list`, `mirror-detail`, `package-detail` | both | read only: no change of a mirror or a policy, no block action |
+| `exemptions` | both | one's own requests and their state; the decision is on the admin web UI |
+| `tokens` | both | one's own tokens; machine tokens and the tokens of other users are on the admin web UI |
 
 ## Open decisions
 
-The maintainer decides these. The flows hold for every option.
-
-This document owns one decision: where a developer sees a block and asks for an exemption. The web UI is on the
-admin port, which binds to loopback by default, and readers and developers need to reach it for flows 3 and 4. Until
-this is decided, the client error carries no link.
-
-| Option | Trade-off |
-|---|---|
-| a. The operator exposes the admin port to the machines of readers and developers | [Decision 0004](../decisions/0004-two-ports.md) stays as it is. Every route that changes settings is then reachable from those machines, behind the login. Where the operator does not expose the port, a developer sees only the client error and asks outside mirror. |
-| b. A page that a pull token can read shows the block | A developer sees the reason without the admin port. It needs a decision of its own, because a page for people is then served outside the admin port, and asking for an exemption still needs a login. |
-
-Recommendation: a, with a client error that is complete without a link, because it adds no route outside the admin
-port.
-
-Decisions that other documents own:
-
+- Where a developer sees a block and asks for an exemption. Decided:
+  [decision 0015](../decisions/0015-three-ports.md), on the user port.
 - A security admin approves their own request in an installation with one person: open decision 4 of
   `docs/concepts/05-roles-and-auth.md`.
-- Commands for the deny list and the audit log with the web UI and the admin API off (flow 5), the config file
-  format (flow 6), and the port numbers (flows 1 and 3): the open decisions of `docs/concepts/07-configuration.md`.
+- Commands for the deny list and the audit log with the admin web UI and the admin API off (flow 5), the config
+  file format (flow 6), and the port numbers: the open decisions of `docs/concepts/07-configuration.md`.
