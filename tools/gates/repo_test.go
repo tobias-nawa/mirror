@@ -115,6 +115,8 @@ func TestSourceGates(t *testing.T) {
 		{"size broken go", gateSize, map[string]string{"a.go": "package"}, "does not parse"},
 		{"size ignores docs", gateSize, map[string]string{"a.md": strings.Repeat("x\n", maxFileLines+1)}, ""},
 		{"tree clean", gateTree, map[string]string{"a.md": "", "b/a.md": ""}, ""},
+		{"tree docs folders", gateTree, map[string]string{"docs/README.md": "", "docs/concepts/a.md": "", "docs/use/b/c.md": ""}, ""},
+		{"tree unknown docs folder", gateTree, map[string]string{"docs/research/a.md": ""}, "docs/research/ is not one of the documentation folders"},
 		{"tree case", gateTree, map[string]string{"docs/A.md": "", "docs/a.md": ""}, "differs only in case"},
 	})
 }
