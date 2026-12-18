@@ -159,6 +159,9 @@ func TestCheckTitle(t *testing.T) {
 		{"docs: Add the guide", "subject starts in lower case"},
 		{"docs: add the guide.", "no period"},
 		{"feat: add a thing", "feat changes end with the accepted issue"},
+		{"docs: " + strings.Repeat("x", 64) + " (#12) (#40)", ""},
+		{"docs: " + strings.Repeat("x", 65) + " (#12)", "title has 71 characters before the issue reference, limit 70"},
+		{"build(deps): bump example.org/a/long/module/path/v8 from 8.30.1 to 8.31.0 in the tools group", ""},
 		{"refactor(api)!: rename the token field", "end with the accepted issue"},
 	}
 	for _, tt := range tests {

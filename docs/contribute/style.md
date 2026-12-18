@@ -95,8 +95,8 @@ reader.
 
 ## Pull requests, commits, release notes
 
-- Title: a Conventional Commit that says the change in under 70 characters
-  ([CONTRIBUTING.md](../../CONTRIBUTING.md#commits-and-pull-requests)).
+- Title: a Conventional Commit that says the change in at most 70 characters, not counting the issue reference
+  ([CONTRIBUTING.md](../../CONTRIBUTING.md#commits-and-pull-requests)). The check `pr-title` counts; titles with the scope `deps` are exempt.
 - Body: what changed and the result, as a short list. Numbers with their source. No story of how it was found.
 - Release notes: what a user notices, one line per change.
 

@@ -55,7 +55,7 @@ does not reopen a recorded decision; open an issue with new facts instead.
 - Plain US English everywhere; comments say why. Follow [docs/contribute/style.md](docs/contribute/style.md): no em
   dashes, hype adjectives, emoji bullet lists, or prose that repeats a table.
 - **The pull request title is the commit** (squash), a [Conventional Commit](https://www.conventionalcommits.org/):
-  `type(scope)!: subject (#n)`. Lower-case subject, no period.
+  `type(scope)!: subject (#n)`. Lower-case subject, no period, at most 70 characters before `(#n)`.
   - Types: `feat fix perf docs test refactor build ci chore revert`.
   - Scopes: `policy`, `store`, `blob`, `upstream`, `feed`, `auth`, `audit`, `api`, `web`, `config`, `cli`, `ecosystem`,
     `installer`, `agents`, `tools`, `scripts`, `docs`, `ci`, `release`, `deps`.
