@@ -34,4 +34,4 @@ and UDP, meet the conditions above, and keep the admin port away from the two po
 
 ## Status
 
-Accepted.
+Superseded by [0038](0038-port-numbers-by-first-digit.md).
