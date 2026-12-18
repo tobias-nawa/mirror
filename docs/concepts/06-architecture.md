@@ -15,7 +15,7 @@ config, builds every package, gives each one its settings, and starts the three 
 | `config` | reading and checking the config file, the built-in defaults | read the database, open a connection, print the value of a secret |
 | `store` | the database: schema, migrations, every query, encryption of secret fields | offer a way to change or delete an audit entry |
 | `blob` | the storage folder: files named by the sha256 of their content, temporary file, hash, rename, check before every read, eviction, quarantine | take a file name or a path from a caller |
-| `upstream` | every outbound connection, to upstreams, the feed, and the OIDC provider: the SSRF-safe HTTP client, HTTPS only, address check on each connection and redirect, size and time limits, attaching upstream credentials | parse package metadata, or send a credential to a host other than the one it belongs to |
+| `upstream` | every outbound connection, to upstreams, the feed, and the OIDC provider: the SSRF-safe HTTP client, HTTPS and public addresses only unless an admin named the exact host ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), address check on each connection and redirect, size and time limits, attaching upstream credentials | parse package metadata, or send a credential to a host other than the one it belongs to |
 | `archive` | reading inside an upstream archive and decompressing upstream data: in memory, as a stream, with fixed limits on the number of entries, the size of one entry, the total size after decompression, and the time ([decision 0021](../decisions/0021-archives-read-in-memory.md)) | write a file, build a path or a command from an entry name, hand what it read to a client |
 | `policy` | the decision for one version: serve or block, with the reason | do I/O, read the clock, import a package of mirror |
 | `ecosystem` | the adapter interface and the types of a package request | know a single package type |
@@ -32,6 +32,7 @@ config, builds every package, gives each one its settings, and starts the three 
 | `server` | one HTTP server per port: listener, address, the TLS mode of the port, the client address from a trusted reverse proxy, limits and timeouts, the bare health route | know a route other than the bare health route, read the CA key |
 | `repoapi` | the routes of the repository port, and the interface with the one function through which it reaches the core | change a setting, import any package but `ecosystem` |
 | `web` | what both web UIs share: layout templates, embedded static files, rendering | register a route, call an operation |
+| `i18n` | the translated text of the two web UIs: one XLIFF file per language inside the binary, read at start; English is the source and the fallback ([decision 0028](../decisions/0028-web-ui-languages.md)) | translate the command line, logs, API errors, or reason codes |
 | `userapi` | the routes of the user API | hold logic: one route calls one operation of `service/user` |
 | `userweb` | the pages of the user web UI | hold logic, or build HTML outside `html/template` |
 | `adminapi` | the routes of the admin API under `/api/v1`, metrics, detailed health | hold logic: one route calls one operation of `service/admin` |
@@ -65,13 +66,14 @@ row. Every row names only rows above it, so the table has no cycle.
 | `certs` | nothing | code that holds the CA key gets a path to the network or the database |
 | `server` | `certs` | a certificate that is signed anywhere but in `certs`: only `server` and `cmd/mirror` import it |
 | `web` | nothing | |
+| `i18n` | nothing | translated text in an API error, a log line, or a reason code, where scripts and searches need one fixed text. Only `userweb` and `adminweb` import it. |
 | `service` | `config`, `store`, `blob`, `upstream`, `archive`, `policy`, `ecosystem`, `audit`, `feed`, `auth` | |
 | `service/user` | `store`, `service` | a user operation that skips the permission check or the audit log entry of the core |
 | `service/admin` | `store`, `service` | the same, for an admin operation |
 | `userapi` | `service/user` | an admin operation linked into the user port: a stolen admin password changes nothing there |
-| `userweb` | `web`, `service/user` | the same |
+| `userweb` | `web`, `i18n`, `service/user` | the same |
 | `adminapi` | `service/admin` | a handler that changes something without the permission check and the audit log entry |
-| `adminweb` | `web`, `service/user`, `service/admin` | the same |
+| `adminweb` | `web`, `i18n`, `service/user`, `service/admin` | the same |
 
 - A key is a path under `internal/`. `<type>` and `<format>` match every directory at that depth; a literal row wins.
   A row covers its own directory only: `service` does not cover `service/user`.
@@ -79,9 +81,10 @@ row. Every row names only rows above it, so the table has no cycle.
 - `cmd/mirror` may import every package. It passes the core to `repoapi`, the routers to `server`, and the CA
   certificate, which is public, to the core. No package under `internal/` imports `cmd/`.
 - Test files follow the same rows. A test that needs several packages lives next to `layers_test.go`.
-- Calls to the feed and to the OIDC provider go through `upstream`. The operator names the host of the OIDC provider,
-  so `upstream` allows that exact host on a private address, HTTPS only: the mechanism of option b in open decision 3
-  of `docs/concepts/03-security-defaults.md`.
+- Calls to the feed and to the OIDC provider go through `upstream`
+  ([decision 0023](../decisions/0023-oidc-own-implementation.md)). The OIDC provider can be on a private address
+  when the operator names its exact host
+  ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)).
 
 ## The adapter interface
 
@@ -170,10 +173,11 @@ settings, and limits ([decision 0015](../decisions/0015-three-ports.md)).
 |---|---|---|---|
 | Routes from | `repoapi` | `userapi`, `userweb` | `userapi`, `userweb`, `adminapi`, `adminweb` |
 | Serves | the package endpoints `/<type>/<name>/...` of every configured mirror | the user web UI and the user API | everything the user port serves, the admin web UI, the admin API, metrics, detailed health |
-| Callers | package clients with a pull token, unless open decision 1 of `docs/concepts/03-security-defaults.md` changes it | readers and developers; every user can use it | security admins and admins |
+| Callers | package clients with a pull token. A mirror can allow pulls without a token ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). | readers and developers; every user can use it | security admins and admins |
 | Routes that change policy, mirrors, users, login settings, or the tokens of other users | none | none | all of them, and approving an exemption |
 | Bare `/healthz`: no token, no information | yes | yes | detailed health instead, with a login |
 | Default address | loopback | loopback | loopback |
+| Default port ([decision 0022](../decisions/0022-port-numbers.md)) | 6477 | 6478 | 7377 |
 | TLS | on by default on every address, with a certificate from the CA of mirror. The other modes, set for this port: a certificate and key of the operator, a reverse proxy that ends TLS, or plain HTTP ([decision 0019](../decisions/0019-tls-on-by-default.md)). | the same | the same |
 | Browser protection | none: no cookies, no forms | state-changing cross-origin requests are rejected ([`http.CrossOriginProtection`](https://pkg.go.dev/net/http#CrossOriginProtection)) | the same |
 | Can be turned off | no | web UI and API each; with both off the port is not opened | the same |
@@ -231,11 +235,11 @@ sequenceDiagram
 
 | Step | Control | Acts in | When it fails (codes of `docs/concepts/04-policy-model.md`) |
 |---|---|---|---|
-| 1 | Authentication, unless open decision 1 of `docs/concepts/03-security-defaults.md` changes it. Only the limits on request size and rate in `server` come before it. | `auth`, called by `service` | rejected; nothing is parsed or fetched |
+| 1 | Authentication. On a mirror that allows pulls without a token ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), the request goes on and the audit log names the address. Only the limits on request size and rate in `server` come before it. | `auth`, called by `service` | rejected; nothing is parsed or fetched |
 | 2 | Permission of the token for this mirror | `auth`, called by `service` | rejected |
 | 3 | Only paths the protocol knows | adapter | `not-found`; no upstream is asked |
 | 4 | Policy before any upstream request: private namespaces | `policy` | block `private-namespace`; the name is never sent to an upstream |
-| 5, 6 | Upstream fetch through the SSRF-safe client: HTTPS only, every redirect checked again, size and time limits, public addresses only unless open decision 3 of `docs/concepts/03-security-defaults.md` changes it | `upstream` | `upstream-unavailable` or `size-limit`: unknown metadata is not served |
+| 5, 6 | Upstream fetch through the SSRF-safe client: HTTPS only, every redirect checked again, size and time limits, public addresses only unless an admin named the exact host ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | `upstream` | `upstream-unavailable` or `size-limit`: unknown metadata is not served |
 | 7 | Policy for the version: all checks, in the order that `docs/concepts/04-policy-model.md` defines. A missing publish time blocks. | `policy` | block with the reason code of the check, in the form `Refuse` gives it |
 | 8 | Upstream fetch of the file, same client. Only a file the metadata names. | `upstream`, then `blob` | `upstream-unavailable`, `size-limit`, or `storage-full` |
 | 9 | Hash check against the upstream metadata and against the hash record. The first sight writes the hash record. A check that reads inside the file runs after it, on the temporary file, through `archive`. | `service` compares what `blob` computed | `download-mismatch`; against the hash record: block `hash-mismatch` and an alert, with no override |
@@ -272,7 +276,8 @@ flowchart TD
 - A web UI, its API, and the command line call the same operation
   ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)). How a command on the host is authorized is
   open decision 3 of `docs/concepts/05-roles-and-auth.md`.
-- Step 5 is one transaction, so no change exists without its audit event (depends on the open decision on the log).
+- Step 5 is one transaction, so no change exists without its audit log entry: the audit log is a table in the
+  database ([decision 0027](../decisions/0027-audit-log-in-the-database.md)).
 - The change is live for the next request, without a restart.
 
 ## A changed config file
@@ -298,8 +303,9 @@ All rules in this section are proposed. They apply to `cmd/` and `internal/`, no
 | No `import "C"`, no `unsafe` | 7; `unsafe` backs 4 | a build that needs a C compiler; a parser bug that becomes memory corruption | yes, for the code of this repository |
 | `os/exec` only in the installer package (planned, [decision 0009](../decisions/0009-installer-subcommand.md)) | 4, 7 | a crafted name or file that ends up in a command line | yes; the installer package gets its rows on this page when it is designed |
 | HTTP clients and dialers only in `internal/upstream` | 4 | a second client that skips the address check and reaches `127.0.0.1` or `169.254.169.254` | no, see 1 |
-| `database/sql` only in `internal/store` | none directly: [decision 0003](../decisions/0003-sqlite-encrypted-store.md); backs 6 | a second SQL path that reads a secret field without its encryption | yes; the driver import is held to `store` too |
+| `database/sql` only in `internal/store` | none directly: [decision 0003](../decisions/0003-sqlite-encrypted-store.md); backs 6 | a second SQL path that reads a secret field without its encryption | yes |
 | `archive/*` and `compress/*` readers only in `internal/archive` | 4; [decision 0021](../decisions/0021-archives-read-in-memory.md) | an archive entry written to disk under a name from the archive; a small file that expands until disk or memory is full | yes, in this form; see 2 |
+| A dependency is imported only where its record allows it: the database driver in `internal/store` ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)), `golang.org/x/crypto/argon2` in `internal/auth` ([decision 0024](../decisions/0024-argon2id-password-hash.md)), `golang.org/x/sys/windows` in files with the suffix `_windows.go` ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)) | none directly: [decision 0001](../decisions/0001-go-static-binary-few-dependencies.md) | a module that spreads through the code: every importer is one more place that an update of the module can break, and one more to read when the module is reviewed | yes |
 | No `InsecureSkipVerify` | 1, 4 | someone on the network path replaces the metadata and the hashes in it, and the hash check passes | yes, in tests too: a test server brings a client that trusts it |
 | No `text/template` for HTML | 4 | a package description from an upstream runs as script in the browser of an admin | no, see 3 |
 | No default router: no `http.DefaultServeMux`, `http.Handle`, `http.HandleFunc`, no import of `net/http/pprof` or `expvar` (added here) | 5 | an import [registers debug routes](https://pkg.go.dev/net/http/pprof) on the default router, and they appear on every port | yes |
@@ -310,8 +316,9 @@ The narrow forms:
 
 1. HTTP clients. The servers import `net/http` and `net`, so the gate matches names: `http.Client`, `http.Transport`,
    `http.DefaultClient`, `http.Get`, `http.Post*`, `httputil.ReverseProxy`, `net.Dial*`, `net.Resolver`, `tls.Dial*`,
-   and the like. Test files are exempt: a test talks to its own test server. An OIDC library that builds its own
-   client breaks this rule and cannot be used.
+   and the like. Test files are exempt: a test talks to its own test server. The OIDC login is code of mirror on
+   the standard library and uses the client of `upstream`
+   ([decision 0023](../decisions/0023-oidc-own-implementation.md)).
 2. Archives and decompression. Decided: [decision 0021](../decisions/0021-archives-read-in-memory.md). The gate
    matches reader constructors such as `gzip.NewReader`, `zip.NewReader`, and `tar.NewReader`; compressing a
    response for a client is not reading upstream data and stays allowed.
@@ -322,8 +329,8 @@ The narrow forms:
      the hash of a Go module, which the checksum database computes over the files inside the zip
      ([`dirhash.Hash1`](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#Hash1)).
    - APT clients must support xz for indexes, and RPM metadata can be bz2, gz, zck, zstd, or xz (sources in the
-     adapter check). The [standard library](https://pkg.go.dev/compress) of Go 1.27 has no xz and no zstd reader:
-     an open decision.
+     adapter check). The [standard library](https://pkg.go.dev/compress) of Go 1.27 has no xz and no zstd reader;
+     see [Open decisions](#open-decisions).
    - `net/http` decodes a gzip response by itself when it asked for gzip
      ([`Transport.DisableCompression`](https://pkg.go.dev/net/http#Transport)), and no import shows it. `upstream`
      turns this off, so that every decompression runs in `archive` under its limits.
@@ -335,8 +342,8 @@ The narrow forms:
 
 | State | Where | What | Read and written by |
 |---|---|---|---|
-| Database | one encrypted SQLite file outside the storage folder ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)) | settings that are not in the config file: mirrors, policies, lists, exemptions; users, roles, tokens; upstream credentials; hash records; parsed metadata; the list of blobs with size, last use, pin, and quarantine; feed entries; the audit log (open decision) | `store` only |
-| Blob files | the storage folder | package files, files that are being downloaded, quarantined files. Their encryption is an open decision in `docs/concepts/09-storage-and-cache.md`; every option lives in `blob`. | `blob` only |
+| Database | one encrypted SQLite file outside the storage folder ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)) | settings that are not in the config file: mirrors, policies, lists, exemptions; users, roles, tokens; upstream credentials; hash records; parsed metadata; the list of blobs with size, last use, pin, and quarantine; feed entries; the audit log ([decision 0027](../decisions/0027-audit-log-in-the-database.md)) | `store` only |
+| Blob files | the storage folder | package files, files that are being downloaded, quarantined files. Files from an upstream that needs credentials are stored encrypted, by `blob`, with a second key file next to the key file of the database ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)). | `blob` only |
 | Config file | a path the operator chooses | settings, and references to secrets, never the secrets | read by `config` at start and at a reload; written only by `mirror config init` |
 | CA key | its own file outside the storage folder, protected like the key file of the database | the private key of the CA of mirror. A client that trusts the CA trusts every certificate this key signs. | `certs` only; created at the first start |
 | CA certificate | next to the CA key | public: the one file the operator gives to clients. mirror shows its fingerprint at the start. | written by `certs`; `service` gets a copy for the client setup page |
@@ -351,9 +358,10 @@ can print a secret by mistake.
 
 ## Open decisions
 
-| Decision | Options | Recommendation |
+The package request runs in `service`, and the audit log is a table in the database
+([decision 0027](../decisions/0027-audit-log-in-the-database.md)). Two points stay open:
+
+| Decision | Options | Decided by |
 |---|---|---|
-| Where the package request runs | (a) in `service`, reached by `repoapi` through an interface, as written above; (b) a package of its own below `service`; (c) in `repoapi` | (a): the pages that show a decision need the same code, and no package is added. (b) is equal in safety and adds one package. (c) puts the core into an HTTP package. |
-| Where the audit log is stored | (a) a table in the database; (b) an append-only file next to it | (a): one transaction for a change and its event, encrypted, searchable after an incident. (b) survives a lost database but needs its own search and encryption. |
-| Name constraints on the CA certificate | (a) limit the CA to the names of this mirror; (b) no limit | none yet: test with the real clients first, because a client that rejects the constraint cannot connect. |
-| xz and zstd for APT and RPM indexes | (a) a dependency for each; (b) own decoders; (c) only upstreams that also offer gzip | none yet: decide before the RPM and APT adapters are built. (c) needs no new code, but the Debian format tells servers to offer only xz. |
+| Name constraints on the CA certificate | (a) limit the CA to the names of this mirror; (b) no limit | issue #101, after a test with the real clients: a client that rejects the constraint cannot connect |
+| Decoders for xz and zstd, for APT and RPM indexes | (a) a dependency for each; (b) own decoders; (c) only upstreams that also offer gzip | the concepts of the RPM and APT adapters. (c) needs no new code, but the Debian format tells servers to offer only xz. |
