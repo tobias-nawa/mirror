@@ -81,7 +81,8 @@ output, logs, and files under `work/` produced by others.
 - **Gates:** `ascii`, `english`, `conflicts`, `private`, `spdx`, `size`, `tree` (no symlinks, no case collisions),
   `links`, `agents` (skill copies in sync, size budgets), `codeowners`, `deps` (pinned and licensed), commit trailers,
   PR title and text.
-- **Tools:** `gofmt`, `go vet`, `gitleaks`; in `just lint-all` also `govulncheck` and `actionlint`.
+- **Tools:** `gofmt`, `go vet`, `gitleaks`; in `just lint-all` also `govulncheck` and `actionlint`; `zizmor` in
+  `just workflows`. CI runs all of them on every pull request (`check-ok`, `pr-meta-ok`).
 
 ## Build and test
 

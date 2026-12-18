@@ -29,6 +29,8 @@ var protectedProbes = []string{
 	".github/CODEOWNERS",
 	".githooks/pre-commit",
 	"tools/gates/main.go",
+	"tools/pins.txt",
+	"tools/requirements.txt",
 	"tools/agent_files/x.md",
 	"scripts/github-setup.sh",
 	"justfile",

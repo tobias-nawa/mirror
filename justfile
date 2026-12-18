@@ -51,12 +51,12 @@ run *args: build
 # Format the Go sources
 [group('check')]
 fmt:
-    gofmt -w $(git ls-files -co --exclude-standard '*.go')
+    "$(go env GOROOT)/bin/gofmt" -w $(git ls-files -co --exclude-standard '*.go')
 
 # Fast checks: formatting, go vet, the gates, your commit messages, and secrets in staged changes
 [group('check')]
 lint:
-    @unformatted=$(gofmt -l $(git ls-files -co --exclude-standard '*.go')); \
+    @unformatted=$("$(go env GOROOT)/bin/gofmt" -l $(git ls-files -co --exclude-standard '*.go')); \
       if [ -n "$unformatted" ]; then echo "not formatted (run: just fmt):"; echo "$unformatted"; exit 1; fi
     go vet ./...
     {{gates}} all
@@ -77,6 +77,13 @@ lint-all: lint
 [group('check')]
 agents:
     {{gates}} agents-sync
+
+# Audit the workflow files with zizmor, as CI does (needs python3; installs the hash-pinned wheel into work/zizmor)
+[group('check')]
+workflows:
+    test -d work/zizmor || python3 -m venv work/zizmor
+    work/zizmor/bin/pip install --quiet --disable-pip-version-check --require-hashes --no-deps --only-binary :all: -r tools/requirements.txt
+    work/zizmor/bin/zizmor --no-progress --pedantic --strict-collection --offline .
 
 # Run `just lint` before every commit and check every commit message (sets core.hooksPath for this clone)
 [group('check')]

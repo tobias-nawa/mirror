@@ -1,5 +1,8 @@
 # mirror
 
+[![check](https://github.com/tobias-nawa/mirror/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/tobias-nawa/mirror/actions/workflows/check.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/tobias-nawa/mirror/badge)](https://scorecard.dev/viewer/?uri=github.com/tobias-nawa/mirror)
+
 A security-first mirror for software dependencies. Self-hosted, written in Go, MIT licensed.
 
 **Status: planning.** The binary only prints its version, and there is no release yet. Do not use it.

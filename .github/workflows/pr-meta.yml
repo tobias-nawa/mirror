@@ -1,0 +1,65 @@
+# Copyright the mirror contributors.
+# SPDX-License-Identifier: MIT
+
+name: pr-meta
+
+# What runs here: the checks of the pull request title and text. They take seconds. Kept out of check.yml so that
+# editing the text reruns only these. The ruleset of main requires the job pr-meta-ok.
+
+on:
+  pull_request:
+    # edited: fixing the title or the text must run these again
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+# No default permissions; every job below asks for what it needs.
+permissions: {}
+
+concurrency:
+  group: pr-meta-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CGO_ENABLED: "0"
+
+jobs:
+  pr-text:
+    # The title becomes the squash commit on main, and the squash merge copies the text into the commit message. Both
+    # are outsider input: they reach the gate only through env, never through a shell command line. The gate is built
+    # from the base branch, so the code of the pull request is never checked out and cannot change its own check.
+    name: pr-text
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # check out the base branch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Go toolchain that go.mod pins
+        run: echo "GOTOOLCHAIN=go$(awk '$1 == "go" {print $2}' go.mod)" >> "$GITHUB_ENV"
+      - name: Title is a Conventional Commit
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: go run ./tools/gates pr-title
+      - name: Text has the AI use line, the change type, and the trailers
+        # Dependabot writes its own text; its title is still checked above.
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: go run ./tools/gates pr-text
+
+  pr-meta-ok:
+    # The one check the ruleset requires for this workflow: failed or cancelled jobs block the merge.
+    name: pr-meta-ok
+    if: always()
+    needs: [pr-text]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Every needed job passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          case " $RESULTS " in *" failure "* | *" cancelled "*) exit 1 ;; esac
