@@ -36,15 +36,18 @@ planned design; the binary only prints its version today.
 1. The operator runs `mirror serve`. No config file is needed: the built-in defaults apply
    (`docs/concepts/03-security-defaults.md` lists them). The defaults contain no mirror.
 2. mirror creates the encrypted database, its key file, the file with the setup code, and its own CA with a server
-   certificate. Then it opens the repository port, the user port, and the admin port, each with TLS
-   ([decision 0019](../decisions/0019-tls-on-by-default.md)). Without a config file each listens on loopback; an
+   certificate. Then it opens the repository port (6477), the user port (6478), and the admin port (7377), each
+   with TLS ([decision 0019](../decisions/0019-tls-on-by-default.md)). The numbers are defaults
+   ([decision 0022](../decisions/0022-port-numbers.md)). Without a config file each port listens on loopback; an
    address for other machines is set in the config file ([flow 6](#6-headless-operation)). mirror prints the
    address of the admin port, where the setup code is, and the fingerprint of the CA certificate.
 3. No user exists, so mirror is in setup mode: every page on the admin port leads to `setup-wizard`. The repository
    port answers every package request with 401, because no token exists, and nobody can log in on the user port.
-4. The operator reads the setup code from its file on the host and opens the admin port in a browser on the host, or
-   through an SSH tunnel from another machine. The browser warns once, because it does not know the CA. The operator
-   compares the fingerprint the browser shows with the printed one and goes on only when they are equal.
+4. The operator reads the setup code from its file on the host and opens `https://localhost:7377/` in a browser on
+   the host, or through an SSH tunnel from another machine. The browser warns once, because it does not know the CA.
+   The operator compares the fingerprint the browser shows with the printed one and goes on only when they are
+   equal. This page and every other page of the two web UIs exist in English and German; the language follows the
+   browser, and a user can choose the other one ([decision 0028](../decisions/0028-web-ui-languages.md)).
 5. `setup-wizard`, step 1: the setup code, then name and password of the first admin, a local account.
 6. `setup-wizard`, step 2: the names under which clients reach mirror, which go into the server certificate, and
    how TLS runs on each port. The four modes are the CA of mirror, which is preselected, a certificate and key of
@@ -77,8 +80,8 @@ planned design; the binary only prints its version today.
 1. `mirrors-list`: "Add mirror" opens `mirror-add`.
 2. Package type, for example npm.
 3. Name, for example `npmjs`. The form shows the path that clients will use: `/npm/npmjs/` on the repository port.
-4. Upstream URL, for example `https://registry.npmjs.org`. A credential is entered only when the upstream needs one.
-   It is stored as a secret and never shown again.
+4. Upstream URL, for example `https://registry.npmjs.org`. The form has no field for a credential until files from
+   such upstreams are stored encrypted ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)).
 5. Policy: inherit, or override single values. The form shows each effective value and where it comes from, for
    example "cooldown 3 days, from the global level". A value that relaxes the policy, such as a shorter cooldown,
    needs a reason ([decision 0017](../decisions/0017-operators-set-their-policy.md)). OCI and Linux distribution
@@ -90,8 +93,8 @@ planned design; the binary only prints its version today.
 
 | What can go wrong | Result |
 |---|---|
-| The upstream URL starts with `http://` | rejected: upstreams are HTTPS only, unless open decision 3 of `docs/concepts/03-security-defaults.md` changes it |
-| The upstream host resolves to a loopback, private, or link-local address | rejected, unless the same open decision changes it; the check runs again on every request and every redirect |
+| The upstream URL starts with `http://` | rejected. Plain HTTP has a setting only for a host on a private address that an admin named ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) |
+| The upstream host resolves to a loopback, private, or link-local address | rejected, unless an admin named this exact host as an upstream on a private address (the same decision); the check runs again on every request and every redirect |
 | The name is taken for this package type, or is not a valid path segment | rejected; nothing is saved |
 | The test request fails: timeout, TLS error, or an answer that is not the protocol of the package type | nothing is saved; the form names the reason (`upstream-unavailable` for a timeout or a TLS error) and shows no raw upstream response |
 | The mirror is defined in the config file | its keys from the file are read only on `mirror-detail`, marked "from the config file" |
@@ -119,33 +122,43 @@ npm reads `.npmrc` and replaces `${MIRROR_TOKEN}` from the environment, so the t
 ([npm docs](https://docs.npmjs.com/cli/v11/configuring-npm/npmrc#auth-related-configuration)):
 
 ```ini
-registry=https://mirror.example.org/npm/npmjs/
-//mirror.example.org/npm/npmjs/:_authToken=${MIRROR_TOKEN}
+registry=https://mirror.example.org:6477/npm/npmjs/
+//mirror.example.org:6477/npm/npmjs/:_authToken=${MIRROR_TOKEN}
 ```
 
 pip reads `pip.conf`, or `pip.ini` on Windows ([pip docs](https://pip.pypa.io/en/stable/topics/configuration/)):
 
 ```ini
 [global]
-index-url = https://mirror.example.org/pypi/pypi-org/simple/
+index-url = https://mirror.example.org:6477/pypi/pypi-org/simple/
 ```
 
 The `go` command reads `GOPROXY`:
 
 ```sh
-go env -w GOPROXY=https://mirror.example.org/go/golang
+go env -w GOPROXY=https://mirror.example.org:6477/go/golang
 ```
 
 pip and `go` take the token from `.netrc` in the home directory and send it as the password of HTTP basic
 authentication ([pip docs](https://pip.pypa.io/en/stable/topics/authentication/#netrc-support),
 [Go modules reference](https://go.dev/ref/mod#private-module-proxy-auth)). mirror does not check the user name; the
-snippet writes `token`.
+snippet writes `token`. pip looks the entry up by host name. The `go` command looks it up by host and port when the
+URL has a port ([source](https://go.dev/src/cmd/go/internal/auth/auth.go), tested with Go 1.27.5), so the file has
+both entries:
 
 ```text
 machine mirror.example.org
 login token
 password <token>
+
+machine mirror.example.org:6477
+login token
+password <token>
 ```
+
+A mirror can allow pulls without a token
+([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). For such a mirror `client-setup` shows
+the settings without a token and says that the audit log records only the address of the client.
 
 With the CA of mirror, the client also needs the CA certificate:
 
@@ -159,7 +172,7 @@ With the CA of mirror, the client also needs the CA certificate:
 |---|---|
 | The client does not trust the CA certificate | the client ends the connection before it sends the token; set the trust setting above and leave verification on |
 | The client uses a name that is not in the server certificate | the client ends the connection; an admin adds the name to the names of mirror, and mirror issues a new server certificate |
-| The token is missing, wrong, expired, or revoked | 401 on every request; the answer does not say whether the package exists |
+| The token is missing, wrong, expired, or revoked, and the mirror requires one | 401 on every request; the answer does not say whether the package exists |
 | The token was not copied while it was shown | it cannot be shown again; create a new one and revoke the old one |
 | A `go` client uses a repository port in plain HTTP mode | `go` sends credentials only over HTTPS ([Go modules reference](https://go.dev/ref/mod#private-module-proxy-auth)), so the request gets 401; choose another TLS mode for the port |
 | `GOPROXY` lists a second entry, such as `direct` | `go` asks the next entry after a 404 or 410 ([Go modules reference](https://go.dev/ref/mod#goproxy-protocol)), so a module that mirror answers with `not-found` comes from a source that mirror neither checks nor records; the snippet has one entry |
@@ -214,7 +227,7 @@ An exemption written in the config file skips steps 4 to 6: the review of the fi
 | The version has no publish time (`publish-time-missing`) | an exemption can be asked for and lifts the block; when it expires, the version is blocked again |
 | The request names a range or a tag, such as `2.32.*` or `latest` | rejected: an exemption is for one exact version |
 | The approval has no expiry time, or one in the past | rejected |
-| The requester tries to approve the request | rejected; an installation with one person is open decision 4 of `docs/concepts/05-roles-and-auth.md` |
+| The requester tries to approve the request | rejected. An installation with one person can turn on the approval of an own request for a security admin or an admin; each such approval raises an alert ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) |
 | The feed reports the version after the approval | blocked with `malware` from the next request in spite of the exemption; cached files go to quarantine |
 | Nobody decides | the version stays blocked; the request closes when the cooldown ends |
 | The user web UI is turned off | the error has no link; the developer asks outside mirror, and the operator writes the exemption into the config file ([flow 6](#6-headless-operation)) |
@@ -249,7 +262,7 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 | mirror has never seen the package | the block form takes package type, name, and version typed by hand; the deny entry applies to the first request |
 | Several mirrors of the package type serve the package | a deny entry on the package type covers all of them; one on a mirror covers that mirror |
 | The deny list has entries from the config file | they are read only in the admin web UI; the admin web UI adds entries of its own, and all of them apply |
-| The admin web UI is off | the operator writes the deny entry into the config file, runs `mirror config check` and `mirror config reload`; the audit log is read through the admin API. With the admin API off as well, see the [open decisions](#open-decisions) |
+| The admin web UI is off | the operator writes the deny entry into the config file, runs `mirror config check` and `mirror config reload`; the audit log is read through the admin API. Commands for the case that the admin API is off as well are issue [#100](https://github.com/tobias-nawa/mirror/issues/100) |
 
 ## 6. Headless operation
 
@@ -263,13 +276,13 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 1. `mirror config init --output <path>` writes a commented config file with the built-in defaults. Every later
    command finds the file through `--config <path>` or the environment variable `MIRROR_CONFIG`.
 2. Edit the file: turn off the user web UI and the admin web UI, then add mirrors, policies, allow and deny entries,
-   and exemptions. A secret is written as a reference to a file or an environment variable. The file format is an
-   open decision, so no syntax is shown here.
-3. Set the names under which clients reach mirror and an address for every port that other machines reach. TLS
-   needs no setting: every port uses a certificate from the CA of mirror. The other modes are set per port: a
-   certificate and key of the operator, a reverse proxy in front of mirror that ends TLS, or plain HTTP. In plain
-   HTTP mode tokens, passwords, and session cookies cross the network in clear text, and mirror logs a warning at
-   every start and reload.
+   and exemptions. A secret is written as a reference to a file or an environment variable. The file is a strict
+   subset of TOML ([decision 0020](../decisions/0020-config-file-format.md)); the keys are not repeated here.
+3. Set the names under which clients reach mirror and an address for every port that other machines reach. The
+   port numbers 6477, 6478, and 7377 can be changed per port. TLS needs no setting: every port uses a certificate
+   from the CA of mirror. The other modes are set per port: a certificate and key of the operator, a reverse proxy
+   in front of mirror that ends TLS, or plain HTTP. In plain HTTP mode tokens, passwords, and session cookies cross
+   the network in clear text, and mirror logs a warning at every start and reload.
 4. `mirror config check` reads the file and starts nothing. It exits with 0, or prints every finding with its line
    and exits with 1.
 5. `mirror token create --name ci-build` prints a pull token for a client, once. When a web UI or an API stays on,
@@ -320,11 +333,5 @@ reader or a developer may do.
 
 ## Open decisions
 
-- Where a developer sees a block and asks for an exemption. Decided:
-  [decision 0015](../decisions/0015-three-ports.md), on the user port.
-- A security admin approves their own request in an installation with one person: open decision 4 of
-  `docs/concepts/05-roles-and-auth.md`.
-- Reading the audit log with the admin web UI and the admin API off (flow 5), the config file format (flow 6),
-  and the port numbers: the open decisions of `docs/concepts/07-configuration.md`.
-- Name constraints that limit the CA certificate to the names of this mirror: not decided; they have to be tested
-  with the real clients first.
+One point is open: name constraints that limit the CA certificate to the names of this mirror. Issue
+[#101](https://github.com/tobias-nawa/mirror/issues/101) decides it after a test with the real clients.
