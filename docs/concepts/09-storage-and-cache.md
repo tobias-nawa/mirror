@@ -111,7 +111,7 @@ No setting, role, or exemption turns these off ([decision 0011](../decisions/001
 | 7 | The audit log is never evicted. No cache limit and no cleanup run touches it. | After an incident nobody can tell who pulled the bad version, because filling the cache pushed the records out. |
 | 8 | Quarantine. A file reported as malware moves from `blobs/` to `quarantine/`. No route on the repository port or the user port reads from there, and the file stays until it is deleted through the admin port. | The cached copy of a malicious version is still served after the upstream removed it. The file is gone before anyone analyzed it. |
 | 9 | Folders have mode 0700 and files 0600, owned by the service user. mirror refuses to start if the storage folder has another owner or is open to group or others. [Windows](#windows) uses an ACL. | Another account on the host reads private packages or replaces a blob. |
-| 10 | Archives are never unpacked or executed. A blob is bytes that mirror hashes and sends. No blob has an execute bit, and no blob path is passed to another program. | An archive entry writes outside its target folder, an archive expands until the disk is full, or code from a package runs on the host of mirror. |
+| 10 | Archives are never extracted to disk, and upstream content is never executed ([decision 0021](../decisions/0021-archives-read-in-memory.md)). mirror reads inside an archive, or decompresses upstream data, only in memory, as a stream, in one package, with fixed limits on the number of entries, the size of one entry, the total size after decompression, and the time. No file path and no command is built from an entry name. What mirror reads inside is used for checks only; a client gets the stored file, byte for byte. No blob has an execute bit, and no blob path is passed to another program. | Not extracted, no path from an entry name: an entry named `../../x` writes outside its target folder. Not executed, no execute bit, no path to another program: code from a package runs on the host of mirror. In memory with limits: a small archive expands until the memory or the disk is full, or an archive with millions of entries stalls mirror. One package: a second reader of hostile archives that nobody audits. Checks only: a client gets bytes that mirror rebuilt and that differ from the verified file. |
 | 11 | Only authenticated clients trigger a fetch. A download from an upstream starts only for a request with a valid token. Whether the token can be turned off is open decision 1 of `docs/concepts/03-security-defaults.md`. The one exception is the repair of a blob that such a request stored before. | Anyone who reaches the repository port fills the disk, uses up the rate limit of the upstream, or uses mirror as an open proxy. |
 
 ### What `os.Root` guarantees
@@ -150,13 +150,17 @@ policy decided to serve (`docs/concepts/04-policy-model.md`).
 | 2 | Compare the size the upstream announces, if any, with `cache.max_artifact_size`. Run cleanup if the file does not fit within the limits. | nothing; evicted blobs keep their hash records | |
 | 3 | Create `tmp/<random name>` with mode 0600. The call fails if the name exists. | an empty temp file | the next start |
 | 4 | Download through the SSRF-safe client into the temp file and hash the bytes as they arrive. Stop at the size limit (`size-limit`) or the time limit (`upstream-unavailable`). | a partial temp file | the next start |
-| 5 | Verify. The hash matches the upstream metadata (`download-mismatch` if not), and the sha256 matches the hash record if one exists (`hash-mismatch` if not). A file with no hash in the metadata does not pass (`hash-missing`). | an unverified temp file | the next start |
+| 5 | Verify. The hash matches the upstream metadata (`download-mismatch` if not), and the sha256 matches the hash record if one exists (`hash-mismatch` if not). A file with no hash in the metadata does not pass (`hash-missing`). Then a check that reads inside an archive runs, if the package type has one. | an unverified temp file | the next start |
 | 6 | Sync the temp file to disk. | a verified temp file | the next start |
 | 7 | Rename the temp file to its name under `blobs/` and sync the folder. If the blob exists already, remove the temp file. | a blob without a database entry | the scrub |
 | 8 | In one database transaction: record the blob and the use, and create the hash record if the file is new. | the same as step 7 | the scrub |
 | 9 | Serve the blob through the read path. | nothing | |
 
 - A failure in steps 4 to 6 without a crash removes the temp file at once, and the client gets the error code.
+- A check that reads inside an archive runs in step 5, after the hash of the file is verified and before the file
+  gets its name under `blobs/`. It reads the temp file through the one package of rule 10 and writes nothing. A file
+  over a limit is blocked with a reason code. Which package types have such a check is decided per package type. The
+  check covers what mirror read; a client can read the same archive differently.
 - `hash-mismatch` raises an alert with the expected and the received hash. What the block means for later requests is
   in `docs/concepts/04-policy-model.md`.
 - At start, before a port opens, mirror removes every file in `tmp/`. No download runs at that time.
