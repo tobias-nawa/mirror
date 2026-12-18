@@ -28,7 +28,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 |---|---|---|
 | [0001](0001-go-static-binary-few-dependencies.md) | Go, one static binary, few dependencies | accepted |
 | [0002](0002-server-rendered-web-ui.md) | Server-rendered web UI with Go templates and htmx | accepted |
-| [0003](0003-sqlite-encrypted-store.md) | SQLite in pure Go with an encrypted database file | accepted |
+| [0003](0003-sqlite-encrypted-store.md) | SQLite in pure Go with an encrypted database file | superseded by 0032 |
 | [0004](0004-two-ports.md) | Two separate ports for packages and administration | superseded by 0015 |
 | [0005](0005-default-cooldown.md) | Default cooldown of 3 days | accepted |
 | [0006](0006-gates-in-go.md) | Gates are written in Go | accepted |
@@ -57,6 +57,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0029](0029-settings-that-open-a-strict-default.md) | Which strict defaults have a setting | accepted |
 | [0030](0030-migrations-at-start-after-a-backup.md) | Database migrations run at start, forward only, after a backup | accepted |
 | [0031](0031-updates-are-installed-by-a-person.md) | mirror reports a new version, and a person installs it | accepted |
+| [0032](0032-built-in-database-only.md) | The built-in database is the only database | accepted |
 
 ## Open decisions
 
