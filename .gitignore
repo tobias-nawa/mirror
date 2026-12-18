@@ -1,0 +1,12 @@
+# Copyright the mirror contributors.
+# SPDX-License-Identifier: MIT
+
+# Scratch files, builds, and local toolchains
+work/
+
+# Agent worktrees and local agent state
+.claude/worktrees/
+.claude/settings.local.json
+
+# Personal agent instructions of a maintainer (not shared)
+CLAUDE.local.md

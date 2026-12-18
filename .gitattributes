@@ -1,0 +1,11 @@
+# Copyright the mirror contributors.
+# SPDX-License-Identifier: MIT
+
+# LF everywhere, on every platform. gofmt, shell scripts, and byte-exact test data depend on it.
+* text=auto eol=lf
+
+# Test data carries exact bytes; never rewrite line endings.
+**/testdata/** -text
+
+LICENSES/** linguist-vendored
+docs/** linguist-documentation

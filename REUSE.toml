@@ -1,0 +1,9 @@
+# REUSE 3.3 licensing metadata (https://reuse.software/spec-3.3/).
+# Full verbatim license texts live under LICENSES/<SPDX-ID>.txt.
+version = 1
+
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Tobias Nawa and mirror contributors"
+SPDX-License-Identifier = "MIT"
