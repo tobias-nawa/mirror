@@ -118,6 +118,7 @@ func TestMetadataLeaves(t *testing.T) {
 	page := inlinePage(id, vCurrent, dup, badVersion, upper)
 	page["items"] = append(page["items"].([]any), noContent, leafObj(id, other), map[string]any{"catalogEntry": "x"},
 		"text")
+	page["lower"] = "11.0.1"
 	f := newFakeFetcher()
 	f.docs["index.json"] = serviceDoc("RegistrationsBaseUrl/3.6.0", upHive)
 	f.docs[upHive+"newtonsoft.json/index.json"] = indexDoc(t, page)
@@ -208,7 +209,7 @@ func TestMetadataEdges(t *testing.T) {
 	_, err := a.Metadata(t.Context(), f, parse(t, a, pkgPath))
 	wantCode(t, err, ecosystem.CodeUpstreamUnavailable)
 
-	// A page whose bounds are not versions may hold any version, so it is read.
+	// A page whose bounds are not versions may hold any version.
 	f = pagedNewtonsoft(t)
 	f.docs[index] = indexDoc(t, refPage("Newtonsoft.Json", "x", "13.0.2", 2),
 		refPage("Newtonsoft.Json", "13.0.3", "13.0.3", 1))
@@ -254,5 +255,36 @@ func TestMetadataEdges(t *testing.T) {
 	cancel()
 	if _, err := a.Metadata(ctx, pagedNewtonsoft(t), parse(t, a, "flat/newtonsoft.json/index.json")); err == nil {
 		t.Error("Metadata succeeded after the request was cancelled")
+	}
+}
+
+// A leaf outside the bounds of its page could hide a second leaf of one version from a request for that version,
+// which reads only the pages whose bounds hold it. Such a registration is unusable for every request.
+func TestMetadataLeafOutsideBounds(t *testing.T) {
+	good := ver{v: "1.0.0", published: "2020-01-01T00:00:00+00:00"}
+	evil := ver{v: "1.0.0+evil", published: "2020-01-01T00:00:00+00:00"}
+	paged := func(f *fakeFetcher) {
+		f.docs[upHive+"newtonsoft.json/index.json"] = indexDoc(t, refPage("Newtonsoft.Json", "1.0.0", "1.0.0", 1),
+			refPage("Newtonsoft.Json", "2.0.0", "3.0.0", 1))
+		f.docs[pageURL("Newtonsoft.Json", "1.0.0", "1.0.0")] = marshal(t,
+			map[string]any{"items": []any{leafObj("Newtonsoft.Json", good)}})
+		f.docs[pageURL("Newtonsoft.Json", "2.0.0", "3.0.0")] = marshal(t,
+			map[string]any{"items": []any{leafObj("Newtonsoft.Json", evil)}})
+		f.docs[catalogURL("Newtonsoft.Json", "1.0.0")] = catalogDoc(t, "Newtonsoft.Json", "1.0.0", good.published, nil)
+	}
+	inline := func(f *fakeFetcher) {
+		p := inlinePage("Newtonsoft.Json", vOld, vCurrent)
+		p["upper"] = "12.0.1"
+		f.docs[upHive+"newtonsoft.json/index.json"] = indexDoc(t, p)
+	}
+	for name, change := range map[string]func(*fakeFetcher){"paged": paged, "inline": inline} {
+		for _, path := range []string{"flat/newtonsoft.json/index.json", "registration/newtonsoft.json/index.json",
+			"flat/newtonsoft.json/1.0.0/newtonsoft.json.1.0.0.nupkg"} {
+			f := newtonsoft(t)
+			change(f)
+			t.Run(name+" "+path, func(t *testing.T) {
+				checkMetadataError(t, f, path, ecosystem.CodeUpstreamUnavailable, errBounds)
+			})
+		}
 	}
 }

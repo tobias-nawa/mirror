@@ -114,7 +114,8 @@ type Reply struct {
 	Body        []byte
 	// Notice is one line of printable ASCII that the client prints to its user when it finds it in the response
 	// header NoticeHeader, for a client that ignores the body of an error answer, as NuGet prints X-NuGet-Warning.
-	// The core sends the header when both are set and NoticeHeader starts with "X-".
+	// The core sends only the headers on its fixed list, today X-NuGet-Warning; any other name is a bug in the
+	// adapter, and the client gets 500. It leaves the header out when Notice is empty or not one line of ASCII.
 	NoticeHeader, Notice string
 }
 

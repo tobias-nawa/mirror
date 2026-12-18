@@ -194,15 +194,27 @@ func leafObj(id string, v ver) map[string]any {
 	}
 }
 
-// inlinePage is a page object with its leaves inline.
+// inlinePage is a page object with its leaves inline. Its bounds are the lowest and the highest version that has
+// a key, as the upstream writes them.
 func inlinePage(id string, vs ...ver) map[string]any {
 	items := make([]any, len(vs))
+	lower, upper := "", ""
 	for i, v := range vs {
 		items[i] = leafObj(id, v)
+		k, err := testKey(v.v)
+		if err != nil || len(v.v) > maxVersionLen {
+			continue
+		}
+		if lk, _ := testKey(lower); lower == "" || compareKeys(k, lk) < 0 {
+			lower = v.v
+		}
+		if uk, _ := testKey(upper); upper == "" || compareKeys(k, uk) > 0 {
+			upper = v.v
+		}
 	}
 	return map[string]any{
-		"@id": upHive + strings.ToLower(id) + "/index.json#page/" + vs[0].v + "/" + vs[len(vs)-1].v, "count": len(vs),
-		"items": items, "lower": vs[0].v, "upper": vs[len(vs)-1].v,
+		"@id": upHive + strings.ToLower(id) + "/index.json#page/" + lower + "/" + upper, "count": len(vs),
+		"items": items, "lower": lower, "upper": upper,
 		"parent": upHive + strings.ToLower(id) + "/index.json",
 	}
 }

@@ -51,7 +51,7 @@ func (a *Adapter) Metadata(ctx context.Context, f ecosystem.Fetcher,
 	if t.ep == epPackage {
 		return a.packageMetadata(ctx, f, t, pages)
 	}
-	if pages, err = a.fetchPages(ctx, f, t.id, pages, nil); err != nil {
+	if pages, err = a.fetchPages(ctx, f, t.id, pages); err != nil {
 		return ecosystem.Metadata{}, err
 	}
 	ls, err := a.readLeaves(pages, t.id)
@@ -71,13 +71,14 @@ func (a *Adapter) Metadata(ctx context.Context, f ecosystem.Fetcher,
 	return ecosystem.Metadata{Raw: inlineIndex(pages), Versions: versions}, nil
 }
 
-// packageMetadata reads the version of a .nupkg request. It reads only the pages whose bounds can hold the
-// version, then the catalog leaf of the version for its hash. The publish time is the later one of the
+// packageMetadata reads the version of a .nupkg request. It reads every page, as a list of the versions does:
+// bounds are upstream input, and a page whose bounds lie could hide a second leaf of the version, which
+// readLeaves only finds when it reads them all. Then it reads the catalog leaf of the version for its hash. The publish time is the later one of the
 // registration and the catalog leaf, and zero when either has none, so a lag between the two never makes a version
 // older than the upstream says.
 func (a *Adapter) packageMetadata(ctx context.Context, f ecosystem.Fetcher, t target,
 	pages []page) (ecosystem.Metadata, error) {
-	pages, err := a.fetchPages(ctx, f, t.id, pages, func(p page) bool { return mayHold(p, t.version) })
+	pages, err := a.fetchPages(ctx, f, t.id, pages)
 	if err != nil {
 		return ecosystem.Metadata{}, err
 	}
@@ -122,7 +123,8 @@ func later(a, b time.Time) time.Time {
 	return a
 }
 
-// mayHold reports whether page p can hold the version key: its bounds include it, or a bound is not a version.
+// mayHold reports whether page p can hold the version key: its bounds include it, or a bound is not a version, so
+// the page states no bounds that mirror can check.
 func mayHold(p page, key string) bool {
 	if p.lower == "" || p.upper == "" {
 		return true
@@ -159,10 +161,9 @@ func (a *Adapter) fetchIndex(ctx context.Context, f ecosystem.Fetcher, id string
 	return pages, nil
 }
 
-// fetchPages reads the pages that are not inline and for which want is true, or every one when want is nil, at
-// most maxParallel at once. Together they may hold maxTotalBytes.
-func (a *Adapter) fetchPages(ctx context.Context, f ecosystem.Fetcher, id string, pages []page,
-	want func(page) bool) ([]page, error) {
+// fetchPages reads the pages that are not inline, at most maxParallel at once. Together they may hold
+// maxTotalBytes.
+func (a *Adapter) fetchPages(ctx context.Context, f ecosystem.Fetcher, id string, pages []page) ([]page, error) {
 	out := slices.Clone(pages)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -174,7 +175,7 @@ func (a *Adapter) fetchPages(ctx context.Context, f ecosystem.Fetcher, id string
 	)
 	sem := make(chan struct{}, maxParallel)
 	for i, p := range pages {
-		if p.leaves != nil || want != nil && !want(p) {
+		if p.leaves != nil {
 			continue
 		}
 		sem <- struct{}{}

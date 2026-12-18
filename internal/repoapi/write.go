@@ -94,10 +94,11 @@ func writeStream(w http.ResponseWriter, r *http.Request, ans Answer) {
 	}
 }
 
-// writeReply sends a reply of Adapter.Refuse. A reply that replyAllowed refuses is a bug in the adapter and
-// becomes 500.
+// writeReply sends a reply of Adapter.Refuse. A reply that replyAllowed refuses, or that names a notice header
+// outside noticeHeaders, is a bug in the adapter and becomes 500.
 func writeReply(w http.ResponseWriter, r *http.Request, reply ecosystem.Reply, code string) {
-	if !replyAllowed(reply.Status, code) {
+	name := http.CanonicalHeaderKey(reply.NoticeHeader)
+	if !replyAllowed(reply.Status, code) || reply.NoticeHeader != "" && !noticeHeaders[name] {
 		writeText(w, r, http.StatusInternalServerError, msgInternal)
 		return
 	}
@@ -105,26 +106,26 @@ func writeReply(w http.ResponseWriter, r *http.Request, reply ecosystem.Reply, c
 	if ct == "" {
 		ct = octetStream
 	}
-	if noticeAllowed(reply.NoticeHeader, reply.Notice) {
-		w.Header().Set(reply.NoticeHeader, reply.Notice)
+	if reply.NoticeHeader != "" && noticeAllowed(reply.Notice) {
+		w.Header().Set(name, reply.Notice)
 	}
 	writeBody(w, r, reply.Status, ct, reply.Body)
 }
 
+// noticeHeaders is every header an adapter may name for a notice, in canonical form. A fixed list keeps an adapter
+// from setting a header that a proxy in front of mirror acts on, such as X-Accel-Redirect. NuGet logs
+// X-NuGet-Warning as a warning (ProtocolConstants.ServerWarningHeader in NuGet.Client).
+var noticeHeaders = map[string]bool{"X-Nuget-Warning": true}
+
 // maxNotice bounds the value of a notice header. Starting value.
 const maxNotice = 2048
 
-// noticeAllowed reports whether the notice of a reply may be sent: a header name of "X-" and ASCII letters, digits,
-// and "-", and a value of printable ASCII, so no value can end the header or reach a terminal as a control
-// character. writeBody sets the headers of every answer after it, so a notice cannot replace one of them.
-func noticeAllowed(name, value string) bool {
-	if len(name) < 3 || len(name) > 64 || !strings.EqualFold(name[:2], "X-") || value == "" || len(value) > maxNotice {
-		return false
-	}
-	badName := strings.ContainsFunc(name, func(r rune) bool {
-		return !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || r == '-')
-	})
-	return !badName && !strings.ContainsFunc(value, func(r rune) bool { return r < ' ' || r > '~' })
+// noticeAllowed reports whether a notice may be sent: one line of printable ASCII, so no value can end the header
+// or reach a terminal as a control character. writeBody sets the headers of every answer after it, so a notice
+// cannot replace one of them.
+func noticeAllowed(value string) bool {
+	return value != "" && len(value) <= maxNotice &&
+		!strings.ContainsFunc(value, func(r rune) bool { return r < ' ' || r > '~' })
 }
 
 // replyAllowed reports whether a refusal may have status. It must be an error status (RFC 9110, section 15). It

@@ -131,6 +131,12 @@ func TestRenderCatalogEntry(t *testing.T) {
 		{"vulnerabilities", map[string]any{"vulnerabilities": []any{map[string]any{
 			"advisoryUrl": "https://github.com/advisories/GHSA-5crp-9r3c-p9vr", "severity": "2", "@type": "x"}}},
 			"vulnerabilities", `[{"advisoryUrl":"https://github.com/advisories/GHSA-5crp-9r3c-p9vr","severity":"2"}]`},
+		{"advisory URLs that are not usable", map[string]any{"vulnerabilities": []any{
+			map[string]any{"advisoryUrl": "javascript:alert(1)", "severity": "3"},
+			map[string]any{"advisoryUrl": "https://u:p" + "@x.example/a", "severity": "1"}}},
+			"vulnerabilities", `[{"severity":"3"},{"severity":"1"}]`},
+		{"advisory URL of another type", map[string]any{"vulnerabilities": []any{
+			map[string]any{"advisoryUrl": 7, "severity": "1"}}}, "vulnerabilities", ""},
 		{"dependencies of another type", map[string]any{"dependencyGroups": "none"}, "dependencyGroups", ""},
 		{"null deprecation", map[string]any{"deprecation": nil}, "deprecation", ""},
 		{"authors as a list", map[string]any{"authors": []string{"a", "b"}}, "authors", `["a","b"]`},

@@ -30,6 +30,7 @@ var (
 	errItems     = errors.New("a registration document has no list of items")
 	errTooMany   = errors.New("the registration lists more pages or versions than the limit")
 	errPageURL   = errors.New("a registration page that is not inline has no usable URL")
+	errBounds    = errors.New("a registration page holds a version outside its lower and upper bounds")
 )
 
 // page is one registration page.
@@ -151,7 +152,9 @@ type leaves struct {
 // readLeaves reads the leaves of the inline pages. Two leaves with one key, such as 1.0.0 and 1.0.0+build, are
 // both left out: a server must not hold both
 // (https://learn.microsoft.com/nuget/concepts/package-versioning#normalized-version-numbers), and mirror cannot
-// tell which one the client would get.
+// tell which one the client would get. A leaf outside the bounds of its page makes the registration unusable:
+// a request for one version reads only the pages whose bounds hold it, so such a leaf could hide a second leaf
+// of that version.
 func (a *Adapter) readLeaves(pages []page, id string) (leaves, error) {
 	out := leaves{rejected: make(map[string]bool)}
 	index := make(map[string]int)
@@ -162,6 +165,9 @@ func (a *Adapter) readLeaves(pages []page, id string) (leaves, error) {
 		}
 		for _, raw := range p.leaves {
 			l, ok := a.readLeaf(raw, id)
+			if l.key != "" && !mayHold(p, l.key) {
+				return leaves{}, errBounds
+			}
 			switch {
 			case !ok && l.key != "":
 				out.rejected[l.key] = true
@@ -184,16 +190,13 @@ func (a *Adapter) readLeaves(pages []page, id string) (leaves, error) {
 	return out, nil
 }
 
-// inlineIndex writes the pages that hold their leaves as one registration index with every page inline. Each
+// inlineIndex writes the pages, which Metadata has all read, as one registration index with every page inline. Each
 // leaf stays byte for byte as the upstream sent it.
 func inlineIndex(pages []page) []byte {
 	var b bytes.Buffer
 	b.WriteString(`{"items":[`)
 	n := 0
 	for _, p := range pages {
-		if p.leaves == nil {
-			continue
-		}
 		if n > 0 {
 			b.WriteByte(',')
 		}

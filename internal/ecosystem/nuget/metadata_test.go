@@ -150,8 +150,8 @@ func TestMetadataPackage(t *testing.T) {
 	if len(md.Versions) != 1 || fmt.Sprint(md.Versions[0]) != fmt.Sprint(want) {
 		t.Fatalf("versions = %+v, want %+v", md.Versions, want)
 	}
-	if f.asked(pageURL("Newtonsoft.Json", "12.0.1", "13.0.2")) {
-		t.Error("the adapter read a page whose bounds do not hold the version")
+	if !f.asked(pageURL("Newtonsoft.Json", "12.0.1", "13.0.2")) {
+		t.Error("the adapter did not read every page")
 	}
 	if !f.asked(catalogURL("Newtonsoft.Json", "13.0.3")) {
 		t.Error("the adapter did not read the catalog leaf")

@@ -56,10 +56,23 @@ type deprecation struct {
 
 // vulnerability is one entry of "vulnerabilities"
 // (https://learn.microsoft.com/nuget/api/registration-base-url-resource#vulnerabilities). advisoryUrl points to the
-// advisory, not to the upstream.
+// advisory, not to the upstream; one that validURL refuses is left out, as the client may open it.
 type vulnerability struct {
-	AdvisoryURL string `json:"advisoryUrl"`
+	AdvisoryURL string `json:"advisoryUrl,omitempty"`
 	Severity    string `json:"severity"`
+}
+
+func (v *vulnerability) UnmarshalJSON(b []byte) error {
+	type plain vulnerability
+	var p plain
+	if err := json.Unmarshal(b, &p); err != nil {
+		return err
+	}
+	if !validURL(p.AdvisoryURL) {
+		p.AdvisoryURL = ""
+	}
+	*v = vulnerability(p)
+	return nil
 }
 
 // catalogEntry returns the catalog entry of l as mirror writes it: the ID, the version, the listing state, and the
