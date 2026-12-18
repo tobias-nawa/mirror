@@ -19,7 +19,7 @@ Planned design: none of this is built yet. Which numbers are settings is in
 - The user port offers what a reader or a developer may do; the admin port offers everything, including that
   ([decision 0015](../decisions/0015-three-ports.md)). The admin port refuses the login of a reader or a developer.
 - A request without a valid credential gets `401` on every port. The exceptions are the login pages, the bare
-  `/healthz`, and a mirror whose setting allows pulls without a token; the audit log then names the address in place
+  `/healthz`, and a mirror with `mirrors.<name>.pull_without_token`; the audit log then names the address in place
   of a token ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). The user port and the admin
   port have no such setting.
 - Each credential works in one place only. A pull token is refused on the user port and the admin port. An API token
@@ -41,7 +41,7 @@ a route. A security admin or admin who logs in on the user port gets only what t
 | Ask for an exemption; see and withdraw one's own requests | `exemptions.request` | user, admin | - | yes | yes | yes |
 | Approve or reject a request of another user, with an expiry; revoke an exemption | `exemptions.approve` | admin | - | - | yes | yes |
 | Block a package or a version | `packages.block` | admin | - | - | yes | yes |
-| Release one exact version that the feed reports as malware, with an owner, a reason, and an expiry date; only where the setting of decision 0029 is on, and each release raises an alert | `packages.release` | admin | - | - | yes | yes |
+| Release one exact version that the feed reports as malware, with an owner, a reason, and an expiry date; only with `policy.allow_malware_release`, and each release raises an alert. The file is fetched again and never comes out of quarantine (`docs/concepts/09-storage-and-cache.md`) | `packages.release` | admin | - | - | yes | yes |
 | Change policy and security defaults: cooldown, allow and deny lists, private namespaces, dry run | `policy.write` | admin | - | - | yes | yes |
 | Read the audit log (who pulled what, who changed what) | `audit.read` | admin | - | - | yes | yes |
 | Read metrics and detailed health | `metrics.read` | admin | - | - | yes | yes |
@@ -60,7 +60,7 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 | The developer can ask for an exemption but cannot grant one | LP | a developer account lets a new version through |
 | The security admin decides about packages and quarantined files but cannot create users, tokens, or mirrors | LP | a taken-over account makes a second account to hide behind |
 | No token holds `users.write`, `tokens.write`, or `auth.write`; they need a logged-in admin or the command line on the host | LP | a leaked token creates a user, makes another token, or changes how people log in |
-| A request for an exemption is never approved by the user who made it, whatever the role. A setting, off by default, lets a security admin or admin approve their own request; each such approval raises an alert ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | SoD | one taken-over or hurried account lets a new version through alone. An installation with one person has no second approver; there the alert is the control that remains |
+| A request for an exemption is never approved by the user who made it, whatever the role. The setting `policy.approve_own_request`, off by default, lets a security admin or admin approve their own request; each such approval raises an alert ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | SoD | one taken-over or hurried account lets a new version through alone. An installation with one person has no second approver; there the alert is the control that remains |
 | No user changes their own role or enables their own disabled account | SoD | an account raises its own rights |
 | The last enabled admin cannot be removed, disabled, or given a lower role | | an installation locks itself out |
 | No role can change or delete an audit log entry | SoD | an admin, who may do everything else, hides what was done |
@@ -88,8 +88,8 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 | Shown | once, when it is created; never again in a web UI, an API, the command line, or a log | a later reader of a screen or a log gets nothing usable |
 | Stored | id, name, scopes, owner, expiry, last use, and only the SHA-256 hash of the secret, compared in constant time | a copied database holds no usable token. A fast hash is enough for a random secret of this length ([OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)); a slow hash would cost CPU on every package request |
 | Sent | in the `Authorization` header, as a bearer token or as the password of HTTP Basic authentication; never as a query parameter. With Basic the user name is not checked; client snippets write `token` | addresses with their query end up in logs and proxies; some package clients only know Basic |
-| Expiry | every token expires: after 90 days unless a lifetime is given, after 365 days at most. An alert comes 14 days before a machine token expires | a forgotten token stops working by itself; an expired token fails closed and stops the builds that use it |
-| Rotation | creates a successor with the same name, scopes, and owner; the old token works for 24 more hours (7 days at most), then it is revoked | a pipeline changes its secret without a failed build |
+| Expiry | every token expires: after 90 days unless a lifetime is given (`auth.token_expiry`), after 365 days at most (`auth.token_max_expiry`). An alert comes 14 days before a machine token expires | a forgotten token stops working by itself; an expired token fails closed and stops the builds that use it |
+| Rotation | creates a successor with the same name, scopes, and owner; the old token works for 24 more hours (`auth.token_rotation_overlap`, 7 days at most), then it is revoked | a pipeline changes its secret without a failed build |
 | Revocation | by the owner or an admin; in effect from the next request. Expired and revoked tokens stay in the list with their id | a leak is closed without a restart, and a later use shows up in the audit log under the right name |
 
 What a leaked token can do at most, until it is revoked or expires (every use is in the audit log with its id):
@@ -117,7 +117,7 @@ Password rules. NIST means [SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-
 
 | Rule | Value | Source or reason |
 |---|---|---|
-| Length | at least 15 characters; up to 128 are accepted and none are cut off | NIST: 15 when the password is the only factor; accept at least 64; verify the whole password |
+| Length | at least 15 characters (`auth.password_min_length`); up to 128 are accepted and none are cut off | NIST: 15 when the password is the only factor; accept at least 64; verify the whole password |
 | Characters | every printing ASCII character, the space, and Unicode; one code point counts as one character; no rules such as "one digit, one symbol"; no hints or security questions; paste and password managers work | NIST |
 | Blocklist | the whole password is compared with a list of common and leaked passwords built into the binary, and with the user name | NIST |
 | Change | never on a schedule; forced when an admin marks the password as compromised; a change ends all sessions of the user | NIST |
@@ -152,17 +152,17 @@ and the method `S256` ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), `sta
 
 | Setting | Rule |
 |---|---|
-| Issuer | an `https` address; the `issuer` in the provider's discovery document has to be identical to it ([Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html), section 4.3) |
-| Client secret | optional. With one, it is a reference in the config file ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)) or an encrypted field in the database. A client without a secret works too; PKCE then is what ties the code to this login ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700), section 2.1.1) |
+| Issuer (`oidc.issuer`) | an `https` address; the `issuer` in the provider's discovery document has to be identical to it ([Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html), section 4.3) |
+| Client secret (`oidc.client_secret`) | optional. With one, it is a reference in the config file ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)) or an encrypted field in the database. A client without a secret works too; PKCE then is what ties the code to this login ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700), section 2.1.1) |
 | Signature algorithms | a fixed list in the code: `RS256`, which every provider has to offer (Discovery, section 3), and `ES256`. A token with another algorithm, or with none, is refused; the algorithm is never taken from the token alone |
-| Callback address | one for the user port and one for the admin port, each built from the configured public address of that port, never from the `Host` header of a request. A port without a public address offers no OIDC login |
-| Calls to the provider | go through `upstream`, the one package that opens outbound connections (`docs/concepts/06-architecture.md`): `https` only, with size and time limits. The provider can be on a private address when the operator names its exact host, as for an upstream ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) |
+| Callback address | one for the user port and one for the admin port, each built from the configured public address of that port (`user.public_url`, `admin.public_url`), never from the `Host` header of a request. A port without a public address offers no OIDC login |
+| Calls to the provider | go through `upstream`, the one package that opens outbound connections (`docs/concepts/06-architecture.md`): `https` only, with size and time limits. The provider can be on a private address when the operator names its exact host in `oidc.private_host`, as for an upstream; `oidc.ca_file` holds the certificate authority of that host ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) |
 
 | Claim | Used for |
 |---|---|
 | `iss` and `sub` together | the identity of the user; the only pair the specification calls stable (Core, section 5.7) |
 | `email`, `name` | display only, never to find a user: both can change or be given to another person |
-| the groups claim, `groups` unless configured otherwise | the role, through a mapping such as `mirror-admins` to `admin`, `mirror-security` to `security-admin`, `engineering` to `developer`. It is not a standard claim (Core, section 5.1), so its name is a setting. mirror takes it from the ID token, or, when it is not there, from the UserInfo endpoint |
+| the groups claim, `groups` unless `oidc.role_claim` names another | the role, through the mapping `oidc.role_map`, such as `mirror-admins` to `admin`, `mirror-security` to `security-admin`, `engineering` to `developer`. It is not a standard claim (Core, section 5.1), so its name is a setting. mirror takes it from the ID token, or, when it is not there, from the UserInfo endpoint |
 | UserInfo endpoint | read only with the access token of this login, sent as a bearer token over TLS. The answer counts only when its `sub` equals the `sub` of the ID token (Core, sections 5.3 and 5.3.2) | the groups of another user, or an answer to another login, become the role of this user |
 
 | Case | Behavior |
@@ -182,7 +182,7 @@ It logs in on the admin port only.
 
 | Topic | Rule |
 |---|---|
-| How it is created | by an admin in the login settings, or by the command line on the host. The admin web UI does not turn OIDC on while local accounts are off and no break-glass admin exists |
+| How it is created | by an admin in the login settings, or by the command line on the host. The admin web UI does not turn OIDC on while local accounts are off (`auth.local_accounts`) and no break-glass admin exists |
 | Its secret | mirror makes it (at least 128 random bits) and shows it once. No person picks it, so it cannot be guessed or reused from another account. The operator keeps it offline, in a password safe or a sealed envelope. mirror stores only its hash, like a password; it is never in the config file, a log, or an API response |
 | When it works | always, not only while the provider is down: mirror cannot tell an outage from a broken setting, and both need it |
 | Limits | a session lasts 1 hour at most, 15 minutes idle, so the account is not used for daily work; failed attempts get the same waits and the same limit of 100 as a local account |
@@ -201,7 +201,7 @@ other port ([RFC 6265](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5),
 | Bound to its port | the stored session records the port whose login created it, and each port accepts only its own sessions, under whatever cookie name the id arrives | a session of the user port is never an admin session, also for a user who is an admin |
 | Login on the admin port | always a login of its own, for security admins and admins only; a session of the user port does not count | a stolen session or password of the user port gives no way to change settings |
 | Cookie | `__Host-mirror_user` on the user port and `__Host-mirror_admin` on the admin port, each with `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`, no `Max-Age`. A port reads only its own name. Only a port in plain HTTP mode differs, see below | with one name, a login on one port would overwrite the session of the other port on the same host |
-| Lifetime | 12 hours after login, whatever the activity; 30 minutes without a request from the user | a stolen cookie has an end, and an unattended browser logs itself out ([NIST](https://pages.nist.gov/800-63-4/sp800-63b.html), section 2: 12 hours at the highest assurance level, at most 1 hour idle; OWASP: 15 to 30 minutes idle) |
+| Lifetime | 12 hours after login, whatever the activity (`auth.max_session_age`); 30 minutes without a request from the user (`auth.idle_timeout`) | a stolen cookie has an end, and an unattended browser logs itself out ([NIST](https://pages.nist.gov/800-63-4/sp800-63b.html), section 2: 12 hours at the highest assurance level, at most 1 hour idle; OWASP: 15 to 30 minutes idle) |
 | New id | at every login | an id planted before the login is worthless afterward (session fixation) |
 | Logout | a `POST`; deletes the session on the server and clears the cookie of that port. A session at the OIDC provider stays | the cookie is dead even if someone copied it |
 | Forced end | all sessions of a user, on both ports, end when the password or the role changes or the user is disabled; an admin can end any session | a removed right is gone at once |
@@ -226,7 +226,7 @@ Protection against requests from another origin; the port is part of the origin,
 
 ### A web UI on a port in plain HTTP mode
 
-A port speaks plain HTTP only when the operator set that mode for it in writing
+A port speaks plain HTTP only when the operator set that mode for it in writing, with `<port>.tls = "off"`
 ([decision 0019](../decisions/0019-tls-on-by-default.md)). A browser does not send a `Secure` cookie there, so on
 such a port, and only there, the cookie is `mirror_user` or `mirror_admin`, without `Secure` and without the
 `__Host-` prefix. Every other rule of this section stays. What is lost in this mode:
@@ -249,19 +249,14 @@ such a port, and only there, the cookie is `mirror_user` or `mirror_admin`, with
 
 ## Settings and fixed values
 
-| Setting | Default | Range |
-|---|---|---|
-| Lifetime of a token that is created without one | 90 days | 1 day up to the longest lifetime |
-| Longest lifetime of a token | 365 days | 1 to 365 days: stricter only |
-| Session lifetime | 12 hours | 15 minutes to 12 hours: stricter only |
-| Session idle timeout | 30 minutes | 5 to 30 minutes: stricter only |
-| Shortest password | 15 characters | 15 to 128: stricter only |
-| Approval of one's own request | off | on or off; on raises an alert for each such approval |
-| Pulls without a token, per mirror | off | on or off (`docs/concepts/03-security-defaults.md`) |
+`docs/use/config-reference.md` owns the keys, their defaults, and their ranges. The settings of this page are
+`auth.local_accounts`, `auth.token_expiry`, `auth.token_max_expiry`, `auth.token_rotation_overlap`,
+`auth.max_session_age`, `auth.idle_timeout`, `auth.password_min_length`, `policy.approve_own_request`,
+`policy.allow_malware_release`, `mirrors.<name>.pull_without_token`, and the keys under `[oidc]`.
 
-The OIDC issuer, client, groups claim, and group mapping are settings too. Everything else on this page is fixed:
-the longest rotation overlap, the expiry warning, the waits and the limit for failed logins, the break-glass session,
-the lifetime of the login cookie, the sizes of secrets and salts, the cookie flags, and what a token cannot hold.
+Everything else on this page is fixed: the expiry warning, the waits and the limit for failed logins, the
+break-glass session, the lifetime of the login cookie, the sizes of secrets and salts, the cookie flags, and what a
+token cannot hold.
 
 ## Fail closed
 
@@ -301,8 +296,8 @@ Decided: [decision 0024](../decisions/0024-argon2id-password-hash.md).
 | The command line works on the database directly; whoever may read the database key file may run it | works when the server is down and when nobody can log in: first setup, a lost break-glass secret, headless operation. No new trust: whoever can write the config file controls mirror already | a second way to the data next to the admin API; the audit log names an operating system account, not a mirror user |
 | The command line is a client of the admin API and needs an API token | one way in; every action has a mirror principal | cannot create the first admin or repair a lockout, and tokens cannot hold `users.write`, `tokens.write`, or `auth.write` |
 
-Recommendation: direct access for the `user` and `token` subcommands and for the break-glass admin, because these
-are the cases where no login works yet or anymore.
+This is decided together with the way the command line reaches a running mirror, after a test showed that a server
+that writes without pauses makes a second process wait for the database until its timeout.
 
 ### 4. Approving one's own request in an installation with one person
 
