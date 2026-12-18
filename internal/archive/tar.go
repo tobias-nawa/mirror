@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"strings"
 )
 
@@ -26,10 +27,10 @@ var (
 // WalkTar checks every entry of the tar stream r and calls fn for each in archive order. Wrap a gzip stream with
 // NewGzipReader first; the limits of both readers hold.
 //
-// Each header is checked before fn sees its entry: the entry count, the name rules, duplicate names under case
-// folding, and the entry type (regular file or directory only; links, devices, sparse files, and PAX global headers
-// are refused). After the last entry, WalkTar requires the end-of-archive marker and only zero bytes after it, so a
-// stream that was cut at an entry boundary is refused.
+// Each header is checked before fn sees its entry: the entry count, the name rules, names that collide under case
+// folding or as a file and a folder, and the entry type (regular file or directory only; links, devices, sparse files, and PAX global headers
+// are refused). After the last entry, WalkTar requires the end-of-archive marker right after the data of that entry
+// and only zero bytes after it, so a stream that was cut at an entry boundary is refused.
 //
 // An error is a *LimitError, a *RuleError, an error that wraps an error of ctx or of r, or the error of fn. fn may
 // have been called for earlier entries; after an error, the caller must not use what fn learned.
@@ -38,10 +39,10 @@ func WalkTar(ctx context.Context, r io.Reader, lim Limits, fn WalkFunc) error {
 	if err != nil {
 		return err
 	}
-	in := &zeroTail{r: &inputReader{m: m, r: r}}
+	in := &tailReader{r: &inputReader{m: m, r: r}}
 	tr := tar.NewReader(in)
-	names := nameSet{}
-	for count := 1; ; count++ {
+	names := newNameSet(lim.MaxEntries)
+	for {
 		if err := m.check(); err != nil {
 			return err
 		}
@@ -53,16 +54,14 @@ func WalkTar(ctx context.Context, r io.Reader, lim Limits, fn WalkFunc) error {
 		if err != nil && !errors.Is(err, tar.ErrInsecurePath) {
 			return m.wrap("", err)
 		}
-		if count > lim.MaxEntries {
-			return m.fail(&LimitError{Limit: LimitEntries, Max: int64(lim.MaxEntries)})
-		}
 		e, err := checkTarHeader(lim, hdr)
 		if err != nil {
 			return m.fail(err)
 		}
-		if !names.add(e.Name, e.Dir) {
-			return m.fail(&RuleError{Rule: RuleDuplicate, Name: e.Name})
+		if err := names.add(e.Name, e.Dir); err != nil {
+			return m.fail(err)
 		}
+		in.markEntry(e.Size)
 		if err := walkTarEntry(m, tr, e, fn); err != nil {
 			return err
 		}
@@ -113,40 +112,57 @@ func walkTarEntry(m *meter, tr *tar.Reader, e Entry, fn WalkFunc) error {
 	return er.drain()
 }
 
-func checkTarEnd(m *meter, in *zeroTail) error {
-	if in.zeros < tarEndSize {
+func checkTarEnd(m *meter, in *tailReader) error {
+	if in.pos-in.mark < tarEndSize || in.nonZero {
 		return m.wrap("", errTarNoEnd)
 	}
 	// Writers pad the stream with zero bytes to a full record; anything else after the marker is data that some
 	// reader may still read.
-	in.afterEnd = true
 	if _, err := io.Copy(io.Discard, in); err != nil {
 		return m.wrap("", err)
 	}
-	if in.dataAfterEnd {
+	if in.nonZero {
 		return m.wrap("", errTarAfterEnd)
 	}
 	return m.err
 }
 
-// zeroTail counts the zero bytes at the end of what was read so far, and after the end marker whether any byte
-// was not zero.
-type zeroTail struct {
-	r            io.Reader
-	zeros        int64
-	afterEnd     bool
-	dataAfterEnd bool
+// tailReader finds out whether the stream after the last entry holds only zero bytes. archive/tar reads its input
+// exactly to the end of each header, and this input has no buffer, so pos is where the data of the entry starts.
+type tailReader struct {
+	r       io.Reader
+	pos     int64
+	mark    int64
+	nonZero bool
 }
 
-func (z *zeroTail) Read(p []byte) (int, error) {
-	n, err := z.r.Read(p)
-	for _, c := range p[:n] {
-		if c != 0 {
-			z.zeros = 0
-			z.dataAfterEnd = z.dataAfterEnd || z.afterEnd
-			continue
-		}
-		z.zeros++
+// markEntry records where the data of the entry just read ends, with its padding to a 512-byte block.
+func (t *tailReader) markEntry(size int64) {
+	padded := size
+	if rest := size % 512; rest != 0 {
+		padded = satAdd(size, 512-rest)
 	}
+	t.mark = satAdd(t.pos, padded)
+	t.nonZero = false
+}
+
+func (t *tailReader) Read(p []byte) (int, error) {
+	n, err := t.r.Read(p)
+	skip := max(0, min(int64(n), t.mark-t.pos))
+	for _, c := range p[skip:n] {
+		if c != 0 {
+			t.nonZero = true
+			break
+		}
+	}
+	t.pos += int64(n)
 	return n, err
+}
+
+// satAdd adds two sizes that are not negative and stops at the largest int64.
+func satAdd(a, b int64) int64 {
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
 }

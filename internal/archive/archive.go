@@ -19,7 +19,7 @@ import (
 
 // Limits bounds one read of an archive or a compressed stream. Every field must be above zero.
 type Limits struct {
-	// MaxEntries is the most entries an archive may have, directories included.
+	// MaxEntries is the most entries an archive may have: files, directories, and the folders that names imply.
 	MaxEntries int
 	// MaxEntrySize is the most bytes one entry may have after decompression.
 	MaxEntrySize int64
@@ -141,9 +141,9 @@ func (in *inputReader) Read(p []byte) (int, error) {
 	if err := in.m.check(); err != nil {
 		return 0, err
 	}
-	// One byte past the limit shows that the input is longer, without reading more of it.
-	room := in.m.lim.MaxInputSize - in.n
-	if int64(len(p)) > room+1 {
+	// One byte past the limit shows that the input is longer, without reading more of it. room+1 is computed only
+	// when room is below len(p), so it cannot overflow.
+	if room := in.m.lim.MaxInputSize - in.n; int64(len(p)) > room {
 		p = p[:room+1]
 	}
 	n, err := in.r.Read(p)
@@ -196,8 +196,7 @@ func (e *entryReader) Read(p []byte) (int, error) {
 	if err := m.check(); err != nil {
 		return 0, err
 	}
-	room := min(e.max-e.n, m.lim.MaxTotalSize-m.total)
-	if int64(len(p)) > room+1 {
+	if room := min(e.max-e.n, m.lim.MaxTotalSize-m.total); int64(len(p)) > room {
 		p = p[:room+1]
 	}
 	n, err := e.r.Read(p)

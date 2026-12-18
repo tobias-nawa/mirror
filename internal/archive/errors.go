@@ -27,13 +27,21 @@ const (
 	RuleNameDrive     = "name-drive"
 	RuleNameDotDot    = "name-dot-dot"
 	RuleNameNotClean  = "name-not-clean"
-	RuleDuplicate     = "duplicate"
-	RuleNonRegular    = "non-regular"
-	RuleSparse        = "sparse"
-	RuleDirContent    = "dir-content"
-	RuleEncrypted     = "encrypted"
-	RuleMethod        = "method"
-	RuleFormat        = "format"
+	// Windows rules: reserved characters, a trailing dot or space, and device names.
+	RuleNameReservedChar = "name-reserved-char"
+	RuleNameTrailing     = "name-trailing-dot-space"
+	RuleNameReserved     = "name-reserved"
+	// Characters that hide text or that Unicode normalization changes.
+	RuleNameFormatChar    = "name-format-char"
+	RuleNameNormalization = "name-normalization"
+	RuleDuplicate         = "duplicate"
+	RuleLocalHeader       = "local-header"
+	RuleNonRegular        = "non-regular"
+	RuleSparse            = "sparse"
+	RuleDirContent        = "dir-content"
+	RuleEncrypted         = "encrypted"
+	RuleMethod            = "method"
+	RuleFormat            = "format"
 )
 
 // LimitError reports a limit that a read reached. The read stops at the limit.

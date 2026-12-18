@@ -7,11 +7,13 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
 	"io/fs"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -62,6 +64,11 @@ func manyFiles(n int) []zipEntry {
 }
 
 func zipCases() []zipCase {
+	return append(zipEntryCases(), zipStructureCases()...)
+}
+
+// zipEntryCases break the limits and the rules of single entries.
+func zipEntryCases() []zipCase {
 	zeros := make([]byte, 4<<20)
 	large := bytes.Repeat([]byte("a"), 900<<10)
 	text := []byte("hello")
@@ -122,12 +129,49 @@ func zipCases() []zipCase {
 			b := buildZip(tb, zfile("a", "hello"), zfile("b", "world"))
 			return b[:len(b)/2]
 		}},
-		{name: "bad local header", want: "rule:" + RuleFormat, data: func(tb testing.TB) []byte {
+		{name: "bad local header", want: "rule:" + RuleLocalHeader, data: func(tb testing.TB) []byte {
 			b := buildZip(tb, zfile("a", "hello"))
 			b[0] = 'X'
 			return b
 		}},
 		{name: "not a zip", data: func(testing.TB) []byte { return []byte("hello") }, want: "rule:" + RuleFormat},
+	}
+}
+
+// zipStructureCases break the structure of a zip around the entries: local headers and the central directory.
+func zipStructureCases() []zipCase {
+	return []zipCase{
+		{name: "local name differs", data: patchZip(30, "../x.txt"), want: "rule:" + RuleLocalHeader},
+		{name: "local flags differ", data: patchZip(6, "\x02"), want: "rule:" + RuleLocalHeader},
+		{name: "local method differs", data: patchZip(8, "\x00"), want: "rule:" + RuleLocalHeader},
+		{name: "local name length differs", data: patchZip(26, "\x07"), want: "rule:" + RuleLocalHeader},
+		{name: "comment", data: func(tb testing.TB) []byte {
+			var buf bytes.Buffer
+			w := zip.NewWriter(&buf)
+			if err := w.SetComment("built by a test"); err != nil {
+				tb.Fatal(err)
+			}
+			if err := w.Close(); err != nil {
+				tb.Fatal(err)
+			}
+			return buf.Bytes()
+		}},
+		{name: "data after the end record", want: "rule:" + RuleFormat, data: func(tb testing.TB) []byte {
+			return append(buildZip(tb, zfile("good.txt", "hello")), "hidden"...)
+		}},
+		{name: "data before the first entry", want: "rule:" + RuleFormat, data: func(tb testing.TB) []byte {
+			return append([]byte("#!/bin/sh\n"), buildZip(tb, zfile("good.txt", "hello"))...)
+		}},
+		{name: "more records than the end record counts", want: "rule:" + RuleFormat, data: func(tb testing.TB) []byte {
+			b := buildZip(tb, zfile("a", "1"), zfile("b", "2"))
+			end := len(b) - zipEndLen
+			b[end+8], b[end+10] = 1, 1
+			return b
+		}},
+		{name: "records over the entry limit", data: func(testing.TB) []byte { return centralOnlyZip(9) },
+			want: "limit:" + LimitEntries},
+		{name: "records past the count mod 65536", want: "rule:" + RuleFormat,
+			data: func(testing.TB) []byte { return centralOnlyZip(65536 + 1) }, lim: func(l *Limits) { l.MaxInputSize = 8 << 20 }},
 	}
 }
 
@@ -218,5 +262,55 @@ func TestWalkZipDrains(t *testing.T) {
 		})
 	if err != nil {
 		t.Fatalf("WalkZip error = %v, want nil after a partial read", err)
+	}
+}
+
+// patchZip builds a zip with one entry "good.txt" and overwrites its local header at off.
+func patchZip(off int, with string) func(tb testing.TB) []byte {
+	return func(tb testing.TB) []byte {
+		b := buildZip(tb, zfile("good.txt", "hello"))
+		if string(b[30:38]) != "good.txt" {
+			tb.Fatal("unexpected zip layout")
+		}
+		copy(b[off:], with)
+		return b
+	}
+}
+
+// centralOnlyZip is n central directory records of 46 bytes with empty names and an end record whose 16-bit count
+// is n mod 65536, as archive/zip compares it.
+func centralOnlyZip(n int) []byte {
+	var b bytes.Buffer
+	rec := make([]byte, 46)
+	binary.LittleEndian.PutUint32(rec, 0x02014b50)
+	for range n {
+		b.Write(rec)
+	}
+	end := make([]byte, zipEndLen)
+	binary.LittleEndian.PutUint32(end, 0x06054b50)
+	binary.LittleEndian.PutUint16(end[8:], uint16(n))
+	binary.LittleEndian.PutUint16(end[10:], uint16(n))
+	binary.LittleEndian.PutUint32(end[12:], uint32(n*46))
+	b.Write(end)
+	return b.Bytes()
+}
+
+// TestZipDirectoryMemory checks that a central directory of a million empty records is refused before archive/zip
+// allocates a File for each.
+func TestZipDirectoryMemory(t *testing.T) {
+	data := centralOnlyZip(1 << 20)
+	lim := testLimits()
+	lim.MaxInputSize = 1 << 30
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	err := WalkZip(context.Background(), bytes.NewReader(data), int64(len(data)), lim, readAll(new([]string)))
+	runtime.ReadMemStats(&after)
+	if kind(err) != "rule:"+RuleFormat {
+		t.Errorf("WalkZip error = %v, want a format error", err)
+	}
+	// The 46 MiB input is allocated before the measurement; the walk itself may use the 65 KiB search window.
+	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 1<<20 {
+		t.Errorf("WalkZip allocated %d bytes for %d MiB of records, want at most 1 MiB", alloc, len(data)>>20)
 	}
 }

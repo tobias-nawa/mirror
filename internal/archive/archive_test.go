@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -151,5 +152,21 @@ func TestStopBetweenEntries(t *testing.T) {
 				t.Errorf("walk error = %v after %d calls, want context.Canceled after 1", err, calls)
 			}
 		})
+	}
+}
+
+// TestLargestLimits reads with limits of math.MaxInt64, which must not overflow the room left under a limit.
+func TestLargestLimits(t *testing.T) {
+	lim := testLimits()
+	lim.MaxEntrySize = math.MaxInt64
+	lim.MaxTotalSize = math.MaxInt64
+	lim.MaxInputSize = math.MaxInt64
+	out, err := gunzip(context.Background(), bytes.NewReader(gzipBytes(t, []byte("hi"))), lim)
+	if err != nil || string(out) != "hi" {
+		t.Fatalf("gzip = %q, %v, want hi", out, err)
+	}
+	data := buildTar(t, tfile("a", "hi"))
+	if err := WalkTar(context.Background(), bytes.NewReader(data), lim, readAll(new([]string))); err != nil {
+		t.Fatalf("WalkTar error = %v", err)
 	}
 }

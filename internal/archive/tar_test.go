@@ -111,6 +111,23 @@ func tarCases() []tarCase {
 		{name: "truncated in an entry", data: cutTar(func(b []byte) []byte { return b[:600] }), want: "rule:" + RuleFormat},
 		{name: "truncated at an entry", data: cutTar(func(b []byte) []byte { return b[:len(b)-tarEndSize] }),
 			want: "rule:" + RuleFormat},
+		{name: "cut after a file of zeros", want: "rule:" + RuleFormat, data: func(tb testing.TB) []byte {
+			var buf bytes.Buffer
+			w := tar.NewWriter(&buf)
+			if err := w.WriteHeader(&tar.Header{Name: "a", Mode: 0o644, Size: 1024, Typeflag: tar.TypeReg}); err != nil {
+				tb.Fatal(err)
+			}
+			if _, err := w.Write(make([]byte, 1024)); err != nil {
+				tb.Fatal(err)
+			}
+			// Flush without Close writes no end-of-archive marker.
+			if err := w.Flush(); err != nil {
+				tb.Fatal(err)
+			}
+			return buf.Bytes()
+		}},
+		{name: "file of zeros and the end marker", data: tarOf(tfile("a", strings.Repeat("\x00", 1024))),
+			seen: []string{"a=" + strings.Repeat("\x00", 1024)}},
 		{name: "one end block", data: cutTar(func(b []byte) []byte { return b[:len(b)-512] }), want: "rule:" + RuleFormat},
 		{name: "data after the end", data: cutTar(func(b []byte) []byte { return append(b, "hidden"...) }),
 			want: "rule:" + RuleFormat},

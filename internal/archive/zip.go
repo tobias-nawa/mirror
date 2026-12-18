@@ -17,11 +17,15 @@ import (
 // central directory.
 const zipEncryptedFlags = 1<<0 | 1<<6 | 1<<13
 
+var errNegativeSize = errors.New("zip: the input size is negative")
+
 // WalkZip checks every entry of the zip file in r, which has size bytes, and calls fn for each in archive order.
 //
-// Before fn is first called, WalkZip checks the header of every entry: the entry count, the name rules, duplicate
-// names under case folding, the entry type (regular file or directory only), encryption, the method (store or
-// deflate), and the declared sizes. While fn reads, the limits hold on the bytes that decompression returns.
+// Before fn is first called, WalkZip checks the structure and the header of every entry: the central directory
+// fills the space between the entries and the end record, with no data before, between, or after; the entry count;
+// the name rules; names that collide under case folding or as a file and a folder; the entry type (regular file or
+// directory only); encryption; the method (store or deflate); the declared sizes; and that each local header has the
+// name, flags, and method of its central directory record. While fn reads, the limits hold on the bytes that decompression returns.
 //
 // An error is a *LimitError, a *RuleError, an error that wraps an error of ctx or of r, or the error of fn. After an
 // error, the caller must not use what fn learned.
@@ -33,13 +37,24 @@ func WalkZip(ctx context.Context, r io.ReaderAt, size int64, lim Limits, fn Walk
 	if size > lim.MaxInputSize {
 		return m.fail(&LimitError{Limit: LimitInputSize, Max: lim.MaxInputSize})
 	}
-	zr, err := zip.NewReader(inputReaderAt{m: m, r: r}, size)
+	if size < 0 {
+		return m.wrap("", errNegativeSize)
+	}
+	in := inputReaderAt{m: m, r: r}
+	offsets, err := scanZipDirectory(in, size, lim.MaxEntries)
+	if err != nil {
+		return failOrWrap(m, err)
+	}
+	zr, err := zip.NewReader(in, size)
 	// ErrInsecurePath comes only with GODEBUG zipinsecurepath=0, and the reader is valid with it. The name rules
 	// below are stricter and do not depend on the system.
 	if err != nil && !errors.Is(err, zip.ErrInsecurePath) {
 		return m.wrap("", err)
 	}
-	if err := checkZipHeaders(m, zr.File); err != nil {
+	if len(zr.File) != len(offsets) {
+		return m.wrap("", errZipDirectory)
+	}
+	if err := checkZipHeaders(m, in, zr.File, offsets); err != nil {
 		return err
 	}
 	for _, f := range zr.File {
@@ -55,19 +70,20 @@ func WalkZip(ctx context.Context, r io.ReaderAt, size int64, lim Limits, fn Walk
 
 // checkZipHeaders runs every check that needs no content, so that a zip that breaks a rule is refused before any
 // entry is decompressed.
-func checkZipHeaders(m *meter, files []*zip.File) error {
-	if len(files) > m.lim.MaxEntries {
-		return m.fail(&LimitError{Limit: LimitEntries, Max: int64(m.lim.MaxEntries)})
-	}
-	names := nameSet{}
+func checkZipHeaders(m *meter, r io.ReaderAt, files []*zip.File, offsets []int64) error {
+	names := newNameSet(m.lim.MaxEntries)
 	var total int64
-	for _, f := range files {
+	var buf []byte
+	for i, f := range files {
 		dir, err := checkZipHeader(m.lim, &f.FileHeader)
 		if err != nil {
 			return m.fail(err)
 		}
-		if !names.add(f.Name, dir) {
-			return m.fail(&RuleError{Rule: RuleDuplicate, Name: f.Name})
+		if buf, err = checkLocalHeader(r, offsets[i], f, buf); err != nil {
+			return failOrWrap(m, err)
+		}
+		if err := names.add(f.Name, dir); err != nil {
+			return m.fail(err)
 		}
 		// checkZipHeader limited the size to MaxEntrySize, so it fits an int64.
 		size := int64(f.UncompressedSize64)
@@ -121,4 +137,14 @@ func walkZipEntry(m *meter, f *zip.File, fn WalkFunc) error {
 		return err
 	}
 	return er.drain()
+}
+
+// failOrWrap records an error of this package as it is and wraps any other error as a format error.
+func failOrWrap(m *meter, err error) error {
+	var le *LimitError
+	var re *RuleError
+	if errors.As(err, &le) || errors.As(err, &re) {
+		return m.fail(err)
+	}
+	return m.wrap("", err)
 }
