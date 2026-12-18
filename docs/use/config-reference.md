@@ -69,6 +69,7 @@ Start settings: they exist only in the file.
 | `database.path` | path | `"mirror-data/mirror.db"` | a file outside the storage folder | `path = "/var/lib/mirror/mirror.db"` |
 | `database.key_file` | path | `"mirror-data/database.key"` | a file outside the storage folder that only the service user can read | `key_file = "/etc/mirror/database.key"` |
 | `database.ignore_settings` | boolean | `false` | `false`; `true`: mirror ignores every setting and every list entry in the database, and the file is the whole truth | `ignore_settings = true` |
+| `database.migrate_at_start` | boolean | `true` | `true`: mirror applies pending migrations at the start, after a backup; `false`: mirror refuses to start while a migration is pending | `migrate_at_start = false` |
 
 - The storage folder holds only `blobs/`, `tmp/`, and `quarantine/` (`docs/concepts/09-storage-and-cache.md`).
 - The database is always encrypted ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)); no key turns that
@@ -78,6 +79,9 @@ Start settings: they exist only in the file.
   every setting read-only, and the admin API refuses a write to a setting. The ignored values are not deleted.
 - Without it, a value in the database is deleted when the file starts to set the same key
   ([configuration](../concepts/07-configuration.md#which-value-wins)).
+- Migrations run forward only, and a failed backup or a failed migration stops the start
+  ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)). With `migrate_at_start = false`, the
+  command `mirror database migrate` applies them.
 
 ## The three servers
 
@@ -141,13 +145,14 @@ The CA of mirror, used by every port in the mode `"mirror-ca"`
 | `storage.dir` | restart | One process owns the storage folder and opens it once, at start. A move under running requests would leave blobs in two places. |
 | `database.path`, `database.key_file` | restart | The database is opened with its key once. A second database under running requests would split the hash records and the audit log. |
 | `database.ignore_settings` | reload | The settings of the database leave or enter the settings in force together with every other change of the reload. |
+| `database.migrate_at_start` | reload | The key is read at the start only. A reload accepts the new value, and it counts from the next start. |
 | `<port>.addresses`, `<port>.port` | reload | mirror opens the new listener with every check of the start before it closes the old one. No check is dropped, and requests in progress finish. |
 | `<port>.tls`, `<port>.tls_cert_file`, `<port>.tls_key_file`, `<port>.trusted_proxies` | reload | A renewed certificate must not need a restart. New connections get the new settings. |
 | `tls.names` | reload | mirror issues a new server certificate from the same CA. Clients keep the CA certificate. |
 | `tls.ca_dir` | restart | The CA is loaded once, at start. Another CA cuts off every client that trusts the old one, so it is never replaced under a running mirror. |
 | `public_url`, `web_ui`, `api` | reload | The routes of a port are built again and replaced as a whole. |
 | `log.level`, `log.format` | reload | |
-| `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[malware_releases]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]` | live | |
+| `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[malware_releases]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]`, `[update]` | live | |
 
 `mirror config reload --check` asks the running mirror whether it can reload the file, and changes nothing.
 
@@ -496,6 +501,16 @@ token.
 With feed data older than `feed.max_age`, a version that the feed does not list is blocked
 (`docs/concepts/04-policy-model.md`).
 
+## Updates of mirror
+
+| Key | Type | Default | Allowed values | Example |
+|---|---|---|---|---|
+| `update.check` | boolean | `true` | `true`: mirror asks for the signed release information once a day; `false`: it never asks | `check = false` |
+
+mirror reports a new version on the admin dashboard, as an alert, and in the log, and never installs it. A person
+installs it with `mirror update` ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)). With
+`check = false` no alert says that the installation is on an old version.
+
 ## Settings that open a strict default
 
 Each of these is off by default ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). A change
@@ -554,6 +569,8 @@ version = 1
 # key_file = "mirror-data/database.key"
 # true: mirror ignores every setting in the database, and this file is the whole truth. Users and tokens stay.
 # ignore_settings = false
+# false: mirror refuses to start while a migration of the database is pending. "mirror database migrate" applies it.
+# migrate_at_start = true
 
 # The repository port. Package clients fetch from it.
 [repository]
@@ -730,6 +747,10 @@ version = 1
 [feed]
 # max_age: the default is not set yet
 # example: max_age = "12h"
+
+# mirror asks once a day whether a new version exists and reports it. It never installs one.
+[update]
+# check = true
 
 # Login through an identity provider. Needs public_url in [user] and [admin] and one entry in the role map.
 # Roles: "reader", "developer", "security-admin", "admin".
