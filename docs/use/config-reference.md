@@ -61,7 +61,7 @@ applies to a request is defined in `docs/concepts/04-policy-model.md`.
 
 ## Storage and database
 
-Start settings: they exist only in the file.
+Start settings of the node: they exist only in the file of that node.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
@@ -72,11 +72,13 @@ Start settings: they exist only in the file.
 | `database.migrate_at_start` | boolean | `true` | `true`: mirror applies pending migrations at the start, after a backup; `false`: mirror refuses to start while a migration is pending | `migrate_at_start = false` |
 
 - The storage folder holds only `blobs/`, `tmp/`, and `quarantine/` (`docs/concepts/09-storage-and-cache.md`).
-- The database is always encrypted ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)); no key turns that
-  off. When `mirror serve` creates the key file is in
+- mirror stores its state only in the built-in database
+  ([decision 0032](../decisions/0032-built-in-database-only.md)). No key names a database server. The file is always
+  encrypted; no key turns that off. When `mirror serve` creates the key file is in
   [configuration](../concepts/07-configuration.md#secrets).
 - With `ignore_settings = true`, users and tokens stay in the database and keep working. The admin web UI shows
-  every setting read-only, and the admin API refuses a write to a setting. The ignored values are not deleted.
+  every setting read-only, and the admin API refuses a write to a setting. The ignored values are not deleted. How
+  this key works with more than one node is defined with cluster mode (issue #110).
 - Without it, a value in the database is deleted when the file starts to set the same key
   ([configuration](../concepts/07-configuration.md#which-value-wins)).
 - Migrations run forward only, and a failed backup or a failed migration stops the start
@@ -85,13 +87,13 @@ Start settings: they exist only in the file.
 
 ## The three servers
 
-Start settings. `<port>` is `repository`, `user`, or `admin`: the repository port, the user port, and the admin port
-([decision 0015](../decisions/0015-three-ports.md)). Each has a table of its own with these keys.
+Start settings of the node. `<port>` is `repository`, `user`, or `admin`: the repository port, the user port, and the
+admin port ([decision 0015](../decisions/0015-three-ports.md)). Each has a table of its own with these keys.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
 | `<port>.addresses` | list of IP addresses | `["127.0.0.1"]` | one listener per entry; an address the host does not have stops the start | `addresses = ["192.0.2.10"]` |
-| `<port>.port` | integer | `6477` for `repository`, `6478` for `user`, `7377` for `admin` ([decision 0022](../decisions/0022-port-numbers.md)) | 1 to 65535; the three ports differ | `port = 8443` |
+| `<port>.port` | integer | `6477` for `repository`, `5477` for `user`, `4477` for `admin` ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)) | 1 to 65535; every port of the node differs | `port = 8443` |
 | `<port>.tls` | string | `"mirror-ca"` | `"mirror-ca"`, `"certificate"`, `"proxy"`, `"off"` | `tls = "certificate"` |
 | `<port>.tls_cert_file` | path | not set | a certificate chain in PEM; required with `"certificate"`, refused otherwise | `tls_cert_file = "/etc/mirror/tls/user.crt"` |
 | `<port>.tls_key_file` | path | not set | a private key in PEM that only the service user can read; required with `"certificate"`, refused otherwise | `tls_key_file = "/etc/mirror/tls/user.key"` |
@@ -121,6 +123,11 @@ The TLS mode of a port ([decision 0019](../decisions/0019-tls-on-by-default.md))
 - A block message links to the page of the version on the user web UI only if `user.public_url` is set. mirror never
   builds an address from the `Host` header of a request.
 - A port with `web_ui` and `api` both `false` is not opened. The repository port has no switch.
+- `/livez` (the process answers) and `/readyz` (this node may serve now) answer on the repository port and the user
+  port without a token and without content
+  ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)). They have no key.
+- The cluster port, 10477, is closed and has no key. An operator opens it with a command or in the terminal UI
+  ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)); cluster mode is the topic of issue #110.
 - The language of a web UI follows the browser, and a user can choose another one
   ([decision 0028](../decisions/0028-web-ui-languages.md)). It has no key.
 
@@ -133,6 +140,14 @@ The CA of mirror, used by every port in the mode `"mirror-ca"`
 | `tls.ca_dir` | path | `"mirror-data/ca"` | a folder outside the storage folder that only the service user can read; it holds `ca.crt` and `ca.key` | `ca_dir = "/etc/mirror/ca"` |
 
 ## How a change takes effect
+
+A table of the file holds start settings of the node or agreed settings
+([configuration](../concepts/07-configuration.md#where-a-setting-lives)):
+
+| Kind | Tables |
+|---|---|
+| start setting of the node | `[storage]`, `[database]`, `[repository]`, `[user]`, `[admin]`, `[tls]`, `[log]`, `[metrics]` |
+| agreed setting | `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[malware_releases]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]`, `[update]` |
 
 | Class | Changed where | In force |
 |---|---|---|
@@ -152,6 +167,7 @@ The CA of mirror, used by every port in the mode `"mirror-ca"`
 | `tls.ca_dir` | restart | The CA is loaded once, at start. Another CA cuts off every client that trusts the old one, so it is never replaced under a running mirror. |
 | `public_url`, `web_ui`, `api` | reload | The routes of a port are built again and replaced as a whole. |
 | `log.level`, `log.format` | reload | |
+| `metrics.enabled`, `metrics.port`, `metrics.addresses` | reload | The metrics listener is opened or closed like every other listener. |
 | `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[malware_releases]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]`, `[update]` | live | |
 
 `mirror config reload --check` asks the running mirror whether it can reload the file, and changes nothing.
@@ -167,15 +183,34 @@ The CA of mirror, used by every port in the mode `"mirror-ca"`
 
 ## Logging
 
-Start settings. The log goes to stderr and never holds a secret. The audit log is not a log file; it is a table in
-the database ([decision 0027](../decisions/0027-audit-log-in-the-database.md)) and has no setting.
+Start settings of the node. The log goes to stderr and never holds a secret. The audit log is not a log file; it is a
+table in the database ([decision 0027](../decisions/0027-audit-log-in-the-database.md)) and has no setting.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
 | `log.level` | string | `"info"` | `"debug"`, `"info"`, `"warn"`, `"error"` | `level = "warn"` |
 | `log.format` | string | `"text"` | `"text"`, `"json"` | `format = "json"` |
 
+## Metrics
+
+Start settings of the node. The metrics port is for a monitoring system and is off by default
+([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)).
+
+| Key | Type | Default | Allowed values | Example |
+|---|---|---|---|---|
+| `metrics.enabled` | boolean | `false` | `false`: no listener; `true`: mirror serves its numbers on the metrics port | `enabled = true` |
+| `metrics.port` | integer | `20477` | 1 to 65535; every port of the node differs | `port = 9477` |
+| `metrics.addresses` | list of IP addresses | `["127.0.0.1"]` | one listener per entry, as for the three servers | `addresses = ["192.0.2.10"]` |
+
+- The metrics port always uses TLS, with the server certificate from the CA of mirror. It has no plain HTTP.
+- Every request needs a token with the scope `metrics.read` (`docs/concepts/05-roles-and-auth.md`).
+- No metric names a package, a user, a token, or a client address. The alerts are the topic of issue #109.
+- Detailed health and the status endpoint with the active alerts are on the admin port, behind a login or a token
+  with the scope `status.read`.
+
 ## Policy
+
+Agreed settings.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
@@ -209,10 +244,10 @@ the database ([decision 0027](../decisions/0027-audit-log-in-the-database.md)) a
   than the level above, `dry_run = true`, or `serve_private_namespaces` needs `reason`; for `[policy]` the level
   above is the built-in default. The reason goes into the audit log. Without it the start stops: a relaxed rule must
   say why it exists.
-- A dry run has an end: from the time in `dry_run_until` the policy blocks as with `dry_run = false`, and `mirror
-  config check` warns about an end that has passed. A forgotten dry run would be a mirror without a cooldown.
-  `"never"` is the written choice of a dry run without an end ([decision
-  0029](../decisions/0029-settings-that-open-a-strict-default.md)).
+- A dry run has an end: from the time in `dry_run_until` the policy blocks as with `dry_run = false`, and
+  `mirror config check` warns about an end that has passed. A forgotten dry run would be a mirror without a cooldown.
+  `"never"` is the written choice of a dry run without an end
+  ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)).
 - What a dry run covers is defined in `docs/concepts/04-policy-model.md`. A hash mismatch blocks in every mode.
 - Changing the default cooldown is a change to a security default
   ([decision 0005](../decisions/0005-default-cooldown.md)).
@@ -261,6 +296,8 @@ reason = "GHSA-mh6f-8j2x-4483"
 
 ## Package types
 
+Agreed settings.
+
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
 | `types.<type>.private_namespaces` | list of strings | empty | an exact name, or a prefix that ends in `*` | `private_namespaces = ["@example-corp/*", "example-corp-billing"]` |
@@ -272,6 +309,8 @@ mirror whose `policy.serve_private_namespaces` names the entry: it serves the na
 other mirror keeps blocking it ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)).
 
 ## Mirrors
+
+Agreed settings.
 
 One table per mirror. The built-in defaults contain no mirror.
 
@@ -294,8 +333,8 @@ One table per mirror. The built-in defaults contain no mirror.
 The name is part of the package path: clients reach the mirror `npmjs` at `/npm/npmjs/` on the repository port.
 
 - Without `upstream_private_host`, mirror connects to public addresses only. With it, the named host may have a
-  private address; every other host, also the target of a redirect, must still be public ([decision
-  0029](../decisions/0029-settings-that-open-a-strict-default.md)).
+  private address; every other host, also the target of a redirect, must still be public
+  ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)).
 - With `upstream_ca_file`, the certificate of the named host must lead to a certificate in that file, and the
   certificates of the system are not used for this host. Verification is never off.
 - `upstream_plain_http = true` and an `http` URL go together: one without the other stops the start. Plain HTTP to a
@@ -334,6 +373,8 @@ reason = "our own packages come from the internal registry"
 
 ## Cache
 
+Agreed settings.
+
 What each setting does, its range, and the defaults per package type are defined in
 `docs/concepts/09-storage-and-cache.md`. The fixed safety rules of the cache have no key
 ([decision 0011](../decisions/0011-local-cache-and-safety-rules.md)).
@@ -369,6 +410,8 @@ mode = "keep"
 
 ## Exemptions
 
+Agreed settings.
+
 One `[[exemptions]]` entry lifts the publish time check and the cooldown for one exact version, and nothing else
 (`docs/concepts/04-policy-model.md`). Every key is required: an exemption without an owner or an end would stay in
 force unnoticed.
@@ -395,6 +438,8 @@ expires = "2026-12-19T00:00:00Z"
 An exemption in the file needs no request and no approval; the review of the file change takes their place.
 
 ## Releases of reported versions
+
+Agreed settings.
 
 With `allow_malware_release = true` under `[policy]`, one `[[malware_releases]]` entry releases one exact version
 that the malware feed reports, on one mirror
@@ -431,6 +476,8 @@ expires = "2026-12-22T00:00:00Z"
 
 ## Pins
 
+Agreed settings.
+
 One `[[pins]]` entry keeps a package or a version in the cache; cleanup never removes it.
 
 | Key | Type | Default | Allowed values | Example |
@@ -447,6 +494,8 @@ version = "v0.62.0"
 ```
 
 ## OIDC
+
+Agreed settings.
 
 OIDC login is off until `oidc.issuer` is set. Then `client_id`, at least one entry in `role_map`, and `public_url`
 for every port whose web UI is on are required. The login flow
@@ -478,6 +527,8 @@ client_secret = "env:MIRROR_OIDC_CLIENT_SECRET"
 
 ## Login and tokens
 
+Agreed settings.
+
 The rules behind these settings, and the numbers that no setting changes, are in
 `docs/concepts/05-roles-and-auth.md`. Every range ends at the default or is stricter, except the expiry of a new
 token.
@@ -494,6 +545,8 @@ token.
 
 ## Feed
 
+Agreed settings.
+
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
 | `feed.max_age` | duration | the value in `docs/concepts/03-security-defaults.md` | longer than `"0"`; global only | `max_age = "12h"` |
@@ -502,6 +555,8 @@ With feed data older than `feed.max_age`, a version that the feed does not list 
 (`docs/concepts/04-policy-model.md`).
 
 ## Updates of mirror
+
+Agreed settings.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
@@ -590,7 +645,7 @@ version = 1
 # The user port: user web UI and user API, for readers and developers. It changes no setting.
 [user]
 # addresses = ["127.0.0.1"]
-# port = 6478
+# port = 5477
 # tls = "mirror-ca"
 # example: tls_cert_file = "/etc/mirror/tls/user.crt"
 # example: tls_key_file = "/etc/mirror/tls/user.key"
@@ -604,7 +659,7 @@ version = 1
 # The admin port: admin web UI and admin API. An address other than loopback opens administration to that network.
 [admin]
 # addresses = ["127.0.0.1"]
-# port = 7377
+# port = 4477
 # tls = "mirror-ca"
 # example: tls_cert_file = "/etc/mirror/tls/admin.crt"
 # example: tls_key_file = "/etc/mirror/tls/admin.key"
@@ -623,6 +678,12 @@ version = 1
 [log]
 # level = "info"
 # format = "text"
+
+# The metrics port, for a monitoring system. It always uses TLS and needs a token with the scope "metrics.read".
+[metrics]
+# enabled = false
+# port = 20477
+# addresses = ["127.0.0.1"]
 
 # Policy for every mirror. The same keys can be set per package type and per mirror, and the cooldown per package:
 # tables [types.<type>.policy], [mirrors.<name>.policy], and [mirrors.<name>.packages."<package>".policy].

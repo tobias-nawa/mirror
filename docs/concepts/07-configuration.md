@@ -13,10 +13,10 @@ Planned design: the binary only prints its version today. The file is a strict s
 export MIRROR_CONFIG=/etc/mirror/mirror.toml
 mirror config init --output "$MIRROR_CONFIG"   # write the commented default file
 mirror config check                            # check the file, start nothing
-mirror user add alice --role admin             # create the first user
-mirror token create --kind pull --name ci-runner-1   # print a pull token for a pipeline, once
-mirror serve                                   # start
+mirror serve                                   # start, as a service or in a second terminal
 mirror config ca                               # print the path and the fingerprint of the CA certificate
+mirror user add alice --role admin             # create the first user, in the running mirror
+mirror token create --kind pull --name ci-runner-1   # print a pull token for a pipeline, once
 mirror config reload --check                   # ask whether the running mirror can reload the file
 mirror config reload                           # apply a changed file to the running mirror
 ```
@@ -25,7 +25,7 @@ mirror config reload                           # apply a changed file to the run
 |---|---|
 | `web_ui = false` in `[user]` or `[admin]` | The routes of that web UI are not registered. The API of that port stays. |
 | `web_ui = false` and `api = false` in `[user]` or `[admin]` | That port is not opened ([decision 0015](../decisions/0015-three-ports.md)). The commands above still work. |
-| no config file | The three ports listen on loopback, on 6477 (repository), 6478 (user), and 7377 (admin) ([decision 0022](../decisions/0022-port-numbers.md)), with TLS from the CA of mirror ([decision 0019](../decisions/0019-tls-on-by-default.md)). |
+| no config file | The three ports listen on loopback, on 6477 (repository), 5477 (user), and 4477 (admin) ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)), with TLS from the CA of mirror ([decision 0019](../decisions/0019-tls-on-by-default.md)). The metrics port is off, and the cluster port is closed. |
 
 ## Where a setting lives
 
@@ -47,6 +47,20 @@ mirror config reload                           # apply a changed file to the run
   which one wins.
 - At every start and every reload mirror writes to the audit log which keys got another value from the file.
 
+A setting is one of two kinds. The [reference](../use/config-reference.md#how-a-change-takes-effect) names the kind
+of every table.
+
+| Kind | Settings | Lives |
+|---|---|---|
+| start setting of the node | storage, database, the listeners with their switches, TLS, logging, metrics | only in the file of that node |
+| agreed setting | policy, package types, mirrors, cache, exemptions, releases, pins, OIDC, login, feed, updates | in the file or in the database, as agreed state |
+
+- A value that the file sets for an agreed setting is applied through the same path as a change from the admin API, at
+  the start and at a reload. It stays marked as set by the file.
+- A single node is a cluster of one. What several nodes do with a file each is defined with cluster mode (issue #110).
+- The cluster port has no key. It is the one listener that is not a start setting: an operator opens it with a command
+  or in the terminal UI ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)).
+
 ## Which value wins
 
 For each key, the first source in this order that has a value
@@ -63,7 +77,7 @@ For each key, the first source in this order that has a value
 | The unit is the key. | The file sets `mirrors.npmjs.upstream` and not `mirrors.npmjs.policy.cooldown`. The upstream is read-only in the UI; the cooldown of that mirror can be changed there. |
 | A mirror in the file is complete in the file. | `[mirrors.npmjs]` needs `type` and `upstream` in the file. Its optional keys may be left to the UI. |
 | Lists are merged by entry. | `[[exemptions]]`, `[[pins]]`, `[[malware_releases]]`, `policy.allow`, `policy.deny`, and `private_namespaces`: entries from the file are read-only, and the UI adds and removes its own. If both hold the same entry, the one from the file counts. |
-| Start settings exist only in the file. | Storage, database, the three servers with their switches, and logging are needed before the database is open, or decide what can be reached at all. The UI shows them read-only. |
+| Start settings exist only in the file. | Storage, database, the three servers with their switches, the metrics port, TLS, and logging are needed before the database is open, or decide what can be reached at all. The UI shows them read-only. |
 | Users and tokens exist only in the database. | The file has no key for a password or a token. |
 | The source is decided per key, before inheritance. | The file sets `cooldown = "7d"` under `[policy]`. An admin sets the cooldown of the mirror `npmjs` to 1 day in the UI. These are two keys, so both are in force; `docs/concepts/04-policy-model.md` defines which one applies to a request. To fix the cooldown of a mirror, set it for that mirror in the file. |
 | A write to a key from the file is refused. | The UI disables the field. The admin API answers with an error that names the key and the file, and stores nothing. |
@@ -160,16 +174,16 @@ SHA-256 fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 | Step | What happens |
 |---|---|
 | 1 | The command runs every check of the start on the file. With a finding it stops here. |
-| 2 | The running mirror reads the file, runs the same checks, and reads the `file:` secrets and the TLS files again. |
-| 3 | It opens every new listener, then puts all changes in force together, then closes the listeners that are gone. A request that is being answered finishes with the old settings. |
-| 4 | It writes one audit log entry with the keys that changed, and their old and new values without secrets. |
+| 2 | The command asks the running mirror through the local socket ([decision 0034](../decisions/0034-local-socket-for-commands.md)). The running mirror reads the file, runs the same checks, and reads the `file:` secrets and the TLS files again. |
+| 3 | It opens every new listener, then puts all changes in force together, then closes the listeners that are gone. Agreed settings take the same path as a change from the admin API. A request that is being answered finishes with the old settings. |
+| 4 | It writes one audit log entry with the keys that changed, their old and new values without secrets, and the operating system user of the caller where the system reports it. |
 
 | Case | Result |
 |---|---|
 | A check fails, in step 1 or 2 | Nothing changes and the running settings stay in force. The findings name line, column, and reason. Exit code 1. |
 | A new listener cannot be opened, for example because the port is in use | Nothing changes, and the old listeners stay open. Exit code 1. |
 | A key that needs a restart has another value | The reload is refused as a whole and names the key. Exit code 3. After a reload, the running settings always equal the file. |
-| No mirror runs with this file | Exit code 1. |
+| mirror is not running, or the caller may not open the socket | The command says so. Exit code 1. |
 | The file is unchanged | `reloaded <path>: no change`, exit code 0. |
 
 - `mirror config reload --check` answers whether the running mirror can reload the file. It runs steps 1 and 2 and
@@ -183,10 +197,10 @@ SHA-256 fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 
 ## Settings that open a strict default
 
-Six strict defaults have a setting that is off by default ([decision
-0029](../decisions/0029-settings-that-open-a-strict-default.md)): pulls without a token for one mirror, an upstream on
-a private address and plain HTTP for it, the mirror that serves a private namespace, the release of a version that the
-feed reports, a dry run without an end, and the approval of an own request. The
+Six strict defaults have a setting that is off by default
+([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)): pulls without a token for one mirror, an
+upstream on a private address and plain HTTP for it, the mirror that serves a private namespace, the release of a
+version that the feed reports, a dry run without an end, and the approval of an own request. The
 [reference](../use/config-reference.md#settings-that-open-a-strict-default) has the key of each and the warning or
 alert that follows. Every change to one of them is written to the audit log. Two rules have no setting: the login on
 the user port and the admin port, and the block of a version whose hash changed.
@@ -202,7 +216,7 @@ the user port and the admin port, and the block of a version whose hash changed.
 
 ## Secrets
 
-Proposal. A key of the type "secret reference" accepts one of two forms and nothing else:
+A key of the type "secret reference" accepts one of two forms and nothing else:
 
 | Form | The secret is | Refused when |
 |---|---|---|
@@ -237,16 +251,23 @@ client_secret = "env:MIRROR_OIDC_CLIENT_SECRET"
   exists. The installer may create it earlier. A database without its key file stops the start: a new key could not
   read it.
 - A secret that an admin enters in the admin web UI, for a key the file does not set, is stored in the database and
-  encrypted per field ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)).
+  encrypted per field ([decision 0032](../decisions/0032-built-in-database-only.md)).
 - On Windows the permission check reads the access control list of the file
   ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)).
 
 ## Commands
 
 Every command reads the same file as `mirror serve`, from `--config` or `MIRROR_CONFIG`. Results go to stdout and
-messages to stderr. The roles (`reader`, `developer`, `security-admin`, `admin`), the token kinds, and the scope
-names are defined in `docs/concepts/05-roles-and-auth.md`. Who may run the commands on the host is open decision 3
-of that document.
+messages to stderr. The roles (`reader`, `developer`, `security-admin`, `admin`), the token kinds, and the scope names
+are defined in `docs/concepts/05-roles-and-auth.md`.
+
+A command talks to the running mirror through a local socket on the same machine
+([decision 0034](../decisions/0034-local-socket-for-commands.md)). No command opens the database next to the server,
+and no command needs a port or a stored token. Who may open the socket may act as an operator of the host.
+`mirror config init`, `mirror config check`, and `mirror config ca` read only files and work without a running
+mirror; every other `config`, `token`, and `user` command says so when mirror is not running. The terminal UI uses
+the same socket ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). Operation on the host is the topic
+of issue #111.
 
 | Exit code | Meaning |
 |---|---|
@@ -260,7 +281,7 @@ of that document.
 | `mirror config init [--output <path>]` | Writes the commented default file with mode 0600. Without `--output` it writes to stdout. Exit 1 if the path exists; it never overwrites. | the path it wrote | a secret or a value of this machine; the file is the same everywhere |
 | `mirror config check [--skip-secrets]` | Runs every check of the start, including reading the secret references. Opens no port and no database, and contacts no upstream. `--skip-secrets` checks only the form of the references, for a machine that does not hold the secrets. | `ok: <path>, version 1, <n> mirrors`, or the findings; warnings keep exit code 0: an expired exemption or release, and a dry run whose end has passed | a secret, also not in a finding |
 | `mirror config reload` | Applies a changed file to the running mirror, as [Reload](#reload) says. | `reloaded <path>: <n> keys changed`, then one line per key | a secret, also not as an old or new value |
-| `mirror config reload --check` | Asks the running mirror whether it can reload the file, and changes nothing. Exit 0: a reload would work. Exit 1: a finding, or no mirror runs with this file. Exit 3: the file is valid, and a restart is needed. | `can reload <path>: <n> keys would change`, then one line per key; or `restart needed`, then one line per key that needs it | a secret, also not as an old or new value |
+| `mirror config reload --check` | Asks the running mirror whether it can reload the file, and changes nothing. Exit 0: a reload would work. Exit 1: a finding, or mirror is not running. Exit 3: the file is valid, and a restart is needed. | `can reload <path>: <n> keys would change`, then one line per key; or `restart needed`, then one line per key that needs it | a secret, also not as an old or new value |
 | `mirror config ca` | Prints where the CA certificate is. Exit 1 if no CA exists yet. | the path of the CA certificate and its SHA-256 fingerprint | the CA key or its content |
 | `mirror config show` | Prints the effective value of every setting from the file, the database, and the defaults. | one line per key: its path, its value, and `default`, `file`, or `database`; the output is a list, not a config file | a secret: it prints the reference, or `(set in the database)`; no user, token, or key file content |
 | `mirror database status` | Shows which migrations of the database are applied and which are pending ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)). Defined in issue #103. | defined in issue #103 | a secret |
@@ -276,19 +297,20 @@ of that document.
 | `mirror user set-role <name> <role>`, `set-password <name>`, `disable <name>`, `enable <name>`, `remove <name>` | Changes one user. `set-password` sets a one-time password that the user changes at the next login. Exit 1 if the name is unknown. | one line that says what changed | the password |
 | `mirror user break-glass` | Creates the break-glass admin, or replaces its secret if the account exists. | the new secret on stdout, once | the secret a second time |
 
-Every `mirror token` and `mirror user` command that changes something writes an audit log entry.
+Every `mirror token` and `mirror user` command that changes something writes an audit log entry. The entry names the
+operating system user of the caller where the system reports it.
 
 ## Open decisions
 
-The file format ([decision 0020](../decisions/0020-config-file-format.md)), the port numbers ([decision
-0022](../decisions/0022-port-numbers.md)), and the settings that open a strict default ([decision
-0029](../decisions/0029-settings-that-open-a-strict-default.md)) are decided and written as rules above and in the
-reference. Three points are open:
+The file format ([decision 0020](../decisions/0020-config-file-format.md)), the port numbers
+([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)), the settings that open a strict default
+([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), and the way a command reaches the running
+mirror ([decision 0034](../decisions/0034-local-socket-for-commands.md)) are decided and written as rules above and in
+the reference. Two points are open:
 
 | Decision | Options | Trade-off | Recommendation |
 |---|---|---|---|
 | Commands for work that is no setting, without the admin web UI and the admin API | issue #100 | with `web_ui` and `api` off in `[admin]` nobody can see who pulled a version; a deny entry needs no command, the file and a reload put it in force | decided in issue #100 |
-| How `mirror config reload` reaches the running mirror | through the database, like the other commands (open decision 3 of `docs/concepts/05-roles-and-auth.md`); through the admin port, as a request to the admin API; a local socket or named pipe | the database works the same on Linux, macOS, and Windows, and needs no open port and no token; the admin port works the same on the three, needs a credential for the command, and fails with `admin.api = false`; a socket does not work the same: its file is protected by a file mode on Linux and macOS and by an access control list on Windows, and a named pipe exists only on Windows. A signal and a search for the process differ per system, so they are not options. | decided together with decision 3 of `docs/concepts/05-roles-and-auth.md`, after a test showed that a server that writes without pauses makes a second process wait for the database until its timeout |
 | Name constraints on the CA certificate | none, or limit the CA to the names of `tls.names` | without them a stolen CA key signs a certificate for any name that a client of this mirror then trusts; whether the package clients and browsers enforce them is not tested | issue #101 decides, after a test with the real clients |
 
 ## Web UI actions and their equivalents
