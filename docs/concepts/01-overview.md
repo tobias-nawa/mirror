@@ -53,19 +53,27 @@ concept document uses the terms defined here.
                                       +---------------------------+
 
   developer (browser or script) ----> | user port: user web UI and user API    |
-  admin (browser, script, or the  --> | admin port: admin web UI and admin API |
-  command line)
+  admin (browser or script) --------> | admin port: admin web UI and admin API |
+  operator (commands, terminal UI) -> | local socket on the host               |
 ```
 
 Steps 5 and 8 are the same decision, made twice on purpose: a client that already knows a file URL, for example from
 a lockfile, skips step 1.
 
 The three ports are three separate servers in one program ([decision 0015](../decisions/0015-three-ports.md)), by
-default on 6477, 6478, and 7377 ([decision 0022](../decisions/0022-port-numbers.md)). On the user port a developer
+default on 6477 (repository), 5477 (user), and 4477 (admin)
+([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)). On the user port a developer
 sees why a version is blocked, asks for an exemption, and manages their own tokens. Nothing that changes settings is
 reachable on the repository port or the user port. Every port binds to loopback by default and uses TLS, with a
 certificate from a certificate authority that mirror creates itself, unless the operator chose another mode for the
 port ([decision 0019](../decisions/0019-tls-on-by-default.md)).
+
+The operator of the host works with commands and a terminal UI that reach the running mirror through a local socket,
+not through a port ([decision 0034](../decisions/0034-local-socket-for-commands.md),
+[decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). Several mirrors can work together as one cluster
+([decision 0033](../decisions/0033-cluster-with-a-quorum-and-own-consensus-code.md)); a single mirror is a cluster
+of one node. Everything mirror stores is in its own encrypted database and its storage folder; it needs no database
+server ([decision 0032](../decisions/0032-built-in-database-only.md)).
 
 ## Terms
 
@@ -100,14 +108,17 @@ port ([decision 0019](../decisions/0019-tls-on-by-default.md)).
 | token | A secret that identifies a machine or a pipeline to the repository port, or a script to the user API or the admin API. |
 | user | A person who logs in to the user web UI or the admin web UI. |
 | role | A set of permissions given to a user or a token. |
-| operator | The person who runs mirror on its host: installs it, writes the config file, and uses the command line. |
+| operator | The person who runs mirror on its host: installs it, writes the config file, and uses the commands and the terminal UI. |
 | setup code | A one-time secret that mirror writes to a file on the host at the first start. The setup wizard asks for it before it creates the first admin. |
 | audit log | The append-only record of decisions, changes, and downloads. |
-| alert | An audit log entry that mirror shows to admins until one of them acknowledges it. Other delivery channels are not defined yet. |
+| alert | An audit log entry that mirror shows to admins until one of them acknowledges it. A monitoring system reads active alerts from the status endpoint or the metrics port ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)). |
 | dry run | A policy mode that records what would be blocked and blocks nothing. |
 | repository port | The server that package clients use. Read only. |
 | user port | The server for the user web UI and the user API: what a reader or a developer may do. Nothing on it changes settings. |
 | admin port | The server for the admin web UI and the admin API. Only here can settings, users, and policy be changed. |
+| local socket | The way commands and the terminal UI on the host reach the running mirror. Who can open it acts as an operator. |
+| node | One running mirror. A single mirror is a cluster of one node. |
+| cluster | Nodes that agree on policy, users, tokens, and hash records through a majority. A node that cannot confirm that its state is current answers no package request ([decision 0037](../decisions/0037-a-node-serves-only-with-a-fresh-confirmation.md)). |
 
 "Pin" is used only for the cache. The remembered hash is always a "hash record", never a "pin".
 
@@ -131,7 +142,8 @@ port ([decision 0019](../decisions/0019-tls-on-by-default.md)).
 | Holds a stolen client token | leaked pipeline secret | tokens are read only, can be revoked, and every use is in the audit log |
 | Can reach the user port | a developer account that was taken over, cross-site request from a browser | login, roles, cross-origin protection, no route that changes settings |
 | Can reach the admin port | cross-site request from a browser, exposed port | loopback by default, login, roles, cross-origin protection |
-| Has another account on the same host | shared server | files readable only by the service user, encrypted database, secrets stored as references |
+| Has another account on the same host | shared server | files readable only by the service user, encrypted database, secrets stored as references, the local socket open only to the service user and one named group |
+| Cuts a node off from the others | network split in a cluster | a node without a fresh confirmation from a majority stops answering package requests within seconds, so a block or a revoked token holds on every node that still serves |
 | A well-meaning admin makes a mistake | broken config, allow entry that is too wide | refuse to start on a broken config, exemptions expire, a reason for every allow entry, dry run, audit log |
 
 ### Trust boundaries
@@ -143,6 +155,8 @@ port ([decision 0019](../decisions/0019-tls-on-by-default.md)).
 4. Admin to admin port. Authenticated, role based, loopback by default.
 5. mirror to its disk. Protected by file permissions of the operating system and by encryption of the database.
 6. Config file to mirror. Trusted. Whoever can write the config file controls mirror.
+7. Operator to the local socket. Trusted. Whoever can open the socket acts as an operator of the host.
+8. Node to node in a cluster. Mutually authenticated with certificates from the CA of mirror.
 
 ### What mirror relies on
 
