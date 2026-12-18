@@ -10,3 +10,6 @@ work/
 
 # Personal agent instructions of a maintainer (not shared)
 CLAUDE.local.md
+
+# Private words that the gate private looks for (docs/contribute/development.md)
+/.private-words
