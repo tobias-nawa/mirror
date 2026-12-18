@@ -5,11 +5,13 @@ planned design; the binary only prints its version today. The terms are those of
 
 ## Settings
 
-The column "Levels" says where a value can be set; the narrower level wins. A value outside the allowed range stops
-the start with an error that names the setting and the value; `mirror config check` reports the same. The syntax, the
-units, and the final spelling of the names are in `docs/concepts/07-configuration.md` and
-`docs/use/config-reference.md`. How a default that protects is changed is in `docs/concepts/03-security-defaults.md`.
-The error codes on this page are defined in `docs/concepts/04-policy-model.md`.
+The column "Levels" says where a value can be set; the narrower level wins. A changed cache setting takes effect
+without a restart, by a reload or a change in the admin web UI (`docs/concepts/07-configuration.md`). A value outside
+the allowed range stops the start, and a reload with such a value changes nothing; the error names the setting and
+the value, and `mirror config check` reports the same. The syntax, the units, and the final spelling of the names are
+in `docs/concepts/07-configuration.md` and `docs/use/config-reference.md`. How a default that protects is changed is
+in `docs/concepts/03-security-defaults.md`. The error codes on this page are defined in
+`docs/concepts/04-policy-model.md`.
 
 | Setting | What it does | Levels | Default | Allowed values | At the limit |
 |---|---|---|---|---|---|
@@ -107,7 +109,7 @@ No setting, role, or exemption turns these off ([decision 0011](../decisions/001
 | 5 | Background scrub over all stored files. | Damage in a blob that nobody requests stays unseen until the day it is needed, when the upstream may be down or may no longer have the file. |
 | 6 | The hash record survives eviction and is also written in `off`. A file that is fetched again must match it, or it is blocked. | An attacker who controls the upstream waits until a version is evicted, or fills the cache to force that, and then delivers other content for the same version. |
 | 7 | The audit log is never evicted. No cache limit and no cleanup run touches it. | After an incident nobody can tell who pulled the bad version, because filling the cache pushed the records out. |
-| 8 | Quarantine. A file reported as malware moves from `blobs/` to `quarantine/`. No route on the repository port reads from there, and the file stays until it is deleted through the admin port. | The cached copy of a malicious version is still served after the upstream removed it. The file is gone before anyone analyzed it. |
+| 8 | Quarantine. A file reported as malware moves from `blobs/` to `quarantine/`. No route on the repository port or the user port reads from there, and the file stays until it is deleted through the admin port. | The cached copy of a malicious version is still served after the upstream removed it. The file is gone before anyone analyzed it. |
 | 9 | Folders have mode 0700 and files 0600, owned by the service user. mirror refuses to start if the storage folder has another owner or is open to group or others. [Windows](#windows) uses an ACL. | Another account on the host reads private packages or replaces a blob. |
 | 10 | Archives are never unpacked or executed. A blob is bytes that mirror hashes and sends. No blob has an execute bit, and no blob path is passed to another program. | An archive entry writes outside its target folder, an archive expands until the disk is full, or code from a package runs on the host of mirror. |
 | 11 | Only authenticated clients trigger a fetch. A download from an upstream starts only for a request with a valid token. Whether the token can be turned off is open decision 1 of `docs/concepts/03-security-defaults.md`. The one exception is the repair of a blob that such a request stored before. | Anyone who reaches the repository port fills the disk, uses up the rate limit of the upstream, or uses mirror as an open proxy. |
