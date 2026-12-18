@@ -67,20 +67,25 @@ type CA struct {
 }
 
 // LoadOrCreate loads the CA from dir. When dir holds neither ca.crt nor ca.key, it creates dir with mode 0700 if
-// needed, then a new CA key and CA certificate, and loads them. Every other state of the folder is an error.
+// needed, then a new CA key and CA certificate, and loads them. Every other state of the folder is an error. It holds
+// a lock on dir throughout, so starts at the same time all get the same CA, and it never replaces a CA file.
 func LoadOrCreate(dir string, opts Options) (*CA, error) {
 	if err := ensureDir(dir); err != nil {
 		return nil, err
 	}
+	unlock, err := lockDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	ca, err := Load(dir, opts)
 	if !errors.Is(err, ErrNotFound) {
 		return ca, err
 	}
-	if err := create(dir, opts.clock()()); err != nil {
+	if err := create(dir, opts.clock()().Round(0)); err != nil {
 		return nil, err
 	}
-	// Loading what was written checks the files on disk, and makes a second process that created a CA in the same
-	// folder at the same moment fail on the pair that does not match.
+	// Loading what was written checks the files on disk.
 	ca, err = Load(dir, opts)
 	if err != nil {
 		return nil, err
@@ -92,6 +97,7 @@ func LoadOrCreate(dir string, opts Options) (*CA, error) {
 // Load loads the CA from dir. It returns an error that wraps ErrNotFound when dir is missing or holds neither
 // ca.crt nor ca.key. It fails when one file is there without the other, when the key is not private to the user
 // mirror runs as, when the key does not belong to the certificate, and when the CA certificate is not valid now.
+// Load takes no lock: during a first start it may see the key without the certificate, and fails.
 func Load(dir string, opts Options) (*CA, error) {
 	now := opts.clock()
 	if err := checkDirAt(dir); err != nil {
@@ -110,7 +116,7 @@ func Load(dir string, opts Options) (*CA, error) {
 	if err != nil {
 		return nil, err
 	}
-	cert, key, err := parseCA(certPEM, keyPEM, now())
+	cert, key, err := parseCA(certPEM, keyPEM, now().Round(0))
 	if err != nil {
 		return nil, err
 	}
@@ -175,10 +181,10 @@ func create(dir string, now time.Time) error {
 	}
 	// The key goes first: a start that stops between the two writes leaves a key without a certificate, which no
 	// client can have been given yet.
-	if err := writeAtomic(dir, keyFileName, pem.EncodeToMemory(&pem.Block{Type: pemKey, Bytes: keyDER}), 0o600); err != nil {
+	if err := writeNew(dir, keyFileName, pem.EncodeToMemory(&pem.Block{Type: pemKey, Bytes: keyDER}), 0o600); err != nil {
 		return err
 	}
-	return writeAtomic(dir, certFileName, pem.EncodeToMemory(&pem.Block{Type: pemCert, Bytes: der}), 0o644)
+	return writeNew(dir, certFileName, pem.EncodeToMemory(&pem.Block{Type: pemCert, Bytes: der}), 0o644)
 }
 
 // newSerial returns a positive serial number with 128 random bits; RFC 5280, section 4.1.2.2, allows up to 20 octets

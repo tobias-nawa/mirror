@@ -73,14 +73,14 @@ func (s *Server) Names() []string { return slices.Clone(s.cur.Load().names.all) 
 // GetCertificate returns the current server certificate and renews it when it is due. It fits
 // tls.Config.GetCertificate and does not depend on the client hello: every name is in the one certificate.
 func (s *Server) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-	if cur := s.cur.Load(); s.ca.now().Before(cur.renewAt) {
+	if cur := s.cur.Load(); !cur.due(s.ca.wallNow()) {
 		return cur.cert, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Another goroutine may have renewed it while this one waited.
 	cur := s.cur.Load()
-	if s.ca.now().Before(cur.renewAt) {
+	if !cur.due(s.ca.wallNow()) {
 		return cur.cert, nil
 	}
 	next, err := s.ca.issue(cur.names)
@@ -91,9 +91,20 @@ func (s *Server) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) 
 	return next.cert, nil
 }
 
+// due reports whether the certificate must be renewed at now. The check of NotAfter guards against a renewal time
+// that is wrong for any reason: an expired certificate is never served.
+func (i *issued) due(now time.Time) bool {
+	return !now.Before(i.renewAt) || !now.Before(i.cert.Leaf.NotAfter)
+}
+
+// wallNow returns the time without its monotonic clock reading. Certificates expire by the wall clock, while the
+// monotonic clock stops during a suspend and ignores a step of the wall clock; with the reading on both sides, Before
+// would compare by the monotonic clock and serve an expired certificate after a suspend.
+func (c *CA) wallNow() time.Time { return c.now().Round(0) }
+
 // issue signs a new server certificate with a new key. It never outlives the CA certificate.
 func (c *CA) issue(names nameSet) (*issued, error) {
-	now := c.now()
+	now := c.wallNow()
 	if !now.Before(c.cert.NotAfter) {
 		return nil, fmt.Errorf("certs: cannot issue a server certificate: the CA certificate expired on %s; "+
 			"move ca.crt and ca.key away, restart mirror to create a new CA, and give every client the new ca.crt",

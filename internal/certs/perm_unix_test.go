@@ -118,19 +118,19 @@ func TestCreateInReadOnlyFolder(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	_, err := LoadOrCreate(dir, Options{Now: func() time.Time { return start }})
-	wantErr(t, err, "certs: ca.key: permission denied")
+	wantErr(t, err, "certs: ca.lock: permission denied")
 }
 
-func TestWriteAtomicFailures(t *testing.T) {
+func TestWriteNewFailures(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ca")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// The target is a folder that is not empty, so the rename fails, and the temporary file must be gone.
+	// The name is taken, so the link fails, and the temporary file must be gone.
 	if err := os.MkdirAll(filepath.Join(dir, keyFileName, "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	wantErr(t, writeAtomic(dir, keyFileName, []byte("x"), 0o600), "certs: ca.key: ")
+	wantErr(t, writeNew(dir, keyFileName, []byte("x"), 0o600), "certs: ca.key exists already")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)

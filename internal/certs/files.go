@@ -104,20 +104,24 @@ func readFile(path, name string, private bool) ([]byte, error) {
 	return data, nil
 }
 
-// writeAtomic writes data to dir/name through a temporary file in the same folder, so a reader sees the old file
-// or the whole new one, never a part.
-func writeAtomic(dir, name string, data []byte, perm fs.FileMode) error {
+// writeNew writes data to dir/name through a temporary file in the same folder, so a reader sees no file or the
+// whole file, never a part. It never replaces a file: a hard link fails when the name exists, where a rename would
+// silently replace a CA that another start already uses.
+func writeNew(dir, name string, data []byte, perm fs.FileMode) error {
 	f, err := os.CreateTemp(dir, "."+name+".tmp-*")
 	if err != nil {
 		return fileError(name, err)
 	}
 	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
 	if err := writeSync(f, data, perm); err != nil {
-		_ = os.Remove(tmp)
 		return fileError(name, err)
 	}
-	if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
-		_ = os.Remove(tmp)
+	if err := os.Link(tmp, filepath.Join(dir, name)); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("certs: %s exists already, so another start created a CA at the same time; "+
+				"start again to load it", name)
+		}
 		return fileError(name, err)
 	}
 	if err := syncDir(dir); err != nil {

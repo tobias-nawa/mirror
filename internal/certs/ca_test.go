@@ -18,6 +18,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -273,4 +274,48 @@ func snapshot(t *testing.T, dir string) string {
 		out = append(out, e.Name()+":"+hex.EncodeToString(sum[:4])+" "...)
 	}
 	return string(out)
+}
+
+func TestCreateNeverReplacesACA(t *testing.T) {
+	running, dir, clock := newTestCA(t)
+	before := snapshot(t, dir)
+	// A start that saw the empty folder before the CA existed goes on to create one.
+	wantErr(t, create(dir, clock.now()), "ca.key exists already")
+	if after := snapshot(t, dir); after != before {
+		t.Errorf("create changed the CA folder:\nbefore %s\nafter  %s", before, after)
+	}
+	key := filepath.Join(dir, keyFileName)
+	wantErr(t, writeNew(dir, keyFileName, []byte("x"), 0o600), "ca.key exists already")
+	if got, err := os.ReadFile(key); err != nil || bytes.Equal(got, []byte("x")) {
+		t.Errorf("the CA key of the running start %s was replaced", running)
+	}
+}
+
+func TestConcurrentFirstStarts(t *testing.T) {
+	for round := range 20 {
+		dir := filepath.Join(t.TempDir(), "ca")
+		fingerprints := make([]string, 8)
+		errs := make([]error, len(fingerprints))
+		var wg sync.WaitGroup
+		for i := range fingerprints {
+			wg.Go(func() {
+				ca, err := LoadOrCreate(dir, Options{})
+				errs[i] = err
+				if err == nil {
+					fingerprints[i] = ca.Fingerprint()
+				}
+			})
+		}
+		wg.Wait()
+		disk, err := Load(dir, Options{})
+		if err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		for i, fp := range fingerprints {
+			if errs[i] != nil || fp != disk.Fingerprint() {
+				t.Fatalf("round %d: start %d got CA %q, error %v; the CA on disk is %q",
+					round, i, fp, errs[i], disk.Fingerprint())
+			}
+		}
+	}
 }

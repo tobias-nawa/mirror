@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -315,5 +316,48 @@ func TestRedaction(t *testing.T) {
 	}
 	if b, _ := json.Marshal(nilSrv); string(b) != "null" {
 		t.Errorf("nil Server in JSON = %s", b)
+	}
+}
+
+// A clock built on time.Now carries a monotonic reading, as the real clock does. Renewal must compare wall times.
+func TestRenewalWithMonotonicClock(t *testing.T) {
+	base := time.Now()
+	var offset time.Duration
+	var mu sync.Mutex
+	now := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return base.Add(offset)
+	}
+	ca, err := LoadOrCreate(filepath.Join(t.TempDir(), "ca"), Options{Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := ca.NewServer(defaultNames)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := srv.cur.Load().renewAt; r != r.Round(0) {
+		t.Errorf("renewAt %v has a monotonic reading", r)
+	}
+	first := current(t, srv)
+	mu.Lock()
+	offset = 21 * 24 * time.Hour
+	mu.Unlock()
+	if current(t, srv).SerialNumber.Cmp(first.SerialNumber) == 0 {
+		t.Error("not renewed after two thirds of the life")
+	}
+}
+
+func TestExpiredCertificateIsRenewed(t *testing.T) {
+	_, srv, clock := newTestServer(t, defaultNames)
+	first := current(t, srv)
+	// A renewal time that is wrong for any reason must not keep an expired certificate in use.
+	broken := *srv.cur.Load()
+	broken.renewAt = first.NotAfter.Add(365 * 24 * time.Hour)
+	srv.cur.Store(&broken)
+	clock.add(first.NotAfter.Sub(clock.now()))
+	if got := current(t, srv); got.SerialNumber.Cmp(first.SerialNumber) == 0 || !clock.now().Before(got.NotAfter) {
+		t.Error("an expired certificate was served")
 	}
 }

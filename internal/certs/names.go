@@ -69,6 +69,10 @@ func parseName(raw string) (string, net.IP, error) {
 		// An IPv4 address mapped into IPv6 goes into the certificate as the IPv4 address (crypto/x509 writes the
 		// 4-byte form), so it is compared in that form too.
 		addr = addr.Unmap()
+		// 0.0.0.0 and :: mean "every address" to a listener; no client connects to them.
+		if addr.IsUnspecified() {
+			return "", nil, fmt.Errorf("certs: IP address %+q is unspecified; give an address that clients use", raw)
+		}
 		return addr.String(), addr.AsSlice(), nil
 	}
 	if err := checkDNSName(raw); err != nil {
