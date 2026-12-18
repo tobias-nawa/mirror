@@ -15,7 +15,7 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 | 2 | Deny list | package name, version; the deny entries of the package type and of the mirror | an entry matches: block `deny-list` | nothing |
 | 3 | Malware feed | package name, version; the feed entries; the time of the last feed read | the version is listed: block `malware`, and its cached files go to quarantine. Not listed, and the feed data is missing or older than the maximum feed age: block `feed-unavailable` | nothing |
 | 4 | Hash | the hash in the upstream metadata; the hash record | the upstream states no hash: block `hash-missing`. A hash record exists and differs: block `hash-mismatch` and raise an alert | nothing |
-| 5 | Install scripts | the install script flag in the npm metadata; the setting `policy.install_scripts` | the setting is `"block"` and the version is flagged: block `install-script`. With `"flag"`, the default, the check passes and the web UI marks the version | nothing |
+| 5 | Install scripts | the install script flag in the npm metadata; the setting `policy.install_scripts` | the setting is `"block"` and the version is flagged: block `install-script`. With `"flag"`, the default, the check passes and both web UIs mark the version | nothing |
 | 6 | Allow list | package name, version; the allow entries of the package type and of the mirror | an entry matches: serve `allow-list` | |
 | 7 | Exemption | package name, version; the exemptions of the mirror; the current time | an exemption that has not expired matches: serve `exemption` | |
 | 8 | Publish time | the publish time in the upstream metadata | there is none: block `publish-time-missing` | allow entry, exemption, dry run |
@@ -28,8 +28,9 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 - The age is the current time minus the publish time, on the server clock in UTC, counted in seconds. One day is
   24 hours. A version is served from the second its age equals the cooldown. A publish time in the future gives a
   negative age and is blocked the same way.
-- The decision is computed for every request from the current inputs. It is made for a version list and again for a
-  file request, because a client with a lockfile asks for the file without asking for the list.
+- The decision is computed for every request from the current inputs, so a changed entry or setting applies to the
+  next request. It is made for a version list and again for a file request, because a client with a lockfile asks for
+  the file without asking for the list.
 - Check 4 compares hashes whenever the upstream metadata is read. Before a file is served, its bytes are compared with
   the hash in the upstream metadata and with the hash record. Bytes that match the upstream metadata and differ from
   the hash record are a `hash-mismatch`. Bytes that differ from the upstream metadata are the error
@@ -55,14 +56,17 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 
 | | Deny entry | Allow entry | Exemption |
 |---|---|---|---|
-| Names | a package, a name prefix, or one exact version | one exact version; a whole package depends on [open decision 1](#open-decisions) | one exact version |
+| Names | a package, a name prefix, or one exact version | a package, or one exact version | one exact version |
 | Set on | a package type, or a mirror | a package type, or a mirror | a mirror |
-| Fields | package, optional version, reason | package, version, reason | package, version, owner, reason, expiry time |
+| Fields | package, optional version, reason | package, optional version, reason | package, version, owner, reason, expiry time |
 | Effect | blocks in check 2 | lifts checks 8 and 9 | lifts checks 8 and 9 |
 | Never lifts | | checks 0 to 5 | checks 0 to 5 |
 | Ends | when the entry is removed | when the entry is removed | at the expiry time; from then on the version is decided as if the exemption did not exist |
 
 - The reason is required. It goes into the audit log and, for a deny entry, into the block message.
+- An allow entry for a package also lets a later, hijacked release of that package through the cooldown
+  ([decision 0017](../decisions/0017-operators-set-their-policy.md)). The deny list, the malware feed, the hash check,
+  and the install script block still apply to it.
 - A name prefix is written with a trailing `*`, in a deny entry and in a private namespace. There are no version
   ranges. How names are normalized and where a prefix may end is decided in the adapter research of each package type.
 - A version without a publish time is released only by an allow entry or an exemption. When that exemption expires,
@@ -76,7 +80,7 @@ level that has a value gives the effective value. Entries are not looked up this
 
 | Setting | Global | Package type | A mirror | Package | Direction |
 |---|---|---|---|---|---|
-| Cooldown | 3 days | any length | any length | longer than the mirror's; shorter depends on [open decision 1](#open-decisions) | shorter or longer on a package type and a mirror; 0 turns the age checks off |
+| Cooldown | 3 days | any length | any length | any length | shorter or longer on every level; 0 turns the age checks off |
 | Cooldown for OCI and Linux distribution packages | none | no setting | no setting | no | fixed by decision 0005 |
 | Dry run | off | on or off | on or off | never | either way |
 | Install scripts | no | npm: flag or block | npm: flag or block | no | stricter only: a mirror cannot go back to flag when its package type blocks |
@@ -88,9 +92,10 @@ level that has a value gives the effective value. Entries are not looked up this
 | Checks 0 to 4, the order of checks, the publish time check while the cooldown is above 0 | fixed | fixed | fixed | fixed | no setting on any level |
 
 Entries and private namespaces have no global level, because a name belongs to one package type. A change that makes
-a policy looser (a shorter cooldown, dry run on, an allow entry, an exemption) is written to the audit log like every
-other change. `docs/concepts/03-security-defaults.md` holds the default values and
-`docs/concepts/05-roles-and-auth.md` says who may change them.
+a policy looser (a shorter cooldown, dry run on, an allow entry, an exemption) needs a reason and is written to the
+audit log ([decision 0017](../decisions/0017-operators-set-their-policy.md)).
+`docs/concepts/03-security-defaults.md` holds the default values and `docs/concepts/05-roles-and-auth.md` says who may
+change them.
 
 ## Dry run
 
@@ -126,8 +131,9 @@ blocked npm package next 16.5.2 (cooldown-active): it was published 2 days ago a
 Retry after 2026-12-18T18:55:01Z, or ask an admin for an exemption.
 ```
 
-The message is complete without a link. Where a developer sees a block and asks for an exemption is an open decision
-in `docs/concepts/02-user-flows.md`.
+When the public address of the user port is configured, the message ends with a link to the page of that version on
+the user web UI ([decision 0015](../decisions/0015-three-ports.md)). Without that setting the message has no link. A
+developer sees the block and asks for an exemption on the user port; approving it is on the admin port.
 
 Where a blocked version disappears, per package type:
 
@@ -155,8 +161,8 @@ package is blocked.
 
 ## Reason codes
 
-The codes are stable. The audit log, the web UI, the client error, and the admin API (`docs/concepts/08-api.md`) use
-the same code for the same decision.
+The codes are stable. The audit log, both web UIs, the client error, the user API, and the admin API
+(`docs/concepts/08-api.md`) use the same code for the same decision.
 
 | Code | Decision | Check | The decision changes when |
 |---|---|---|---|
@@ -209,8 +215,8 @@ exemptions, and the missing publish time in examples 7 and 8 are inputs of the e
 | `oci-main` | OCI | none | |
 
 The package type npm has the private namespace `@acme/*`, the deny entry `event-stream` 3.3.6, and the allow entry
-`typescript` 7.1.2. Unless a row says otherwise, the feed was read at 2026-12-18T11:00:00Z, the hash matches, the
-metadata flags no install script, and no entry or exemption names the version.
+`typescript` for the whole package. Unless a row says otherwise, the feed was read at 2026-12-18T11:00:00Z, the hash
+matches, the metadata flags no install script, and no entry or exemption names the version.
 
 | # | Request | Inputs | Deciding check | Decision |
 |---|---|---|---|---|
@@ -228,11 +234,12 @@ metadata flags no install script, and no entry or exemption names the version.
 | 12 | `npm-main`, `event-stream` 3.3.6 | the deny entry of the package type; an exemption on `npm-main` for `event-stream` 3.3.6 | 2 | block `deny-list` |
 | 13 | `npm-trial`, `next` 16.5.3 | published 2026-12-17T05:48:56Z; age 1 day 6 hours; dry run on | 9 | serve `dry-run`; the audit log records `cooldown-active` |
 | 14 | `npm-trial`, `chalk` 5.6.1 | the feed lists the version; dry run on | 3 | block `malware` |
-| 15 | `npm-main`, `typescript` 7.1.2 | published 2026-12-17T21:07:07Z; age 14 hours; the allow entry `typescript` 7.1.2 | 6 | serve `allow-list` |
+| 15 | `npm-main`, `typescript` 7.1.2 | published 2026-12-17T21:07:07Z; age 14 hours; the allow entry for the package `typescript` | 6 | serve `allow-list` |
 | 16 | `go-main`, `golang.org/x/crypto` v0.62.0 | `Time` in `.info` is 2026-12-15T17:53:12Z; age 2 days 18 hours | 9 | block `cooldown-active` until 2026-12-18T17:53:12Z |
 | 17 | `oci-main`, `pause` tag `3.10` | no publish time; OCI has no cooldown | 4 | serve `ok` |
 | 18 | `npm-main`, `express` 5.3.0 | published 2026-10-09T12:56:54Z; the feed has not been read since the first start | 3 | block `feed-unavailable` |
-| 19 | `npm-ci`, `esbuild` 0.28.2 | published 2026-08-08T20:00:55Z; the metadata flags an install script; an exemption on `npm-ci` for `esbuild` 0.28.2 | 5 | block `install-script` |
+| 19 | `npm-main`, `chalk` 5.6.1 | as 10; an allow entry of the package type for the package `chalk` | 3 | block `malware` |
+| 20 | `npm-ci`, `esbuild` 0.28.2 | published 2026-08-08T20:00:55Z; the metadata flags an install script; an exemption on `npm-ci` for `esbuild` 0.28.2 | 5 | block `install-script` |
 
 Every blocked version in the table is left out of the version list, and a direct request gets the error with the reason
 code. In example 11 every request under the name gets the error. Every served version is listed.
@@ -241,8 +248,8 @@ code. In example 11 every request under the name gets the error. Every served ve
 
 | # | Decision | Options and trade-offs | Recommendation |
 |---|---|---|---|
-| 1 | A rule that relaxes the age checks for a whole package without an end | (a) No: an allow entry names one exact version, and a package cooldown can only be longer than its mirror's. Every new release of a trusted package waits or needs its own entry. (b) Yes: an allow entry may name a package and a package cooldown may be shorter, each with a required reason and an audit log entry. A later hijacked release of that package then comes through at once. | (a), for the reason `docs/concepts/03-security-defaults.md` gives for exemptions. |
-| 2 | A private namespace served from an internal upstream | (a) Never: check 1 blocks on every mirror, as written above. Internal packages then do not come through mirror. (b) A private namespace names one mirror that may serve it; every other mirror blocks. This changes the term "private namespace" and adds one field. | (b), because with (a) an internal upstream and the protection of its names cannot be used together. |
-| 3 | Replacing a hash record after a change that was confirmed as legitimate | (a) No way: the version stays blocked while the upstream differs, and users move to another version. (b) A command on the host that needs a reason and writes to the audit log. It is one more path an attacker can talk an admin into. Neither option adds an override to the web UI. | (a) for the first version, because the hash record is the only control against a file that is swapped after publication, and every way to replace a record weakens it. |
-| 4 | A local override for a feed entry that is wrong | (a) None: the block ends when the feed withdraws the entry. (b) An override for one exact version with owner, reason, and expiry. A wrong click then serves reported malware. | (a), because the feed is the one control against a package that is malicious from its first version. |
-| 5 | An end time for dry run | (a) Dry run stays on until an admin turns it off. A forgotten dry run is a mirror without a cooldown. (b) Dry run needs an end time, and blocking starts when it passes. | (b), because the failure is silent. |
+| 1 | A rule that relaxes the age checks for a whole package without an end | Decided: [decision 0017](../decisions/0017-operators-set-their-policy.md). | |
+| 2 | A private namespace served from an internal upstream | (a) Never: check 1 blocks on every mirror, as written above. Internal packages then do not come through mirror. (b) Blocked on every mirror by default, and a setting names the one mirror that may serve the namespace. This changes the term "private namespace" and adds one field. | (b). This is policy, and decision 0017 answers it with a strict default and a setting. With (a) an internal upstream and the protection of its names cannot be used together. |
+| 3 | Replacing a hash record after a change that was confirmed as legitimate | (a) No way: the version stays blocked while the upstream differs, and users move to another version. (b) A command on the host that needs a reason and writes to the audit log. It is one more path an attacker can talk an admin into. Neither option adds an override to a web UI. | (a). This is not policy: decision 0017 says no setting accepts a changed hash, and rule 1 of [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) needs the recorded hash to match. |
+| 4 | A local override for a feed entry that is wrong | (a) None: the block ends when the feed withdraws the entry. (b) None by default, and a setting that lets a security admin override one exact version with owner, reason, and expiry; each override raises an alert. A wrong click then serves reported malware, and the feed is the one control against a package that is malicious from its first version. | (b). This is policy: the bytes are still verified and no hash is accepted that changed, so decision 0017 answers it with a strict default and a setting. The override never names a whole package. |
+| 5 | An end time for dry run | (a) Dry run stays on until an admin turns it off. A forgotten dry run is a mirror without a cooldown. (b) Dry run needs an end time by default, and blocking starts when it passes; an admin can set a dry run without an end, with a reason. | (b). This is policy, and the silent failure is the reason for the strict default. |
