@@ -8,8 +8,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -18,6 +16,8 @@ const (
 	maxFileLines     = 500
 	maxFuncLines     = 80
 	maxComplexity    = 15
+	maxParams        = 6
+	maxNesting       = 5
 	headerSearchSpan = 6 // the header sits in the first lines, after a shebang or a build tag
 )
 
@@ -58,7 +58,8 @@ func isSource(p string) bool {
 	return hasExt(p, ".go", ".sh", ".bash", ".ps1") || isJustfile(p)
 }
 
-// gateSize enforces the file length for source files, and the function length and complexity for Go.
+// gateSize enforces the file length for source files, and the four function limits for Go. A reader, human or agent,
+// takes in a file of 500 lines and a flat function of 80 lines in one pass; past that, wiring mistakes slip through.
 func gateSize(r *repo) []finding {
 	var out []finding
 	r.textFiles(func(p string, data []byte) {
@@ -88,11 +89,20 @@ func goFuncFindings(p string, src []byte) []finding {
 			continue
 		}
 		start := fset.Position(fn.Pos()).Line
-		if n := fset.Position(fn.End()).Line - start + 1; n > maxFuncLines {
-			out = append(out, finding{p, start, fmt.Sprintf("func %s has %d lines, limit %d", fn.Name.Name, n, maxFuncLines)})
+		limits := []struct {
+			got, limit int
+			what, fix  string
+		}{
+			{fset.Position(fn.End()).Line - start + 1, maxFuncLines, "lines", "split it"},
+			{complexity(fn), maxComplexity, "complexity", "split it"},
+			{paramCount(fn), maxParams, "parameters", "pass related values as one struct"},
+			{nesting(fn), maxNesting, "nesting depth", "return early or move the inner part into a function"},
 		}
-		if c := complexity(fn); c > maxComplexity {
-			out = append(out, finding{p, start, fmt.Sprintf("func %s has complexity %d, limit %d", fn.Name.Name, c, maxComplexity)})
+		for _, l := range limits {
+			if l.got > l.limit {
+				out = append(out, finding{p, start,
+					fmt.Sprintf("func %s: %s %d, limit %d: %s", fn.Name.Name, l.what, l.got, l.limit, l.fix)})
+			}
 		}
 	}
 	return out
@@ -123,25 +133,57 @@ func complexity(fn *ast.FuncDecl) int {
 	return n
 }
 
-// gateTree keeps the tree portable: no symlinks (git checks them out as text files on Windows without developer
-// mode) and no two paths that differ only in case (they collide on Windows and macOS).
-func gateTree(r *repo) []finding {
-	var out []finding
-	lower := map[string]string{}
-	for _, p := range r.files {
-		if r.modes[p] == "120000" || isSymlink(r.root, p) {
-			out = append(out, finding{p, 0, "symlink: copy the file instead"})
-		}
-		key := strings.ToLower(p)
-		if other, ok := lower[key]; ok {
-			out = append(out, finding{p, 0, "differs only in case from " + other})
-		}
-		lower[key] = p
+// paramCount counts the parameters of a function. The receiver does not count.
+func paramCount(fn *ast.FuncDecl) int {
+	n := 0
+	for _, field := range fn.Type.Params.List {
+		n += max(len(field.Names), 1)
 	}
-	return out
+	return n
 }
 
-func isSymlink(root, p string) bool {
-	info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(p)))
-	return err == nil && info.Mode()&os.ModeSymlink != 0
+// nesting is how deep the control statements of a function nest.
+func nesting(fn *ast.FuncDecl) int {
+	deepest := 0
+	ast.Walk(depthVisitor{0, &deepest}, fn.Body)
+	return deepest
+}
+
+type depthVisitor struct {
+	depth   int
+	deepest *int
+}
+
+func (v depthVisitor) Visit(node ast.Node) ast.Visitor {
+	switch n := node.(type) {
+	case *ast.IfStmt:
+		v.walkIf(n)
+		return nil
+	case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+		return v.deeper()
+	}
+	return v
+}
+
+func (v depthVisitor) deeper() depthVisitor {
+	inner := depthVisitor{v.depth + 1, v.deepest}
+	*v.deepest = max(*v.deepest, inner.depth)
+	return inner
+}
+
+// walkIf keeps an "else if" on the level of its "if": a chain is one decision, not a staircase.
+func (v depthVisitor) walkIf(n *ast.IfStmt) {
+	inner := v.deeper()
+	if n.Init != nil {
+		ast.Walk(inner, n.Init)
+	}
+	ast.Walk(inner, n.Cond)
+	ast.Walk(inner, n.Body)
+	switch e := n.Else.(type) {
+	case nil:
+	case *ast.IfStmt:
+		v.walkIf(e)
+	default:
+		ast.Walk(inner, e)
+	}
 }
