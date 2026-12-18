@@ -51,7 +51,7 @@ Commit: `type(scope)!: subject (#n)`.
 
 - Types: `feat fix perf docs test refactor build ci chore revert`. Scopes are listed in
   [CONTRIBUTING.md](../../CONTRIBUTING.md#commits-and-pull-requests).
-- Lower-case subject, no period, under 70 characters.
+- Lower-case subject, no period.
 - `(#n)` is required for `feat`, `fix`, `perf`, and breaking changes.
 - A breaking change has `!` in the title or a `BREAKING CHANGE: <what to do>` paragraph.
 
@@ -95,9 +95,9 @@ How several agent sessions share this work: [coordination](../maintain/coordinat
 The repository is in the planning phase. Some of the process above is enforced by hand until the work in the
 milestone `phase-0-foundation` lands.
 
-- Continuous integration checks are not set up yet (issues #5 and #8). Today `just ready` on your machine is the only
+- Continuous integration checks are not set up yet (issue #6). Today `just ready` on your machine is the only
   check, so run it every time.
-- Branch protection on `main` is not set up yet (issue #6). The squash-merge and review rules above are followed by
+- Branch protection on `main` is not set up yet (issue #8). The squash-merge and review rules above are followed by
   convention until then.
-- The gates named in `AGENTS.md` (file size, link checks, commit trailers, and others) are planned. Follow their rules
+- The gates named in `AGENTS.md` (file size, link checks, commit trailers, and others) are planned (issue #5). Follow their rules
   by hand.

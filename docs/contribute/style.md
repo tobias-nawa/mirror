@@ -10,7 +10,7 @@ commits, and release notes. Readers give a text a few seconds. Write for that.
 3. Give a reason only where the reader needs it to act or to avoid breaking something. Give it once; link from other
    pages instead of repeating it.
 4. Cut, do not add. If a sentence can go without the reader doing anything wrong, it goes.
-5. Use numbers, not adjectives. "Blocks 7 days of new versions", not "strict".
+5. Use numbers, not adjectives. "Holds back new versions for 3 days", not "strict".
 6. Write plain US English: short words, sentence-case headings, US spelling (`color`, `license`, `behavior`), no space
    before `%` (`91.1%`).
 7. Describe how the project works now. Do not narrate removed behavior ("X is no longer Y"); history belongs in git.
@@ -43,7 +43,7 @@ An error message says what happened, why, and what to do. Put the three parts in
 | Part | Example |
 |---|---|
 | What happened | `blocked npm package left-pad 1.3.0` |
-| Why | `it was published 2 days ago and the cooldown is 7 days` |
+| Why | `it was published 2 days ago and the cooldown is 3 days` |
 | What to do | `retry after 2026-01-09, or ask an admin to release it` |
 
 - Name the thing (package, version, file, setting) and the value that failed.
@@ -55,9 +55,9 @@ Text on a screen follows the same rules and a few more:
 
 - Show what the user decides or acts on. Nothing else.
 - Put a label only where rows differ. A word that is the same on every row is noise.
-- Explanations of terms go in help (`?`), not on the main screen.
+- Explanations of terms go on a help page, not on the main screen.
 - No hints, nags, or status the user did not ask for. A running job or an update gets one line.
-- Use short keywords, never a cut-off sentence: "blocked: too new, 2 of 7 days".
+- Use short keywords, never a cut-off sentence: "blocked: too new, 2 of 3 days".
 - Screens are English only.
 
 ## Avoiding AI-generated prose
@@ -82,7 +82,7 @@ table before you commit.
 
 ## Pull requests, commits, release notes
 
-- Title: a Conventional Commit under 70 characters ([CONTRIBUTING.md](../../CONTRIBUTING.md)).
+- Title: a Conventional Commit ([CONTRIBUTING.md](../../CONTRIBUTING.md#commits-and-pull-requests)).
 - Body: what changed and the result, as a short list. No story of how it was found.
 - Release notes: what a user notices, one line per change.
 
@@ -90,6 +90,6 @@ table before you commit.
 
 | Before | After |
 |---|---|
-| "A robust, seamless cooldown that ensures new packages are safely held back." | "Holds back a new version for 7 days." |
-| "Error: something went wrong." | "Cannot read policy.toml: line 4 has an unknown key `cooldwon`. Fix the key and restart." |
+| "A robust, seamless cooldown that ensures new packages are safely held back." | "Holds back a new version for 3 days." |
+| "Error: something went wrong." | "Cannot read the config file: line 4 has an unknown key `cooldwon`. Fix the key and start again." |
 | "Note that you should simply run `just ready` in order to verify." | "Run `just ready`." |
