@@ -12,7 +12,9 @@ package repoapi
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 )
@@ -39,6 +41,9 @@ type Request struct {
 	Method string
 	// Path is the decoded URL path after /<type>/<mirror>/, unparsed: the core hands it to Adapter.Parse.
 	Path string
+	// RawQuery is the query of the URL without the "?", undecoded and unparsed. The core decides what to do with
+	// it; the adapter interface has no argument for it yet, so no adapter sees it.
+	RawQuery string
 	// Accept is the Accept header, with several header lines joined by ", " (RFC 9110, section 5.3).
 	Accept string
 	// Token is the credential from the Authorization header, unchecked. It is empty when the client sent none.
@@ -87,12 +92,15 @@ type Options struct {
 	// Adapters are the package types the port serves, one each. Type() of each is a path segment of lower-case
 	// ASCII letters and digits.
 	Adapters []ecosystem.Adapter
+	// Logger gets one line with the stack when a request panics. Nil means slog.Default().
+	Logger *slog.Logger
 }
 
 // handler routes the requests of the repository port.
 type handler struct {
 	core     Core
 	adapters map[string]ecosystem.Adapter
+	log      *slog.Logger
 }
 
 // New returns the handler of the repository port. It panics when core is nil or an adapter is nil, has a type
@@ -102,7 +110,10 @@ func New(core Core, opts Options) http.Handler {
 	if core == nil {
 		panic("repoapi: the core is nil")
 	}
-	h := &handler{core: core, adapters: make(map[string]ecosystem.Adapter, len(opts.Adapters))}
+	h := &handler{core: core, adapters: make(map[string]ecosystem.Adapter, len(opts.Adapters)), log: opts.Logger}
+	if h.log == nil {
+		h.log = slog.Default()
+	}
 	for _, a := range opts.Adapters {
 		if a == nil {
 			panic("repoapi: an adapter is nil")
@@ -120,7 +131,15 @@ func New(core Core, opts Options) http.Handler {
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	typ, mirror, rest, ok := splitPath(r.URL.Path)
+	tw := &trackWriter{ResponseWriter: w}
+	defer h.recoverPanic(tw, r)
+	h.serve(tw, r)
+}
+
+// serve routes one request. Type and mirror come from the escaped path, so that an encoded slash cannot move the
+// border between them and the rest; a "%" in either is refused, as no type and no mirror name has one.
+func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
+	typ, mirror, _, ok := splitPath(r.URL.EscapedPath())
 	if !ok {
 		writeText(w, r, http.StatusNotFound, msgNotFound)
 		return
@@ -135,7 +154,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeText(w, r, http.StatusMethodNotAllowed, msgMethod)
 		return
 	}
-	if !validMirrorName(mirror) {
+	// Type and mirror hold no "%", so the decoded path starts with the same bytes, and the rest after them is
+	// the decoded rest.
+	rest, ok := strings.CutPrefix(r.URL.Path, "/"+typ+"/"+mirror+"/")
+	if !validMirrorName(mirror) || !ok {
 		const code = ecosystem.CodeNotFound
 		writeReply(w, r, adapter.Refuse(ecosystem.Request{}, code, msgMirrorName), code)
 		return
@@ -146,12 +168,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := Request{
-		Adapter: adapter,
-		Mirror:  mirror,
-		Method:  r.Method,
-		Path:    rest,
-		Accept:  joinValues(r.Header.Values("Accept")),
-		Token:   token,
+		Adapter:  adapter,
+		Mirror:   mirror,
+		Method:   r.Method,
+		Path:     rest,
+		RawQuery: r.URL.RawQuery,
+		Accept:   joinValues(r.Header.Values("Accept")),
+		Token:    token,
 	}
 	h.write(w, r, req, h.core.Serve(r.Context(), req))
 }

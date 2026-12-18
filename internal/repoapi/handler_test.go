@@ -43,8 +43,12 @@ func TestRouting(t *testing.T) {
 		{"leading dash", "GET", "/go/-main/x", 404, false},
 		{"trailing dash", "GET", "/go/main-/x", 404, false},
 		{"dot in mirror", "GET", "/go/../x", 404, false},
-		// The path is decoded first: the mirror is "a" and the rest "b/x", and the core finds no mirror "a".
-		{"encoded slash in mirror", "GET", "/go/a%2Fb/x", 200, true},
+		// Type and mirror come from the escaped path, so an encoded byte in them is refused.
+		{"encoded slash in mirror", "GET", "/go/a%2Fb/x", 404, false},
+		{"encoded slash in type", "GET", "/go%2Fmain/x/y", 404, false},
+		{"encoded letter in mirror", "GET", "/go/m%61in/x", 404, false},
+		{"encoded letter in type", "GET", "/g%6F/main/x", 404, false},
+		{"encoded dots in mirror", "GET", "/go/pub%2F..%2Fpriv/x", 404, false},
 		{"mirror too long", "GET", "/go/" + strings.Repeat("a", 64) + "/x", 404, false},
 		{"mirror of 63", "GET", "/go/" + strings.Repeat("a", 63) + "/x", 200, true},
 	}
@@ -68,14 +72,17 @@ func TestRouting(t *testing.T) {
 
 func TestRequestFields(t *testing.T) {
 	h, core := newFake(nil)
-	do(h, "GET", "/go/main/example.com/%21m/@v/v1.0.0.zip?x=1", "Accept", "a/b", "Accept", "c/d",
+	do(h, "GET", "/go/main/example.com/%21m%2Fx/@v/v1.0.0.zip?n=5&last=a%20b", "Accept", "a/b", "Accept", "c/d",
 		"Authorization", "Bearer mirror_pull_1_abc")
 	req := core.last(t)
 	if req.Adapter.Type() != "go" || req.Mirror != "main" || req.Method != "GET" {
 		t.Fatalf("request %+v", req)
 	}
-	if req.Path != "example.com/!m/@v/v1.0.0.zip" {
+	if req.Path != "example.com/!m/x/@v/v1.0.0.zip" {
 		t.Fatalf("path %q", req.Path)
+	}
+	if req.RawQuery != "n=5&last=a%20b" {
+		t.Fatalf("query %q", req.RawQuery)
 	}
 	if req.Accept != "a/b, c/d" {
 		t.Fatalf("accept %q", req.Accept)
@@ -235,6 +242,10 @@ func TestRefuseReplyChecked(t *testing.T) {
 		{"410 for a block", ecosystem.Reply{Status: 410, Body: []byte("x")}, "malware", 500},
 		{"200 for a block", ecosystem.Reply{Status: 200, Body: []byte("x")}, "malware", 500},
 		{"600", ecosystem.Reply{Status: 600, Body: []byte("x")}, "malware", 500},
+		{"401 needs a challenge", ecosystem.Reply{Status: 401, Body: []byte("x")}, "malware", 500},
+		{"405 needs Allow", ecosystem.Reply{Status: 405, Body: []byte("x")}, "malware", 500},
+		{"407 needs a challenge", ecosystem.Reply{Status: 407, Body: []byte("x")}, "malware", 500},
+		{"429", ecosystem.Reply{Status: 429, Body: []byte("x")}, ecosystem.CodeUpstreamUnavailable, 429},
 		{"404 for not-found", ecosystem.Reply{Status: 404, Body: []byte("x")}, ecosystem.CodeNotFound, 404},
 		{"502", ecosystem.Reply{Status: 502, Body: []byte("x")}, ecosystem.CodeUpstreamUnavailable, 502},
 	}

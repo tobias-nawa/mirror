@@ -65,7 +65,7 @@ func TestTokenFrom(t *testing.T) {
 // A Token that ends up in a log line or an error by mistake prints nothing of its value.
 func TestTokenRedacted(t *testing.T) {
 	const secret = "mirror_pull_1_supersecret"
-	tok := Token{secret: secret}
+	tok := newToken(secret)
 	s := struct{ T Token }{tok}
 	var out []string
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%10s"} {
@@ -96,12 +96,39 @@ func TestTokenRedacted(t *testing.T) {
 	}
 }
 
+// fmt and slog do not call the methods of a value in an unexported field; they print its fields.
+func TestTokenInUnexportedField(t *testing.T) {
+	type call struct {
+		mirror string
+		tok    Token
+	}
+	type outer struct {
+		c   call
+		ptr *call
+	}
+	c := call{"main", newToken("mirror_pull_1_supersecret")}
+	o := outer{c, &c}
+	var out []string
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {
+		out = append(out, fmt.Sprintf(verb, c), fmt.Sprintf(verb, &c), fmt.Sprintf(verb, o))
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewTextHandler(&buf, nil)).Info("x", "call", c, "outer", o, "ptr", &c)
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "call", c, "outer", o, "ptr", &c)
+	out = append(out, buf.String())
+	for _, s := range out {
+		if strings.Contains(s, "supersecret") || strings.Contains(s, "73757065") {
+			t.Fatalf("secret in %q", s)
+		}
+	}
+}
+
 func TestTokenEmpty(t *testing.T) {
 	var tok Token
 	if !tok.Empty() || tok.String() != "" || fmt.Sprint(tok) != "" {
 		t.Fatalf("empty token prints %q", tok.String())
 	}
-	if (Token{secret: "x"}).Empty() {
+	if newToken("x").Empty() {
 		t.Fatal("token with a value is empty")
 	}
 }

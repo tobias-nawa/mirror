@@ -93,12 +93,10 @@ func writeStream(w http.ResponseWriter, r *http.Request, ans Answer) {
 	}
 }
 
-// writeReply sends a reply of Adapter.Refuse. A reply that is not an error status, or that tells the client "not
-// here, try another source" for any code but not-found, is a bug in the adapter and becomes 500: a block must
-// never send a client on to a source that mirror does not check (docs/concepts/04-policy-model.md).
+// writeReply sends a reply of Adapter.Refuse. A reply that replyAllowed refuses is a bug in the adapter and
+// becomes 500.
 func writeReply(w http.ResponseWriter, r *http.Request, reply ecosystem.Reply, code string) {
-	notHere := reply.Status == http.StatusNotFound || reply.Status == http.StatusGone
-	if reply.Status < 400 || reply.Status > 599 || notHere && code != ecosystem.CodeNotFound {
+	if !replyAllowed(reply.Status, code) {
 		writeText(w, r, http.StatusInternalServerError, msgInternal)
 		return
 	}
@@ -107,6 +105,21 @@ func writeReply(w http.ResponseWriter, r *http.Request, reply ecosystem.Reply, c
 		ct = octetStream
 	}
 	writeBody(w, r, reply.Status, ct, reply.Body)
+}
+
+// replyAllowed reports whether a refusal may have status. It must be an error status (RFC 9110, section 15). It
+// must not tell the client "not here, try another source" for any code but not-found: a block must never send a
+// client on to a source that mirror does not check (docs/concepts/04-policy-model.md). And it must not be a status
+// that needs a header the adapter cannot set: 401 needs WWW-Authenticate, 405 needs Allow, and 407 needs
+// Proxy-Authenticate (RFC 9110, sections 15.5.2, 15.5.6, and 15.5.8).
+func replyAllowed(status int, code string) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusMethodNotAllowed, http.StatusProxyAuthRequired:
+		return false
+	case http.StatusNotFound, http.StatusGone:
+		return code == ecosystem.CodeNotFound
+	}
+	return 400 <= status && status <= 599
 }
 
 // writeUnauthenticated sends 401 with the Basic challenge, which every package client answers

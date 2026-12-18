@@ -15,16 +15,26 @@ import (
 const redacted = "[redacted]"
 
 // Token is the credential a client sent, unchecked. It prints as "[redacted]" in every format and in JSON, so
-// that a log line or an error that names it by mistake does not leak it.
+// that a log line or an error that names it by mistake does not leak it. The value sits behind a pointer: fmt
+// does not call the methods of a value in an unexported field, so a Token inside another struct would print its
+// fields, and for a pointer that is only an address.
 type Token struct {
-	secret string
+	p *string
 }
 
+// newToken returns a Token that holds s.
+func newToken(s string) Token { return Token{p: &s} }
+
 // Reveal returns the credential. Only the token check of the core calls it.
-func (t Token) Reveal() string { return t.secret }
+func (t Token) Reveal() string {
+	if t.p == nil {
+		return ""
+	}
+	return *t.p
+}
 
 // Empty reports whether the client sent no credential.
-func (t Token) Empty() bool { return t.secret == "" }
+func (t Token) Empty() bool { return t.Reveal() == "" }
 
 // String returns "[redacted]", or "" for an empty Token.
 func (t Token) String() string {
@@ -86,7 +96,7 @@ func bearer(cred string) (Token, bool) {
 			return Token{}, false
 		}
 	}
-	return Token{secret: cred}, true
+	return newToken(cred), true
 }
 
 // basic decodes "user:password" and returns the password. RFC 7617, section 2: the user name has no colon, so the
@@ -100,7 +110,7 @@ func basic(cred string) (Token, bool) {
 	if !ok || pass == "" || hasControl(string(raw)) {
 		return Token{}, false
 	}
-	return Token{secret: pass}, true
+	return newToken(pass), true
 }
 
 func hasControl(s string) bool {
