@@ -56,6 +56,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0028](0028-web-ui-languages.md) | The web UIs are in English and German, from XLIFF files inside the binary | accepted |
 | [0029](0029-settings-that-open-a-strict-default.md) | Which strict defaults have a setting | accepted |
 | [0030](0030-migrations-at-start-after-a-backup.md) | Database migrations run at start, forward only, after a backup | accepted |
+| [0031](0031-updates-are-installed-by-a-person.md) | mirror reports a new version, and a person installs it | accepted |
 
 ## Open decisions
 
