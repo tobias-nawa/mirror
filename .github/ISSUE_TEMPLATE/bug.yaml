@@ -1,0 +1,66 @@
+name: Bug
+description: Something in mirror does not work as documented
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Questions and ideas go to Discussions. Security problems are reported privately, not with this form.
+        A bug needs a reproduction you ran yourself; without one it will wait for `needs-repro`.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Package type (name it below)
+        - Policy (cooldown, allow or deny, exemptions, malware block)
+        - Cache and storage
+        - Login, users, tokens
+        - Web UI
+        - Admin API
+        - Config file or CLI
+        - Installer or service
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Commands, the package client and its version, the package and version you requested, and the relevant part of the config. Remove tokens and passwords.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Release or commit of mirror.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system
+      description: For example Fedora 44, Windows 11, macOS 26.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The relevant part of the server log. Remove tokens, hostnames, and private paths.
+      render: text
+  - type: checkboxes
+    id: ai
+    attributes:
+      label: AI use
+      options:
+        - label: I verified this report myself; it is not pasted from an AI tool.
+          required: true

@@ -22,8 +22,7 @@ First: Go modules, PyPI, npm. After that: OCI images, Cargo, RPM, APT, Maven, Nu
 
 ## Contributing
 
-The contribution rules and the issue backlog are being set up. Please wait for `CONTRIBUTING.md` before opening a pull
-request.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. Coding agents read [AGENTS.md](AGENTS.md).
 
 ## License
 

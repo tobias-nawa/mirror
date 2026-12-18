@@ -1,0 +1,45 @@
+name: Package type
+description: Propose support for a new package type or registry protocol
+title: "Package type: "
+labels: ["ecosystem"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One form per package type. A maintainer accepts a proposal (`accepted`) before a pull request follows.
+        Check the roadmap in the README first; the type may already be planned.
+  - type: input
+    id: name
+    attributes:
+      label: Package type and clients
+      description: For example "Composer (PHP), clients composer 2.x".
+    validations:
+      required: true
+  - type: textarea
+    id: protocol
+    attributes:
+      label: Protocol
+      description: Links to the specification. Which endpoints a proxy must serve, and whether metadata must be rewritten to hide versions.
+    validations:
+      required: true
+  - type: textarea
+    id: integrity
+    attributes:
+      label: Publish time, hashes, and signatures
+      description: Where the publish time of a version comes from, where hashes come from, and what the client verifies itself. Say "unknown" where you do not know.
+    validations:
+      required: true
+  - type: textarea
+    id: need
+    attributes:
+      label: Who needs it
+      description: Your use case, and what you do today instead.
+    validations:
+      required: true
+  - type: checkboxes
+    id: ai
+    attributes:
+      label: AI use
+      options:
+        - label: I verified this proposal myself; it is not an unchecked AI text.
+          required: true

@@ -1,0 +1,19 @@
+# Label set of the repository. Columns, tab separated: name, color, description.
+# Nothing else manages labels; a label that is not in this file is removed by the label sync.
+accepted	0e8a16	A maintainer accepted the proposal; a pull request may follow
+needs-info	fbca04	Waiting for reporter: incomplete form or missing details
+needs-repro	fbca04	Waiting for a reproduction the reporter ran
+confirmed	d93f0b	Reproduced by a maintainer
+cannot-repro	cfd3d7	A maintainer could not reproduce it
+decision-needed	5319e7	Waits for an architecture decision by the maintainer (docs/decisions/)
+help-wanted	008672	Accepted; a contributor is welcome to take it
+wontfix	ffffff	Will not be done; the reason is in the issue
+bug	d73a4a	Something does not work as documented
+security	b60205	Security hardening or audit tracking; vulnerabilities are reported privately
+feature	0075ca	A change or feature proposal; the problem comes first
+ecosystem	1d76db	Support for a package type or registry protocol
+concept	c5def5	A concept document or screen mockup, written before the code
+docs	0075ca	Documentation only
+infra	bfd4f2	CI, gates, repository setup, agent files, release tooling
+author-unverified	fef2c0	The AI-use box of the issue form is not ticked (set by a bot)
+author-verified	c2e0c6	The author ticked the AI-use box (set by a bot)
