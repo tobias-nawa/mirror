@@ -10,5 +10,4 @@ The [project README](../README.md) comes first. The rules for contributors and a
 | Everyone | [concepts/](concepts/) | [overview, terms, and threat model](concepts/01-overview.md) |
 | Everyone | [decisions/](decisions/) | [index of decision records](decisions/README.md) |
 
-Planned folders, not there yet: `use/` for users, `screens/` for ASCII screen mockups, and `research/` for protocol
-and prior-art notes.
+Planned folders, not there yet: `use/` for users and `screens/` for ASCII screen mockups.

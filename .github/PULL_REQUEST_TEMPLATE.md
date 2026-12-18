@@ -14,11 +14,11 @@ Closes #
 
 Change type: <!-- exactly one word: bugfix | protocol | security | dependency | none (skill research-before-building) -->
 
-## Prior art
+## Sources
 
-<!-- Required for protocol, security, and dependency changes; `n/a` for none. One bullet per specification, issue,
-     incident, or tool: link, status, what you adopt and why not the rest. Then one line:
-     Checked: <client and version, or tool> on <date>; sources: <where you looked> -->
+<!-- Required for protocol, security, and dependency changes; `n/a` for none. One bullet per specification, standard,
+     official documentation page, or advisory the change relies on: link and what it settles. No notes on other
+     products. Then one line: Checked: <client and version, or tool> on <date> -->
 
 ## Security
 
