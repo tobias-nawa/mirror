@@ -10,8 +10,8 @@ copy of the rules. The rules are the same for every author and every coding agen
 
 1. Read `docs/contribute/style.md` from start to end. It is about 120 lines.
 2. Find the page the text belongs on. One fact lives on one page; other pages link to it.
-3. For a decision, use `docs/decisions/` ("Decision: X, because Y"). For a claim about another tool or a protocol,
-   give the source (skill `research-before-building`).
+3. For a decision, use `docs/decisions/` ("Decision: X, because Y"). For a claim about a protocol, a client, or an
+   attack, link the primary source (skill `research-before-building`). Do not name or compare other products.
 
 ## 2. While you write
 
