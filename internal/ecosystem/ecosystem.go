@@ -62,6 +62,10 @@ type Request struct {
 	// that serves several media types sets it to the media type of the answer, which the core sends as the
 	// Content-Type.
 	Form string
+	// AnonymousPull is true when the mirror serves pulls without a token (mirrors.<name>.pull_without_token). The
+	// core sets it after Parse; Parse leaves it false. An adapter whose client must be told to send a token reads
+	// it. The core checks the token on every request either way.
+	AnonymousPull bool
 }
 
 // Metadata is what an adapter read from the upstream for one request.
@@ -116,7 +120,8 @@ type Reply struct {
 
 // Fetcher is the only way an adapter reaches an upstream. The core implements it on internal/upstream and adds the
 // metadata cache, the limits, the credentials, and, where the adapter asks for it, decompression through
-// internal/archive. It must be safe for concurrent use: an adapter may fetch several documents at once.
+// internal/archive. It must be safe for concurrent use: an adapter may fetch several documents at once. An
+// absolute source on another origin than the upstream URL gets no upstream credentials.
 //
 // When the upstream answers that the document does not exist, Get returns an error for which
 // errors.Is(err, ErrNotFound) is true. Every other failure is an error of the core, which the adapter returns
