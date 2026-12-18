@@ -107,21 +107,45 @@ func parseTime(s string) (time.Time, bool) {
 }
 
 // parseAddr reads an IPv4 or IPv6 address. A host name, a port, and an IPv6 zone are refused: a zone names an
-// interface of one host, and the reference allows an address only.
+// interface of one host, and the reference allows an address only. An IPv4 address written as IPv6
+// ("::ffff:127.0.0.1") is refused too: it is the IPv4 address under a second spelling, which the checks for
+// duplicates, "0.0.0.0", and loopback would compare as a different address.
 func parseAddr(s string) (netip.Addr, bool) {
 	a, err := netip.ParseAddr(s)
-	return a, err == nil && a.Zone() == ""
+	return a, err == nil && a.Zone() == "" && !a.Is4In6()
 }
 
-// parseProxy reads an address or a prefix such as "192.0.2.0/28". A prefix with bits set after its length, such as
-// "192.0.2.5/28", is refused: it is unclear whether the address or the network was meant.
-func parseProxy(s string) (netip.Prefix, bool) {
+// Proxy prefixes may not be wider than these. A client inside a trusted prefix writes its own address into the
+// audit log through X-Forwarded-For, so a prefix names the network of the proxies, never a part of the internet: /8
+// is the largest private IPv4 block (RFC 1918), and /32 the usual IPv6 allocation
+// of a provider (RFC 6177).
+const (
+	minProxyBits4 = 8
+	minProxyBits6 = 32
+)
+
+// parseProxy reads an address or a prefix such as "192.0.2.0/28", and returns the message for a value it refuses.
+// A prefix with bits set after its length, such as "192.0.2.5/28", is refused: it is unclear whether the address or
+// the network was meant.
+func parseProxy(s string) (netip.Prefix, string) {
+	const msgForm = `must hold IP addresses or prefixes such as "192.0.2.0/28", without host names, ports, zones, ` +
+		"IPv4 addresses written as IPv6, or bits after the prefix length."
 	if !strings.Contains(s, "/") {
 		a, ok := parseAddr(s)
-		return netip.PrefixFrom(a, a.BitLen()), ok
+		if !ok {
+			return netip.Prefix{}, msgForm
+		}
+		return netip.PrefixFrom(a, a.BitLen()), ""
 	}
 	p, err := netip.ParsePrefix(s)
-	return p, err == nil && p.Addr().Zone() == "" && p == p.Masked()
+	switch {
+	case err != nil || p.Addr().Zone() != "" || p.Addr().Is4In6() || p != p.Masked():
+		return netip.Prefix{}, msgForm
+	case p.Addr().Is4() && p.Bits() < minProxyBits4 || p.Addr().Is6() && p.Bits() < minProxyBits6:
+		return netip.Prefix{}, "must not hold a prefix wider than /8 for IPv4 or /32 for IPv6: a client inside " +
+			"the prefix could write its own address into the audit log."
+	}
+	return p, ""
 }
 
 // validHostName reports whether s is a DNS name of letters, digits, and hyphens (RFC 1123, 2.1), at most 253
@@ -158,9 +182,8 @@ func parseURL(s string) (*url.URL, string) {
 	if u.User != nil {
 		return nil, "must not hold a user or a password. Give a credential as a secret reference."
 	}
-	host := u.Hostname()
-	if _, err := netip.ParseAddr(host); err != nil && !validHostName(host) {
-		return nil, "has a host that is neither a host name nor an IP address."
+	if msg := checkURLHost(u.Hostname()); msg != "" {
+		return nil, msg
 	}
 	if p := u.Port(); p != "" {
 		if n, ok := parseWhole(p, 65535); !ok || n == 0 {
@@ -168,6 +191,18 @@ func parseURL(s string) (*url.URL, string) {
 		}
 	}
 	return u, ""
+}
+
+// checkURLHost returns the message for the host of a URL that is neither a host name nor a plain IP address.
+func checkURLHost(host string) string {
+	a, err := netip.ParseAddr(host)
+	switch {
+	case err != nil && !validHostName(host):
+		return "has a host that is neither a host name nor an IP address."
+	case err == nil && (a.Zone() != "" || a.Is4In6()):
+		return "has an IP address with a zone, or an IPv4 address written as IPv6. Write the address itself."
+	}
+	return ""
 }
 
 // validPath reports whether s can be a path: not empty, at most 4096 bytes (PATH_MAX in limits.h on Linux), and

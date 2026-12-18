@@ -98,27 +98,41 @@ func (l *loader) publicURLRule(name string, w *WebListener) {
 // pathRules checks that the database, its key, and the CA are outside the storage folder: the storage folder holds
 // only blobs/, tmp/, and quarantine/ (docs/concepts/09-storage-and-cache.md).
 func (l *loader) pathRules() {
-	storage := cleanAbs(l.s.Storage.Dir)
+	storage := resolvedPath(l.s.Storage.Dir)
 	for _, p := range []struct{ key, path string }{
 		{"database.path", l.s.Database.Path}, {"database.key_file", l.s.Database.KeyFile}, {"tls.ca_dir", l.s.TLS.CADir},
 	} {
-		if inside(storage, cleanAbs(p.path)) {
+		if inside(storage, resolvedPath(p.path)) {
 			l.at(p.key+" is inside the storage folder of storage.dir. Move it outside.", p.key, "storage.dir")
 		}
 	}
-	if cleanAbs(l.s.Database.Path) == cleanAbs(l.s.Database.KeyFile) {
+	if resolvedPath(l.s.Database.Path) == resolvedPath(l.s.Database.KeyFile) {
 		l.at("database.key_file is the same file as database.path. Name another file.", "database.key_file",
 			"database.path")
 	}
 }
 
-// cleanAbs returns the absolute, cleaned form of a path, the way the start would open it. Windows and macOS compare
-// paths without case by default, so the form is lower case there.
-func cleanAbs(p string) string {
+// resolvedPath returns the absolute form of a path with the symbolic links of its existing part resolved, the file
+// the start would open: a link must not put the database into the storage folder unnoticed. The part that does not
+// exist yet is kept as written. Windows and macOS compare paths without case by default, so the form is lower case
+// there.
+func resolvedPath(p string) string {
 	if abs, err := filepath.Abs(p); err == nil {
 		p = abs
 	}
-	p = filepath.Clean(p)
+	dir, rest := filepath.Clean(p), ""
+	for {
+		if target, err := filepath.EvalSymlinks(dir); err == nil {
+			p = filepath.Join(target, rest)
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
+	}
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		p = strings.ToLower(p)
 	}

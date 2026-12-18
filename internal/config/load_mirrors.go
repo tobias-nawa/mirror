@@ -248,7 +248,9 @@ func (r tbl) authRules(m *Mirror) {
 	}
 }
 
-// upstreamURL checks the address of the upstream against upstream_private_host and upstream_plain_http.
+// upstreamURL checks the address of the upstream against upstream_private_host and upstream_plain_http. The file
+// check cannot know where a host name points; when it connects, the upstream client still refuses plain HTTP to a
+// public address.
 func (r tbl) upstreamURL(m *Mirror) {
 	if m.Upstream == "" {
 		return

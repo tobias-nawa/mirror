@@ -87,16 +87,14 @@ func configInit(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, config.DefaultFile)
 		return exitOK
 	}
-	// O_EXCL: the command never overwrites a file, also not one that appears between a check and the write.
-	f, err := os.OpenFile(*output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	err := writeNew(*output, func(w io.Writer) error {
+		_, err := io.WriteString(w, config.DefaultFile)
+		return err
+	})
 	if errors.Is(err, fs.ErrExist) {
 		fmt.Fprintf(stderr, "mirror config init: %s exists. Choose another path; the command never overwrites a "+
 			"file.\n", *output)
 		return exitFail
-	}
-	if err == nil {
-		_, err = io.WriteString(f, config.DefaultFile)
-		err = errors.Join(err, f.Close())
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "mirror config init: cannot write %s: %v\n", *output, err)
@@ -104,6 +102,21 @@ func configInit(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, *output)
 	return exitOK
+}
+
+// writeNew creates path with mode 0600 and writes it with write. O_EXCL: it never overwrites a file, also not one
+// that appears between a check and the write. When the write or the close fails, it removes the file, so no half
+// written config file is left behind.
+func writeNew(path string, write func(io.Writer) error) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	err = errors.Join(write(f), f.Close())
+	if err != nil {
+		err = errors.Join(err, os.Remove(path))
+	}
+	return err
 }
 
 // configPath returns the path from --config or MIRROR_CONFIG, or "" for neither.

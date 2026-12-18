@@ -76,16 +76,19 @@ func TestParsePercentAndTime(t *testing.T) {
 }
 
 func TestParseAddresses(t *testing.T) {
-	for in, ok := range map[string]bool{"127.0.0.1": true, "::1": true, "0.0.0.0": true, "::ffff:192.0.2.1": true,
-		"localhost": false, "127.0.0.1:80": false, "[::1]": false, "fe80::1%eth0": false, "": false, "1.2.3": false} {
+	for in, ok := range map[string]bool{"127.0.0.1": true, "::1": true, "0.0.0.0": true, "::ffff:192.0.2.1": false,
+		"::ffff:0.0.0.0": false,
+		"localhost":      false, "127.0.0.1:80": false, "[::1]": false, "fe80::1%eth0": false, "": false, "1.2.3": false} {
 		if _, got := parseAddr(in); got != ok {
 			t.Errorf("parseAddr(%q) ok = %v, want %v", in, got, ok)
 		}
 	}
 	for in, ok := range map[string]bool{"192.0.2.5": true, "192.0.2.0/28": true, "2001:db8::/32": true,
-		"192.0.2.5/28": false, "192.0.2.0/33": false, "fe80::%eth0/64": false, "proxy": false} {
-		if _, got := parseProxy(in); got != ok {
-			t.Errorf("parseProxy(%q) ok = %v, want %v", in, got, ok)
+		"198.0.0.0/8": true, "192.0.2.5/28": false, "192.0.2.0/33": false, "fe80::%eth0/64": false, "proxy": false,
+		"0.0.0.0/0": false, "::/0": false, "8.0.0.0/7": false, "2001::/31": false, "::ffff:192.0.2.0/120": false,
+		"::ffff:192.0.2.5": false} {
+		if _, msg := parseProxy(in); (msg == "") != ok {
+			t.Errorf("parseProxy(%q) = %q, want ok %v", in, msg, ok)
 		}
 	}
 }

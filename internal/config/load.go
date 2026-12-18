@@ -15,7 +15,8 @@ var rootKeys = []string{
 // set. name is the file name that each finding starts with; data is the content, at most MaxFileSize bytes.
 //
 // Load checks every rule of docs/use/config-reference.md that the file alone decides. It reads no other file and no
-// environment variable; CheckFiles does that. On failure the error is an ErrorList with every finding, up to 20,
+// environment variable; CheckFiles does that. It only resolves the symbolic links of the configured paths, to
+// compare them with the storage folder. On failure the error is an ErrorList with every finding, up to 20,
 // each with line, column, and reason. No finding repeats a value from the file.
 func Load(name string, data []byte) (*Settings, error) {
 	doc, err := Parse(name, data)
@@ -124,10 +125,9 @@ func (r tbl) listener(dst *Listener) {
 		return
 	}
 	for _, s := range v {
-		p, ok := parseProxy(s)
-		if !ok {
-			r.fail("trusted_proxies", `must hold IP addresses or prefixes such as "192.0.2.0/28", without host `+
-				"names, ports, or bits after the prefix length.")
+		p, msg := parseProxy(s)
+		if msg != "" {
+			r.fail("trusted_proxies", "%s", msg)
 			return
 		}
 		dst.TrustedProxies = append(dst.TrustedProxies, p)

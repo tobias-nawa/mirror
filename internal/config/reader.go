@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
 )
 
@@ -115,14 +116,14 @@ func (r tbl) str(key string) (string, bool) {
 	return v, true
 }
 
-// required reads a string that must be set and not empty.
+// required reads a string that must be set and hold more than spaces.
 func (r tbl) required(key string) string {
 	if !r.t.Has(key) {
 		r.fail(key, "is required. Add the key to the table.")
 		return ""
 	}
 	v, ok := r.str(key)
-	if ok && v == "" {
+	if ok && strings.TrimSpace(v) == "" {
 		r.fail(key, "must not be empty.")
 	}
 	return v

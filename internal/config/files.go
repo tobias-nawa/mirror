@@ -102,18 +102,40 @@ func (c *fileChecker) file(key, path string, private bool) {
 }
 
 func checkFile(path string, private bool) string {
-	info, err := os.Stat(path)
+	f, msg := openFile(path, private)
+	if f != nil {
+		f.Close()
+	}
+	return msg
+}
+
+// openFile opens path once and checks the open handle, so the file cannot be swapped between the check and the
+// read: it must be a regular file and, with private, belong to the user who runs the check and be readable by that
+// user only. The open does not wait for a writer, so a FIFO in place of the file cannot stop the check. On success
+// the caller closes the file.
+func openFile(path string, private bool) (*os.File, string) {
+	f, err := os.OpenFile(path, os.O_RDONLY|openFlags, 0)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return "the file does not exist. Check the path."
+		return nil, "the file does not exist. Check the path."
 	case err != nil:
-		return "cannot read the file: " + reason(err) + "."
-	case !info.Mode().IsRegular():
-		return "the path is not a regular file. Name a file."
-	case private:
-		return privateMode(path, info)
+		return nil, "cannot read the file: " + reason(err) + "."
 	}
-	return ""
+	info, err := f.Stat()
+	msg := ""
+	switch {
+	case err != nil:
+		msg = "cannot read the file: " + reason(err) + "."
+	case !info.Mode().IsRegular():
+		msg = "the path is not a regular file. Name a file."
+	case private:
+		msg = privateMode(info)
+	}
+	if msg != "" {
+		f.Close()
+		return nil, msg
+	}
+	return f, ""
 }
 
 // reason returns the cause of a file error without the path, which the finding does not repeat.
@@ -135,22 +157,18 @@ func (c *fileChecker) secret(key string, ref SecretRef) {
 				"process.")
 		}
 	case "file":
-		if msg := checkFile(ref.Target, true); msg != "" {
-			c.fail(key, msg)
-			return
-		}
 		if msg := secretContent(ref.Target); msg != "" {
 			c.fail(key, msg)
 		}
 	}
 }
 
-// secretContent checks that the file holds a secret: not empty after one line break at the end is removed, and at
+// secretContent checks that the file is private and holds a secret: not empty after one line break at the end is removed, and at
 // most maxSecretSize bytes.
 func secretContent(path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return "cannot read the file: " + reason(err) + "."
+	f, msg := openFile(path, true)
+	if msg != "" {
+		return msg
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxSecretSize+1))

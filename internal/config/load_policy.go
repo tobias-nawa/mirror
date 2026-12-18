@@ -180,9 +180,6 @@ func (r tbl) rules(key string, deny bool) []Rule {
 		if e.t.Has("version") && !validVersion(rule.Version) {
 			e.fail("version", "must be one exact version, without a range or a pattern.")
 		}
-		if strings.TrimSpace(rule.Reason) == "" && rule.Reason != "" {
-			e.fail("reason", "must not be empty.")
-		}
 		r.l.warnName(t.Pos(), rule.Package)
 		out = append(out, rule)
 	}

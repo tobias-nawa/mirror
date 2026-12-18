@@ -5,6 +5,9 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -174,4 +177,22 @@ func loadsToDefaults(t *testing.T, p string) []byte {
 		t.Errorf("the file of config init does not load to the defaults")
 	}
 	return data
+}
+
+func TestWriteNewRemovesTheFileOnFailure(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "mirror.toml")
+	failed := errors.New("disk full")
+	err := writeNew(p, func(w io.Writer) error {
+		_, _ = io.WriteString(w, "version = 1\n")
+		return failed
+	})
+	if !errors.Is(err, failed) {
+		t.Errorf("writeNew = %v, want the write error", err)
+	}
+	if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the half written file stays: %v", err)
+	}
+	if err := writeNew(p, func(io.Writer) error { return nil }); err != nil {
+		t.Errorf("writeNew after the failure: %v", err)
+	}
 }

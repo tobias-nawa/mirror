@@ -88,10 +88,27 @@ func TestLoadStartSettings(t *testing.T) {
 		{"host name", "[user]\naddresses = [\"localhost\"]", "user.addresses must hold IP addresses"},
 		{"address with port", "[user]\naddresses = [\"127.0.0.1:80\"]", "user.addresses must hold IP addresses"},
 		{"address with zone", "[admin]\naddresses = [\"fe80::1%eth0\"]", "admin.addresses must hold IP addresses"},
+		{"mapped address", "[repository]\naddresses = [\"127.0.0.1\", \"::ffff:127.0.0.1\"]",
+			"repository.addresses must hold IP addresses"},
+		{"mapped unspecified", "[admin]\naddresses = [\"::ffff:0.0.0.0\"]", "admin.addresses must hold IP addresses"},
+		{"mapped tls name", "[tls]\nnames = [\"::ffff:127.0.0.1\"]", "tls.names must hold host names"},
+		{"proxy for everyone", "[user]\ntls = \"proxy\"\ntrusted_proxies = [\"0.0.0.0/0\"]",
+			"user.trusted_proxies must not hold a prefix wider than /8 for IPv4 or /32 for IPv6: a client inside"},
+		{"proxy v6 for everyone", "[user]\ntls = \"proxy\"\ntrusted_proxies = [\"::/0\"]", "wider than /8"},
+		{"proxy mapped prefix", "[user]\ntls = \"proxy\"\ntrusted_proxies = [\"::ffff:192.0.2.0/120\"]",
+			"user.trusted_proxies must hold IP addresses or prefixes"},
+		{"public url with zone", "[user]\npublic_url = \"https://[fe80::1%25eth0]/\"",
+			"user.public_url has an IP address with a zone, or an IPv4 address written as IPv6."},
+		{"public url mapped", "[user]\npublic_url = \"https://[::ffff:192.0.2.1]/\"", "written as IPv6"},
 		{"address twice", "[admin]\naddresses = [\"::1\", \"::1\"]", "admin.addresses names an address twice."},
 		{"unspecified and another", "[repository]\naddresses = [\"0.0.0.0\", \"192.0.2.1\"]",
 			`names "0.0.0.0" or "::" next to another address of the same family.`},
 		{"unspecified v6 and another", "[repository]\naddresses = [\"::1\", \"::\"]", `names "0.0.0.0" or "::"`},
+	})
+}
+
+func TestLoadListenerSettings(t *testing.T) {
+	runLoadCases(t, []loadCase{
 		{"tls mode", "[user]\ntls = \"on\"", `user.tls must be "mirror-ca", "certificate", "proxy", or "off".`},
 		{"certificate without files", "[user]\ntls = \"certificate\"",
 			`m.toml:3:7: user.tls is "certificate" and tls_cert_file is not set. Set both files, or remove the tls line.`},

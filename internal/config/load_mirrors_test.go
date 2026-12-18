@@ -102,7 +102,7 @@ func TestLoadMirrorPolicies(t *testing.T) {
 
 // absPath returns an absolute path on the system that runs the test.
 func absPath() string {
-	return cleanAbs("secret")
+	return resolvedPath("secret")
 }
 
 func TestLoadMirrorValues(t *testing.T) {
@@ -157,6 +157,7 @@ func TestLoadNoFindingRepeatsASecret(t *testing.T) {
 		"[policy]\ncooldown = \"" + secret + "\"",
 		"[mirrors.m]\ntype = \"npm\"\nupstream = \"https://" + secret + "@a/\"",
 		"[log]\n" + secret + " = 1",
+		"[oidc]\nissuer = \"https://login.example.com/\"\nclient_id = \"m\"\n[oidc.role_map]\n\"" + secret + "\" = 1",
 	} {
 		_, err := Load("m.toml", []byte("version = 1\n"+in))
 		if err == nil || strings.Contains(err.Error(), secret) {

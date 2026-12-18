@@ -71,10 +71,16 @@ func (r tbl) roleMap() map[string]string {
 	}
 	out := map[string]string{}
 	for _, group := range m.t.Keys() {
-		role, ok := m.str(group)
+		role, ok, err := m.t.Text(group)
+		if err != nil {
+			// The message of Text repeats the key, and a group name is text from the file.
+			m.l.add(m.t.Errorf(group, "a role in [oidc.role_map] must be a string such as \"admin\"."))
+			continue
+		}
 		if !ok {
 			continue
 		}
+		m.mark(group)
 		if !slices.Contains(roles, role) {
 			m.l.add(m.t.Errorf(group, "unknown role in [oidc.role_map]. Use %s.", quoteAll(roles, "or")))
 			continue

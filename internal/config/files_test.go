@@ -11,6 +11,15 @@ import (
 	"testing"
 )
 
+// noACL is the finding for a private file on Windows until issue #121, and empty on other systems, where the
+// files that the tests write as private are private.
+func noACL() string {
+	if runtime.GOOS == "windows" {
+		return "file rights cannot be checked on Windows yet; see issue #121."
+	}
+	return ""
+}
+
 // lit writes a path as a TOML literal string, so a Windows path needs no escapes.
 func lit(p string) string { return "'" + p + "'" }
 
@@ -63,11 +72,11 @@ func TestCheckFilesDatabaseAndCA(t *testing.T) {
 	f.write("mirror.db", "x", 0o600)
 	checkFiles(t, s, true, "m.toml:6:12: database.key_file: the database exists and the key file does not.")
 	f.write("database.key", "k", 0o600)
-	checkFiles(t, s, true, "")
+	checkFiles(t, s, true, noACL())
 	f.write("ca/ca.crt", "c", 0o644)
 	checkFiles(t, s, true, "m.toml:8:10: tls.ca_dir: the folder holds one of ca.crt and ca.key without the other.")
 	f.write("ca/ca.key", "k", 0o600)
-	checkFiles(t, s, true, "")
+	checkFiles(t, s, true, noACL())
 	if err := os.Remove(f.path("database.key")); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +129,7 @@ func TestCheckFilesTLSAndCAFiles(t *testing.T) {
 	f.write("user.crt", "c", 0o644)
 	f.write("user.key", "k", 0o600)
 	f.write("ca.pem", "c", 0o644)
-	checkFiles(t, s, true, "")
+	checkFiles(t, s, true, noACL())
 
 	s = mustLoad(t, oidcFile(f, "env:X")[:len(oidcFile(f, "env:X"))-len("[oidc.role_map]\nadmins = \"admin\"\n")]+
 		"private_host = \"login.example.com\"\nca_file = "+lit(f.path("oidc.pem"))+"\n[oidc.role_map]\na = \"admin\"\n")
@@ -149,6 +158,9 @@ func TestCheckFilesSecrets(t *testing.T) {
 				f.write(strings.TrimPrefix(c.ref, "file:"+f.dir+string(filepath.Separator)), c.content, 0o600)
 			}
 			s := mustLoad(t, oidcFile(f, c.ref))
+			if strings.HasPrefix(c.ref, "file:") && c.name != "file missing" && noACL() != "" {
+				c.want = noACL()
+			}
 			checkFiles(t, s, true, c.want)
 			checkFiles(t, s, false, "")
 			if err := s.CheckFiles(true); err != nil && strings.Contains(err.Error(), "s3cret") {
@@ -172,4 +184,35 @@ func TestReason(t *testing.T) {
 	if got := reason(os.ErrClosed); got != "unknown error" {
 		t.Errorf("reason = %q", got)
 	}
+}
+
+// TestPathRulesResolveLinks puts the database into the storage folder through a symbolic link.
+func TestPathRulesResolveLinks(t *testing.T) {
+	f := newFileSetup(t)
+	if err := os.Mkdir(f.path("storage"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(f.path("storage"), f.path("alias")); err != nil {
+		t.Skip("cannot create a symbolic link:", err)
+	}
+	in := "[storage]\ndir = " + lit(f.path("storage")) + "\n[database]\npath = " +
+		lit(filepath.Join(f.path("alias"), "mirror.db")) + "\n"
+	_, err := Load("m.toml", []byte("version = 1\n"+in))
+	if err == nil || !strings.Contains(err.Error(), "m.toml:5:8: database.path is inside the storage folder") {
+		t.Errorf("Load: %v", err)
+	}
+}
+
+// TestCheckFilesFailClosedOnWindows runs on Windows only: every private file is a finding until mirror reads the
+// access control list (issue #121), so a key that others can read never passes the check.
+func TestCheckFilesFailClosedOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows only")
+	}
+	f := newFileSetup(t)
+	s := mustLoad(t, f.base())
+	f.write("database.key", "k", 0o600)
+	checkFiles(t, s, true, "m.toml:6:12: database.key_file: file rights cannot be checked on Windows yet; see issue #121.")
+	f.write("secret", "s", 0o600)
+	checkFiles(t, mustLoad(t, oidcFile(f, "file:"+f.path("secret"))), true, "oidc.client_secret: file rights cannot")
 }
