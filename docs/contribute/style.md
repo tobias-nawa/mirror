@@ -67,7 +67,51 @@ Text on a screen follows the same rules and a few more:
 - Explanations of terms go on a help page, not on the main screen.
 - No hints, nags, or status the user did not ask for. A running job or an update gets one line.
 - Use short keywords, never a cut-off sentence: "blocked: too new, 2 of 3 days".
-- Screens are English only.
+- Write the English text first. Every other language follows the next section.
+
+## Screen text in every language
+
+The web UIs and the terminal UI exist in English and German
+([decision 0028](../decisions/0028-web-ui-languages.md)); how the text is stored and chosen is in
+[the languages concept](../concepts/13-languages.md). The rules for screen text above hold in every language, and these
+too:
+
+- Short labels. A label is a keyword or a short noun phrase in every language. When the translation does not fit the
+  space of the English text, find a shorter word; never cut it off. The terminal UI is checked at 80 columns in every
+  language.
+- The term a native reader expects in software. Use the word that operating systems and common software in that
+  language use for the same thing, not the first word of a dictionary.
+- No word-for-word translation. Translate the meaning of the whole text, in the word order of the language, and move
+  the placeholders where they belong. Never build a sentence from two keys: word order and grammar differ.
+- One word for one thing. A term of [the overview](../concepts/01-overview.md#terms) has one translation per
+  language, on every screen. The same English word with two meanings gets two keys.
+- Codes and names stay as they are: reason codes, config keys, role and scope names, commands, package names,
+  versions, and paths.
+- No markup in a text. A link or a code stands next to the sentence.
+
+### Terms that stay English
+
+A term stays English in every language when both hold: the user meets the same word in a code, a config key, or a
+command, and software in other languages commonly uses the English word for it. Every other term is translated.
+
+| Term | Where the user meets the English word |
+|---|---|
+| `mirror` | the product, the command `mirror`, and the config table `[mirrors.<name>]`; the product name stays lower case |
+| `token` | the commands `mirror token`, the scope `tokens.write`, and the config keys `auth.token_expiry` and `auth.token_max_expiry` |
+| `hash` | the reason codes `hash-mismatch` and `hash-missing`, next to the name of the algorithm (`sha256`) |
+| `cooldown` | the config key `policy.cooldown` and the reason code `cooldown-active` |
+| `upstream` | the config keys `mirrors.<name>.upstream`, `mirrors.<name>.upstream_private_host`, and the others that start with it |
+| Names of package types and protocols: `npm`, `PyPI`, `Go`, `Cargo`, `Maven`, `NuGet`, `OCI`, `TLS`, `OIDC`, `HTTPS` | proper names, written as their projects write them |
+
+### German
+
+- No form of address where a keyword is enough. Where a sentence needs one, use the formal `Sie`.
+- A button or a menu entry is the infinitive of the verb (`Speichern`), as German software writes it.
+- Write the umlauts and the sharp s. Never replace them with two ASCII letters.
+- An English term is a German noun: capitalized (`Token`, `Hash`, `Cooldown`, `Upstream`), and joined to a German
+  word with a hyphen so the English part stays readable. The product name stays lower case: `mirror`.
+- Numbers, dates, and sizes come from placeholders, with the decimal comma that the code sets. A translator writes no
+  number into a text.
 
 ## Avoiding AI-generated prose
 
