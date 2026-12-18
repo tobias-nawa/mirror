@@ -39,8 +39,8 @@ UI that can be turned off, and a config file with safe defaults.
 4. **Upstream input is hostile.** Registry responses, package metadata, redirects, and archive contents are attacker
    controlled: enforce size and time limits, never build a file path from them, never unpack or execute them, and reach
    upstreams only through the SSRF-safe client.
-5. **Two ports stay separate.** Admin routes never exist on the repository port. The admin port binds to loopback by
-   default.
+5. **Three ports stay separate.** Routes that change settings exist only on the admin port, never on the repository
+   port or the user port. Every port binds to loopback by default.
 6. **No secrets in the open.** No token, key, or password in logs, API responses, error messages, the config file, or
    the repository.
 7. **Works on Linux, macOS, and Windows.** `CGO_ENABLED=0`, no tracked symlinks, LF line endings, no shell-only paths in
