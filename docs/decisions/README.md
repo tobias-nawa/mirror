@@ -66,6 +66,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0038](0038-port-numbers-by-first-digit.md) | Five default ports that end in 477 | accepted |
 | [0039](0039-alerts-through-a-status-endpoint-and-metrics.md) | Alerts reach the operator through a status endpoint and a metrics port | accepted |
 | [0040](0040-clients-reach-a-cluster-through-a-load-balancer.md) | Clients reach a cluster through the operator's load balancer, or through one failover address | accepted |
+| [0041](0041-sqlite-driver.md) | The database driver is modernc.org/sqlite with its vfs/xts package | accepted |
 
 ## Open decisions
 
