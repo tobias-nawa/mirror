@@ -212,16 +212,13 @@ func TestParseRecordKeepsBrokenElement(t *testing.T) {
 	}
 }
 
-func TestParseRecordDropsBrokenElementWithoutPackage(t *testing.T) {
-	data := rec(`"affected":[{"ranges":[{"type":"GIT","events":[{"introduced":"0"}]}]},` +
-		`{"package":{"ecosystem":"npm","name":"evil"},"versions":["1.0.0"]}]`)
-	r, err := ParseRecord(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(r.Affected) != 1 || r.Affected[0].Name != "evil" || r.Affected[0].Err != nil {
-		t.Errorf("affected = %+v", r.Affected)
-	}
+func TestParseRecordRefusesBrokenElementWithoutPackage(t *testing.T) {
+	checkRefused(t, []refusal{{
+		"GIT element without repo",
+		rec(`"affected":[{"ranges":[{"type":"GIT","events":[{"introduced":"0"}]}]},` +
+			`{"package":{"ecosystem":"npm","name":"evil"},"versions":["1.0.0"]}]`),
+		"affected[0].ranges[0] is a GIT range without a repo",
+	}})
 }
 
 // refusal is a record that ParseRecord must refuse, and a part of the error it must give.

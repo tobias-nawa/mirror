@@ -69,8 +69,8 @@ type Affected struct {
 // ParseRecord reads one OSV record of at most MaxRecordSize bytes. It refuses invalid JSON and UTF-8, duplicate keys,
 // nesting deeper than 32 levels, a wrong type for a field it reads, a list over its limit, an id outside the
 // character set of the schema, a time that is not RFC 3339 in UTC, a schema version with a major number other than
-// 1, and an affected element that is not an object or whose package does not parse. Any other error inside an
-// affected element with a valid package sets Affected.Err and keeps the record.
+// 1, and an affected element that is not an object, whose package does not parse, or that has no package and does
+// not parse. Any other error inside an affected element with a valid package sets Affected.Err and keeps the record.
 //
 // A refused record may report a package nobody can name. The caller must count a refused record whose id it knows
 // to start with "MAL-" as a failed feed read, so that the policy blocks with feed-unavailable, and never skip it.
@@ -114,10 +114,9 @@ func (r *Record) parse(data []byte) error {
 	return r.parseAffectedList(root)
 }
 
-// parseAffectedList reads the affected elements. An element that is not an object, or whose package does not parse,
-// refuses the record: it may name a package that the report then misses. An element with a valid package and any
-// other error keeps the package with Err set. An element without a package that does not parse is dropped, because
-// it names no package that mirror serves.
+// parseAffectedList reads the affected elements. An element that is not an object, whose package does not parse,
+// or that has no package and does not parse refuses the record: it may name a package that the report then misses.
+// An element with a valid package and any other error keeps the package with Err set.
 func (r *Record) parseAffectedList(root object) error {
 	items, err := root.list("affected", "record", maxAffected)
 	if err != nil {
@@ -135,7 +134,7 @@ func (r *Record) parseAffectedList(root object) error {
 		}
 		if err := a.parseVersions(o, field); err != nil {
 			if a.Name == "" {
-				continue
+				return err
 			}
 			a = Affected{Ecosystem: a.Ecosystem, Name: a.Name, Err: fmt.Errorf("feed: record %s: %w", r.ID, err)}
 		}
