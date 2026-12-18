@@ -101,7 +101,7 @@ planned design; the binary only prints its version today.
 |---|---|
 | The upstream URL starts with `http://` | rejected. Plain HTTP has a setting, `mirrors.<name>.upstream_plain_http`, only for a host on a private address that an admin named ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) |
 | The upstream host resolves to a loopback, private, or link-local address | rejected, unless an admin named this exact host in `mirrors.<name>.upstream_private_host` (the same decision); the check runs again on every request and every redirect |
-| The name is taken for this package type, or is not a valid path segment | rejected; nothing is saved |
+| The name is taken by another mirror, or is not a valid path segment | rejected; nothing is saved |
 | The test request fails: timeout, TLS error, or an answer that is not the protocol of the package type | nothing is saved; the form names the reason (`upstream-unavailable` for a timeout or a TLS error) and shows no raw upstream response |
 | The mirror is defined in the config file | its keys from the file are read only on `mirror-detail`, marked "from the config file" |
 
