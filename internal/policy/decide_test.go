@@ -264,7 +264,7 @@ func TestDecideCheckZero(t *testing.T) {
 		{name: "negative confirmation limit", input: func(in *Input) { in.Confirmation.MaxAge = -1 }, want: noQuorum},
 		{name: "confirmation limit 0 with age 0", input: func(in *Input) { in.Confirmation.MaxAge = 0 },
 			want: cooldownBlock},
-		{name: "name not normalized", input: func(in *Input) { in.Version.Package = "Next" }, want: unavailable},
+		{name: "not an npm name", input: func(in *Input) { in.Version.Package = "_next" }, want: unavailable},
 		{name: "name with a space", input: func(in *Input) { in.Version.Package = "next " }, want: unavailable},
 		{name: "name with a star", input: func(in *Input) { in.Version.Package = "next*" }, want: unavailable},
 	}

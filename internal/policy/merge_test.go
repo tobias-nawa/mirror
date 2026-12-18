@@ -58,7 +58,10 @@ var mergeRejectCases = []struct {
 		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact, InstallScripts: ScriptsBlock}
 	}, errScriptsType},
 	{"deny entry without a reason", func(l *Layers) { l.Mirror.Deny = []Entry{{Package: "x"}} }, errEmptyField},
-	{"deny entry without a name", func(l *Layers) { l.Type.Deny = []Entry{{Reason: "r"}} }, errEmptyName},
+	{"deny entry without a name", func(l *Layers) { l.Type.Deny = []Entry{{Reason: "r"}} }, errNPMName},
+	{"Go deny entry without a name", func(l *Layers) {
+		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact, Deny: []Entry{{Reason: "r"}}}
+	}, errEmptyName},
 	{"deny prefix with a version", func(l *Layers) {
 		l.Mirror.Deny = []Entry{{Package: "x*", Version: "1.0.0", Reason: "r"}}
 	}, errPrefixVersion},
@@ -88,10 +91,10 @@ var mergeRejectCases = []struct {
 	}, errEmptyField},
 	{"release for a package", func(l *Layers) {
 		l.Mirror.MalwareReleases = grant(func(g *Grant) { g.Package = "" })
-	}, errEmptyName},
-	{"private namespace empty", func(l *Layers) { l.Type.PrivateNamespaces = []string{""} }, errEmptyName},
+	}, errNPMName},
+	{"private namespace empty", func(l *Layers) { l.Type.PrivateNamespaces = []string{""} }, errNPMName},
 	{"served namespace with a star inside", func(l *Layers) {
-		l.Mirror.ServePrivateNamespaces = []string{"@a*b"}
+		l.Mirror.ServePrivateNamespaces = []string{"a*b"}
 	}, errStar},
 	{"package named twice", func(l *Layers) {
 		l.Packages = []PackageLayer{{Package: "next", Cooldown: days(1)}, {Package: "next", Cooldown: days(5)}}

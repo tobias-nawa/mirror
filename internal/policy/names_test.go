@@ -5,6 +5,7 @@ package policy
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -25,7 +26,16 @@ func TestNormalizers(t *testing.T) {
 		{"PyPI refuses a slash", NormalizePyPI, "a/b", "", errPyPIChar},
 		{"PyPI refuses a non-ASCII letter", NormalizePyPI, "caf\u00e9", "", errPyPIChar},
 		{"npm keeps a scoped name", NormalizeNPM, "@acme/billing-client", "@acme/billing-client", nil},
-		{"npm refuses uppercase", NormalizeNPM, "Event-Stream", "", errUppercase},
+		{"npm keeps the case of an old name", NormalizeNPM, "JSONStream", "JSONStream", nil},
+		{"npm refuses an empty name", NormalizeNPM, "", "", errNPMName},
+		{"npm refuses 215 characters", NormalizeNPM, strings.Repeat("a", 215), "", errNPMName},
+		{"npm keeps 214 characters", NormalizeNPM, strings.Repeat("a", 214), strings.Repeat("a", 214), nil},
+		{"npm refuses a leading dot", NormalizeNPM, ".bin", "", errNPMName},
+		{"npm refuses a leading underscore", NormalizeNPM, "_x", "", errNPMName},
+		{"npm refuses a scope without a name", NormalizeNPM, "@acme/", "", errNPMName},
+		{"npm refuses a scope without a slash", NormalizeNPM, "@acme", "", errNPMName},
+		{"npm refuses an empty scope", NormalizeNPM, "@/x", "", errNPMName},
+		{"npm refuses a space", NormalizeNPM, "a b", "", errNPMName},
 		{"Go keeps the case", NormalizeExact, "github.com/BurntSushi/toml", "github.com/BurntSushi/toml", nil},
 	}
 	for _, tt := range tests {
@@ -51,7 +61,7 @@ func TestDenyEntryIsNormalized(t *testing.T) {
 		{"PyPI underscore", NormalizePyPI, "event_stream", "3.3.6", nil},
 		{"PyPI prefix", NormalizePyPI, "Event_*", "", nil},
 		{"PyPI trailing space", NormalizePyPI, "event-stream ", "3.3.6", errSpace},
-		{"npm case", NormalizeNPM, "Event-Stream", "3.3.6", errUppercase},
+		{"npm leading dot", NormalizeNPM, ".event-stream", "3.3.6", errNPMName},
 		{"npm trailing space", NormalizeNPM, "event-stream ", "3.3.6", errSpace},
 		{"npm tab inside", NormalizeNPM, "event\tstream", "3.3.6", errSpace},
 		{"Go leading space", NormalizeExact, " event-stream", "3.3.6", errSpace},
@@ -88,6 +98,10 @@ func TestPackageCooldownIsNormalized(t *testing.T) {
 	if d := Decide(in); d != want {
 		t.Errorf("Decide = %+v, want %+v", d, want)
 	}
+	in.Version.Package = "Requests"
+	if d := Decide(in); d != block(CodePolicyUnavailable, 0) {
+		t.Errorf("Decide for the name Requests = %+v, want policy-unavailable", d)
+	}
 	l.Packages = append(l.Packages, PackageLayer{Package: "requests", Cooldown: days(1)})
 	if _, err := Merge(l); !errors.Is(err, errDuplicate) {
 		t.Errorf("Merge with Requests and requests: error %v, want %v", err, errDuplicate)
@@ -107,22 +121,22 @@ func TestMergeNormalizesEveryName(t *testing.T) {
 		return []Grant{{Package: pkg, Version: "1.0.0", Owner: "o", Reason: "r", Expires: exampleNow.Add(time.Hour)}}
 	}
 	changes := map[string]func(*Layers){
-		"type deny":        func(l *Layers) { l.Type.Deny = []Entry{{Package: "A", Reason: "r"}} },
-		"type allow":       func(l *Layers) { l.Type.Allow = []Entry{{Package: "A", Reason: "r"}} },
-		"mirror deny":      func(l *Layers) { l.Mirror.Deny = []Entry{{Package: "A", Reason: "r"}} },
-		"mirror allow":     func(l *Layers) { l.Mirror.Allow = []Entry{{Package: "A", Reason: "r"}} },
-		"exemption":        func(l *Layers) { l.Mirror.Exemptions = grant("A") },
-		"malware release":  func(l *Layers) { l.Mirror.MalwareReleases = grant("A") },
-		"namespace":        func(l *Layers) { l.Type.PrivateNamespaces = []string{"@A/*"} },
-		"served namespace": func(l *Layers) { l.Mirror.ServePrivateNamespaces = []string{"@A/*"} },
-		"package level":    func(l *Layers) { l.Packages = []PackageLayer{{Package: "A", Cooldown: days(1)}} },
+		"type deny":        func(l *Layers) { l.Type.Deny = []Entry{{Package: ".a", Reason: "r"}} },
+		"type allow":       func(l *Layers) { l.Type.Allow = []Entry{{Package: ".a", Reason: "r"}} },
+		"mirror deny":      func(l *Layers) { l.Mirror.Deny = []Entry{{Package: ".a", Reason: "r"}} },
+		"mirror allow":     func(l *Layers) { l.Mirror.Allow = []Entry{{Package: ".a", Reason: "r"}} },
+		"exemption":        func(l *Layers) { l.Mirror.Exemptions = grant(".a") },
+		"malware release":  func(l *Layers) { l.Mirror.MalwareReleases = grant(".a") },
+		"namespace":        func(l *Layers) { l.Type.PrivateNamespaces = []string{"_a*"} },
+		"served namespace": func(l *Layers) { l.Mirror.ServePrivateNamespaces = []string{"_a*"} },
+		"package level":    func(l *Layers) { l.Packages = []PackageLayer{{Package: ".a", Cooldown: days(1)}} },
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
 			l := exampleLayers("npm-main")
 			change(&l)
-			if _, err := Merge(l); !errors.Is(err, errUppercase) {
-				t.Errorf("Merge error = %v, want %v", err, errUppercase)
+			if _, err := Merge(l); !errors.Is(err, errNPMName) {
+				t.Errorf("Merge error = %v, want %v", err, errNPMName)
 			}
 		})
 	}
@@ -148,7 +162,7 @@ func TestDecideName(t *testing.T) {
 		{name: "whole package denied", pkg: "left-pad", want: block(CodeDenyList, 2), decided: true},
 		{name: "one version denied", pkg: "event-stream"},
 		{name: "allowed name", pkg: "next"},
-		{name: "not normalized", pkg: "Next", want: block(CodePolicyUnavailable, 0), decided: true},
+		{name: "not an npm name", pkg: "_next", want: block(CodePolicyUnavailable, 0), decided: true},
 		{name: "no name", pkg: "", want: block(CodePolicyUnavailable, 0), decided: true},
 		{name: "no policy", pkg: "next", change: func(in *NameInput) { in.Policy = nil },
 			want: block(CodePolicyUnavailable, 0), decided: true},
@@ -169,5 +183,46 @@ func TestDecideName(t *testing.T) {
 				t.Errorf("DecideName = %+v, %v; want %+v, %v", got, decided, tt.want, tt.decided)
 			}
 		})
+	}
+}
+
+// Old npm names keep their uppercase letters, and the registry holds JSONStream apart from jsonstream.
+func TestNPMNameKeepsItsCase(t *testing.T) {
+	tests := []struct {
+		name string
+		deny []Entry
+		pkg  string
+		want Code
+	}{
+		{name: "JSONStream served", pkg: "JSONStream", want: CodeOK},
+		{name: "deny JSONStream blocks JSONStream", deny: []Entry{{Package: "JSONStream", Reason: "r"}},
+			pkg: "JSONStream", want: CodeDenyList},
+		{name: "deny JSONStream serves jsonstream", deny: []Entry{{Package: "JSONStream", Reason: "r"}},
+			pkg: "jsonstream", want: CodeOK},
+		{name: "deny prefix JSON blocks JSONStream", deny: []Entry{{Package: "JSON*", Reason: "r"}},
+			pkg: "JSONStream", want: CodeDenyList},
+		{name: "deny prefix @acme/ blocks a scoped name", deny: []Entry{{Package: "@acme/*", Reason: "r"}},
+			pkg: "@acme/x", want: CodeDenyList},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := decideWith(t, func(l *Layers) {
+				l.Type.PrivateNamespaces = nil
+				l.Mirror.Deny = tt.deny
+			}, func(in *Input) {
+				in.Version.Package = tt.pkg
+				in.Version.Published = at("2020-01-01T00:00:00Z")
+			})
+			if got.Code != tt.want {
+				t.Errorf("Decide = %+v, want code %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNormalizerThatChangesThePrefixEnd(t *testing.T) {
+	upper := func(s string) (string, error) { return strings.ToUpper(s), nil }
+	if _, err := normalizeName(upper, "ab*"); !errors.Is(err, errPrefixEnd) {
+		t.Errorf("normalizeName error = %v, want %v", err, errPrefixEnd)
 	}
 }

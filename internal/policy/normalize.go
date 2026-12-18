@@ -18,7 +18,8 @@ type Normalizer func(name string) (string, error)
 var (
 	errNoNormalizer = errors.New("the package type has no name normalizer")
 	errSpace        = errors.New("a name cannot hold a space or a control character")
-	errUppercase    = errors.New("an npm package name cannot hold an uppercase letter")
+	errNPMName      = errors.New("not an npm package name")
+	errPrefixEnd    = errors.New("the normalizer changed the end of a name prefix")
 	errPyPIChar     = errors.New("a PyPI name holds only ASCII letters, digits, and the characters . _ -")
 )
 
@@ -29,11 +30,24 @@ func NormalizeExact(name string) (string, error) {
 	return name, nil
 }
 
-// NormalizeNPM refuses a name with an uppercase letter and keeps every other name. A new npm package name must not
-// have uppercase letters (https://docs.npmjs.com/cli/configuring-npm/package-json#name).
+// NormalizeNPM keeps the name as it is, case included, and refuses only what can never be an npm package name. The
+// rule "no uppercase letters" holds for new names only: older packages such as JSONStream keep their uppercase
+// letters, and the registry holds them apart from the lowercase spelling, so folding the case would let a deny entry
+// for one block the other. The limits are those of https://docs.npmjs.com/cli/configuring-npm/package-json#name:
+// at most 214 characters with the scope, no leading "." or "_", and a scope needs a name after it.
 func NormalizeNPM(name string) (string, error) {
-	if strings.ContainsFunc(name, func(r rune) bool { return 'A' <= r && r <= 'Z' }) {
-		return "", errUppercase
+	const maxLen = 214
+	switch {
+	case name == "" || len(name) > maxLen || hasSpaceOrControl(name):
+		return "", errNPMName
+	case name[0] == '.' || name[0] == '_':
+		return "", errNPMName
+	}
+	if scoped, ok := strings.CutPrefix(name, "@"); ok {
+		scope, pkg, found := strings.Cut(scoped, "/")
+		if !found || scope == "" || pkg == "" {
+			return "", errNPMName
+		}
 	}
 	return name, nil
 }
@@ -69,18 +83,27 @@ func hasSpaceOrControl(s string) bool {
 }
 
 // normalizeName normalizes a name or a name prefix with a trailing "*". A space is refused before the normalizer
-// runs: "event-stream " would otherwise be a deny entry that names no package.
+// runs: "event-stream " would otherwise be a deny entry that names no package. A prefix is the start of a name, so
+// the normalizer sees it with one letter appended: the rules for a whole name, such as "a scope needs a name", then
+// do not refuse a prefix like "@acme/".
 func normalizeName(norm Normalizer, name string) (string, error) {
 	if hasSpaceOrControl(name) {
 		return "", fmt.Errorf("name %q: %w", name, errSpace)
 	}
 	base, prefix := strings.CutSuffix(name, "*")
+	if prefix {
+		base += "a"
+	}
 	out, err := norm(base)
 	if err != nil {
 		return "", fmt.Errorf("name %q: %w", name, err)
 	}
 	if prefix {
-		out += "*"
+		start, ok := strings.CutSuffix(out, "a")
+		if !ok {
+			return "", fmt.Errorf("name %q: %w", name, errPrefixEnd)
+		}
+		out = start + "*"
 	}
 	return out, nil
 }
