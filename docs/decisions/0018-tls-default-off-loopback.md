@@ -37,4 +37,4 @@ plain HTTP for that port in writing, because mirror gives the safe default and t
 
 ## Status
 
-Accepted.
+Superseded by [0019](0019-tls-on-by-default.md).
