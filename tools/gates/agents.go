@@ -60,7 +60,24 @@ func gateAgents(r *repo) []finding {
 		}
 	}
 	out = append(out, r.checkInstructionFiles()...)
+	out = append(out, r.checkSkillList(names)...)
 	return append(out, r.hiddenContent()...)
+}
+
+// checkSkillList requires the root AGENTS.md to name every skill. Not every agent loads skills; one that reads only
+// AGENTS.md must still learn that the skill exists.
+func (r *repo) checkSkillList(names []string) []finding {
+	data, err := r.read("AGENTS.md")
+	if err != nil {
+		return nil // checkInstructionFiles reports a missing file
+	}
+	var out []finding
+	for _, name := range names {
+		if !strings.Contains(string(data), "`"+name+"`") {
+			out = append(out, finding{"AGENTS.md", 0, "does not name the skill `" + name + "`: list every skill for agents that read only this file"})
+		}
+	}
+	return out
 }
 
 // hiddenRE finds text a reviewer does not see in the rendered page but an agent reads: HTML comments, Markdown

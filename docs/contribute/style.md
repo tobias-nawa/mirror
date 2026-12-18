@@ -7,18 +7,21 @@ commits, and release notes. Readers give a text a few seconds. Write for that.
 
 1. Action first. The first lines are what the reader does: a command, a table, a choice.
 2. One fact per sentence, one to three sentences per paragraph.
-3. Give a reason only where the reader needs it to act or to avoid breaking something. Give it once; link from other
-   pages instead of repeating it.
+3. Give a reason only where the reader needs it to act or to avoid breaking something. Give one reason per rule, and
+   give it once; link from other pages instead of repeating it.
 4. Cut, do not add. If a sentence can go without the reader doing anything wrong, it goes.
 5. Use numbers, not adjectives. "Holds back new versions for 3 days", not "strict".
 6. Write plain US English: short words, sentence-case headings, US spelling (`color`, `license`, `behavior`), no space
    before `%` (`91.1%`).
 7. Describe how the project works now. Do not narrate removed behavior ("X is no longer Y"); history belongs in git.
-   Do not describe planned things as if they exist; mark them "planned".
+   Do not describe planned things as if they exist; mark them "planned". Describe a feature directly, not as
+   "like <other product>"; comparisons with other tools belong in `docs/research/`.
 8. Lines wrap at 120 characters. Headings and table rows may run longer when wrapping would break them.
 9. ASCII only in docs and code: no em dashes, curly quotes, arrows, or emoji. Write `->` or words, not symbols. The
    only exception is a test that needs non-ASCII input, which builds it from escapes.
 10. Name things the same way everywhere. Use lowercase `mirror` for the product and the command.
+11. Use the words a user knows. Names of internal packages and abbreviations stay out of screens and user docs.
+    Tables of the same kind have the same columns.
 
 ## Pages
 
@@ -28,6 +31,8 @@ commits, and release notes. Readers give a text a few seconds. Write for that.
 | Start | the command or table, no introduction ("This page describes ...") |
 | Facts | tables and lists over paragraphs; commands in code blocks |
 | Details | on their own page, linked once |
+| README | title, one sentence, install commands, a few usage commands, short tables, links; under 100 lines |
+| Research and comparisons | in `docs/research/`, with a source for every claim |
 | Decisions | in `docs/decisions/` as "Decision: X, because Y", not in user docs |
 | Anchors | keep every heading that another file links to |
 
@@ -54,7 +59,10 @@ An error message says what happened, why, and what to do. Put the three parts in
 Text on a screen follows the same rules and a few more:
 
 - Show what the user decides or acts on. Nothing else.
-- Put a label only where rows differ. A word that is the same on every row is noise.
+- Put a label only where rows differ. A word that is the same on every row is noise. `[x]` already marks a choice:
+  no "recommended" on every row.
+- Calm and direct: no marketing words, no exclamation marks.
+- No source labels on a screen ("source:", "basis:"); the source goes on the details page.
 - Explanations of terms go on a help page, not on the main screen.
 - No hints, nags, or status the user did not ask for. A running job or an update gets one line.
 - Use short keywords, never a cut-off sentence: "blocked: too new, 2 of 3 days".
@@ -63,7 +71,7 @@ Text on a screen follows the same rules and a few more:
 ## Avoiding AI-generated prose
 
 Unedited LLM prose makes developers distrust a text. Check every doc, comment, issue, and pull request against this
-table before you commit.
+table before you commit. The rules are the same for every author and every coding agent.
 
 | Pattern to remove | Fix |
 |---|---|
@@ -72,18 +80,24 @@ table before you commit.
 | Contrast cliches ("It's not just X, it's Y", "Not X, but Y") | State the plain fact |
 | Trailing participle clauses ("..., ensuring ...", "..., enabling ...") | End the sentence, or cut the tail |
 | Anaphoric lists ("No X, no Y, no Z.") | One plain clause |
-| Hype adjectives (`robust`, `seamless`, `powerful`, `comprehensive`, `crucial`, `key`, `leverage`, `delve`) | A measured number, or delete |
-| Filler (`ensure`, `enables`, `serves as`, `allows you to`, `note that`, `simply`, `in order to`, `moreover`, `overall`) | Use `is`, `has`, `does`, `can`, or delete |
+| Hype words (`robust`, `seamless`, `powerful`, `comprehensive`, `crucial`, `key`, `flagship`, `best overall`, `leverage`, `delve`, `showcase`, `boasts`) | A measured number, or delete |
+| Filler (`ensure`, `enables`, `serves as`, `allows you to`, `it is worth noting`, `note that`, `simply`, `just`, `in order to`, `moreover`, `furthermore`, `overall`, `in short`) | Use `is`, `has`, `does`, `can`, or delete |
 | Emoji bullets | Plain bullets or a table |
 | Decorative bolding | Bold only a real warning or a table header |
 | A table and then prose that repeats it | Say it once, in the table |
-| Mixed UK and US spelling | US English, except in literal flags and file names |
+| Mixed UK and US spelling (`colour`, `licence`, `behaviour`) or a space before `%` | US English and `91.1%`, except in literal flags and file names |
 | A feature list with no reason | One or two sentences with the concrete constraint |
+
+The gate `prose` finds the hype words and filler phrases that have no second meaning, UK spellings, and a space before
+`%` in every Markdown file (`go run ./tools/gates prose`). It skips text in backticks and in double quotes, so a page
+can still name a word. The gates `ascii` and `english` find em dashes, emoji, and German text. The other rows need a
+reader.
 
 ## Pull requests, commits, release notes
 
-- Title: a Conventional Commit ([CONTRIBUTING.md](../../CONTRIBUTING.md#commits-and-pull-requests)).
-- Body: what changed and the result, as a short list. No story of how it was found.
+- Title: a Conventional Commit that says the change in at most 70 characters, not counting the issue reference
+  ([CONTRIBUTING.md](../../CONTRIBUTING.md#commits-and-pull-requests)). The check `pr-title` counts; titles with the scope `deps` are exempt.
+- Body: what changed and the result, as a short list. Numbers with their source. No story of how it was found.
 - Release notes: what a user notices, one line per change.
 
 ## Examples
@@ -93,3 +107,5 @@ table before you commit.
 | "A robust, seamless cooldown that ensures new packages are safely held back." | "Holds back a new version for 3 days." |
 | "Error: something went wrong." | "Cannot read the config file: line 4 has an unknown key `cooldwon`. Fix the key and start again." |
 | "Note that you should simply run `just ready` in order to verify." | "Run `just ready`." |
+| "[x] npm  recommended  cooldown: 3 days  source: default" | "[x] npm  3 days" |
+| "A cooldown like the one in <other product>." | "Holds back a new version for 3 days." |
