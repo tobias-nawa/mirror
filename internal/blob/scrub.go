@@ -1,0 +1,183 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package blob
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"time"
+)
+
+// Finding is the result of the scrub for one entry under blobs/ or quarantine/.
+type Finding struct {
+	Area   Area
+	Digest Digest // the digest of the name; zero for a stray entry
+	Found  Digest // the digest of the content; zero when the file could not be read
+	Size   int64
+	// Stray names an entry whose name or type the layout does not define, relative to the area folder. The scrub
+	// reads and changes nothing for it.
+	Stray string
+	// Quarantined is true when a blob with a mismatch was moved to quarantine under Found.
+	Quarantined bool
+	// Err is a read error, or the error of the move to quarantine.
+	Err error
+}
+
+// OK reports whether the entry is a file whose content matched its name.
+func (f Finding) OK() bool {
+	return f.Stray == "" && f.Err == nil && !f.Found.IsZero() && f.Found == f.Digest
+}
+
+// ScrubOptions are the limits of one scrub pass.
+type ScrubOptions struct {
+	// Rate is the most bytes per second the pass reads, at least 1 (cache.scrub_rate).
+	Rate int64
+	// Visit is called once per entry, in name order, blobs first. The caller records the result, removes a blob
+	// without a database entry, and raises the alert for a mismatch. An error from Visit stops the pass.
+	Visit func(Finding) error
+}
+
+// Scrub reads every file under blobs/ and quarantine/ once and compares its sha256 with its name. A blob with a
+// mismatch moves to quarantine, as on a read. The pass stops when ctx ends; the caller resumes with its own record of
+// progress. Order by last check and the pass interval are the caller's (docs/concepts/09-storage-and-cache.md).
+func (s *Store) Scrub(ctx context.Context, opts ScrubOptions) error {
+	if opts.Rate <= 0 {
+		return fmt.Errorf("scrub rate %d: must be at least 1 byte per second", opts.Rate)
+	}
+	if opts.Visit == nil {
+		return errors.New("scrub needs a Visit function")
+	}
+	lim := &limiter{rate: opts.Rate, start: time.Now()}
+	for _, a := range []Area{AreaBlobs, AreaQuarantine} {
+		if err := s.scrubArea(ctx, a, lim, opts.Visit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) scrubArea(ctx context.Context, a Area, lim *limiter, visit func(Finding) error) error {
+	base, _ := a.dir()
+	shards, err := s.readDir(base)
+	if err != nil {
+		return err
+	}
+	for _, sh := range shards {
+		if !sh.IsDir() || !isShardName(sh.Name()) {
+			if err := visit(Finding{Area: a, Stray: sh.Name()}); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := s.scrubShard(ctx, a, sh.Name(), lim, visit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) scrubShard(ctx context.Context, a Area, shard string, lim *limiter, visit func(Finding) error) error {
+	base, _ := a.dir()
+	entries, err := s.readDir(filepath.Join(base, shard))
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		d, err := ParseDigest(e.Name())
+		if err != nil || !e.Type().IsRegular() || d.String()[:2] != shard {
+			if err := visit(Finding{Area: a, Stray: filepath.Join(shard, e.Name())}); err != nil {
+				return err
+			}
+			continue
+		}
+		f, ok, err := s.scrubFile(ctx, a, d, lim)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if err := visit(f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// scrubFile hashes one file. ok is false for a file that was removed since the folder was listed, such as an evicted
+// blob. The returned error is only the end of ctx; other errors go into the Finding.
+func (s *Store) scrubFile(ctx context.Context, a Area, d Digest, lim *limiter) (Finding, bool, error) {
+	out := Finding{Area: a, Digest: d}
+	f, err := s.openRegular(a, d)
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, false, nil
+	}
+	if err != nil {
+		out.Err = err
+		return out, true, nil
+	}
+	found, n, err := hashFile(ctx, f, lim)
+	// Windows cannot move a file that is open.
+	_ = f.Close()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return out, false, ctxErr
+	}
+	if err != nil {
+		out.Err = fmt.Errorf("read %s file %s: %w", a, d, err)
+		return out, true, nil
+	}
+	out.Found, out.Size = found, n
+	if found != d {
+		var me *MismatchError
+		if errors.As(s.mismatch(a, d, found), &me) {
+			out.Quarantined, out.Err = me.Quarantined, me.MoveErr
+		}
+	}
+	return out, true, nil
+}
+
+// isShardName reports whether name is two lowercase hex characters.
+func isShardName(name string) bool {
+	if len(name) != 2 {
+		return false
+	}
+	for i := range 2 {
+		c := name[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// limiter keeps the average read rate of a pass at or below rate bytes per second. It sleeps after a read until
+// the bytes read so far match the time passed.
+type limiter struct {
+	rate  int64
+	start time.Time
+	total int64
+}
+
+func (l *limiter) wait(ctx context.Context, n int) error {
+	l.total += int64(n)
+	due := l.start.Add(time.Duration(float64(l.total) / float64(l.rate) * float64(time.Second)))
+	d := time.Until(due)
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
