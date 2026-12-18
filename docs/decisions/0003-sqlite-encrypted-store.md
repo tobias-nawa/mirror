@@ -30,4 +30,4 @@ safety, and migrations would be security-critical code of our own, with no path 
 
 ## Status
 
-Accepted.
+Superseded by [0032](0032-built-in-database-only.md).
