@@ -163,6 +163,13 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 		return nil, &TooLargeError{Limit: c.maxBytes}
 	}
 	resp.Body = newLimitedBody(resp.Body, c.maxBytes)
+	// The first request of the chain is a copy that net/http made with the deadline of the client. Point at the
+	// caller's own request in its place. guard already replaced every request that held a credential.
+	first := resp
+	for first.Request != nil && first.Request.Response != nil {
+		first = first.Request.Response
+	}
+	first.Request = req
 	return resp, nil
 }
 
@@ -227,11 +234,18 @@ func (g guard) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return nil, err
 	}
-	if !t.credential.IsZero() {
-		req = req.Clone(req.Context())
-		req.Header.Set("Authorization", t.credential.header)
+	if t.credential.IsZero() {
+		return g.next.RoundTrip(req)
 	}
-	return g.next.RoundTrip(req)
+	sent := req.Clone(req.Context())
+	sent.Header.Set("Authorization", t.credential.header)
+	resp, err := g.next.RoundTrip(sent)
+	if resp != nil {
+		// The transport points resp.Request at the request it sent, which holds the credential. A caller that
+		// logs the response or walks resp.Request.Response gets the request without it.
+		resp.Request = req
+	}
+	return resp, err
 }
 
 func (c *Client) check(req *http.Request) (*target, error) {
@@ -245,6 +259,9 @@ func (c *Client) check(req *http.Request) (*target, error) {
 	}
 	t, ok := c.targets[o]
 	if !ok {
+		// Only a configured target may be the target of a redirect, so a redirect to a CDN host that is not a
+		// target fails closed. Whether an adapter may name further hosts, or any public host over HTTPS, is decided
+		// with the adapters; this lookup is where such a rule would go.
 		return nil, refused("%s is not a target of this client", o)
 	}
 	if req.Host != "" && req.Host != u.Host {
@@ -253,8 +270,14 @@ func (c *Client) check(req *http.Request) (*target, error) {
 	return t, nil
 }
 
-// checkRedirect is called by net/http before each redirect, after it copied the headers of the first request.
-// The target of the redirect is checked in guard.RoundTrip like any request.
+// redirectHeaders are the request headers kept on a redirect to another origin. They select the content and
+// carry no secret: Accept picks the media type (OCI manifests), Range resumes a download, If-None-Match and
+// If-Modified-Since revalidate a cached copy, and User-Agent names mirror. Every other header may hold a key that
+// belongs to the first origin (X-Api-Key, Cookie, Authorization), so it is dropped.
+var redirectHeaders = []string{"Accept", "User-Agent", "Range", "If-None-Match", "If-Modified-Since"}
+
+// checkRedirect is called by net/http before each redirect, after it copied the headers of the first request and
+// set Referer. The target of the redirect is checked in guard.RoundTrip like any request.
 func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) > c.maxRedirects {
 		return refused("more than %d redirects", c.maxRedirects)
@@ -264,13 +287,24 @@ func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
 			return refused("redirect from https to %s", req.URL.Scheme)
 		}
 	}
+	// The Referer holds the previous URL with its query string, which can carry a token.
+	req.Header.Del("Referer")
 	first, err1 := originOf(via[0].URL)
 	next, err2 := originOf(req.URL)
-	if err1 != nil || err2 != nil || first != next {
-		// net/http keeps these headers for a subdomain or another port. A credential belongs to one origin.
-		for _, h := range []string{"Authorization", "Proxy-Authorization", "Cookie"} {
-			req.Header.Del(h)
+	if err1 == nil && err2 == nil && first == next {
+		return nil
+	}
+	// A 307 or 308 resends the method and the body, and a body can hold a secret (an OIDC client_secret_post).
+	hasBody := req.Body != nil && req.Body != http.NoBody
+	if hasBody || (req.Method != http.MethodGet && req.Method != http.MethodHead) {
+		return refused("%s redirect with a body to another origin", req.Method)
+	}
+	kept := make(http.Header, len(redirectHeaders))
+	for _, h := range redirectHeaders {
+		if v := req.Header.Values(h); len(v) > 0 {
+			kept[h] = v
 		}
 	}
+	req.Header = kept
 	return nil
 }
