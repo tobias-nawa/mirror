@@ -38,4 +38,4 @@ text only where the operator wrote that choice down.
 
 ## Status
 
-Accepted.
+Superseded by [0018](0018-tls-default-off-loopback.md).
