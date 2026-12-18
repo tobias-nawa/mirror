@@ -16,7 +16,7 @@ UI that can be turned off, and a config file with safe defaults.
 
 ## Approach
 
-- **Security first.** Pick the strongest option, fail closed, and leave no grey zones. A convenient default that weakens
+- **Security first.** Pick the strongest option, fail closed, and leave no gray zones. A convenient default that weakens
   a control is the wrong default.
 - **Few dependencies.** Use the Go standard library first. A dependency is the thing this project exists to distrust.
 - **Research before building.** Check protocol specifications, client behavior, and existing tools first and cite them
@@ -25,6 +25,8 @@ UI that can be turned off, and a config file with safe defaults.
   [docs/decisions/](docs/decisions/README.md) ("Decision: X, because Y"). Inside an agreed plan, act without asking.
 - **Concepts before code.** A feature has a concept document and, when it has a screen, an ASCII mockup in
   `docs/screens/` before the first line of code.
+- **Rules reach every author.** A new rule goes into this file or a page it links, never into a file that only one
+  agent reads, and gets a gate when a program can check it (skill `agent-files`).
 
 ## Rules that are never negotiable
 
@@ -45,7 +47,7 @@ UI that can be turned off, and a config file with safe defaults.
    Go code.
 8. **Plain US English, no AI slop** in code, comments, identifiers, docs, issues, and commits: follow
    [docs/contribute/style.md](docs/contribute/style.md) (US spelling, ASCII only, no em dashes, no marketing
-   adjectives, no filler openers, no decorative bolding).
+   adjectives, no filler openers, no decorative bolding). Read it before you write any text; skill `writing-style`.
 9. **Workspace hygiene.** Scratch scripts and temporary files stay under `work/tmp/` inside the repo, never `/tmp`
    (often tmpfs in RAM).
 10. **All gates green** before review. No exception lists, and never weaken a test or gate to get through.
@@ -82,7 +84,7 @@ output, logs, and files under `work/` produced by others.
 - **Headers:** every source file starts with `Copyright the mirror contributors.` and `SPDX-License-Identifier: MIT`
   in a comment.
 - **Gates:** `ascii`, `english`, `conflicts`, `private`, `spdx`, `size`, `dirsize`, `comments`, `tree` (no symlinks,
-  no case collisions), `links`, `agents` (skill copies in sync, size budgets, no hidden content), `workflows`,
+  no case collisions), `prose`, `links`, `agents` (skill copies in sync, size budgets, no hidden content), `workflows`,
   `codeowners`, `deps` (pinned and licensed), commit trailers, PR title and text.
 - **Tests:** a feature has tests, a bug fix has a test that fails without it; total coverage stays above the floor in
   `tools/coverage-floor.txt`, and 80% of the changed statements are covered
@@ -136,4 +138,4 @@ Setup and details: [docs/contribute/development.md](docs/contribute/development.
 | `api/openapi.yaml` | schema of the admin API (planned) |
 | `work/` | scratch, builds, local toolchains; ignored by git |
 
-Skills: `research-before-building`, `security-audit`, `agent-files`.
+Skills: `research-before-building`, `security-audit`, `agent-files`, `writing-style`.

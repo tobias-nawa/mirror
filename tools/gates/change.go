@@ -43,6 +43,13 @@ func needsIssue(typ string, breaking bool) bool {
 	return breaking || typ == "feat" || typ == "fix" || typ == "perf"
 }
 
+// maxTitle is the length of a title without its issue reference. docs/contribute/style.md sets the number; a longer
+// title is cut off in commit lists. Titles with the scope deps are written by the update tool and carry a module
+// path and two versions, so the limit does not apply to them.
+const maxTitle = 70
+
+var issueRefsRE = regexp.MustCompile(`( \(#\d+\))+$`)
+
 // checkTitle validates a pull request title, which becomes the squash commit on main.
 func checkTitle(title string) []string {
 	m := titleRE.FindStringSubmatch(title)
@@ -61,9 +68,12 @@ func checkTitle(title string) []string {
 		out = append(out, "subject starts in lower case")
 	}
 	// GitHub appends " (#pr)" on squash; the issue reference is the one before it.
-	text := strings.TrimSpace(regexp.MustCompile(`( \(#\d+\))+$`).ReplaceAllString(subject, ""))
+	text := strings.TrimSpace(issueRefsRE.ReplaceAllString(subject, ""))
 	if strings.HasSuffix(text, ".") {
 		out = append(out, "subject has no period at the end")
+	}
+	if n := len(strings.TrimSpace(issueRefsRE.ReplaceAllString(title, ""))); n > maxTitle && scope != "deps" {
+		out = append(out, fmt.Sprintf("title has %d characters before the issue reference, limit %d", n, maxTitle))
 	}
 	if needsIssue(typ, breaking) && !issueRefRE.MatchString(subject) {
 		out = append(out, fmt.Sprintf("%s changes end with the accepted issue: (#n)", typ))

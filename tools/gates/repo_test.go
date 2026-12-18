@@ -179,3 +179,23 @@ func TestRepositoryPassesItsGates(t *testing.T) {
 		}
 	}
 }
+
+// TestEveryGateIsDocumented keeps the gates and the text that agents and contributors read in step: a rule that
+// exists only in code reaches nobody before the first failed check.
+func TestEveryGateIsDocumented(t *testing.T) {
+	root, err := git(".", "rev-parse", "--show-toplevel")
+	if err != nil {
+		t.Skip("not a git checkout:", err)
+	}
+	for _, p := range []string{"AGENTS.md", "docs/contribute/development.md"} {
+		data, err := os.ReadFile(filepath.Join(strings.TrimSpace(root), filepath.FromSlash(p)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range repoGates {
+			if !strings.Contains(string(data), "`"+g.name+"`") {
+				t.Errorf("%s does not name the gate `%s`", p, g.name)
+			}
+		}
+	}
+}
