@@ -91,7 +91,7 @@ port ([decision 0019](../decisions/0019-tls-on-by-default.md)).
 | allow entry | An entry in an allow list: a package or one exact version that is let through before its cooldown ends, without an expiry date. It has a reason and lifts no other check. |
 | feed | An outside list of known malicious packages that mirror checks versions against. |
 | quarantine | The state of a file that is blocked for a security reason but kept for analysis. A quarantined file is never served. |
-| private namespace | A name or name prefix declared as internal. mirror never asks an upstream for it. |
+| private namespace | A name or name prefix declared as internal. mirror never asks an upstream for it. The one exception is a mirror that an admin names to serve the namespace from an internal upstream ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). |
 | blob | A stored file, named by the sha256 of its content. |
 | storage folder | The one folder that holds blobs, files that are being downloaded, and quarantined files. The database is outside it. |
 | hash record | The hash mirror stored for a file the first time it saw it. It outlives the cached copy. A later file with the same name and version must match it. |
