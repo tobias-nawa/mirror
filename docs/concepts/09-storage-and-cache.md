@@ -1,0 +1,312 @@
+# Storage and cache
+
+How mirror stores files on disk, which limits an admin sets, and which safety rules no setting turns off. This is the
+planned design; the binary only prints its version today. The terms are those of `docs/concepts/01-overview.md`.
+
+## Settings
+
+Every setting has a global value, and a mirror can override it unless the row says "global only". A value outside the
+allowed range stops the start with an error that names the setting and the value; `mirror config check` reports the
+same. The syntax, the units, the inheritance from global to mirror, and the final spelling of the names are in
+`docs/concepts/07-configuration.md` and `docs/use/config-reference.md`. How a default that protects is changed is in
+`docs/concepts/03-security-defaults.md`.
+
+| Setting | What it does | Default | Allowed values | At the limit |
+|---|---|---|---|---|
+| `cache.mode` | `on` stores blobs and evicts by the limits, `off` stores nothing, `keep` stores and never evicts | `on` | `on`, `off`, `keep` | see [cache modes](#cache-modes) |
+| `cache.max_size` | upper limit for the total size of the blobs; the global value covers all mirrors, a mirror's value covers its own blobs | 50 GB | at least the largest `cache.max_artifact_size` in effect; a value above the volume size has no effect, because `cache.min_free_disk` acts first | [eviction](#eviction); if nothing can be evicted, [pass-through](#when-the-limits-cannot-be-met) |
+| `cache.max_unused` | a blob that was not served for this long is evicted | 90 days | 1 day or longer | the next cleanup run evicts the blob; its hash record stays |
+| `cache.min_free_disk` | share of the volume of the storage folder that stays free; global only | 10% | 1% to 90% | eviction; if nothing can be evicted, pass-through |
+| `cache.max_artifact_size` | largest file that mirror fetches, per package type | [per package type](#defaults-per-package-type) | 1 MB up to `cache.max_size` | the download stops at the limit, the temp file is removed, and the file is blocked with the limit as the reason |
+| `cache.metadata_ttl` | how long fetched metadata is reused before it is fetched again, per package type | per package type | 0 (fetch on every request) to 24 hours | the next request fetches the metadata again |
+| `cache.stale_if_down` | serve metadata past its lifetime while the upstream is down, for at most the set time | off | off, or 1 minute to 7 days | after the set time the request fails with an error that names the upstream as unreachable |
+| `cache.scrub_interval` | time in which the [scrub](#scrub) reads every blob once; global only | 7 days | 1 to 30 days, never off | a pass that takes longer raises an alert and continues |
+| `cache.scrub_rate` | most bytes per second the scrub reads; global only | 32 MB per second | 1 MB per second or more | the scrub waits |
+
+### Defaults per package type
+
+mirror uses its own lifetime for metadata and ignores the cache headers of an upstream: a hostile upstream could send
+a long lifetime to keep an old version list alive. The lifetime defaults are the `max-age` value that the public
+registry sent with its version list on 2026-12-18, where it sent one. "Starting value" marks a number with no source.
+
+| Package type | `cache.max_artifact_size` | Reason for the size | `cache.metadata_ttl` | Reason for the lifetime |
+|---|---|---|---|---|
+| Go modules | 500 MiB | the `go` command accepts no larger module zip ([Go modules reference](https://go.dev/ref/mod#zip-path-size-constraints)) | 1 minute | `proxy.golang.org` sends 60 seconds |
+| PyPI | 1 GB | PyPI limits a file to 100 MB and raises the limit for single projects on request ([PyPI docs](https://docs.pypi.org/project-management/storage-limits/)) | 10 minutes | `pypi.org` sends 600 seconds |
+| npm | 500 MB | starting value | 5 minutes | `registry.npmjs.org` sends 300 seconds |
+| Cargo | 100 MB | crates.io limits a `.crate` file to 10 MB ([Cargo book](https://doc.rust-lang.org/cargo/reference/publishing.html)); the rest is room for other registries | 10 minutes | `index.crates.io` sends 600 seconds |
+| Maven | 1 GB | Maven Central accepts an upload of at most 1 GB ([Central docs](https://central.sonatype.org/publish/publish-portal-upload/)) | 10 minutes | starting value |
+| NuGet | 300 MB | nuget.org limits a package to about 250 MB ([NuGet docs](https://learn.microsoft.com/en-us/nuget/nuget-org/publish-a-package#package-size-limits)) | 5 minutes | starting value |
+| OCI | 10 GB | starting value | 5 minutes | starting value |
+| Linux distribution packages | 2 GB | starting value | 2 minutes | `deb.debian.org` sends 120 seconds for `InRelease` |
+
+### Cache modes
+
+| | `on` | `off` | `keep` |
+|---|---|---|---|
+| Blobs are stored | yes | no | yes |
+| Eviction | by size, time unused, and free disk | the next cleanup run ends every use of the mirror | never; at a limit mirror stops storing ([pass-through](#when-the-limits-cannot-be-met)) |
+| Metadata is reused | for its lifetime | no, it is fetched on every request | for its lifetime |
+| Hash verified before every serve; hash records, audit log, and quarantine | yes | yes | yes |
+
+In `off`, a file still runs through steps 1 to 6 of the [write path](#write-path). It is served from the verified temp
+file, and the temp file is removed after the response. A mirror in `off` needs free disk of up to
+`cache.max_artifact_size` for each download in progress. A pin is refused for a mirror in `off`, and a change to `off`
+is refused while the mirror has pins; the error names the pins.
+
+## Terms added here
+
+| Term | Meaning |
+|---|---|
+| storage folder | The one folder that holds blobs, temp files, and quarantined files. Its location is a setting in `docs/concepts/07-configuration.md`. |
+| use | A mirror uses a blob once it fetched and verified that file from its own upstream. The database records each use and when the mirror last served the blob. Eviction ends a use; the file is deleted when no mirror uses it. |
+| cleanup run | The job that evicts blobs. It runs every hour, and before a store that would break a limit. |
+| pass-through | A file is fetched, verified, served, and not stored. |
+| scrub | The background job that reads every stored file and compares its hash. |
+| alert | An audit log entry that the dashboard shows until an admin acknowledges it. Other channels are not defined here. |
+
+## Storage folder
+
+```text
+<storage folder>/
+  blobs/sha256/e3/e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+  tmp/<random name>
+  quarantine/sha256/e3/e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+```
+
+- `blobs/` holds one file per blob. The name is the sha256 of the content in 64 hex characters, in a folder named by
+  the first two.
+- `tmp/` holds downloads that are not verified yet. mirror makes the names from its own random numbers.
+- `quarantine/` holds files that must never be served and are kept for analysis. Who may read or delete them is in
+  `docs/concepts/05-roles-and-auth.md`.
+- The three folders are on one file system, so a rename between them never copies data. The database, its key file,
+  and the audit log are outside them (`docs/concepts/06-architecture.md`).
+- One running mirror process owns a storage folder. A second process on the same folder refuses to start.
+- A lookup starts in the database, from mirror, package, version, and file to the hash. A hash that a client sends,
+  such as an OCI digest, finds a blob only if the mirror of that request uses it. A blob without a database entry is
+  never served.
+- A blob that several mirrors use is stored once. It counts in full for the size of each mirror and once for the
+  global size.
+- Planned for later: a second storage backend for object storage. This document covers the local disk.
+
+## Fixed rules
+
+No setting, role, or exemption turns these off ([decision 0011](../decisions/0011-local-cache-and-safety-rules.md)).
+
+| # | Rule | Attack or failure it prevents |
+|---|---|---|
+| 1 | Content-addressed names. mirror computes the path of a blob from the sha256 of the bytes it received. No part of a path comes from a package name, a version, a URL, a header, or an archive entry. | A crafted name such as `../../etc/cron.d/x` writes outside the folder. A Windows device name such as `NUL` or two names that differ only in case hit the wrong file. One file overwrites another. |
+| 2 | Cage. Every file operation in the storage folder goes through one `os.Root` that is opened on the folder at start. | A bug that lets outside input into a path after all, or a symbolic link planted in the folder, reads or writes outside it. With the cage the call returns an error. |
+| 3 | Write to a temp file, verify, sync, rename. A file gets its final name only after its hash matched and its bytes are on disk. | A partial download, a download with the wrong content, or a file cut off by a crash or a power loss is served as if it were complete. |
+| 4 | Verify before every serve. mirror hashes the whole blob, compares the result with the name and the hash record, and sends the bytes from the same open file. | Bit rot, a failing disk, a wrong restore from a backup, or a blob changed by someone with write access reaches a client between two scrub passes. |
+| 5 | Background scrub over all stored files. | Damage in a blob that nobody requests stays unseen until the day it is needed, when the upstream may be down or may no longer have the file. |
+| 6 | The hash record survives eviction and is also written in `off`. A file that is fetched again must match it, or it is blocked. | An attacker who controls the upstream waits until a version is evicted, or fills the cache to force that, and then delivers other content for the same version. |
+| 7 | The audit log is never evicted. No cache limit and no cleanup run touches it. | After an incident nobody can tell who pulled the bad version, because filling the cache pushed the records out. |
+| 8 | Quarantine. A file reported as malware moves from `blobs/` to `quarantine/`. No route on the repository port reads from there, and the file stays until it is deleted through the admin port. | The cached copy of a malicious version is still served after the upstream removed it. The file is gone before anyone analyzed it. |
+| 9 | Folders have mode 0700 and files 0600, owned by the service user. mirror refuses to start if the storage folder has another owner or is open to group or others. [Windows](#windows) uses an ACL. | Another account on the host reads private packages or replaces a blob. |
+| 10 | Archives are never unpacked or executed. A blob is bytes that mirror hashes and sends. No blob has an execute bit, and no blob path is passed to another program. | An archive entry writes outside its target folder, an archive expands until the disk is full, or code from a package runs on the host of mirror. |
+| 11 | Only authenticated clients trigger a fetch. A download from an upstream starts only for a request with a valid token, whatever the login settings are. The one exception is the repair of a blob that such a request stored before. | Anyone who reaches the repository port fills the disk, uses up the rate limit of the upstream, or uses mirror as an open proxy. |
+
+### What `os.Root` guarantees
+
+`os.Root` exists since Go 1.24 ([release notes](https://go.dev/doc/go1.24#directory-limited-filesystem-access)).
+`go.mod` pins Go 1.27.5, whose `os.Root` has the methods the write path needs: `OpenFile`, `Rename`, `Remove`, and
+`Mkdir`. The rows are from the documentation of the type ([package os](https://pkg.go.dev/os#Root)).
+
+| Guaranteed | Not guaranteed |
+|---|---|
+| A name that refers to a location outside the root returns an error. | Crossing a file system boundary or a Linux bind mount is not stopped. |
+| A symbolic link is followed only if it stays inside the root. An absolute link is refused. | `/proc` special files and Unix device files inside the root can be opened. |
+| On Windows, reserved device names such as `NUL` and `COM1` are refused. | On Unix, `Root.Chmod`, `Root.Chown`, and `Root.Chtimes` can act on a link if the target is swapped during the call. |
+| The root follows its folder when the folder is moved. | A process that may write inside the folder is not stopped. Rules 4, 5, and 9 cover that. |
+
+What follows for mirror: the storage folder has no mount points inside, mirror creates no symbolic links in it, and a
+file gets its mode when it is created, not by a later `Chmod`.
+
+### Windows
+
+Windows has no mode bits. `os.Chmod` uses only the owner-writable bit there
+([package os](https://pkg.go.dev/os#Chmod)), and a folder created without a security descriptor inherits the ACL of its
+parent ([CreateDirectoryW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createdirectoryw)).
+The storage folder has an ACL that grants access to the service account, `SYSTEM`, and `Administrators` only, with
+inheritance from the parent folder turned off. Files and folders below inherit it. mirror refuses to start if the ACL
+grants access to another account. How mirror sets and reads the ACL is an [open decision](#open-decisions).
+
+## Write path
+
+The write path runs when a requested file is not in the cache. It starts only after the token was checked and the
+policy decided to serve (`docs/concepts/04-policy-model.md`).
+
+| Step | Action | A crash here leaves | Removed by |
+|---|---|---|---|
+| 1 | Wait if another request already fetches the same file. One download runs per file. | nothing | |
+| 2 | Compare the size the upstream announces, if any, with `cache.max_artifact_size`. Run cleanup if the file does not fit within the limits. | nothing; evicted blobs keep their hash records | |
+| 3 | Create `tmp/<random name>` with mode 0600. The call fails if the name exists. | an empty temp file | the next start |
+| 4 | Download through the SSRF-safe client into the temp file and hash the bytes as they arrive. Stop at the size limit or the time limit. | a partial temp file | the next start |
+| 5 | Verify. The hash matches the upstream metadata, and the sha256 matches the hash record if one exists. A file with no hash in the metadata does not pass. | an unverified temp file | the next start |
+| 6 | Sync the temp file to disk. | a verified temp file | the next start |
+| 7 | Rename the temp file to its name under `blobs/` and sync the folder. If the blob exists already, remove the temp file. | a blob without a database entry | the scrub |
+| 8 | In one database transaction: record the blob and the use, and create the hash record if the file is new. | the same as step 7 | the scrub |
+| 9 | Serve the blob through the read path. | nothing | |
+
+- A failure in steps 4 to 6 without a crash removes the temp file at once, and the client gets an error with the reason.
+- A mismatch in step 5 blocks the file and raises an alert with the expected and the received hash. The temp file is
+  removed. What the block means for later requests is in `docs/concepts/04-policy-model.md`.
+- At start, before a port opens, mirror removes every file in `tmp/`. No download runs at that time.
+- Outside Unix, `os.Rename` is not atomic ([package os](https://pkg.go.dev/os#Rename)). mirror does not depend on it:
+  the target name is the hash of the content, and rule 4 checks the bytes before every serve.
+
+## Read path
+
+| Step | Action | If it fails |
+|---|---|---|
+| 1 | Check the token. The policy decides again. | block with the reason |
+| 2 | Look up the hash for mirror, package, version, and file in the database. | quarantined: block; no blob: write path |
+| 3 | Open the blob through the cage. | file missing: record it as absent, raise an alert, write path |
+| 4 | Hash the whole file and compare with the name and the hash record. | [mismatch](#on-a-mismatch); the request waits for the repair |
+| 5 | Write the audit log entry. | the request fails; nothing is sent |
+| 6 | Send the bytes from the open file of step 4 and store the time of this serve. A range request gets its range after the whole file was verified. | the client gets a short response |
+
+The read path writes no files, so a crash leaves nothing on disk. A crash in step 6 cuts the response short, and the
+audit log entry of step 5 stays. A serve time that was not stored only makes the blob a candidate for eviction earlier.
+
+## Eviction
+
+A blob is used when a client is served from it. A cleanup run evicts in this order:
+
+1. Uses that were not served for longer than the `cache.max_unused` of their mirror.
+2. If the free disk is below `cache.min_free_disk`: blobs of all mirrors, least recently used first, until the limit
+   holds.
+3. If the blobs exceed the global `cache.max_size`: the same order, until the limit holds.
+4. If the blobs of one mirror exceed its own `cache.max_size`: the uses of that mirror, least recently used first.
+
+Steps 2 and 3 use one order. When both limits are hit, the run evicts until both hold: the stricter limit decides how
+many blobs go, not which go first. The free disk comes first because the database and the audit log need that space.
+
+Never evicted: a blob of a pinned package or version, a blob of a mirror in `keep`, and a blob that is being sent
+(the run skips it). A quarantined file is not in the cache. Eviction removes the file and its entry in the database;
+the hash record, the audit log, the metadata, and the pin stay.
+
+Pins:
+
+- A pin names a package or one version, in one mirror. It is set through the admin API (`docs/concepts/08-api.md`)
+  and on `docs/screens/storage.md`; who may set it is in `docs/concepts/05-roles-and-auth.md`.
+- A pin fetches nothing. It applies once the file is in the cache.
+- Pinned blobs count for `cache.max_size`.
+- A pin does not change a decision: a blocked version is not served, and a version reported as malware is quarantined.
+
+### When the limits cannot be met
+
+This is the full disk: a file must be stored, and a limit would still be broken after the cleanup run evicted
+everything it may evict, or the write fails for lack of space. A start in this state is not refused.
+
+- Blobs in the cache are served as before.
+- A file that is not in the cache goes through steps 1 to 6 of the write path, is served from the verified temp file,
+  and is removed. Temp files may use the reserve of `cache.min_free_disk`.
+- If the temp file cannot be written, the request fails with an error that names the full disk. Nothing unverified is
+  sent.
+- mirror raises an alert that names the limit and the volume. The alert ends when a file can be stored again; every
+  cleanup run tries.
+- Hash records and audit log entries are still written. A request whose audit log entry cannot be written fails.
+
+## Scrub
+
+| Question | Answer |
+|---|---|
+| What it reads | every file under `blobs/` and `quarantine/`; it compares the sha256 with the name and, for a blob, with the hash record |
+| How often | every file once per `cache.scrub_interval` (7 days), longest unchecked first; after a restart the pass continues |
+| How fast | one file at a time, at most `cache.scrub_rate` (32 MB per second); 50 GB take about 26 minutes |
+| A pass does not finish in the interval | an alert with the measured duration; the pass continues |
+| A file under `blobs/` without a database entry | removed; it is the leftover of a crash in step 7 or 8 of the write path |
+| A database entry without a file | recorded as absent, with an alert |
+
+### On a mismatch
+
+The same steps apply when the scrub or step 4 of the read path finds a blob whose hash is wrong.
+
+1. Block. The file moves to `quarantine/` under the hash of the bytes found, and the database records the blob as
+   absent. It is not served again.
+2. Alert. It names the file, the expected hash, the hash found, and whether the scrub or a serve found it.
+3. Fetch again. mirror fetches the file once through the write path. This is the exception of rule 11.
+4. Compare with the hash record. A match stores the file, and the alert is marked as repaired. A different hash means
+   the upstream now delivers other content: the file is blocked, nothing is stored, and a second alert is raised.
+5. If the upstream is down, the blob stays absent. The next request with a valid token starts the write path.
+
+## Metadata cache and file cache
+
+| | Metadata | Files |
+|---|---|---|
+| Examples | the npm document of `left-pad`, the PyPI page `/simple/requests/`, the Go list `golang.org/x/text/@v/list`, an OCI tag, the APT file `InRelease` | `left-pad-1.3.0.tgz`, the Go zip of `golang.org/x/text` v0.14.0, an OCI blob by digest |
+| Changes upstream | yes, with every release and every removal | no; the hash record enforces it |
+| Lifetime | `cache.metadata_ttl`, then it is fetched again | none; a blob stays until it is evicted |
+| Counts for `cache.max_size` | no | yes |
+| Check | size and time limits at the fetch; the policy on every response | the hash before the store and before every serve |
+| Upstream is down | an error, or stale metadata | blobs in the cache are served; the decision uses the stored publish time and the hash record |
+
+mirror stores metadata as received and applies the policy each time it answers. A cooldown that ends or a new feed
+report takes effect without a new fetch. Which responses of a package type count as metadata is in the concept of that
+package type (planned).
+
+### Stale metadata when an upstream is down
+
+"Down" means no connection, a timeout, a TLS failure, or a 5xx status. A 404 or 410 is an answer: the package or
+version is gone, and mirror passes that on.
+
+| `cache.stale_if_down` | Behavior once the lifetime is over and the upstream is down |
+|---|---|
+| off (default) | A request that needs metadata fails with an error that names the upstream as unreachable. A request for a cached file by its exact version is still served. |
+| a time | Metadata is served for at most that time past its lifetime. The policy and the feed still apply to every response. mirror raises an alert when this starts. |
+
+What stale metadata risks:
+
+- A version that the upstream removed as malware stays visible, and installable if it is cached, until the upstream is
+  back or a feed lists it.
+- Whoever can cut the connection between mirror and the upstream can cause "down" on purpose and freeze the version
+  list.
+- New versions do not appear, including security fixes.
+
+The setting is off by default because an unknown state means block ([AGENTS.md](../../AGENTS.md), rule 2). An admin
+who turns it on accepts these risks so that clients can resolve versions during an outage.
+
+## Open decisions
+
+### Encrypt blobs from upstreams that need credentials
+
+| Option | What it protects | Cost |
+|---|---|---|
+| A: no blob is encrypted | nothing beyond rule 9; disk encryption by the operator covers a removed disk | a backup or snapshot of the storage folder holds private packages in the clear |
+| B: only blobs from upstreams with credentials, AES-GCM from `crypto/cipher` | a copy of the storage folder without the key file reveals no private package | the list below, for private packages |
+| C: every blob | the same as B; public packages are not secret | the list below, on every serve and every scrub read |
+
+Neither B nor C protects against an attacker who is the service user or root on the running host: that attacker has
+the key. Costs of B and C:
+
+- The `AEAD` interface seals one message that is passed as a whole
+  ([package cipher](https://pkg.go.dev/crypto/cipher#AEAD)). A file of several GB has to be split into chunks, with
+  the order and the end of the file authenticated. The standard library has no format for that, so it is
+  security-critical code of our own or a dependency.
+- A key with random nonces must not seal more than 2^32 messages
+  ([NewGCMWithRandomNonce](https://pkg.go.dev/crypto/cipher#NewGCMWithRandomNonce)). With chunks, each file needs its
+  own key, derived from a master key.
+- The key file is a second secret next to the database key
+  ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)). If it is lost, the encrypted blobs are fetched again
+  and must match their hash records.
+- Rules 4 and 5 decrypt every byte before they hash it.
+- The same content from a public and a private mirror is stored once in the clear, or twice.
+
+Recommendation: option B, with the chunk format in its own decision record before any code, because backups of the
+storage folder leave the host and the database is encrypted for the same reason.
+
+Depends on this decision: what rules 1, 4, and 5 hash for an encrypted blob (the stored bytes or the decrypted bytes).
+Everything else in this document holds for each option.
+
+### Set and read the ACL on Windows
+
+| Option | Cost |
+|---|---|
+| A: the installer runs `icacls` | no dependency; the check at start has to parse the output of a tool |
+| B: the module `golang.org/x/sys/windows` | one dependency, with the steps of [decision 0001](../decisions/0001-go-static-binary-few-dependencies.md) |
+| C: calls into `advapi32.dll` through `syscall` | no dependency; unsafe code of our own |
+
+Recommendation: option B, because the check at start reads the ACL, and a pinned module of the Go project is easier
+to audit than unsafe code of our own.
