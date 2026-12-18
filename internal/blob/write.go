@@ -61,7 +61,7 @@ func (t *Temp) Fill(r io.Reader, maxSize int64) (Digest, int64, error) {
 		return Digest{}, 0, fmt.Errorf("size limit %d: must be at least 1 byte", maxSize)
 	}
 	h := sha256.New()
-	// TODO(#23): a blob of an upstream with credentials is encrypted here, between the hash of the plain bytes and
+	// TODO(#120): a blob of an upstream with credentials is encrypted here, between the hash of the plain bytes and
 	// the disk, once decision 0026 has its chunk format. File and the scrub then decrypt before they hash.
 	w := io.MultiWriter(t.f, h)
 	// One byte past the limit tells a file at the limit from a larger one.

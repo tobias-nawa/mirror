@@ -7,7 +7,7 @@ package blob
 
 import "os"
 
-// checkMode does nothing here: Windows has no mode bits. TODO(#23): read the ACL of the storage folder with
+// checkMode does nothing here: Windows has no mode bits. TODO(#121): read the ACL of the storage folder with
 // golang.org/x/sys/windows and refuse one that grants another account access (decision 0025).
 func checkMode(_ *os.Root, _ string) error {
 	return nil
