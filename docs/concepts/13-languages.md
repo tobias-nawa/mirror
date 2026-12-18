@@ -1,0 +1,259 @@
+# Languages of the web UIs
+
+How the two web UIs and the terminal UI show their text in English and German, and the checks that keep the
+translations complete. The package `internal/i18n` reads the files and picks the language today; the UIs that use it
+are planned. The terms are those of `docs/concepts/01-overview.md`.
+
+The base is [decision 0028](../decisions/0028-web-ui-languages.md): one
+[XLIFF 2.0](https://docs.oasis-open.org/xliff/xliff-core/v2.0/xliff-core-v2.0.html) file per language, inside the
+binary, read at start. [Decision 0035](../decisions/0035-terminal-ui-with-own-code.md) adds the terminal UI. Where this
+page asks for more than the code does, it says so in [What the code does](#what-the-code-does) and
+[Open decisions](#open-decisions).
+
+## The files
+
+| File | Content |
+|---|---|
+| `internal/i18n/text/en.xlf` | the English source: every unit with a `<source>` and no `<target>`; `<xliff>` has `srcLang="en"` and no `trgLang` |
+| `internal/i18n/text/<tag>.xlf` | one file per other language, today `de.xlf`: `trgLang="<tag>"`, every unit of the source file with the same `<source>` and a `<target>` |
+
+- `internal/i18n` owns the files ([architecture](06-architecture.md#packages)) and embeds the folder with
+  [`embed`](https://pkg.go.dev/embed). `mirror serve` and the terminal UI pass it to `Load` at start.
+- The folder holds `*.xlf` files only, at most one per language. The file name is the language tag of
+  [BCP 47](https://www.rfc-editor.org/info/bcp47) ([RFC 5646](https://www.rfc-editor.org/rfc/rfc5646)) in lower case,
+  the same as `trgLang`.
+- A file holds one `<file>` and the units. `Load` reads a subset of XLIFF 2.0 and refuses every element and attribute
+  outside it: `<xliff>`, `<file>`, `<unit>`, one `<segment>` (with an optional `state` that translation tools write),
+  `<source>`, `<target>`, and `<ph>`.
+- The files are written as UTF-8 characters. A character reference is used only where XML needs one (`&lt;`,
+  `&amp;`), so a reviewer reads every letter.
+
+A unit of the source file:
+
+```xml
+<unit id="package.blocked">
+  <segment>
+    <source>blocked: too new, <ph id="age"/> of <ph id="cooldown"/> days</source>
+  </segment>
+</unit>
+```
+
+In a target file the same unit has the same `<source>` and a `<target>` after it. When the English text changes, the
+pull request copies the new `<source>` into every target file and translates the `<target>` again. A target file whose
+`<source>` differs from the English file stops the start, so an old translation never shows next to a new English
+text.
+
+## Keys
+
+A unit id is the key. `Load` accepts lower case letters and digits in words joined by `.`, `-`, or `_`, at most 128
+bytes, with an optional plural suffix `:one` or `:other`. Every key is unique in its file.
+
+| Prefix | Text | Example |
+|---|---|---|
+| `common.` | text that more than one screen shows: navigation, buttons, column heads | `common.save`, `common.nav.packages` |
+| `<screen>.` | the text of one screen, named like its file in `docs/screens/` | `login.password`, `setup-wizard.code` |
+| `reason.` | the sentence for a reason code or an error code of [the policy model](04-policy-model.md#reason-codes) | `reason.cooldown-active` |
+| `unit.` | units and durations, as plurals | `unit.days` |
+
+- The rest of a key names the purpose of the text, not its English words: `login.submit`, not `login.log-in-now`.
+  A new English wording keeps the key.
+- A key has one meaning. The same English word with two meanings gets two keys, because another language can need two
+  words.
+- A key is a string constant in a template or in Go code, so that a test can find every key a UI uses. The one
+  exception is `reason.<code>`: the code comes from the closed list of the policy model, and a test checks that every
+  code has its key.
+- A screen document in `docs/screens/` lists the keys of its text in a table under the mockup: the English text and
+  its key. The mockup itself is English.
+
+## Values and plurals
+
+A text takes values through placeholders, which are XLIFF `<ph id="name"/>` elements, not braces in the text.
+Translation tools show a `<ph>` as a protected code that a translator can move but not edit.
+
+| Rule | Checked by |
+|---|---|
+| A name is a lower case letter, then lower case letters, digits, or `_`; at most 32 bytes | `Load` |
+| A text has at most 16 placeholders, each name once, and at most 4096 bytes | `Load` |
+| A target has the same names as its source, in any order, so a translation can move a value where its grammar needs it | `Load` |
+| Every placeholder of the text gets a value | `T` and `Plural` report a missing one and show `[name]` |
+
+- A value is a plain string. The caller formats a number, a date, or a size for the language first
+  ([Dates, times, numbers, and sizes](#dates-times-numbers-and-sizes)), then passes it.
+- A text is plain text, and so is a value. `html/template` escapes both where the page puts them. A text holds no
+  markup: a link or a code stands next to a sentence, not inside it.
+- Values from outside mirror, such as a package name or a reason that a user typed, go into a placeholder unchanged.
+  The terminal UI removes control sequences from them before it draws
+  ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)).
+
+A text with a count is a plural key: two units, `files:one` and `files:other`. `Plural(lang, "files", n, args)` picks
+the form and puts `n` into the placeholder `count`, which no other argument may set. The form follows the
+[CLDR plural rules](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html): English and
+German both use `one` for 1 and `-1` and `other` for every other whole number. The source file has both forms of every
+plural key, and a target file translates both or neither.
+
+## How the language is chosen
+
+| Order | Source | Applies to |
+|---|---|---|
+| 1 | the language a user chose | every page after the login, on both web UIs ([open decision 1](#open-decisions)) |
+| 2 | the browser header `Accept-Language` | the login page, the setup wizard, and a user who chose nothing |
+| 3 | English | no header, no known language in it, or a broken header |
+
+`Match` reads the header as [RFC 9110, section 12.5.4](https://www.rfc-editor.org/rfc/rfc9110#section-12.5.4)
+defines it, with the language ranges of [RFC 4647](https://www.rfc-editor.org/rfc/rfc4647):
+
+- The entry with the highest weight (`q`) that names a known language wins. On equal weights the earlier entry wins.
+  `fr, de;q=0.5` gives German: French is not known.
+- A regional range falls back to its primary language: `de-AT` and `de-CH-1996` give German. `*` gives English.
+  An entry with `q=0` is skipped.
+- The header is hostile input. A header longer than 1024 bytes, with more than 32 entries, or with an entry that
+  breaks the grammar is ignored as a whole, and the page is English. A weight is read in thousandths, with no floating
+  point.
+
+`ParseTag` reads a language that a user chose: a known language or its regional form (`de`, `de-AT`), in any case.
+Anything else is refused and the page follows the header.
+
+Every page states its language:
+
+- `<html lang="en">` or `<html lang="de">`, from `Tag.String`, so that screen readers and spell checkers use the right
+  language
+  ([HTML, the lang attribute](https://html.spec.whatwg.org/multipage/dom.html#the-lang-and-xml:lang-attributes)).
+- The header `Content-Language` with the same tag
+  ([RFC 9110, section 8.5](https://www.rfc-editor.org/rfc/rfc9110#section-8.5)).
+- `Vary: Accept-Language` on a page whose language came from the header
+  ([RFC 9110, section 12.5.5](https://www.rfc-editor.org/rfc/rfc9110#section-12.5.5)).
+
+The terminal UI takes its language from the environment of the operator and from a command line option. Issue #111
+defines it.
+
+## What is not translated
+
+| Text | Stays English, because |
+|---|---|
+| Output of commands, and their help | scripts parse it and people search for it ([decision 0028](../decisions/0028-web-ui-languages.md)) |
+| Log lines | an operator searches logs and pastes them into issues |
+| Errors of the user API and the admin API | scripts read them; the code and the English text are fixed |
+| Messages to package clients | the client prints them into a build log, which people search and paste ([what the client sees](04-policy-model.md#what-the-client-sees)) |
+| Reason codes and error codes | they are identifiers, the same in the audit log, the APIs, and the pages |
+| Config keys, role and scope names, commands, values such as `mirror-ca` | a user types them into a file or a terminal |
+| Names and data: packages, versions, mirrors, users, tokens, paths, hashes, URLs, and text that a user typed | they are data, shown as stored |
+
+A page that shows a reason code shows the code and the translated sentence of `reason.<code>`. The code links the page
+to the client message, the audit log, and the API, which all carry the same code. An English row of a package list:
+
+```text
+  left-pad  1.3.0   blocked  cooldown-active
+                             too new: 2 of 3 days
+```
+
+## Checks
+
+The files are inside the binary, so a test that loads the embedded folder finds every error of `Load` before a
+release. `Load` at start is the last guard: a binary with a broken file does not start.
+
+| Error | Found by | Result |
+|---|---|---|
+| A file that is not well-formed XML, or holds an element or attribute outside the subset, a comment or processing instruction inside a text, a DOCTYPE, or text outside `<source>` and `<target>` | `Load` | the start stops; the error names the file and the unit |
+| A file over 1 MiB, more than 5000 units, an empty text | `Load` | the start stops |
+| `version` other than `2.0`, `srcLang` other than `en`, an unknown `trgLang`, a `<target>` in a file without `trgLang` | `Load` | the start stops |
+| An invalid key, a key used twice, a key that is plain and plural at once, a plural with one form or a form other than `one` and `other` | `Load` | the start stops |
+| An invisible character in a text: a Unicode format character (bidi controls, zero-width characters) or a control character other than tab and line feed | `Load` | the start stops. These characters can hide or reorder text for a reviewer. |
+| No English source file, two of them, two files for one language, a file that is not `*.xlf`, a folder | `Load` | the start stops |
+| A unit of a target file that is not in the source, or whose `<source>` differs from it | `Load` | the start stops |
+| Placeholders of a target that differ from its source | `Load` | the start stops |
+| One plural form translated and the other not | `Load` | the start stops |
+| A key without a translation in a language | a test with `Missing` | the test fails. At run time the English text shows. |
+| A key that no UI uses | a test that compares `Keys` with the keys the UIs use (planned) | the test fails |
+| A key that the UI uses and the source file lacks, a plural key called with `T` or a plain key with `Plural`, a missing value | `T` and `Plural`, through the report function of `Load` | a test fails. In production the error is logged and the page shows the key in brackets, such as `[login.password]`. |
+| A file name that differs from its `trgLang` | planned | |
+
+Missing translations fail a test, so a pull request that adds an English text adds its translation in every language.
+
+## Dates, times, numbers, and sizes
+
+One form per language, built with the standard library (`time.Time.Format`, `strconv`) and a few lines of mirror code.
+mirror uses no locale database: the CLDR data comes with a module outside the standard library, and
+[decision 0001](../decisions/0001-go-static-binary-few-dependencies.md) keeps it out. The forms are a table in
+`internal/i18n`, one row per language (planned).
+
+| Value | English | German | Go layout or rule |
+|---|---|---|---|
+| Date | `2026-12-18` | `2026-12-18` ([open decision 3](#open-decisions)) | `2006-01-02` |
+| Time | `21:05`, 24 hours | the same | `15:04` |
+| Time in the audit log and on detail pages | `21:05:07` | the same | `15:04:05` |
+| Time zone | `UTC` after the time ([open decision 2](#open-decisions)) | the same | `time.Time.UTC` |
+| Whole number | `12,345` | `12.345` | `strconv.FormatInt`, then a group mark every three digits from 1,000 up |
+| Decimal number | `1.5` | `1,5` | the decimal mark of the language |
+| Size | `999 B`, `1.5 GB`, `15.2 GB`, `152 GB` | `1,5 GB` | powers of 1000 (`B`, `kB`, `MB`, `GB`, `TB`); one decimal digit below 100, none from 100 up; rounded half up with integers |
+| Duration | `1 day`, `3 days` | the plural key `unit.days` | a plural key per unit |
+
+- Sizes use powers of 1000, so a limit set as `"50GB"` in the config file
+  ([size values](../use/config-reference.md)) shows as `50 GB`.
+- A date or time on a web page sits in a
+  [`<time>` element](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-time-element) whose
+  `datetime` attribute holds the full time in [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) form, the same in
+  every language.
+- A number goes into a text through a placeholder. A translator never writes a number or a unit of a value into the
+  text.
+- Month and day names are not used: the standard library has them in English only.
+
+## Screen text
+
+The rules for screen text in every language, the terms that stay English, and the rules for German are in
+[the style guide](../contribute/style.md#screen-text-in-every-language). Each new language adds its own short list
+there.
+
+## Characters outside ASCII
+
+Today the gates `ascii` and `english` refuse every byte outside ASCII and every line that looks German, in every file.
+The test file `internal/i18n/testdata/de.xlf` writes its one umlaut as a character reference. A translation file needs
+its letters, so the rule changes:
+
+- Characters outside ASCII, and text in another language, are allowed only inside `<target>` of a file
+  `internal/i18n/text/<tag>.xlf` whose `trgLang` is not `en`. A `<target>` starts and ends on one line, so a gate that
+  reads lines finds it.
+- Keys, `<source>`, element names, and the English file stay ASCII and English.
+- Invisible characters stay refused inside `<target>` too, by the gate and by `Load`.
+
+The gates, rule 8 of `AGENTS.md`, and the writing skill are maintainer files. The change lands in its own pull
+request, together with the first translation file that is not English.
+
+## Adding a language
+
+1. Open an issue that names the language and a person who reads it and reviews its text. The maintainer accepts it.
+   Every later pull request that adds an English text has to add the translation in this language, or the test on
+   missing keys fails.
+2. Check the language against what the code supports: the plural categories `one` and `other` with the English rule,
+   and text written left to right. A language with other plural categories, such as French, which uses `one` for 0
+   too, or one written right to left needs code first ([open decision 4](#open-decisions)).
+3. Add the language in `internal/i18n`: a `Tag`, its BCP 47 name, its plural rule, and its row of formats.
+4. Copy `en.xlf` to `<tag>.xlf`, add `trgLang="<tag>"`, and add a `<target>` to every unit.
+5. Add a section for the language to [the style guide](../contribute/style.md#screen-text-in-every-language).
+6. Update the pages that name the languages: this page and `docs/concepts/02-user-flows.md`.
+7. Run `just ready`. The tests load the new file, check that no key is missing, and render every page and the terminal
+   UI snapshots in the new language.
+
+## What the code does
+
+| Point | `internal/i18n` today | Planned |
+|---|---|---|
+| Reading the files | `Load(fsys, report)` reads every `*.xlf` of a folder with the limits and checks above | the folder `internal/i18n/text/` with `en.xlf` and `de.xlf`, embedded; today only `testdata/` exists |
+| File names | not checked | a check that the name is `en.xlf` or `<trgLang>.xlf` |
+| Lookup | `T` for plain keys, `Plural` for plural keys, English fallback per unit, errors through the report function | the template functions of `userweb` and `adminweb` |
+| Keys of the UIs | `Keys` lists every key; `Missing(lang)` lists the untranslated ones | the test of unused keys next to `internal/layers_test.go`, from the keys that `userweb`, `adminweb`, and `tui` use |
+| Key prefixes | the syntax only | the prefixes above, checked by the same test |
+| Languages | `English` and `German` are constants; `trgLang` accepts `de` only | a new language is a code change ([open decision 4](#open-decisions)) |
+| Plurals | `one` and `other`, the English and German rule | other categories with a new language that needs them |
+| Language choice | `Match` for the header, `ParseTag` for a chosen tag | storing the choice of a user, `lang`, `Content-Language`, and `Vary` on every page |
+| Locale names of the terminal | `ParseTag` refuses `de_DE.UTF-8` | a conversion of POSIX locale names, with the terminal UI (issue #111) |
+| Formats | none; `Plural` writes `count` as plain digits, `12345` | the table of formats above, and `count` with the group mark of the language |
+| Gates | refuse German text and non-ASCII characters everywhere | the exception above |
+
+## Open decisions
+
+| Decision | Options | Trade-off | Recommendation |
+|---|---|---|---|
+| 1. Where the choice of a user is kept | (a) a field of the user record, with the values `browser` (default), `en`, `de`; (b) a cookie of the browser; (c) both | (a) follows the person to every browser and to both web UIs, and is one more field of agreed state that changes by a command with an audit log entry. (b) works before the login and needs no command, but holds only on one browser, and a cookie of one port reaches the other port of the same host ([roles and authentication](05-roles-and-auth.md#sessions)). (c) has both costs. | (a). Before the login the header decides. A user changes the field like their own password, with no permission of its own. |
+| 2. The time zone of a page | (a) UTC everywhere, marked `UTC`; (b) the zone of the host; (c) a zone that each user chooses | (a) matches the client messages, the audit log, and the config file, and needs no time zone database. (b) differs between the nodes of a cluster. (c) needs the IANA database: Windows has none, and [`time/tzdata`](https://pkg.go.dev/time/tzdata) adds about 450 KB to the binary. | (a) |
+| 3. The date form in German | (a) `2026-12-18` in every language; (b) `18.12.2026` in German | (a) is the form of the client messages, the audit log, and the config file, so a date copied from a page works in a filter or a file, and it sorts as text. (b) is the form many German readers expect in software. | (a) |
+| 4. Languages in code | (a) a short table in `internal/i18n`: tag, plural rule, formats; (b) languages taken from the files alone | (a) costs a few lines of code per language. (b) needs the plural rules and formats of every language as data, which is the CLDR module that decision 0001 keeps out. The consequence in [decision 0028](../decisions/0028-web-ui-languages.md) "A new language is one new file and no code change" does not hold for either: a language needs its plural rule. | (a), and a decision record that corrects that consequence |
