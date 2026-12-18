@@ -58,6 +58,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0030](0030-migrations-at-start-after-a-backup.md) | Database migrations run at start, forward only, after a backup | accepted |
 | [0031](0031-updates-are-installed-by-a-person.md) | mirror reports a new version, and a person installs it | accepted |
 | [0032](0032-built-in-database-only.md) | The built-in database is the only database | accepted |
+| [0033](0033-cluster-with-a-quorum-and-own-consensus-code.md) | Cluster mode uses a quorum, with consensus code of our own | accepted |
 
 ## Open decisions
 
