@@ -62,8 +62,8 @@ does not reopen a recorded decision; open an issue with new facts instead.
   - `(#n)` (the accepted issue) is required for `feat`, `fix`, `perf`, and breaking changes. A breaking change has `!`
     or a `BREAKING CHANGE: <what to do>` paragraph.
   - Example: `fix(policy): block a version without a publish time (#123)`.
-- Fill in the [template](.github/PULL_REQUEST_TEMPLATE.md). Protocol, security, and dependency changes fill in "Prior
-  art" (skill `research-before-building`).
+- Fill in the [template](.github/PULL_REQUEST_TEMPLATE.md). Protocol, security, and dependency changes fill in
+  "Sources" (skill `research-before-building`).
 - Never weaken a test or gate to get through.
 - Discuss in the issue first before touching hash verification, the policy decision order, the upstream client's
   network checks, authentication, or key handling.

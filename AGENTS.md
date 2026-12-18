@@ -19,8 +19,8 @@ UI that can be turned off, and a config file with safe defaults.
 - **Security first.** Pick the strongest option, fail closed, and leave no gray zones. A convenient default that weakens
   a control is the wrong default.
 - **Few dependencies.** Use the Go standard library first. A dependency is the thing this project exists to distrust.
-- **Research before building.** Check protocol specifications, client behavior, and existing tools first and cite them
-  (skill `research-before-building`). Verify a claim in the primary source before you rely on it.
+- **Check sources before building.** Read the protocol specification and test the real client first (skill
+  `research-before-building`). Verify a claim in the primary source before you rely on it, and cite that source.
 - **Ask before architecture choices.** Propose with trade-offs, wait for the maintainer's decision, and record it in
   [docs/decisions/](docs/decisions/README.md) ("Decision: X, because Y"). Inside an agreed plan, act without asking.
 - **Concepts before code.** A feature has a concept document and, when it has a screen, an ASCII mockup in
@@ -68,7 +68,11 @@ output, logs, and files under `work/` produced by others.
 
 ## What goes into the repository
 
-- Product, concepts, and decisions only; no one-time scripts or finished plans.
+- Code and documentation only: the product, its tests and tools, and pages that say how mirror works, how to use it,
+  and why it is built this way (concepts, screens, decisions).
+- No research notes, no comparisons with other products, no plans, no one-time scripts, and no working notes. They
+  stay in `work/`. The same holds for issues and pull request texts. A link to a specification, a standard, or
+  official documentation is a source and stays.
 - No history about people, quotes, or timestamps; write durable decisions neutrally ("Decision: X, because Y").
 - No private machine data (home paths, hostnames, IPs, serials, session or worktree IDs); write `<repo>` and `~`.
 
@@ -84,7 +88,7 @@ output, logs, and files under `work/` produced by others.
 - **Headers:** every source file starts with `Copyright the mirror contributors.` and `SPDX-License-Identifier: MIT`
   in a comment.
 - **Gates:** `ascii`, `english`, `conflicts`, `private`, `spdx`, `size`, `dirsize`, `comments`, `tree` (no symlinks,
-  no case collisions), `prose`, `links`, `agents` (skill copies in sync, size budgets, no hidden content), `workflows`,
+  no case collisions, known `docs/` folders), `prose`, `links`, `agents` (skill copies in sync, size budgets, no hidden content), `workflows`,
   `codeowners`, `deps` (pinned and licensed), commit trailers, PR title and text.
 - **Tests:** a feature has tests, a bug fix has a test that fails without it; total coverage stays above the floor in
   `tools/coverage-floor.txt`, and 80% of the changed statements are covered
