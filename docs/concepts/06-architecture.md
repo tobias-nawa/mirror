@@ -3,19 +3,20 @@
 Which package owns what, which package may import which, and where each control acts on a request. This page describes
 the planned design; today the binary only prints its version.
 
-Two words: an adapter is the package that speaks the protocol of one package type; the core is `internal/service`.
+The terms are defined in `docs/concepts/01-overview.md`. One word is local to this page: the core is
+`internal/service`.
 
 ## Packages
 
-All server code is under `internal/`. `cmd/mirror` holds `main` and the command line: it loads the config, builds
-every package, gives each one its settings, and starts the two servers.
+All server code is under `internal/`. `cmd/mirror` holds `main` and the command line: `mirror serve` loads the
+config, builds every package, gives each one its settings, and starts the two servers.
 
 | Package | Owns | Must not |
 |---|---|---|
 | `config` | reading and checking the config file, the built-in defaults | read the database, open a connection, print the value of a secret |
 | `store` | the database: schema, migrations, every query, encryption of secret fields | offer a way to change or delete an audit entry |
-| `blob` | files named by the sha256 of their content: temporary file, hash, rename, check before every read, eviction, quarantine | take a file name or a path from a caller |
-| `upstream` | every outbound connection: the SSRF-safe HTTP client, HTTPS only, address check on each connection and redirect, size and time limits, attaching upstream credentials | parse package metadata, or send a credential to a host other than the one it belongs to |
+| `blob` | the storage folder: files named by the sha256 of their content, temporary file, hash, rename, check before every read, eviction, quarantine | take a file name or a path from a caller |
+| `upstream` | every outbound connection, to upstreams, the feed, and the OIDC provider: the SSRF-safe HTTP client, HTTPS only, address check on each connection and redirect, size and time limits, attaching upstream credentials | parse package metadata, or send a credential to a host other than the one it belongs to |
 | `policy` | the decision for one version: serve or block, with the reason | do I/O, read the clock, import a package of mirror |
 | `ecosystem` | the adapter interface and the types of a package request | know a single package type |
 | `ecosystem/<type>` | one adapter each: `gomod`, `pypi`, `npm`, `oci`, `cargo`, `maven`, `nuget` | open a connection, write a file, decide policy |
@@ -58,6 +59,9 @@ row. Every row names only rows above it, so the table has no cycle.
 - `cmd/mirror` may import every package and passes the core to `repoapi`. No package under `internal/` imports `cmd/`.
 - Test files follow the same rows. A test that needs several packages lives next to `layers_test.go`.
 - Imports of the standard library and of dependencies are in [Rules a gate can check](#rules-a-gate-can-check).
+- The feed and the OIDC provider are not upstreams, and their calls still go through `upstream`. The OIDC provider is
+  a host the operator names, so `upstream` allows that exact host on a private address, HTTPS only. This is the
+  mechanism of option b in open decision 3 of `docs/concepts/03-security-defaults.md`.
 
 ## The adapter interface
 
@@ -79,8 +83,9 @@ type Adapter interface {
 	// Render writes the metadata in the form req asks for, without the versions in
 	// hidden, and with file URLs that point to base, the URL of this mirror.
 	Render(w io.Writer, req Request, md Metadata, hidden map[string]bool, base string) error
-	// Refuse returns status and body of a block, as the client of this type shows it.
-	Refuse(req Request, reason string) (status int, body []byte)
+	// Refuse returns status and body of a block or an error, as the client of this type
+	// shows it. code is a reason code of docs/concepts/04-policy-model.md.
+	Refuse(req Request, code, message string) (status int, body []byte)
 }
 
 type Request struct {
@@ -148,13 +153,14 @@ below), and whether `repodata/repomd.xml` is signed is not verified here.
 | | Repository port | Admin port |
 |---|---|---|
 | Routes from | `repoapi` | `adminapi`, `web` |
-| Routes | `/<type>/<name>/...` for every configured mirror, and a bare `/healthz` | `/api/v1/...`, the web UI and its static files, metrics, detailed health |
-| Callers | package clients with a token | users with a session, scripts with a token |
+| Routes | `/<type>/<name>/...` for every configured mirror, and a bare `/healthz` that answers without a token and carries no information | `/api/v1/...`, the web UI and its static files, metrics, detailed health |
+| Callers | package clients; every route but `/healthz` needs a token, unless open decision 1 of `docs/concepts/03-security-defaults.md` changes it | users with a session, scripts with a token |
 | Changes settings, users, or tokens | never | yes, through `service` |
-| Default address | all addresses | loopback |
+| Default address | all addresses; depends on open decision 2 of `docs/concepts/03-security-defaults.md` | loopback |
 | TLS, limits, timeouts | its own | its own |
 | Browser protection | none: no cookies, no forms | state-changing cross-origin requests are rejected ([`http.CrossOriginProtection`](https://pkg.go.dev/net/http#CrossOriginProtection)) |
 | Can be turned off | no | web UI and admin API separately; with both off the port is not opened |
+| Where a developer sees a block and asks for an exemption | | open decision in `docs/concepts/02-user-flows.md`: the web UI is on this port |
 
 Admin routes do not exist on the repository port. Three things hold this:
 
@@ -179,64 +185,64 @@ sequenceDiagram
     participant X as registry
     participant B as blob
     participant L as audit
-    C->>R: GET file
+    C->>R: ask for the file
     R->>S: request and token
-    S->>A: 1 token
-    A-->>S: 2 identity and its permissions
-    S->>E: 3 Parse
+    S->>A: 1 check the token
+    A-->>S: 2 who is calling and what it may read
+    S->>E: 3 parse the path
     S->>P: 4 decide by name
-    S->>E: 5 Metadata
-    E->>S: Fetcher.Get
-    S->>U: fetch metadata
-    U->>X: 6 HTTPS, address checked
-    S->>P: 7 decide left-pad 1.3.0
-    S->>U: 8 fetch file
-    U->>X: HTTPS, address checked
-    S->>B: bytes into a temporary file
-    S->>B: 9 compare hashes, then rename
-    S->>L: 10 record decision and download
-    S->>B: 11 open, hash checked again
-    B-->>C: file, through service and repoapi
+    S->>E: 5 read the metadata
+    E->>S: fetch through the core
+    S->>U: fetch the metadata
+    U->>X: 6 HTTPS to a checked address
+    S->>P: 7 decide for left-pad 1.3.0
+    S->>U: 8 fetch the file
+    U->>X: HTTPS to a checked address
+    S->>B: write a temporary file
+    S->>B: 9 compare the hashes and rename
+    S->>B: 10 open the blob and check its hash
+    S->>L: 11 write the audit log entry
+    S-->>C: send the file through repoapi
 ```
 
-| Step | Control | Acts in | When it fails |
+| Step | Control | Acts in | When it fails (codes of `docs/concepts/04-policy-model.md`) |
 |---|---|---|---|
-| 1 | Authentication. Only the limits on request size and rate in `repoapi` come before it. | `auth`, called by `service` | rejected; nothing is parsed or fetched |
+| 1 | Authentication, unless open decision 1 of `docs/concepts/03-security-defaults.md` changes it. Only the limits on request size and rate in `repoapi` come before it. | `auth`, called by `service` | rejected; nothing is parsed or fetched |
 | 2 | Permission of the token for this mirror | `auth`, called by `service` | rejected |
-| 3 | Only paths the protocol knows | adapter | not found; no upstream is asked |
-| 4 | Policy by name: private namespaces and deny lists | `policy` | block; a private name is never sent to an upstream |
-| 5, 6 | Upstream fetch through the SSRF-safe client: HTTPS only, public addresses only, every redirect checked again, size and time limits | `upstream` | block: unknown metadata is not served |
-| 7 | Policy for the version: cooldown, lists, exemptions, feed, in the order that `docs/concepts/04-policy-model.md` defines. A missing publish time blocks. | `policy` | block with the reason, in the form `Refuse` gives it |
-| 8 | Upstream fetch of the file, same client. Only a file the metadata names. | `upstream`, then `blob` | block |
-| 9 | Hash check against the metadata and against the hash record. The first sight writes the hash record. | `service` compares what `blob` computed | hard block and alert, with no override |
-| 10 | Audit log | `audit`, called by `service` | the request fails: no download without a record |
-| 11 | Blob store: the hash is checked before the file is handed out ([decision 0011](../decisions/0011-local-cache-and-safety-rules.md)) | `blob` | block |
+| 3 | Only paths the protocol knows | adapter | `not-found`; no upstream is asked |
+| 4 | Policy before any upstream request: private namespaces | `policy` | block `private-namespace`; the name is never sent to an upstream |
+| 5, 6 | Upstream fetch through the SSRF-safe client: HTTPS only, every redirect checked again, size and time limits, public addresses only unless open decision 3 of `docs/concepts/03-security-defaults.md` changes it | `upstream` | `upstream-unavailable` or `size-limit`: unknown metadata is not served |
+| 7 | Policy for the version: all checks, in the order that `docs/concepts/04-policy-model.md` defines. A missing publish time blocks. | `policy` | block with the reason code of the check, in the form `Refuse` gives it |
+| 8 | Upstream fetch of the file, same client. Only a file the metadata names. | `upstream`, then `blob` | `upstream-unavailable`, `size-limit`, or `storage-full` |
+| 9 | Hash check against the upstream metadata and against the hash record. The first sight writes the hash record. | `service` compares what `blob` computed | `download-mismatch`; against the hash record: block `hash-mismatch` and an alert, with no override |
+| 10 | Blob store: the hash is checked before the file is handed out ([decision 0011](../decisions/0011-local-cache-and-safety-rules.md)) | `blob` | `quarantined`, or the repair that `docs/concepts/09-storage-and-cache.md` defines |
+| 11 | Audit log entry, written before the first byte is sent | `audit`, called by `service` | `audit-unavailable`; nothing is sent |
 
-- No byte leaves before step 11 passed. mirror does not pass a file through while it downloads it.
+- No byte leaves before steps 10 and 11 passed. mirror does not pass a file through while it downloads it.
 - A cached file skips steps 8 and 9. Steps 1 to 7, 10, and 11 run on every request.
 - A metadata request runs steps 1 to 7 with a decision for every version, then `Render` hides the blocked ones.
 
 ## One admin change
 
-An admin lets `left-pad 1.3.0` through before its cooldown ends, by an exemption.
+An admin adds an exemption for `left-pad 1.3.0`.
 
 ```mermaid
 flowchart TD
-    W["web: form in the browser"] --> S
-    J["adminapi: request under /api/v1"] --> S
-    K["cmd/mirror: subcommand"] --> S
-    S["service: one operation, add exemption"] --> P1["1 auth: who is calling"]
-    P1 --> P2["2 auth: the role may do this"]
-    P2 --> P3["3 the input is valid: exact version, owner, reason, expiry"]
-    P3 --> P4["4 the setting is not fixed by the config file"]
-    P4 --> T["5 one transaction in store: the change and the audit event"]
-    T --> R["6 result to the caller: HTML, problem details, or text"]
+    W["web UI form"] --> S
+    J["admin API request"] --> S
+    K["command line"] --> S
+    S["service runs one operation"] --> P1["1 auth says who is calling"]
+    P1 --> P2["2 auth says the role may do this"]
+    P2 --> P3["3 the input is valid"]
+    P3 --> P4["4 the config file does not fix this setting"]
+    P4 --> T["5 one database transaction writes the change and the audit log entry"]
+    T --> R["6 the caller gets the result as HTML or JSON or text"]
 ```
 
 - A step that fails stops the operation: nothing is written, and the caller gets the reason.
 - Web UI, admin API, and command line call the same operation
-  ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)). Which identity a subcommand runs as is defined
-  in `docs/concepts/05-roles-and-auth.md`.
+  ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)). How a command on the host is authorized is
+  open decision 3 of `docs/concepts/05-roles-and-auth.md`.
 - Step 5 is one transaction, so no change exists without its audit event (depends on the open decision on the log).
 - The change is live for the next package request, without a restart.
 
@@ -272,7 +278,7 @@ The narrow forms:
      size limit. The [standard library](https://pkg.go.dev/compress) of Go 1.27 has no xz and no zstd reader.
    - The Go checksum database hashes the files inside a module zip, not the zip bytes
      ([`dirhash.Hash1`](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#Hash1)). Checking a module against it
-     means reading zip entries. This is the open case of `archive/*`, to be settled before the Go adapter is built.
+     means reading zip entries. This is the open case of `archive/*`; it is settled before the Go adapter is built.
    - The malware feed needs no archive: the [OSV export](https://google.github.io/osv.dev/data/) has single records.
 3. Templates. A gate cannot see what is HTML. Narrow form: no `text/template` in `cmd/` and `internal/`, and no
    conversion of a value that is not a constant to `template.HTML`, `template.JS`, `template.CSS`, or `template.URL`.
@@ -281,13 +287,14 @@ The narrow forms:
 
 | State | Where | What | Read and written by |
 |---|---|---|---|
-| Database | one encrypted SQLite file ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)) | settings that are not in the config file: mirrors, policies, lists, exemptions; users, roles, tokens; upstream credentials; hash records; parsed metadata; the list of blobs with size, last use, pin, and quarantine; feed entries; the audit log (open decision) | `store` only |
-| Blob files | the data directory | package files, and temporary files during a download | `blob` only |
+| Database | one encrypted SQLite file outside the storage folder ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)) | settings that are not in the config file: mirrors, policies, lists, exemptions; users, roles, tokens; upstream credentials; hash records; parsed metadata; the list of blobs with size, last use, pin, and quarantine; feed entries; the audit log (open decision) | `store` only |
+| Blob files | the storage folder | package files, files that are being downloaded, quarantined files | `blob` only |
 | Config file | a path the operator chooses | settings, and references to secrets, never the secrets | read by `config` at start; written only by `mirror config init` |
-| Key file | its own file, mode 0600 | the key of the database | read by `store` at start; created by the installer ([decision 0009](../decisions/0009-installer-subcommand.md)) |
+| Key file | its own file outside the storage folder, mode 0600 | the key of the database | read by `store` at start. `mirror serve` creates it at the first start, when neither the database nor the key file exists; the installer may create it earlier ([decision 0009](../decisions/0009-installer-subcommand.md)). A database without its key file: mirror refuses to start. |
 
 Tables, cache limits, cleanup, and the place of raw metadata documents are defined in
-`docs/concepts/09-storage-and-cache.md`; the settings are defined in `docs/concepts/07-configuration.md`.
+`docs/concepts/09-storage-and-cache.md`; the settings and the default paths are defined in
+`docs/concepts/07-configuration.md`.
 
 ## Open decisions
 
@@ -295,6 +302,6 @@ Tables, cache limits, cleanup, and the place of raw metadata documents are defin
 |---|---|---|
 | Where the package request runs | (a) in `service`, reached by `repoapi` through an interface, as written above; (b) a package of its own below `service`; (c) in `repoapi` | (a): the package detail screen needs the same decisions, and no package is added. (b) is equal in safety and adds one package. (c) puts the core into an HTTP package. |
 | Where the audit log is stored | (a) a table in the database; (b) an append-only file next to it | (a): one transaction for a change and its event, encrypted, searchable after an incident. (b) survives a lost database but needs its own search and encryption. |
-| OIDC: a library or own code on the standard library | either | Whichever is chosen takes its HTTP client from `upstream`. A library that builds its own client breaks the rule on HTTP clients and cannot be used. |
+| OIDC: a library or own code | open decision 1 of `docs/concepts/05-roles-and-auth.md` | Whichever is chosen takes its HTTP client from `upstream`. A library that builds its own client breaks the rule on HTTP clients and cannot be used. |
 | xz and zstd for APT and RPM indexes | (a) a dependency for each; (b) own decoders; (c) only upstreams that also offer gzip | none yet: decide before the RPM and APT adapters are built. (c) needs no new code, but the Debian format tells servers to offer only xz. |
-| Encryption of cached files from upstreams that need credentials | on or off | If on, it lives in `blob`; no row of the layer table changes. |
+| Encryption of cached files | open decision in `docs/concepts/09-storage-and-cache.md` | Every option lives in `blob`; no row of the layer table changes. |
