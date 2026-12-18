@@ -63,6 +63,7 @@ wrong, fix the gate in its own pull request.
 | `conflicts` | no merge conflict markers | a marker that was committed breaks the file |
 | `private` | no home paths, private IP addresses, email addresses, or session ids | the repository is public |
 | `tree` | no symlinks, no paths that differ only in case | Windows and macOS check them out wrongly |
+| `prose` | Markdown without marketing words, filler phrases, UK spellings, or a space before `%` | the part of the [writing style](style.md) a program can find; it holds for every author and every coding agent |
 | `links` | relative Markdown links and anchors resolve | a dead link is found before the reader finds it |
 | `agents` | skill copies equal their source; pointer files hold only `@AGENTS.md`; byte budgets; no HTML comments or hidden elements in files agents read | every agent reads the same rules, and no rule is hidden from the reviewer |
 | `workflows` | no `statuses: write`, no self-hosted runners, no `github.event.*` in `run:`, no language model that reads outsider text, no `pull_request_target` with the head of the pull request | the patterns `zizmor` does not reject |

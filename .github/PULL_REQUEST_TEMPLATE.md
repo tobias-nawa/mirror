@@ -41,7 +41,7 @@ Change type: <!-- exactly one word: bugfix | protocol | security | dependency | 
 
 <!-- Exactly one line `AI use:` below. Write `AI use: none`, or `AI use: <agent and model, what it did>`. With tools,
      include one line `Assisted-by: <agent>:<model>` per agent; the squash merge keeps this text, not the commits'
-     trailers. With `none`, no `Assisted-by:` line. Provenance, not a judgement. -->
+     trailers. With `none`, no `Assisted-by:` line. Provenance, not a judgment. -->
 
 AI use:
 
