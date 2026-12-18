@@ -35,22 +35,26 @@ planned design; the binary only prints its version today.
 
 1. The operator runs `mirror serve`. No config file is needed: the built-in defaults apply
    (`docs/concepts/03-security-defaults.md` lists them). The defaults contain no mirror.
-2. mirror creates the encrypted database, its key file, and the file with the setup code. Then it opens the
-   repository port, the user port, and the admin port. Without a config file each of them listens on loopback and
-   speaks plain HTTP (decision 0018).
+2. mirror creates the encrypted database, its key file, the file with the setup code, and its own CA with a server
+   certificate. Then it opens the repository port, the user port, and the admin port, each with TLS
+   ([decision 0019](../decisions/0019-tls-on-by-default.md)). Without a config file each listens on loopback; an
+   address for other machines is set in the config file ([flow 6](#6-headless-operation)). mirror prints the
+   address of the admin port, where the setup code is, and the fingerprint of the CA certificate.
 3. No user exists, so mirror is in setup mode: every page on the admin port leads to `setup-wizard`. The repository
    port answers every package request with 401, because no token exists, and nobody can log in on the user port.
 4. The operator reads the setup code from its file on the host and opens the admin port in a browser on the host, or
-   through an SSH tunnel from another machine.
+   through an SSH tunnel from another machine. The browser warns once, because it does not know the CA. The operator
+   compares the fingerprint the browser shows with the printed one and goes on only when they are equal.
 5. `setup-wizard`, step 1: the setup code, then name and password of the first admin, a local account.
-6. `setup-wizard`, step 2: the security defaults that are on, read only: login required, cooldown 3 days, block
+6. `setup-wizard`, step 2: the names under which clients reach mirror, which go into the server certificate, and
+   how TLS runs on each port. The four modes are the CA of mirror, which is preselected, a certificate and key of
+   the operator, a reverse proxy in front of mirror that ends TLS, and plain HTTP.
+7. `setup-wizard`, step 3: the security defaults that are on, read only: login required, cooldown 3 days, block
    without a publish time, every port on loopback. There is nothing to choose. A security admin changes them later on
    `security-defaults`.
-7. `setup-wizard`, step 3, optional: add the first mirror ([flow 2](#2-add-an-upstream-as-a-mirror)).
-8. The wizard ends on `login`. After the login the admin sees `dashboard`. Setup mode ends when the first admin
+8. `setup-wizard`, step 4, optional: add the first mirror ([flow 2](#2-add-an-upstream-as-a-mirror)).
+9. The wizard ends on `login`. After the login the admin sees `dashboard`. Setup mode ends when the first admin
    exists; mirror deletes the setup code.
-9. To serve other machines, the operator gives the repository port and the user port an address in the config file,
-   each with one of the three TLS modes ([flow 6](#6-headless-operation)).
 
 | What can go wrong | Result |
 |---|---|
@@ -58,10 +62,10 @@ planned design; the binary only prints its version today.
 | A database exists and its key file is missing or unreadable | mirror does not start; it never creates a new key for an existing database |
 | One of the ports is in use | mirror does not start; it never runs without a port that is turned on |
 | The browser runs on another machine | no connection: the admin port is on loopback until the operator sets another address for it |
+| The fingerprint in the browser differs from the printed one | the browser is not connected to this mirror; the operator stops and does not enter the setup code |
 | The setup code is wrong | the wizard creates no account |
 | Another account on the host opens the wizard first | it cannot read the file with the setup code, so it creates no account |
 | The password breaks a rule of `docs/concepts/05-roles-and-auth.md` | the wizard names the rule and creates no account |
-| The wizard is closed before step 1 is saved | no account exists and setup mode stays |
 
 ## 2. Add an upstream as a mirror
 
@@ -95,14 +99,14 @@ planned design; the binary only prints its version today.
 ## 3. Connect a client
 
 - Actor: developer for their own machine, admin for a pipeline.
-- Precondition: a mirror exists. A client on another machine needs the repository port on an address it can reach,
-  which takes one of the three TLS modes ([flow 6](#6-headless-operation)). Such a client uses `https`, as in the
-  snippets, unless the operator chose plain HTTP.
+- Precondition: a mirror exists. A client on another machine needs the repository port on an address it can reach
+  and a name for it that is in the server certificate.
 - Screens: `login`, `client-setup`, `tokens`. A developer uses the user web UI, an admin the admin web UI.
 - Commands: `mirror token create --name <name>`.
 
 1. `client-setup`, open to every role: choose the mirror. The page shows the snippet for its package type, with the
-   address under which clients reach the repository port.
+   address under which clients reach the repository port. It offers the CA certificate as a file and, per client,
+   the setting that makes the client trust it. No snippet turns verification off.
 2. `tokens`: a developer creates a personal pull token on the user web UI. An admin creates a machine pull token on
    the admin web UI, with a name such as `ci-build`. A pull token is read only, works on the repository port only,
    and expires after 90 days unless another date is set. It is shown once.
@@ -143,11 +147,21 @@ login token
 password <token>
 ```
 
+With the CA of mirror, the client also needs the CA certificate:
+
+| Client | Trusts the CA certificate through |
+|---|---|
+| npm | `cafile=<path>` in `.npmrc` ([npm docs](https://docs.npmjs.com/cli/v11/using-npm/config#cafile)) |
+| pip | `cert = <path>` under `[global]` in `pip.conf` ([pip docs](https://pip.pypa.io/en/stable/topics/https-certificates/#using-a-specific-certificate-store)) |
+| `go` | the certificate store of the operating system; `SSL_CERT_FILE` names a file that replaces that store ([crypto/x509](https://pkg.go.dev/crypto/x509#SystemCertPool)) |
+
 | What can go wrong | Result |
 |---|---|
+| The client does not trust the CA certificate | the client ends the connection before it sends the token; set the trust setting above and leave verification on |
+| The client uses a name that is not in the server certificate | the client ends the connection; an admin adds the name to the names of mirror, and mirror issues a new server certificate |
 | The token is missing, wrong, expired, or revoked | 401 on every request; the answer does not say whether the package exists |
 | The token was not copied while it was shown | it cannot be shown again; create a new one and revoke the old one |
-| A `go` client uses the repository port over plain HTTP, on loopback or on a port in plain HTTP mode | `go` sends credentials only over HTTPS ([Go modules reference](https://go.dev/ref/mod#private-module-proxy-auth)), so the request gets 401; give the port a certificate or a reverse proxy that ends TLS |
+| A `go` client uses a repository port in plain HTTP mode | `go` sends credentials only over HTTPS ([Go modules reference](https://go.dev/ref/mod#private-module-proxy-auth)), so the request gets 401; choose another TLS mode for the port |
 | `GOPROXY` lists a second entry, such as `direct` | `go` asks the next entry after a 404 or 410 ([Go modules reference](https://go.dev/ref/mod#goproxy-protocol)), so a module that mirror answers with `not-found` comes from a source that mirror neither checks nor records; the snippet has one entry |
 | The client keeps another index, such as `extra-index-url` in pip | those requests bypass mirror; blocking direct access to registries is a network setting of the operator |
 
@@ -233,46 +247,48 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 | What can go wrong | Result |
 |---|---|
 | mirror has never seen the package | the block form takes package type, name, and version typed by hand; the deny entry applies to the first request |
-| A version was served before the block | mirror cannot take it back from a client; the audit log lists every token that pulled it |
 | Several mirrors of the package type serve the package | a deny entry on the package type covers all of them; one on a mirror covers that mirror |
 | The deny list has entries from the config file | they are read only in the admin web UI; the admin web UI adds entries of its own, and all of them apply |
-| The admin web UI is off | the operator writes the deny entry into the config file, runs `mirror config check`, and reloads the file; the audit log is read through the admin API. With the admin API off as well, see the [open decisions](#open-decisions) |
+| The admin web UI is off | the operator writes the deny entry into the config file, runs `mirror config check` and `mirror config reload`; the audit log is read through the admin API. With the admin API off as well, see the [open decisions](#open-decisions) |
 
 ## 6. Headless operation
 
 - Actor: operator.
 - Precondition: mirror is installed and the operator has a shell on the host.
 - Screens: none.
-- Commands: `mirror config init`, `mirror config check`, `mirror config show`, `mirror user add`,
-  `mirror token create`, `mirror serve`. `docs/concepts/07-configuration.md` has every command, flag, and key.
+- Commands: `mirror config init`, `mirror config check`, `mirror config show`, `mirror config reload`,
+  `mirror user add`, `mirror token create`, `mirror serve`. `docs/concepts/07-configuration.md` has every command,
+  flag, and key.
 
 1. `mirror config init --output <path>` writes a commented config file with the built-in defaults. Every later
    command finds the file through `--config <path>` or the environment variable `MIRROR_CONFIG`.
 2. Edit the file: turn off the user web UI and the admin web UI, then add mirrors, policies, allow and deny entries,
    and exemptions. A secret is written as a reference to a file or an environment variable. The file format is an
    open decision, so no syntax is shown here.
-3. For every port that other machines reach, set its address and one of three TLS modes (decision 0018): a
-   certificate with its key, a reverse proxy in front of mirror that ends TLS, or plain HTTP by an explicit setting.
-   In plain HTTP mode tokens, passwords, and session cookies cross the network in clear text, and mirror logs a
-   warning at every start.
+3. Set the names under which clients reach mirror and an address for every port that other machines reach. TLS
+   needs no setting: every port uses a certificate from the CA of mirror. The other modes are set per port: a
+   certificate and key of the operator, a reverse proxy in front of mirror that ends TLS, or plain HTTP. In plain
+   HTTP mode tokens, passwords, and session cookies cross the network in clear text, and mirror logs a warning at
+   every start and reload.
 4. `mirror config check` reads the file and starts nothing. It exits with 0, or prints every finding with its line
    and exits with 1.
 5. `mirror token create --name ci-build` prints a pull token for a client, once. When a web UI or an API stays on,
    `mirror user add <name> --role <role>` creates its users.
-6. `mirror serve` starts mirror. The routes of a web UI that is turned off are not registered. A port with its web
-   UI and its API both off is not opened. The repository port cannot be turned off.
+6. `mirror serve` starts mirror and prints the fingerprint of the CA certificate. The routes of a web UI that is
+   turned off are not registered. A port with its web UI and its API both off is not opened. The repository port
+   cannot be turned off.
 7. `mirror config show` prints the effective value of every setting and where it comes from, without secrets.
-8. Connect a client with the snippets of [flow 3](#3-connect-a-client) and run an install.
-9. To change a setting later: edit the file, run `mirror config check`, and reload it while mirror runs. The reload
-   checks the whole file first and writes the changed keys to the audit log. The few settings that need a restart
-   and the reload command are in `docs/concepts/07-configuration.md`.
+8. Give the clients the CA certificate. It is a file on the host; `docs/concepts/07-configuration.md` says where
+   and names the command that prints its path and fingerprint. The CA key next to it never leaves the host.
+9. Connect a client with the snippets and the trust settings of [flow 3](#3-connect-a-client) and run an install.
+10. To change a setting later: edit the file, run `mirror config check`, then `mirror config reload` while mirror
+    runs. The reload checks the whole file first and writes the changed keys to the audit log. The few keys that
+    need a restart are in `docs/concepts/07-configuration.md`.
 
 | What can go wrong | Result |
 |---|---|
-| The file has an unknown key such as `cooldwon`, or a value of the wrong type | the check fails and `mirror serve` does not start; both print the line and the reason |
-| `version` is missing or not known to this binary | the same |
+| The file has an unknown key such as `cooldwon`, a value of the wrong type, or a `version` this binary does not know | the check fails and `mirror serve` does not start; both print the line and the reason |
 | A secret is written as a plain value, or its reference points to a missing file or an unset environment variable | the same; the message names the key and never the value |
-| A port has an address other than loopback and none of the three TLS modes is set | the same; the message names the port and the three settings. Nothing falls back to plain HTTP by itself |
 | An exemption in the file has no expiry time or names a version range | the check fails |
 | An exemption in the file has expired | a warning; the exemption has no effect |
 | `mirror config init` finds a file at the path | it writes nothing and exits with 1 |
@@ -289,7 +305,7 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 | 3. Connect a client | `login`, `client-setup`, `tokens` | `mirror token create` |
 | 4. A version is blocked | `login`, `blocked-page`, `package-detail`, `exemptions` | `mirror config check` for the entry in the file |
 | 5. Incident response | `package-detail`, `audit-log`, `tokens`, `quarantine-queue` | `mirror config check` for the entry in the file, `mirror token revoke` |
-| 6. Headless operation | none | `mirror config init`, `mirror config check`, `mirror config show`, `mirror user add`, `mirror token create`, `mirror serve` |
+| 6. Headless operation | none | `mirror config init`, `mirror config check`, `mirror config show`, `mirror config reload`, `mirror user add`, `mirror token create`, `mirror serve` |
 
 Each screen is planned as `docs/screens/<name>.md`. A screen on both web UIs shows on the user web UI only what a
 reader or a developer may do.
@@ -308,5 +324,7 @@ reader or a developer may do.
   [decision 0015](../decisions/0015-three-ports.md), on the user port.
 - A security admin approves their own request in an installation with one person: open decision 4 of
   `docs/concepts/05-roles-and-auth.md`.
-- Commands for the deny list and the audit log with the admin web UI and the admin API off (flow 5), the config
-  file format (flow 6), and the port numbers: the open decisions of `docs/concepts/07-configuration.md`.
+- Reading the audit log with the admin web UI and the admin API off (flow 5), the config file format (flow 6),
+  and the port numbers: the open decisions of `docs/concepts/07-configuration.md`.
+- Name constraints that limit the CA certificate to the names of this mirror: not decided; they have to be tested
+  with the real clients first.
