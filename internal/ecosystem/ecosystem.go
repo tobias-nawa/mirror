@@ -73,6 +73,9 @@ type Version struct {
 	// Files is nil when the document that was read lists no files of the version, as a version list does. The
 	// files are then read and checked on the request for a file.
 	Files []File
+	// InstallScript is true when the metadata says that installing the version runs code of the package
+	// (check 5 of docs/concepts/04-policy-model.md). Only package types with such a flag set it.
+	InstallScript bool
 }
 
 // File is one file of a version.
