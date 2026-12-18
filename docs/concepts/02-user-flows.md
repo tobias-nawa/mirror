@@ -23,6 +23,8 @@ planned design; the binary only prints its version today.
 - A block or an error carries a reason code and a message as `docs/concepts/04-policy-model.md` defines them. A
   setting is named by its key in `docs/use/config-reference.md`.
 - Every step that changes something writes an entry to the audit log.
+- The flows describe one node. A single node is a cluster of one; issue
+  [#110](https://github.com/tobias-nawa/mirror/issues/110) holds what several nodes change.
 - Every step on a screen can also be done in the config file, on the command line, or through the API of the same
   port ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)).
 
@@ -37,14 +39,15 @@ planned design; the binary only prints its version today.
 1. The operator runs `mirror serve`. No config file is needed: the built-in defaults apply
    (`docs/concepts/03-security-defaults.md` lists them). The defaults contain no mirror.
 2. mirror creates the encrypted database, its key file, the file with the setup code, and its own CA with a server
-   certificate. Then it opens the repository port (6477), the user port (6478), and the admin port (7377), each
+   certificate. Then it opens the repository port (6477), the user port (5477), and the admin port (4477), each
    with TLS ([decision 0019](../decisions/0019-tls-on-by-default.md)). The numbers are defaults
-   ([decision 0022](../decisions/0022-port-numbers.md)). Without a config file each port listens on loopback; an
-   address for other machines is set in the config file ([flow 6](#6-headless-operation)). mirror prints the
-   address of the admin port, where the setup code is, and the fingerprint of the CA certificate.
+   ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)); the cluster port and the metrics port stay
+   closed. Without a config file each open port listens on loopback; an address for other machines is set in the
+   config file ([flow 6](#6-headless-operation)). mirror prints the address of the admin port, where the setup code
+   is, and the fingerprint of the CA certificate.
 3. No user exists, so mirror is in setup mode: every page on the admin port leads to `setup-wizard`. The repository
    port answers every package request with 401, because no token exists, and nobody can log in on the user port.
-4. The operator reads the setup code from its file on the host and opens `https://localhost:7377/` in a browser on
+4. The operator reads the setup code from its file on the host and opens `https://localhost:4477/` in a browser on
    the host, or through an SSH tunnel from another machine. The browser warns once, because it does not know the CA.
    The operator compares the fingerprint the browser shows with the printed one and goes on only when they are
    equal. This page and every other page of the two web UIs exist in English and German; the language follows the
@@ -272,7 +275,7 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 ## 6. Headless operation
 
 - Actor: operator.
-- Precondition: mirror is installed and the operator has a shell on the host.
+- Precondition: mirror is installed, and the operator has a shell on the host and may open the local socket.
 - Screens: none.
 - Commands: `mirror config init`, `mirror config check`, `mirror config show`, `mirror config reload`,
   `mirror user add`, `mirror token create`, `mirror serve`, `mirror update`. `docs/concepts/07-configuration.md` has
@@ -285,25 +288,26 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
    variable. The file is a strict subset of TOML ([decision 0020](../decisions/0020-config-file-format.md)); its
    syntax is not repeated here.
 3. Set the names under which clients reach mirror (`tls.names`) and an address for every port that other machines
-   reach (`<port>.addresses`). The port numbers 6477, 6478, and 7377 can be changed (`<port>.port`). TLS needs no
+   reach (`<port>.addresses`). The port numbers 6477, 5477, and 4477 can be changed (`<port>.port`). TLS needs no
    setting: every port uses a certificate from the CA of mirror. The other modes are set per port (`<port>.tls`): a
    certificate and key of the operator, a reverse proxy in front of mirror that ends TLS, or plain HTTP. In plain
    HTTP mode tokens, passwords, and session cookies cross the network in clear text, and mirror logs a warning at
    every start and reload.
 4. `mirror config check` reads the file and starts nothing. It exits with 0, or prints every finding with its line
    and exits with 1.
-5. `mirror token create --name ci-build` prints a pull token for a client, once. When a web UI or an API stays on,
-   `mirror user add <name> --role <role>` creates its users.
-6. `mirror serve` starts mirror and prints the fingerprint of the CA certificate. The routes of a web UI that is
+5. `mirror serve` starts mirror and prints the fingerprint of the CA certificate. The routes of a web UI that is
    turned off are not registered. A port with its web UI and its API both off is not opened. The repository port
    cannot be turned off.
+6. `mirror token create --name ci-build` prints a pull token for a client, once. When a web UI or an API stays on,
+   `mirror user add <name> --role <role>` creates its users. Both reach the running mirror through the local socket
+   ([Operate on the host](#operate-on-the-host)).
 7. `mirror config show` prints the effective value of every setting and where it comes from, without secrets.
 8. Give the clients the CA certificate. It is a file on the host; `docs/concepts/07-configuration.md` says where
    and names the command that prints its path and fingerprint. The CA key next to it never leaves the host.
 9. Connect a client with the snippets and the trust settings of [flow 3](#3-connect-a-client) and run an install.
-10. To change a setting later: edit the file, run `mirror config check`, then `mirror config reload` while mirror
-    runs. The reload checks the whole file first and writes the changed keys to the audit log. The few keys that
-    need a restart are in `docs/concepts/07-configuration.md`.
+10. To change a setting later: edit the file, run `mirror config check`, then `mirror config reload`, which reaches
+    the running mirror through the local socket. The reload checks the whole file first and writes the changed keys
+    to the audit log. The few keys that need a restart are in `docs/concepts/07-configuration.md`.
 11. mirror checks once a day for a new version and reports it in the log and as an alert. The operator installs it
     with `mirror update` ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)); issue
     [#105](https://github.com/tobias-nawa/mirror/issues/105) defines the steps.
@@ -315,9 +319,25 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 | An exemption in the file has no expiry time or names a version range | the check fails |
 | An exemption in the file has expired | a warning; the exemption has no effect |
 | `mirror config init` finds a file at the path | it writes nothing and exits with 1 |
+| A command that needs the running mirror is run while mirror is stopped | the command says so and changes nothing; no command opens the database next to the server |
 | The operator skips the check | `mirror serve` and the reload run the same check |
 | The file is broken at a reload | nothing changes: the running settings stay in force, and the error names the line and the reason |
 | A key is in the file and was changed in a web UI before | the file wins; the web UI shows the key read only |
+
+## Operate on the host
+
+- The commands of flow 6 and the terminal UI reach the running mirror through a local socket
+  ([decision 0034](../decisions/0034-local-socket-for-commands.md)). Whoever may open the folder of the socket acts
+  as an operator, and the audit log entry names the operating system user where the system reports it. A command
+  that only reads or checks a file, such as `mirror config check`, works without a running mirror.
+- The terminal UI shows what the operator of the machine needs: status, cluster, updates, database and backups,
+  and certificates ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). Every action in it is also a
+  command. Issue [#111](https://github.com/tobias-nawa/mirror/issues/111) holds the details.
+- Alerts at night: mirror sends nothing itself. A monitoring system reads the status endpoint on the admin port
+  and the metrics port, which is off by default
+  ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)). Issue
+  [#109](https://github.com/tobias-nawa/mirror/issues/109) lists the alerts.
+- Adding a node is a matter of issue [#110](https://github.com/tobias-nawa/mirror/issues/110).
 
 ## Flows, screens, and commands
 
