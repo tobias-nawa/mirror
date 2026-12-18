@@ -68,7 +68,7 @@ The template has these sections. Fill in each one; write `none` or `n/a` where i
 |---|---|
 | `Closes #n` | The issue this pull request finishes. Delete the line for a small change without an issue. |
 | What and why | What changes and why this way. Then `Change type:` with one word: `bugfix`, `protocol`, `security`, `dependency`, or `none`. |
-| Prior art | Required for protocol, security, and dependency changes. See the skill `research-before-building`. |
+| Sources | Required for protocol, security, and dependency changes: the specifications and official documentation the change relies on. See the skill `research-before-building`. |
 | Security | New attack surface, dependency, setting, or changed default. A changed default needs an accepted issue and a record in `docs/decisions/`. |
 | Checks | The checklist, the platforms you tested on, and the last lines of `just ready`. |
 | AI use | One line: `AI use: none` or `AI use: <agent and model, what it did>`, plus one `Assisted-by:` line per agent. |
