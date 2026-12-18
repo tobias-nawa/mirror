@@ -22,21 +22,24 @@ Names in backticks such as `cache.mode` are working names. `docs/use/config-refe
 
 | Setting | Default | Admin can change | Reason | Source |
 |---|---|---|---|---|
-| Login for the web UI and the admin API | required, no anonymous access | open (1) | Every change of policy, users, or tokens belongs to a user or a token. | [0008](../decisions/0008-teams-from-the-first-version.md) |
+| Login on the user port and the admin port, for the web UIs and the APIs | required, no anonymous access | open (1) | Every request, and every change of policy, users, or tokens, belongs to a user or a token. | [0008](../decisions/0008-teams-from-the-first-version.md) |
 | Token on the repository port | required for every request except the bare health endpoint | open (1) | A machine without a token cannot read packages, fill the cache, or make mirror send requests to an upstream. | [0008](../decisions/0008-teams-from-the-first-version.md) |
-| Address of the admin port | loopback | yes | Administration is not reachable from the network until an admin decides so. | [0004](../decisions/0004-two-ports.md) |
-| Address of the repository port | all addresses of the host; depends on open decision 2 | stricter only | Package clients on other machines must reach it. The port is read only, needs a token, and has no admin route. | [0004](../decisions/0004-two-ports.md) |
-| Admin routes on the repository port | none | no | A package client, or whoever steals its token, cannot reach a route that changes settings. | [0004](../decisions/0004-two-ports.md), [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 5 |
-| Bare health endpoint `/healthz` on the repository port | answers without a token and carries no information | no | A load balancer can see that mirror runs, and the answer tells an attacker nothing about versions, mirrors, or settings. | [0004](../decisions/0004-two-ports.md), `docs/concepts/06-architecture.md` |
-| TLS on the two ports | not decided | open (2) | Tokens and passwords cross the network on both ports. | none yet |
-| Web UI (`web.enabled`) | on, on the admin port only | stricter only: off removes its routes | The web UI adds no route to the repository port. It is behind the login and the loopback address of the admin port. | [0002](../decisions/0002-server-rendered-web-ui.md), [0004](../decisions/0004-two-ports.md) |
+| Address of the repository port | loopback | yes | Without a config file no token crosses a network. Serving other machines is a written choice, and the TLS rule below then applies. | [0016](../decisions/0016-tls-off-loopback.md) |
+| Address of the user port | loopback | yes | The same as for the repository port: passwords and session cookies stay on the host until an admin opens the port. | [0015](../decisions/0015-three-ports.md), [0016](../decisions/0016-tls-off-loopback.md) |
+| Address of the admin port | loopback | yes | Administration is not reachable from the network until an admin decides so. | [0015](../decisions/0015-three-ports.md) |
+| TLS on a port that listens on an address other than loopback | required: a certificate and key for that port, or the setting of that port that says a reverse proxy in front of mirror ends TLS. With neither, mirror does not start. A port on loopback speaks plain HTTP. | no. The two ways to meet the rule are settings. | A token, password, or session cookie crosses a network in clear text only where the operator wrote that choice down. | [0016](../decisions/0016-tls-off-loopback.md) |
+| Proxy addresses that mirror trusts for the client address | none: the client address is the address of the connection | yes: an admin lists the addresses of the reverse proxy | A client cannot write an address of its choice into the audit log through a header. | [0016](../decisions/0016-tls-off-loopback.md) |
+| Routes that change policy, mirrors, users, login settings, or the tokens of other users | on the admin port only | no | A package client, a stolen pull token, or a stolen admin password used on the user port cannot change a setting. | [0015](../decisions/0015-three-ports.md), [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 5 |
+| User web UI and user API | on, on the user port | stricter only: each can be turned off. A port with both off is not opened. | They offer what a reader or a developer may do and have no route that changes settings. | [0015](../decisions/0015-three-ports.md) |
+| Admin web UI and admin API | on, on the admin port | stricter only: each can be turned off. A port with both off is not opened. | They are behind the login and the loopback address of the admin port. | [0015](../decisions/0015-three-ports.md), [0002](../decisions/0002-server-rendered-web-ui.md) |
+| Bare health endpoint `/healthz` on the repository port and the user port | answers without a token and carries no information. Metrics and detailed health are on the admin port only. | no | A load balancer can see that mirror runs, and the answer tells an attacker nothing about versions, mirrors, or settings. | [0015](../decisions/0015-three-ports.md), `docs/concepts/06-architecture.md` |
 | Token expiry | 90 days; 365 days at most | 05 | A forgotten or leaked token stops working by itself. | `docs/concepts/05-roles-and-auth.md` |
 | Session lifetime and idle timeout | 12 hours after login; 30 minutes without a request | 05 | A stolen cookie has an end, and an unattended browser logs itself out. | `docs/concepts/05-roles-and-auth.md` |
 | Session cookie flags | `Secure`, `HttpOnly`, `SameSite=Strict`, and the `__Host-` prefix | no | The cookie is not sent over plain HTTP, cannot be read by a script, and is not sent on a request that another site started. | `docs/concepts/05-roles-and-auth.md` |
 | Password length of a local account | at least 15 characters | 05 | The password is the only factor of a local account. | `docs/concepts/05-roles-and-auth.md` |
 | Failed logins | after 5 failures in a row the wait doubles from 30 seconds up to 1 hour; after 100 the password is disabled | 05 | Guessing a password online is slowed down and then stopped. | `docs/concepts/05-roles-and-auth.md` |
 | Break-glass session | 1 hour at most, 15 minutes idle; every attempt raises an alert | 05 | The account that works without OIDC is not used for daily work, and a use nobody planned is seen. | `docs/concepts/05-roles-and-auth.md` |
-| Cooldown | 3 days, see [cooldown per package type](#cooldown-per-package-type) | yes, per package type and per mirror | Most hijacked releases are found and removed within 3 days. A version held back that long never reaches a client. | [0005](../decisions/0005-default-cooldown.md) |
+| Cooldown | 3 days, see [cooldown per package type](#cooldown-per-package-type) | yes, per package type, per mirror, and per package. A package cooldown can be shorter or longer than the cooldown of its mirror; a shorter one needs a reason. | Most hijacked releases are found and removed within 3 days. A version held back that long never reaches a client. | [0005](../decisions/0005-default-cooldown.md), [0017](../decisions/0017-operators-set-their-policy.md) |
 | Version with no publish time | blocked; only an exemption or an allow entry lifts the check | no | The publish time is optional in several protocols: `upload-time` in PyPI, `pubtime` in Cargo, `Time` in Go, `published` in NuGet. A version let through without one would skip the cooldown. | [0005](../decisions/0005-default-cooldown.md), [PEP 700](https://peps.python.org/pep-0700/), [Cargo registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html), [Go modules reference](https://go.dev/ref/mod), [NuGet package metadata](https://learn.microsoft.com/en-us/nuget/api/registration-base-url-resource) |
 | File with no hash in the upstream metadata | blocked | no | There is nothing to verify the file against. PyPI permits an empty `hashes` entry. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 1, [PEP 691](https://peps.python.org/pep-0691/) |
 | Hash check | before every serve, against the upstream metadata and the hash record | no | A corrupted or replaced file never leaves mirror. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 1, [0011](../decisions/0011-local-cache-and-safety-rules.md) |
@@ -45,8 +48,8 @@ Names in backticks such as `cache.mode` are working names. `docs/use/config-refe
 | Maximum feed age | 24 hours (starting value) | yes | A version that the feed reports is served for at most this long after the report. 24 hours is shorter than the cooldown, so a version that leaves the cooldown was checked against feed data that covers at least its first 2 days. A shorter value stops every serve sooner when the feed is down. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 2, `docs/concepts/04-policy-model.md` |
 | Feed data missing or older than the maximum feed age | every version is blocked | no | A feed that was not read says nothing about a version, so mirror cannot treat the version as clean. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 2 |
 | Private namespaces | none declared; a declared one is never asked from an upstream | stricter only: an admin declares them. The rule for a declared one has no setting. | mirror cannot know which names are internal. Without the rule, an attacker who publishes a public package under an internal name gets it installed in place of the internal one. | [GitHub on npm substitution attacks](https://github.blog/security/supply-chain-security/avoiding-npm-substitution-attacks/) |
-| Exemptions | none; each one names one exact version and has an owner, a reason, an expiry date, and an audit log entry. It lifts the publish time check and the cooldown, nothing else. | yes: an admin adds one. Its form has no setting. | A security fix must get through the cooldown. An exemption for a whole package or a version range would also let a later hijacked release through. | [0005](../decisions/0005-default-cooldown.md), `docs/concepts/04-policy-model.md` |
-| Allow list | empty | yes: an admin adds entries. Whether an entry may name a whole package is an open decision of `docs/concepts/04-policy-model.md`. | An allow entry lifts the publish time check and the cooldown. No package skips them because of its name until an admin writes an entry with a reason. | `docs/concepts/04-policy-model.md` |
+| Exemptions | none; each one names one exact version and has an owner, a reason, an expiry date, and an audit log entry. It lifts the publish time check and the cooldown, nothing else. | yes: an admin adds one. Its form has no setting. | A security fix must get through the cooldown. An exemption for a whole package or a version range would also let a later hijacked release through. | [0005](../decisions/0005-default-cooldown.md), [0017](../decisions/0017-operators-set-their-policy.md), `docs/concepts/04-policy-model.md` |
+| Allow list | empty | yes: an admin adds an entry for a package or for one exact version. Every entry needs a reason. | An allow entry lifts the publish time check and the cooldown, and no other check. An entry for a whole package also lets a later hijacked release of it past the cooldown, so none exists until an admin writes one. The feed, the deny list, and the hash record still apply to it. | [0017](../decisions/0017-operators-set-their-policy.md), `docs/concepts/04-policy-model.md` |
 | Install scripts (npm) | flagged, not blocked | stricter only: an admin can block flagged versions (`policy.install_scripts`) | mirror never unpacks an archive, so the flag is what the metadata says (`hasInstallScript`). npm also compiles a package that has a `binding.gyp` file and no install script, so a block on the flag stops packages that build at install and can still miss code that runs then. The cooldown and the feed apply to both. | [npm scripts](https://docs.npmjs.com/cli/v11/using-npm/scripts), [npm package metadata](https://github.com/npm/registry/blob/main/docs/responses/package-metadata.md) |
 | Dry run | off: a policy blocks from the moment it is saved | yes: an admin can turn it on globally, for a package type, or for a mirror | Dry run serves what the publish time check and the cooldown would block, so it is never the default. It changes no other check. It lets an admin watch a new cooldown before it stops builds. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 2, `docs/concepts/04-policy-model.md` |
 | Upstream scheme | HTTPS only | open (3) | Someone between mirror and the upstream cannot read credentials or change the metadata that carries the hashes. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 4 |
@@ -64,15 +67,16 @@ Names in backticks such as `cache.mode` are working names. `docs/use/config-refe
 | Audit log | append only; cleanup never removes an entry | no | After an incident the log says who pulled a version, also when someone wants to hide it. | [0011](../decisions/0011-local-cache-and-safety-rules.md), [0008](../decisions/0008-teams-from-the-first-version.md) |
 | Audit log entry for a served file | written after the hash check and before the first byte is sent; if it cannot be written, the request fails | no | No file leaves mirror without a record of who got it. | `docs/concepts/09-storage-and-cache.md` |
 | Database file | encrypted; the key is in a separate file that only the service user can read (mode 0600) | no | A copy of the database file, for example from a backup, cannot be read without the key file. | [0003](../decisions/0003-sqlite-encrypted-store.md) |
-| Secrets in the database | each field encrypted again with AES-GCM; never returned by the admin API | no | Someone who reads the open database or calls the admin API still gets no upstream credential. | [0003](../decisions/0003-sqlite-encrypted-store.md), [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 6 |
+| Secrets in the database | each field encrypted again with AES-GCM; never returned by an API | no | Someone who reads the open database or calls an API still gets no upstream credential. | [0003](../decisions/0003-sqlite-encrypted-store.md), [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 6 |
 | Secrets in the config file | none: the file names a file path or an environment variable | no | A config file is copied, committed, and pasted into tickets. | [0007](../decisions/0007-config-file-equal-to-web-ui.md) |
 | Secrets in logs, API responses, and error messages | never written | no | Logs and error messages travel further than the database. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 6 |
 | Broken config file or unreadable policy | mirror does not start and names the line and the reason | no | A config that is only partly read could run with a control missing. | [0007](../decisions/0007-config-file-equal-to-web-ui.md), [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 2 |
 
 ## Cooldown per package type
 
-An admin can change the cooldown per package type and per mirror
-([decision 0005](../decisions/0005-default-cooldown.md)).
+An admin can change the cooldown per package type, per mirror, and per package
+([decision 0005](../decisions/0005-default-cooldown.md),
+[decision 0017](../decisions/0017-operators-set-their-policy.md)).
 
 | Package type | Cooldown | Reason | Source |
 |---|---|---|---|
@@ -93,36 +97,30 @@ three steps ([AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 3
 
 A rule with "no" gets a setting only through the same three steps.
 
-On an installation, an admin changes a value in the config file or the web UI, within what the column "Admin can
-change" says. That needs no issue and no record.
+On an installation, an admin changes a value in the config file or the admin web UI, within what the column "Admin
+can change" says. That needs no issue and no record.
 
 ## Open decisions
 
-These are for the maintainer to decide. The default in a row marked "open" holds for every option listed here; the
-address of the repository port depends on decision 2.
+These are for the maintainer to decide. The default in a row marked "open" holds for every option listed here. The
+numbers stay as they are, because other documents cite them.
 
 ### 1. Can the login or the token be turned off?
 
 | Option | Trade-off |
 |---|---|
-| a. No setting for either | A closed test network still needs a token on every client. |
-| b. A setting for the repository port only | A client without a token can read every cached package of that mirror. A fetch from an upstream still needs a token. |
-| c. A setting for both ports | With the login off, whoever reaches the admin port controls mirror. |
+| a. No setting on any port | A closed test network still needs a token on every client. |
+| b. A setting for the repository port only, off by default | A client without a token can read every cached package of that mirror, and the audit log names an address for such a pull, not a token. A fetch from an upstream still needs a token. |
+| c. Settings for all three ports | With the login off, whoever reaches the admin port controls mirror, and no change belongs to a user. |
 
-Recommendation: a, because every request then belongs to a token or a user and the audit log has no anonymous entries.
+Recommendation: b, because [decision 0017](../decisions/0017-operators-set-their-policy.md) answers "may an admin
+configure this" with a strict default and a setting, and who may read packages is a rule of the operator. The login on
+the user port and the admin port gets no setting: every change must belong to a user or a token
+([decision 0008](../decisions/0008-teams-from-the-first-version.md)).
 
-### 2. TLS on the two ports
+### 2. TLS on the ports
 
-The session cookie is `Secure` (`docs/concepts/05-roles-and-auth.md`). On an address other than loopback, nobody can
-log in to the admin port over plain HTTP, whatever the option.
-
-| Option | Trade-off |
-|---|---|
-| a. Plain HTTP unless a certificate is configured | Without configuration, tokens cross the network in clear text. |
-| b. A port on a non-loopback address needs a certificate, or a setting that says a reverse proxy in front of mirror ends TLS | Without a config file the repository port cannot listen on all addresses, so its default address becomes loopback. |
-| c. mirror creates a self-signed certificate at first start | Clients do not trust the certificate, and the quick fix is to turn off verification in the client. |
-
-Recommendation: b, because a token then crosses a network in clear text only where an admin wrote that choice down.
+Decided: [decision 0016](../decisions/0016-tls-off-loopback.md).
 
 ### 3. Upstreams inside the network
 
@@ -136,7 +134,10 @@ That is the mechanism of option b.
 | b. An admin names the exact host of such an upstream per mirror; HTTPS stays required | One more list that an admin can make too wide. |
 | c. As b, and plain HTTP can be allowed for a named host | Credentials and metadata of that upstream cross the network unprotected. |
 
-Recommendation: b, because the default stays "public only" and each internal host is a written entry.
+Recommendation: b, because the default stays "public only" and each internal host is a written entry. That is the
+strict default and the setting that [decision 0017](../decisions/0017-operators-set-their-policy.md) asks for. Option
+c is not policy: over plain HTTP someone on the way can change the metadata that carries the hashes, and no setting
+may weaken the hash check.
 
 ### 4. Encryption of cached files
 
@@ -150,7 +151,9 @@ Recommendation: b, because the default stays "public only" and each internal hos
 | b. The recorded digest, until an admin accepts the move | Tags that move by design, such as `latest`, wait for an admin on every update. |
 | c. A block, until an admin accepts the move | Builds that use the tag stop. |
 
-Recommendation: b, because builds keep running on content mirror already knows, and a moved tag needs a person.
+Recommendation: b as the default, and a setting per mirror that chooses a, because builds keep running on content
+mirror already knows, and tags that move by design are a rule of the operator
+([decision 0017](../decisions/0017-operators-set-their-policy.md)).
 
 ## Where the behavior is defined
 
