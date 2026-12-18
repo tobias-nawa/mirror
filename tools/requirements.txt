@@ -5,11 +5,21 @@
 # `pip install --require-hashes --no-deps --only-binary :all:`, so pip refuses any file with another hash.
 # Each package is listed with its license in docs/contribute/licenses.md.
 #
-# zizmor audits the workflow files (check.yml, job workflows; locally `just workflows`). The hashes are the wheels
-# for Linux x86_64 and arm64, macOS arm64 and x86_64, and Windows x86_64.
+# To update, pick a release that is at least two weeks old and copy the sha256 of each wheel from the index.
+#
+# zizmor audits the workflow files (`just workflows`). The hashes are the wheels for Linux x86_64 and arm64, macOS
+# arm64 and x86_64, and Windows x86_64.
 zizmor==1.33.1 \
     --hash=sha256:49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151 \
     --hash=sha256:0927b0f2f86d67a98444ae7fe2529963e29ffc3acff73e588f479f33361c926c \
     --hash=sha256:eaaeb5c4c4947fe4a29d69e90f45cd31bd68a7cb99f3171e4d32199761cb8aba \
     --hash=sha256:f4458e4d845075a2238aee01874d1fbab4e4ba3983d844415dcb4f7bcd61ee08 \
     --hash=sha256:1ebbb1111f5d98e6d0a3643afed1d808f880c7b7cbe671b0d08f37a26f0b7b0b
+
+# ShellCheck checks the shell scripts and git hooks (`just shellcheck`). The package wraps the ShellCheck binary. The
+# hashes are the wheels for Linux x86_64, macOS arm64 and x86_64, and Windows x86_64; there is no Linux arm64 wheel.
+shellcheck-py==0.11.0.1 \
+    --hash=sha256:1b274df81de5b000ff78db433e7328b87e52e3c38481c60f8e488c3095beef05 \
+    --hash=sha256:6b88d0a244c82ed07e06a53e444da841f69330ca59ae15d4a66c391655dae7a0 \
+    --hash=sha256:b6a3fee28efda2e16e38d6e6d59faf7224300256456639727370d404730849e8 \
+    --hash=sha256:784156289ecb17e91c692cd783ab5152333309588cabb10032a047331c63e759

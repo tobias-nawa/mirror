@@ -1,0 +1,3 @@
+# Total statement coverage of `go test ./...` in percent. The gate `coverage` fails below this number, and the
+# number only goes up: raise it when the gate says so.
+87.0
