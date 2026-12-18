@@ -63,7 +63,8 @@ a lockfile, skips step 1.
 The three ports are three separate servers in one program ([decision 0015](../decisions/0015-three-ports.md)). On
 the user port a developer sees why a version is blocked, asks for an exemption, and manages their own tokens. Nothing
 that changes settings is reachable on the repository port or the user port. Every port binds to loopback by default,
-and a port on another address needs TLS ([decision 0016](../decisions/0016-tls-off-loopback.md)).
+and a port on another address uses TLS unless the operator chose plain HTTP for it
+([decision 0018](../decisions/0018-tls-default-off-loopback.md)).
 
 ## Terms
 
@@ -125,7 +126,7 @@ and a port on another address needs TLS ([decision 0016](../decisions/0016-tls-o
 | Publishes a malicious version to a public registry | stolen maintainer account, typosquat, a package made to be malicious | cooldown, malware feed, private namespaces, exemptions only for exact versions |
 | Changes a file that was already published, or sits between mirror and the upstream | compromised registry or CDN, moved tag | hash check against the metadata, hash records, HTTPS only |
 | Sends hostile responses to mirror itself | redirect to an internal address, oversized file, crafted file name, archive bomb | SSRF-safe client, size and time limits, file names never built from upstream input, archives never unpacked or run |
-| Can reach the repository port without a token | another machine in the network | login required by default, no admin routes on that port, rate limits, TLS off loopback |
+| Can reach the repository port without a token | another machine in the network | login required by default, no admin routes on that port, rate limits, TLS off loopback by default |
 | Holds a stolen client token | leaked pipeline secret | tokens are read only, can be revoked, and every use is in the audit log |
 | Can reach the user port | a developer account that was taken over, cross-site request from a browser | login, roles, cross-origin protection, no route that changes settings |
 | Can reach the admin port | cross-site request from a browser, exposed port | loopback by default, login, roles, cross-origin protection |
