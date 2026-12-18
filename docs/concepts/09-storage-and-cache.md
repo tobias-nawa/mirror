@@ -68,7 +68,10 @@ to `cache.max_artifact_size` for each download in progress. A pin is refused for
 ## Storage folder
 
 The built-in layout. `storage.dir` is the storage folder; the database and its key file are outside it. The audit log
-is a table in the database ([decision 0027](../decisions/0027-audit-log-in-the-database.md)).
+is a table in the database ([decision 0027](../decisions/0027-audit-log-in-the-database.md)). The backups that mirror
+writes before a database migration are next to the database, also outside the storage folder. They are encrypted with
+the key of the database, and no cleanup run touches them
+([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)).
 
 ```text
 mirror-data/
@@ -85,8 +88,8 @@ mirror-data/
 - `tmp/` holds downloads that are not verified yet. mirror makes the names from its own random numbers.
 - `quarantine/` holds files that must never be served and are kept for analysis. Who may read or delete them is in
   `docs/concepts/05-roles-and-auth.md`.
-- The storage folder holds nothing else, and its three folders are on one file system, so a rename between them never
-  copies data.
+- The storage folder holds nothing else but the version marker of its layout (decision 0030). Its three folders are
+  on one file system, so a rename between them never copies data.
 - A metadata document is stored as a blob, byte for byte as the upstream sent it. The database holds its hash, the
   time of the fetch, and the values mirror read from it.
 - One running mirror process owns a storage folder. A second process on the same folder refuses to start.
@@ -111,10 +114,10 @@ No setting, role, or exemption turns rules 1 to 10 off
 | 5 | Background scrub over all stored files. | Damage in a blob that nobody requests stays unseen until the day it is needed, when the upstream may be down or may no longer have the file. |
 | 6 | The hash record survives eviction and is also written in `off`. A file that is fetched again must match it, or it is blocked. | An attacker who controls the upstream waits until a version is evicted, or fills the cache to force that, and then delivers other content for the same version. |
 | 7 | The audit log is never evicted. It is a table in the database, outside the storage folder ([decision 0027](../decisions/0027-audit-log-in-the-database.md)). No cache limit and no cleanup run touches it, and the code has no function that changes or deletes an entry. | After an incident nobody can tell who pulled the bad version, because filling the cache pushed the records out. |
-| 8 | Quarantine. A file reported as malware moves from `blobs/` to `quarantine/`. No route on the repository port or the user port reads from there, and the file stays until it is deleted through the admin port. | The cached copy of a malicious version is still served after the upstream removed it. The file is gone before anyone analyzed it. |
+| 8 | Quarantine. A file reported as malware moves from `blobs/` to `quarantine/`. No route on the repository port or the user port reads from there, and the file stays until it is deleted through the admin port. A release of a reported version does not move it back; see [quarantine and a released version](#quarantine-and-a-released-version). | The cached copy of a malicious version is still served after the upstream removed it. The file is gone before anyone analyzed it. |
 | 9 | Folders have mode 0700 and files 0600, owned by the service user. mirror refuses to start if the storage folder has another owner or is open to group or others. [Windows](#windows) uses an ACL. | Another account on the host reads private packages or replaces a blob. |
 | 10 | Archives are never extracted to disk, and upstream content is never executed ([decision 0021](../decisions/0021-archives-read-in-memory.md)). mirror reads inside an archive, or decompresses upstream data, only in memory, as a stream, in one package, with fixed limits on the number of entries, the size of one entry, the total size after decompression, and the time. No file path and no command is built from an entry name. What mirror reads inside is used for checks only; a client gets the stored file, byte for byte. No blob has an execute bit, and no blob path is passed to another program. | Not extracted, no path from an entry name: an entry named `../../x` writes outside its target folder. Not executed, no execute bit, no path to another program: code from a package runs on the host of mirror. In memory with limits: a small archive expands until the memory or the disk is full, or an archive with millions of entries stalls mirror. One package: a second reader of hostile archives that nobody audits. Checks only: a client gets bytes that mirror rebuilt and that differ from the verified file. |
-| 11 | Default: only authenticated clients trigger a fetch. A download from an upstream starts only for a request with a valid token. Per mirror, an admin can allow pulls without a token ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)); see [pulls without a token](#pulls-without-a-token). The repair of a blob is a fetch with no client request behind it. | Anyone who reaches the repository port fills the disk, uses up the rate limit of the upstream, or uses mirror as an open proxy. |
+| 11 | Default: only authenticated clients trigger a fetch. A download from an upstream starts only for a request with a valid token. Per mirror, an admin can allow pulls without a token with `mirrors.<name>.pull_without_token` ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)); see [pulls without a token](#pulls-without-a-token). The repair of a blob is a fetch with no client request behind it. | Anyone who reaches the repository port fills the disk, uses up the rate limit of the upstream, or uses mirror as an open proxy. |
 
 ### What `os.Root` guarantees
 
@@ -145,7 +148,8 @@ grants access to another account. mirror sets and reads the ACL with
 
 ### Pulls without a token
 
-The setting is off by default and is set per mirror; its name is in `docs/concepts/07-configuration.md`. With it on:
+`mirrors.<name>.pull_without_token` is off by default and is set per mirror (`docs/use/config-reference.md`). With it
+on:
 
 - A request without a token gets every file the mirror serves, also a file mirror has to fetch first.
 - Every check and rules 1 to 10 stay in force. The audit log names the address of the client in place of a token.
@@ -153,6 +157,22 @@ The setting is off by default and is set per mirror; its name is in `docs/concep
   the size limit per file (`cache.max_artifact_size`), and the request limits of the repository port.
 - Filling the cache evicts the blobs of other requests. Their hash records stay (rule 6), and pinned blobs stay.
 - mirror warns at every start when such a mirror is served on an address that is not loopback.
+
+### Quarantine and a released version
+
+An admin can release one exact version that the feed reports as malware, if `policy.allow_malware_release` is on
+([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). The entry is `[[malware_releases]]` in
+`docs/use/config-reference.md`, the scope `packages.release` is in `docs/concepts/05-roles-and-auth.md`, and the
+reason code `malware-release` is in `docs/concepts/04-policy-model.md`.
+
+- A release never moves a file out of quarantine, and no serve reads from `quarantine/`.
+- For a released version, mirror fetches the file again from the upstream through the write path. It must match the
+  hash record, or the request fails with `hash-mismatch`.
+- If the upstream no longer has the file, the version cannot be served. The request fails with `quarantined`, and the
+  message says that the upstream no longer has the file.
+- The fetched copy is a blob under `blobs/` like any other, next to the copy in quarantine.
+- When the release expires or is removed, the fetched copy goes to quarantine like any reported file. If the same
+  file is there already, the copy is deleted.
 
 ## Write path
 
@@ -187,7 +207,7 @@ mirror requires one, and the policy decided to serve (`docs/concepts/04-policy-m
 | Step | Action | If it fails |
 |---|---|---|
 | 1 | Check the token, where the mirror requires one. The policy decides again. | block with the reason |
-| 2 | Look up the hash for mirror, package, version, and file in the database. | quarantined: the request fails with `quarantined`; no blob: write path |
+| 2 | Look up the hash for mirror, package, version, and file in the database. | no blob: write path; the file is in quarantine and the version is released: write path, see [quarantine and a released version](#quarantine-and-a-released-version) |
 | 3 | Open the blob through the cage. | file missing: record it as absent, raise an alert, write path |
 | 4 | Hash the whole file and compare with the name and the hash record. | [mismatch](#on-a-mismatch); the request waits for the repair |
 | 5 | Write the audit log entry. | the request fails with `audit-unavailable`; nothing is sent |
