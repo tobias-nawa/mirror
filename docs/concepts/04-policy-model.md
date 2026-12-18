@@ -11,26 +11,30 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 | # | Check | Input | Result | Lifted by |
 |---|---|---|---|---|
 | 0 | Policy | the stored policy of the mirror | it cannot be read, or a later check cannot finish: block `policy-unavailable` | nothing |
-| 1 | Private namespace | package name; the private namespaces of the package type; the mirror named for the namespace, if any | the name matches and this mirror is not the one named for the namespace: block `private-namespace`, and mirror sends no request to the upstream. On the named mirror the check passes | nothing |
-| 2 | Deny list | package name, version; the deny entries of the package type and of the mirror | an entry matches: block `deny-list` | nothing |
-| 3 | Malware feed | package name, version; the feed entries; the time of the last feed read | the version is listed: block `malware`, and its cached files go to quarantine. A release of this exact version that is in force on the mirror makes the check pass. Not listed, and the feed data is missing or older than the maximum feed age: block `feed-unavailable` | a release of the exact version |
+| 1 | Private namespace | package name; the private namespaces of the package type (`types.<type>.private_namespaces`); the mirror named for the namespace, if any | the name matches and this mirror is not the one named for the namespace: block `private-namespace`, and mirror sends no request to the upstream. On the named mirror the check passes | nothing |
+| 2 | Deny list | package name, version; the deny entries (`policy.deny`) of the package type and of the mirror | an entry matches: block `deny-list` | nothing |
+| 3 | Malware feed | package name, version; the feed entries; the time of the last feed read | the version is listed: block `malware`, and its cached files go to quarantine. A release of this exact version that is in force on the mirror makes the check pass. Not listed, and the feed data is missing or older than the maximum feed age (`feed.max_age`): block `feed-unavailable` | a release of the exact version |
 | 4 | Hash | the hash in the upstream metadata; the hash record | the upstream states no hash: block `hash-missing`. A hash record exists and differs: block `hash-mismatch` and raise an alert | nothing |
 | 5 | Install scripts | the install script flag in the npm metadata; the setting `policy.install_scripts` | the setting is `"block"` and the version is flagged: block `install-script`. With `"flag"`, the default, the check passes and both web UIs mark the version | nothing |
-| 6 | Allow list | package name, version; the allow entries of the package type and of the mirror | an entry matches: serve `allow-list` | |
-| 7 | Exemption | package name, version; the exemptions of the mirror; the current time | an exemption that has not expired matches: serve `exemption` | |
+| 6 | Allow list | package name, version; the allow entries (`policy.allow`) of the package type and of the mirror | an entry matches: serve `allow-list` | |
+| 7 | Exemption | package name, version; the exemptions (`[[exemptions]]`) of the mirror; the current time | an exemption that has not expired matches: serve `exemption` | |
 | 8 | Publish time | the publish time in the upstream metadata | there is none: block `publish-time-missing` | allow entry, exemption, dry run |
-| 9 | Cooldown | publish time; the effective cooldown; the current time | the age is below the cooldown: block `cooldown-active`. Otherwise: serve `ok` | allow entry, exemption, dry run |
+| 9 | Cooldown | publish time; the effective cooldown (`policy.cooldown`); the current time | the age is below the cooldown: block `cooldown-active`. Otherwise: serve `ok` | allow entry, exemption, dry run |
 
-- A private namespace is blocked on every mirror by default. A setting names the one mirror that serves the namespace
-  from an internal upstream, and every other mirror of the package type keeps blocking it
-  ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). On the named mirror, checks 2 to 9
-  run as for any other package.
-- A security admin can release one exact version that the feed lists, on one mirror, with an owner, a reason, and an
-  expiry time. The setting that allows releases is off by default (decision 0029). A release never names a package, a
-  name prefix, or a version range, and each release raises an alert. It makes check 3 pass and lifts nothing else:
-  the deny list is checked before it, and the hash check, the install script block, and the age checks run after it.
-  A serve decision for a released version carries `malware-release` in place of the code it would have had. What
-  happens to the quarantined file is defined in `docs/concepts/09-storage-and-cache.md`.
+- A private namespace is blocked on every mirror by default. `policy.serve_private_namespaces` on one mirror names
+  the namespaces that this mirror serves from an internal upstream, and every other mirror of the package type keeps
+  blocking them ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). On the named mirror,
+  checks 2 to 9 run as for any other package.
+- A user with the scope `packages.release` (`docs/concepts/05-roles-and-auth.md`) can release one exact version that
+  the feed lists, on one mirror, with an owner, a reason, and an expiry time: a `[[malware_releases]]` entry. It
+  counts only while `policy.allow_malware_release` is on, and that key is off by default (decision 0029). A release
+  never names a package, a name prefix, or a version range, and each release raises an alert. It makes check 3 pass
+  and lifts nothing else: the deny list is checked before it, and the hash check, the install script block, and the
+  age checks run after it. A serve decision for a released version carries `malware-release` in place of the code
+  it would have had.
+- A release never moves a file out of quarantine. mirror fetches the file again from the upstream, and it must match
+  the hash record; when the upstream no longer has the file, the request fails with `not-found`. When the release
+  ends, the fetched copy goes to quarantine. `docs/concepts/09-storage-and-cache.md` owns this rule.
 - Check 5 runs for npm only. `docs/concepts/03-security-defaults.md` says what the flag covers and what it misses.
 - Checks 6 to 9 are the age checks. They run only when the effective cooldown for the package is greater than 0. OCI
   images and Linux distribution packages have no cooldown
@@ -68,6 +72,7 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 | | Deny entry | Allow entry | Exemption | Release of a reported version |
 |---|---|---|---|---|
 | Names | a package, a name prefix, or one exact version | a package, or one exact version | one exact version | one exact version, never a package |
+| Key | `policy.deny` | `policy.allow` | `[[exemptions]]` | `[[malware_releases]]`, while `policy.allow_malware_release` is on |
 | Set on | a package type, or a mirror | a package type, or a mirror | a mirror | a mirror |
 | Fields | package, optional version, reason | package, optional version, reason | package, version, owner, reason, expiry time | package, version, owner, reason, expiry time |
 | Effect | blocks in check 2 | lifts checks 8 and 9 | lifts checks 8 and 9 | makes check 3 pass |
@@ -82,9 +87,9 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   ranges. How names are normalized and where a prefix may end is decided in the adapter research of each package type.
 - A version without a publish time is released only by an allow entry or an exemption. When that exemption expires,
   the version is blocked again.
-- By default a request for an exemption is approved by another user than the one who made it. A setting lets a
-  security admin or an admin approve an own request, and each such approval raises an alert (decision 0029,
-  `docs/concepts/05-roles-and-auth.md`).
+- By default a request for an exemption is approved by another user than the one who made it. With
+  `policy.approve_own_request` on, a security admin or an admin can approve an own request, and each such approval
+  raises an alert (decision 0029, `docs/concepts/05-roles-and-auth.md`).
 
 ## Inheritance
 
@@ -93,16 +98,16 @@ level that has a value gives the effective value. Entries are not looked up this
 
 | Setting | Global | Package type | A mirror | Package | Direction |
 |---|---|---|---|---|---|
-| Cooldown | 3 days | any length | any length | any length | shorter or longer on every level; 0 turns the age checks off |
+| Cooldown (`policy.cooldown`) | 3 days | any length | any length | any length | shorter or longer on every level; 0 turns the age checks off |
 | Cooldown for OCI and Linux distribution packages | none | no setting | no setting | no | fixed by decision 0005 |
-| Dry run | off | on or off | on or off | never | either way; turned on with an end time, or without an end with a reason |
-| Install scripts | no | npm: flag or block | npm: flag or block | no | stricter only: a mirror cannot go back to flag when its package type blocks |
-| Deny entry | no | yes | yes | the entry names it | adds only: a mirror cannot remove an entry of its package type |
-| Allow entry | no | yes | yes | the entry names it | adds only, and a deny entry on any level wins |
-| Exemption | no | no | yes | one exact version | applies to that mirror only |
-| Private namespace | no | yes | one mirror can be named to serve it | name or name prefix | adds only; holds for every mirror of the package type except the named one |
-| Release of a reported version | the setting that allows releases, off | no | a release belongs to one mirror | one exact version | never a whole package |
-| Maximum feed age | yes | no | no | no | value in `docs/concepts/03-security-defaults.md` |
+| Dry run (`policy.dry_run`, `policy.dry_run_until`) | off | on or off | on or off | never | either way; turned on with an end time, or without an end with a reason |
+| Install scripts (`policy.install_scripts`) | no | npm: flag or block | npm: flag or block | no | stricter only: a mirror cannot go back to flag when its package type blocks |
+| Deny entry (`policy.deny`) | no | yes | yes | the entry names it | adds only: a mirror cannot remove an entry of its package type |
+| Allow entry (`policy.allow`) | no | yes | yes | the entry names it | adds only, and a deny entry on any level wins |
+| Exemption (`[[exemptions]]`) | no | no | yes | one exact version | applies to that mirror only |
+| Private namespace (`types.<type>.private_namespaces`) | no | yes | one mirror can serve it (`policy.serve_private_namespaces`) | name or name prefix | adds only; holds for every mirror of the package type except the named one |
+| Release of a reported version (`[[malware_releases]]`) | `policy.allow_malware_release`, off | no | a release belongs to one mirror | one exact version | never a whole package |
+| Maximum feed age (`feed.max_age`) | yes | no | no | no | value in `docs/concepts/03-security-defaults.md` |
 | Check 0, the hash check, the order of checks, the publish time check while the cooldown is above 0 | fixed | fixed | fixed | fixed | no setting on any level |
 
 Entries and private namespaces have no global level, because a name belongs to one package type. A change that makes
@@ -115,9 +120,9 @@ change them.
 ## Dry run
 
 Dry run changes the result of checks 8 and 9 and nothing else. It exists to show what a new cooldown would block
-before builds fail. Dry run is turned on with an end time, and from that time the mirror blocks as with dry run off:
-a forgotten dry run would be a mirror without a cooldown. An admin can set a dry run without an end, with a reason
-(decision 0029).
+before builds fail. Dry run (`policy.dry_run`) is turned on with an end time in `policy.dry_run_until`, and from
+that time the mirror blocks as with dry run off: a forgotten dry run would be a mirror without a cooldown. An admin
+can set a dry run without an end, with the value `"never"` and a reason (decision 0029).
 
 | Check | Dry run off | Dry run on |
 |---|---|---|
@@ -148,9 +153,10 @@ blocked npm package next 16.5.2 (cooldown-active): it was published 2 days ago a
 Retry after 2026-12-18T18:55:01Z, or ask an admin for an exemption.
 ```
 
-When the public address of the user port is configured, the message ends with a link to the page of that version on
-the user web UI ([decision 0015](../decisions/0015-three-ports.md)). Without that setting the message has no link. A
-developer sees the block and asks for an exemption on the user port; approving it is on the admin port.
+When the public address of the user port (`user.public_url`) is set, the message ends with a link to the page of
+that version on the user web UI ([decision 0015](../decisions/0015-three-ports.md)). Without that setting the message
+has no link. A developer sees the block and asks for an exemption on the user port; approving it is on the admin
+port.
 
 Where a blocked version disappears, per package type:
 
@@ -186,7 +192,7 @@ The codes are stable. The audit log, both web UIs, the client error, the user AP
 | `ok` | serve | 4, 5, or 9 | a check gives another result |
 | `allow-list` | serve | 6 | the entry is removed |
 | `exemption` | serve | 7 | the exemption expires or is removed |
-| `malware-release` | serve | 3, then every later check | the release expires or is removed, the setting that allows releases is turned off, or a later check blocks |
+| `malware-release` | serve | 3, then every later check | the release expires or is removed, `policy.allow_malware_release` is turned off, or a later check blocks |
 | `dry-run` | serve | 8, 9 | dry run is turned off or its end time passes; the audit entry also carries the code of the block that did not apply |
 | `policy-unavailable` | block | 0 | the policy can be read again |
 | `private-namespace` | block | 1 | the namespace is removed from the package type, or this mirror is named for it |
@@ -206,7 +212,7 @@ exemption, and no dry run changes them.
 
 | Code | When | Defined in |
 |---|---|---|
-| `not-found` | the path is not one the protocol of the package type knows, or the upstream does not have the package | `docs/concepts/06-architecture.md` |
+| `not-found` | the path is not one the protocol of the package type knows, or the upstream does not have the package, the version, or the file | `docs/concepts/06-architecture.md` |
 | `upstream-unavailable` | the upstream cannot be reached or does not answer in time, and the cache cannot answer | `docs/concepts/06-architecture.md` |
 | `size-limit` | a response or a file is larger than its size limit | `docs/concepts/09-storage-and-cache.md` |
 | `download-mismatch` | the downloaded bytes differ from the hash in the upstream metadata; the bytes are discarded | `docs/concepts/09-storage-and-cache.md` |
@@ -228,8 +234,8 @@ inputs of the example. The feed entry for `chalk`
 |---|---|---|---|
 | `npm-main` | npm | 3 days, from the global level | |
 | `npm-ci` | npm | 7 days, set on the mirror | `policy.install_scripts = "block"` |
-| `npm-trial` | npm | 3 days, from the global level | dry run on until 2026-12-31T00:00:00Z |
-| `npm-internal` | npm; an internal upstream | 3 days, from the global level | named as the mirror that serves `@acme/*` |
+| `npm-trial` | npm | 3 days, from the global level | `policy.dry_run` on, `policy.dry_run_until` is 2026-12-31T00:00:00Z |
+| `npm-internal` | npm; an internal upstream | 3 days, from the global level | `policy.serve_private_namespaces` names `@acme/*` |
 | `go-main` | Go modules | 3 days, from the global level | |
 | `pypi-html` | PyPI; its upstream sends no `upload-time` | 3 days, from the global level | |
 | `oci-main` | OCI | none | |
@@ -260,7 +266,7 @@ matches, the metadata flags no install script, and no entry or exemption names t
 | 18 | `npm-main`, `express` 5.3.0 | published 2026-10-09T12:56:54Z; the feed has not been read since the first start | 3 | block `feed-unavailable` |
 | 19 | `npm-main`, `chalk` 5.6.1 | as 10; an allow entry of the package type for the package `chalk` | 3 | block `malware` |
 | 20 | `npm-ci`, `esbuild` 0.28.2 | published 2026-08-08T20:00:55Z; the metadata flags an install script; an exemption on `npm-ci` for `esbuild` 0.28.2 | 5 | block `install-script` |
-| 21 | `npm-main`, `chalk` 5.6.1 | as 10; the setting that allows releases is on; a release on `npm-main` for `chalk` 5.6.1 that expires 2026-12-20T00:00:00Z | 9 | serve `malware-release` |
+| 21 | `npm-main`, `chalk` 5.6.1 | as 10; `policy.allow_malware_release` is on; a `[[malware_releases]]` entry on `npm-main` for `chalk` 5.6.1 that expires 2026-12-20T00:00:00Z; the upstream still has the tarball | 9 | serve `malware-release` |
 | 22 | `npm-internal`, `@acme/billing-client` 2.3.0 | the name is in the private namespace `@acme/*`, and `npm-internal` is the mirror named for it; the internal upstream states the publish time 2026-11-02T09:00:00Z | 9 | serve `ok` |
 
 Every blocked version in the table is left out of the version list, and a direct request gets the error with the reason
