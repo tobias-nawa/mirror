@@ -28,9 +28,10 @@ var (
 // NewGzipReader first; the limits of both readers hold.
 //
 // Each header is checked before fn sees its entry: the entry count, the name rules, names that collide under case
-// folding or as a file and a folder, and the entry type (regular file or directory only; links, devices, sparse files, and PAX global headers
-// are refused). After the last entry, WalkTar requires the end-of-archive marker right after the data of that entry
-// and only zero bytes after it, so a stream that was cut at an entry boundary is refused.
+// folding or as a file and a folder, and the entry type (regular file or directory only; links, devices, sparse
+// files, and PAX global headers are refused). After the last entry, WalkTar requires the end-of-archive marker
+// right after the data of that entry and only zero bytes after it, so a stream that was cut at an entry boundary
+// is refused.
 //
 // An error is a *LimitError, a *RuleError, an error that wraps an error of ctx or of r, or the error of fn. fn may
 // have been called for earlier entries; after an error, the caller must not use what fn learned.

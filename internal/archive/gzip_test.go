@@ -82,23 +82,26 @@ func TestNewGzipReaderStops(t *testing.T) {
 	boom := errors.New("boom")
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	tiny := testLimits()
-	tiny.MaxDuration = 1
 	tests := []struct {
-		name string
-		ctx  context.Context
-		lim  Limits
-		r    io.Reader
-		want error
-		kind string
+		name  string
+		clock bool
+		ctx   context.Context
+		lim   Limits
+		r     io.Reader
+		want  error
+		kind  string
 	}{
 		{name: "canceled", ctx: canceled, lim: testLimits(), r: bytes.NewReader(data), want: context.Canceled, kind: "other"},
-		{name: "time", ctx: context.Background(), lim: tiny, r: bytes.NewReader(data), kind: "limit:" + LimitTime},
+		{name: "time", clock: true, ctx: context.Background(), lim: testLimits(),
+			r: bytes.NewReader(data), kind: "limit:" + LimitTime},
 		{name: "input error", ctx: context.Background(), lim: testLimits(), r: failingReader{boom}, want: boom, kind: "other"},
 		{name: "invalid limits", ctx: context.Background(), lim: Limits{}, r: bytes.NewReader(data), kind: "other"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.clock {
+				stepClock(t)
+			}
 			_, err := gunzip(tt.ctx, tt.r, tt.lim)
 			if got := kind(err); got != tt.kind {
 				t.Fatalf("gzip error = %v (%s), want %s", err, got, tt.kind)

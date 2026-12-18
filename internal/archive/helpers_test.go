@@ -205,3 +205,16 @@ type failingReader struct{ err error }
 
 func (f failingReader) Read([]byte) (int, error)          { return 0, f.err }
 func (f failingReader) ReadAt([]byte, int64) (int, error) { return 0, f.err }
+
+// stepClock makes every reading of the clock one minute later than the one before, so a read passes MaxDuration
+// of testLimits at its first check, whatever the real clock does.
+func stepClock(t *testing.T) {
+	t.Helper()
+	start := time.Now()
+	calls := 0
+	now = func() time.Time {
+		calls++
+		return start.Add(time.Duration(calls) * time.Minute)
+	}
+	t.Cleanup(func() { now = time.Now })
+}

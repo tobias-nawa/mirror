@@ -200,23 +200,23 @@ func TestWalkZipStops(t *testing.T) {
 	boom := errors.New("boom")
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	tiny := testLimits()
-	tiny.MaxDuration = 1
 	tests := []struct {
-		name string
-		ctx  context.Context
-		lim  Limits
-		r    io.ReaderAt
-		size int64
-		fn   WalkFunc
-		want error
-		kind string
+		name  string
+		clock bool
+		ctx   context.Context
+		lim   Limits
+		r     io.ReaderAt
+		size  int64
+		fn    WalkFunc
+		want  error
+		kind  string
 	}{
 		{name: "callback error", ctx: context.Background(), lim: testLimits(), r: bytes.NewReader(data),
 			size: int64(len(data)), fn: func(Entry, io.Reader) error { return boom }, want: boom, kind: "other"},
 		{name: "canceled", ctx: canceled, lim: testLimits(), r: bytes.NewReader(data), size: int64(len(data)),
 			want: context.Canceled, kind: "other"},
-		{name: "time", ctx: context.Background(), lim: tiny, r: bytes.NewReader(data), size: int64(len(data)),
+		{name: "time", clock: true, ctx: context.Background(), lim: testLimits(),
+			r: bytes.NewReader(data), size: int64(len(data)),
 			kind: "limit:" + LimitTime},
 		{name: "input error", ctx: context.Background(), lim: testLimits(), r: failingReader{boom}, size: 100,
 			want: boom, kind: "other"},
@@ -227,6 +227,9 @@ func TestWalkZipStops(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.clock {
+				stepClock(t)
+			}
 			fn := tt.fn
 			if fn == nil {
 				fn = func(Entry, io.Reader) error { return nil }

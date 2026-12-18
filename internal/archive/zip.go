@@ -25,7 +25,8 @@ var errNegativeSize = errors.New("zip: the input size is negative")
 // fills the space between the entries and the end record, with no data before, between, or after; the entry count;
 // the name rules; names that collide under case folding or as a file and a folder; the entry type (regular file or
 // directory only); encryption; the method (store or deflate); the declared sizes; and that each local header has the
-// name, flags, and method of its central directory record. While fn reads, the limits hold on the bytes that decompression returns.
+// name, flags, and method of its central directory record. While fn reads, the limits hold on the bytes that
+// decompression returns.
 //
 // An error is a *LimitError, a *RuleError, an error that wraps an error of ctx or of r, or the error of fn. After an
 // error, the caller must not use what fn learned.

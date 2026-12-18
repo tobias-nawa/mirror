@@ -83,6 +83,10 @@ type Entry struct {
 // An error from WalkFunc ends the walk and is returned unchanged.
 type WalkFunc func(e Entry, content io.Reader) error
 
+// now is the clock of the time limit. Tests replace it, because the clock of Windows can show the same time for two
+// reads that a test expects to be apart.
+var now = time.Now
+
 // meter holds the limits and the counters of one read. The first error it records is returned by every later
 // call, so a caller that drops an error still gets it at the end of the walk.
 type meter struct {
@@ -97,7 +101,7 @@ func newMeter(ctx context.Context, lim Limits) (*meter, error) {
 	if err := lim.validate(); err != nil {
 		return nil, err
 	}
-	return &meter{ctx: ctx, lim: lim, deadline: time.Now().Add(lim.MaxDuration)}, nil
+	return &meter{ctx: ctx, lim: lim, deadline: now().Add(lim.MaxDuration)}, nil
 }
 
 func (m *meter) fail(err error) error {
@@ -115,7 +119,7 @@ func (m *meter) check() error {
 	if m.ctx.Err() != nil {
 		return m.fail(fmt.Errorf("archive: read stopped: %w", context.Cause(m.ctx)))
 	}
-	if !time.Now().Before(m.deadline) {
+	if !now().Before(m.deadline) {
 		return m.fail(&LimitError{Limit: LimitTime, Max: int64(m.lim.MaxDuration)})
 	}
 	return nil
