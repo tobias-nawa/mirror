@@ -47,12 +47,18 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0019](0019-tls-on-by-default.md) | TLS is on by default, with a certificate authority of mirror's own | accepted |
 | [0020](0020-config-file-format.md) | The config file is a strict subset of TOML, read by our own parser | accepted |
 | [0021](0021-archives-read-in-memory.md) | Archives are read in memory with limits, never extracted or executed | accepted |
+| [0022](0022-port-numbers.md) | The ports are 6477, 6478, and 7377 | accepted |
+| [0023](0023-oidc-own-implementation.md) | The OIDC login is our own code on the standard library | accepted |
+| [0024](0024-argon2id-password-hash.md) | Passwords are hashed with Argon2id | accepted |
+| [0025](0025-windows-acl-with-x-sys.md) | File permissions on Windows are set and read with golang.org/x/sys | accepted |
+| [0026](0026-encrypt-blobs-from-private-upstreams.md) | Files from upstreams with credentials are stored encrypted | accepted |
+| [0027](0027-audit-log-in-the-database.md) | The audit log is a table in the database | accepted |
+| [0028](0028-web-ui-languages.md) | The web UIs are in English and German, from XLIFF files inside the binary | accepted |
+| [0029](0029-settings-that-open-a-strict-default.md) | Which strict defaults have a setting | accepted |
 
 ## Open decisions
 
 These have no record yet. Each gets an issue with the label `decision-needed` and a record when decided.
 
-- Port numbers for the repository port, the user port, and the admin port.
-- OIDC library.
-- Encryption of cached package files (candidate: only files from upstreams with credentials).
+- The format of encrypted files in the store ([decision 0026](0026-encrypt-blobs-from-private-upstreams.md)).
 - Hugging Face models as a package type.
