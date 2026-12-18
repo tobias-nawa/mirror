@@ -40,11 +40,17 @@ func ClientAddr(ctx context.Context) (netip.Addr, bool) {
 // limit come before the handler of the caller.
 type front struct {
 	srv  *Server
+	gen  *generation
 	cfg  *Config
 	next http.Handler
 }
 
 func (f *front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if f.gen != nil && f.gen.retired.Load() {
+		// A connection of a retired generation still has the old limits and trust rules; it ends after this
+		// response.
+		w.Header().Set("Connection", "close")
+	}
 	if f.cfg.Health && (r.URL.Path == livezPath || r.URL.Path == readyzPath) {
 		f.serveHealth(w, r)
 		return

@@ -86,15 +86,43 @@ func (s *socket) close() {
 // genListener is the net.Listener that one http.Server of one generation serves. Closing it stops the generation
 // from taking connections; the socket stays open for the next generation.
 type genListener struct {
-	sock   *socket
-	cfg    *Config
-	log    *slog.Logger
-	closed chan struct{}
-	once   sync.Once
+	sock     *socket
+	cfg      *Config
+	log      *slog.Logger
+	refusals *refusalLog
+	closed   chan struct{}
+	once     sync.Once
 }
 
-func newGenListener(sock *socket, cfg *Config, log *slog.Logger) *genListener {
-	return &genListener{sock: sock, cfg: cfg, log: log, closed: make(chan struct{})}
+func newGenListener(sock *socket, cfg *Config, log *slog.Logger, refusals *refusalLog) *genListener {
+	return &genListener{sock: sock, cfg: cfg, log: log, refusals: refusals, closed: make(chan struct{})}
+}
+
+// refusalLogInterval bounds the log lines about refused peers to one per 10 seconds, 8640 a day, however many
+// connections a scan of the port opens.
+const refusalLogInterval = 10 * time.Second
+
+// refusalLog counts the connections refused because the peer is not a trusted proxy and writes at most one line per
+// interval, with the count since the last line.
+type refusalLog struct {
+	mu    sync.Mutex
+	last  time.Time
+	count int
+}
+
+func (r *refusalLog) refused(log *slog.Logger, port string, peer netip.Addr) {
+	r.mu.Lock()
+	r.count++
+	now := time.Now()
+	if !r.last.IsZero() && now.Sub(r.last) < refusalLogInterval {
+		r.mu.Unlock()
+		return
+	}
+	n := r.count
+	r.count, r.last = 0, now
+	r.mu.Unlock()
+	log.Warn("connections refused: the peer is not a trusted proxy", "port", port, "refused", n,
+		"last_peer", peer.String())
 }
 
 // Accept returns the next connection of a peer that may connect, wrapped for the PROXY protocol when the port reads
@@ -113,7 +141,7 @@ func (l *genListener) Accept() (net.Conn, error) {
 		if l.cfg.ClientAddress != FromPeer && !trusted(l.cfg.TrustedProxies, peer) {
 			// Only the named proxies may connect when the client address comes from a proxy: a direct client
 			// could otherwise write any address into the audit log.
-			l.log.Warn("connection refused: the peer is not a trusted proxy", "port", l.cfg.Name, "peer", peer.String())
+			l.refusals.refused(l.log, l.cfg.Name, peer)
 			_ = c.Close()
 			continue
 		}

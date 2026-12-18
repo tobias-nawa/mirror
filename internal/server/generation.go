@@ -11,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // generation is one http.Server with the listeners of one config. A reload or a change of the serving state starts
@@ -22,16 +24,19 @@ type generation struct {
 	served    sync.WaitGroup
 	log       *slog.Logger
 
-	mu      sync.Mutex
-	open    int  // connections that are not closed
-	retired bool // the listeners are closed
-	empty   chan struct{}
+	// retired is set when the listeners close. The handler then closes the connection after every response.
+	retired atomic.Bool
+
+	mu    sync.Mutex
+	conns map[net.Conn]http.ConnState // the last state of every open connection
+	drain *time.Timer                 // closes what is left of a retired generation
+	empty chan struct{}
 }
 
 func newGeneration(s *Server, cfg Config, socks []*socket) *generation {
-	g := &generation{cfg: &cfg, log: s.log, empty: make(chan struct{})}
+	g := &generation{cfg: &cfg, log: s.log, conns: map[net.Conn]http.ConnState{}, empty: make(chan struct{})}
 	g.srv = &http.Server{
-		Handler:                      &front{srv: s, cfg: g.cfg, next: s.handler},
+		Handler:                      &front{srv: s, gen: g, cfg: g.cfg, next: s.handler},
 		MaxHeaderBytes:               cfg.Limits.MaxHeaderBytes,
 		ReadHeaderTimeout:            cfg.Limits.ReadHeaderTimeout,
 		ReadTimeout:                  cfg.Limits.ReadTimeout,
@@ -49,7 +54,7 @@ func newGeneration(s *Server, cfg Config, socks []*socket) *generation {
 		}
 	}
 	for _, sock := range socks {
-		g.listeners = append(g.listeners, newGenListener(sock, g.cfg, s.log))
+		g.listeners = append(g.listeners, newGenListener(sock, g.cfg, s.log, &s.refusals))
 	}
 	return g
 }
@@ -73,45 +78,69 @@ func (g *generation) start() {
 	}
 }
 
-// connState counts the open connections, so that a retired generation knows when it is empty.
-func (g *generation) connState(_ net.Conn, st http.ConnState) {
+// connState keeps the last state of every connection, so that retire can close the idle ones, HTTP/2 included, and
+// a retired generation knows when it is empty. A connection that turns idle later is not closed here: an HTTP/2
+// connection that a "Connection: close" response put into graceful shutdown closes itself one second after its last
+// stream, and closing it at once can turn the last response into a TCP reset.
+func (g *generation) connState(c net.Conn, st http.ConnState) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	switch st {
-	case http.StateNew:
-		g.open++
 	case http.StateClosed, http.StateHijacked:
-		g.open--
+		delete(g.conns, c)
 		g.checkEmpty()
+	default:
+		g.conns[c] = st
 	}
+}
+
+// closeRaw closes the TCP connection under a TLS connection without the close_notify alert, which would wait for a
+// writer that holds the connection.
+func closeRaw(c net.Conn) {
+	if tc, ok := c.(*tls.Conn); ok {
+		c = tc.NetConn()
+	}
+	_ = c.Close()
 }
 
 // checkEmpty closes g.empty once the generation is retired and has no connection left. The caller holds g.mu.
 func (g *generation) checkEmpty() {
-	if !g.retired || g.open > 0 {
+	if !g.retired.Load() || len(g.conns) > 0 {
 		return
 	}
 	select {
 	case <-g.empty:
 	default:
 		close(g.empty)
+		if g.drain != nil {
+			g.drain.Stop()
+		}
 	}
 }
 
-// retire stops taking connections, closes the idle ones, and turns keep-alive off, so that every open connection
-// closes after its next response. A request on an open connection is still served; the handler answers 503 when the
-// port may not serve. Shutdown does not fit here: it drops a request that arrives after it started, with no
-// response.
+// retire stops taking connections and closes the idle ones, HTTP/1 and HTTP/2. A request on a connection that is
+// still open is served, and its response closes the connection: HTTP/1 by keep-alive off and "Connection: close",
+// HTTP/2 by the GOAWAY that net/http sends for "Connection: close". The handler answers 503 when the port may not
+// serve. Shutdown does not fit here: it drops a request that arrives after it started, with no response.
+//
+// What is left is closed after the drain time: the longer of the read and the write timeout, by which every request
+// that started before the retirement has ended.
 func (g *generation) retire() {
 	for _, l := range g.listeners {
 		_ = l.Close()
 	}
 	g.served.Wait()
+	g.retired.Store(true)
 	g.srv.SetKeepAlivesEnabled(false)
 	g.mu.Lock()
-	g.retired = true
+	defer g.mu.Unlock()
+	for c, st := range g.conns {
+		if st == http.StateIdle {
+			closeRaw(c)
+		}
+	}
+	g.drain = time.AfterFunc(max(g.cfg.Limits.ReadTimeout, g.cfg.Limits.WriteTimeout), func() { _ = g.srv.Close() })
 	g.checkEmpty()
-	g.mu.Unlock()
 }
 
 // isEmpty reports whether a retired generation has no connection left.

@@ -38,6 +38,8 @@ type Server struct {
 	sockets []*socket
 	drains  map[*generation]struct{}
 
+	refusals refusalLog
+
 	acceptors sync.WaitGroup
 }
 
