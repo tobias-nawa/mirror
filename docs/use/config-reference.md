@@ -324,14 +324,18 @@ client_secret = "env:MIRROR_OIDC_CLIENT_SECRET"
 ## Login and tokens
 
 The rules behind these settings, and the numbers that no setting changes, are in
-`docs/concepts/05-roles-and-auth.md`. Another number of that document gets a key here once it is marked as a setting
-there.
+`docs/concepts/05-roles-and-auth.md`. Every range ends at the default or is stricter, except the expiry of a new
+token.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
 | `auth.local_accounts` | boolean | `true` | `true`; `false`: no login with a local account | `local_accounts = false` |
-| `auth.token_expiry` | duration | `"90d"` | `"1d"` to `"365d"`; the expiry of a new token when none is given | `token_expiry = "30d"` |
+| `auth.token_expiry` | duration | `"90d"` | `"1d"` up to `auth.token_max_expiry`; the expiry of a new token when none is given | `token_expiry = "30d"` |
+| `auth.token_max_expiry` | duration | `"365d"` | `"1d"` to `"365d"`; the longest expiry a token can get | `token_max_expiry = "180d"` |
 | `auth.token_rotation_overlap` | duration | `"24h"` | `"0"` to `"7d"`; how long a rotated token still works | `token_rotation_overlap = "1h"` |
+| `auth.session_lifetime` | duration | `"12h"` | `"15m"` to `"12h"`; a session ends this long after the login | `session_lifetime = "8h"` |
+| `auth.idle_timeout` | duration | `"30m"` | `"5m"` to `"30m"`; a session ends after this time without a request | `idle_timeout = "15m"` |
+| `auth.password_min_length` | integer | `15` | `15` to `128`; the shortest password of a local account | `password_min_length = 20` |
 
 ## Feed
 
@@ -489,8 +493,15 @@ version = 1
 # local_accounts = true
 # A new token expires after this time unless it gets its own expiry.
 # token_expiry = "90d"
+# No token can get a longer expiry than this.
+# token_max_expiry = "365d"
 # A rotated token still works for this long.
 # token_rotation_overlap = "24h"
+# A session ends this long after the login, and after this time without a request.
+# session_lifetime = "12h"
+# idle_timeout = "30m"
+# The shortest password of a local account.
+# password_min_length = 15
 
 # The malware feed. With older feed data, a version that the feed does not list is blocked.
 [feed]
