@@ -1,0 +1,205 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/netip"
+	"sync"
+	"time"
+)
+
+// socket is one bound TCP listener. A single goroutine accepts on it and hands each connection to whichever
+// generation is accepting, so a reload that keeps the address and port moves the socket to the new generation
+// without closing it.
+type socket struct {
+	ln    net.Listener
+	addr  netip.AddrPort
+	conns chan net.Conn
+	done  chan struct{}
+	once  sync.Once
+}
+
+// bind opens a socket on one address. "tcp4" and "tcp6" keep the two families apart: "::" then covers IPv6 only,
+// as the config reference says.
+func bind(addr netip.Addr, port uint16) (*socket, error) {
+	network := "tcp4"
+	if addr.Is6() {
+		network = "tcp6"
+	}
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), network, netip.AddrPortFrom(addr, port).String())
+	if err != nil {
+		return nil, fmt.Errorf("listen on %s: %w", netip.AddrPortFrom(addr, port), err)
+	}
+	ta, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = ln.Close()
+		return nil, fmt.Errorf("listen on %s: not a TCP address", netip.AddrPortFrom(addr, port))
+	}
+	// A TCPAddr may hold an IPv4 address in its 16-byte form; Unmap keeps the key equal to the configured address.
+	bound := netip.AddrPortFrom(ta.AddrPort().Addr().Unmap(), ta.AddrPort().Port())
+	return &socket{ln: ln, addr: bound, conns: make(chan net.Conn), done: make(chan struct{})}, nil
+}
+
+// run accepts connections until the socket is closed. Errors that are not a close are retried with a growing pause,
+// as net/http does, so a lack of file descriptors does not end the listener.
+func (s *socket) run(log *slog.Logger) {
+	var pause time.Duration
+	for {
+		c, err := s.ln.Accept()
+		if err != nil {
+			select {
+			case <-s.done:
+				return
+			default:
+			}
+			pause = min(max(2*pause, 5*time.Millisecond), time.Second)
+			log.Warn("accept failed; retrying", "address", s.addr.String(), "error", err, "pause", pause)
+			time.Sleep(pause)
+			continue
+		}
+		pause = 0
+		select {
+		case s.conns <- c:
+		case <-s.done:
+			_ = c.Close()
+			return
+		}
+	}
+}
+
+func (s *socket) close() {
+	s.once.Do(func() {
+		close(s.done)
+		_ = s.ln.Close()
+	})
+}
+
+// genListener is the net.Listener that one http.Server of one generation serves. Closing it stops the generation
+// from taking connections; the socket stays open for the next generation.
+type genListener struct {
+	sock   *socket
+	cfg    *Config
+	log    *slog.Logger
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newGenListener(sock *socket, cfg *Config, log *slog.Logger) *genListener {
+	return &genListener{sock: sock, cfg: cfg, log: log, closed: make(chan struct{})}
+}
+
+// Accept returns the next connection of a peer that may connect, wrapped for the PROXY protocol when the port reads
+// the client address from it.
+func (l *genListener) Accept() (net.Conn, error) {
+	for {
+		var c net.Conn
+		select {
+		case c = <-l.sock.conns:
+		case <-l.closed:
+			return nil, net.ErrClosed
+		case <-l.sock.done:
+			return nil, net.ErrClosed
+		}
+		peer := peerAddr(c)
+		if l.cfg.ClientAddress != FromPeer && !trusted(l.cfg.TrustedProxies, peer) {
+			// Only the named proxies may connect when the client address comes from a proxy: a direct client
+			// could otherwise write any address into the audit log.
+			l.log.Warn("connection refused: the peer is not a trusted proxy", "port", l.cfg.Name, "peer", peer.String())
+			_ = c.Close()
+			continue
+		}
+		if l.cfg.ClientAddress == FromProxyProtocol {
+			return &proxyConn{Conn: c, br: bufio.NewReader(c), peer: peer, port: l.cfg.Name, log: l.log}, nil
+		}
+		return c, nil
+	}
+}
+
+func (l *genListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *genListener) Addr() net.Addr { return l.sock.ln.Addr() }
+
+// peerAddr returns the address of the other end of a TCP connection, or the zero address.
+func peerAddr(c net.Conn) netip.Addr {
+	if ta, ok := c.RemoteAddr().(*net.TCPAddr); ok {
+		return ta.AddrPort().Addr().Unmap()
+	}
+	return netip.Addr{}
+}
+
+// proxyConn reads the PROXY protocol header before the first byte of TLS or HTTP. The header is read on the first
+// Read, in the goroutine that serves the connection, under the deadline that net/http sets for the handshake or the
+// request header, so a slow proxy cannot stall the accept loop.
+type proxyConn struct {
+	net.Conn
+	br   *bufio.Reader
+	peer netip.Addr
+	port string
+	log  *slog.Logger
+
+	once   sync.Once
+	client netip.Addr
+	err    error
+}
+
+func (c *proxyConn) Read(b []byte) (int, error) {
+	if _, err := c.clientAddr(); err != nil {
+		return 0, err
+	}
+	return c.br.Read(b)
+}
+
+// clientAddr returns the client address from the header, reading the header first if needed.
+func (c *proxyConn) clientAddr() (netip.Addr, error) {
+	c.once.Do(c.readHeader)
+	return c.client, c.err
+}
+
+func (c *proxyConn) readHeader() {
+	h, err := readProxyHeader(c.br)
+	if err != nil {
+		c.err = fmt.Errorf("connection from %s closed: %w", c.peer, err)
+		var ne net.Error
+		if !errors.As(err, &ne) || !ne.Timeout() {
+			c.log.Warn("PROXY protocol header refused", "port", c.port, "peer", c.peer.String(), "error", err)
+		}
+		_ = c.Conn.Close()
+		return
+	}
+	c.client = c.peer
+	if !h.local {
+		c.client = h.source.Addr()
+	}
+}
+
+// connInfo is what the handler needs to know about the connection of a request.
+type connInfo struct {
+	peer  netip.Addr
+	proxy *proxyConn
+}
+
+type connInfoKey struct{}
+
+// connContext stores the connection info for the handler. It is http.Server.ConnContext.
+func connContext(ctx context.Context, c net.Conn) context.Context {
+	if tc, ok := c.(*tls.Conn); ok {
+		c = tc.NetConn()
+	}
+	info := &connInfo{peer: peerAddr(c)}
+	if pc, ok := c.(*proxyConn); ok {
+		info.peer, info.proxy = pc.peer, pc
+	}
+	return context.WithValue(ctx, connInfoKey{}, info)
+}
