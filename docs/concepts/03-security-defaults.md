@@ -10,6 +10,7 @@ mirror starts with these defaults when there is no config file
 ## Defaults
 
 The column "Admin can change" has three values. "open" with a number points to an [open decision](#open-decisions).
+"05" means that `docs/concepts/05-roles-and-auth.md` says whether the number is a setting.
 
 | Value | Meaning |
 |---|---|
@@ -22,23 +23,32 @@ Names in backticks such as `cache.mode` are working names. `docs/use/config-refe
 | Setting | Default | Admin can change | Reason | Source |
 |---|---|---|---|---|
 | Login for the web UI and the admin API | required, no anonymous access | open (1) | Every change of policy, users, or tokens belongs to a user or a token. | [0008](../decisions/0008-teams-from-the-first-version.md) |
-| Token on the repository port | required for every request | open (1) | A machine without a token cannot read packages, fill the cache, or make mirror send requests to an upstream. | [0008](../decisions/0008-teams-from-the-first-version.md) |
+| Token on the repository port | required for every request except the bare health endpoint | open (1) | A machine without a token cannot read packages, fill the cache, or make mirror send requests to an upstream. | [0008](../decisions/0008-teams-from-the-first-version.md) |
 | Address of the admin port | loopback | yes | Administration is not reachable from the network until an admin decides so. | [0004](../decisions/0004-two-ports.md) |
 | Address of the repository port | all addresses of the host; depends on open decision 2 | stricter only | Package clients on other machines must reach it. The port is read only, needs a token, and has no admin route. | [0004](../decisions/0004-two-ports.md) |
 | Admin routes on the repository port | none | no | A package client, or whoever steals its token, cannot reach a route that changes settings. | [0004](../decisions/0004-two-ports.md), [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 5 |
+| Bare health endpoint `/healthz` on the repository port | answers without a token and carries no information | no | A load balancer can see that mirror runs, and the answer tells an attacker nothing about versions, mirrors, or settings. | [0004](../decisions/0004-two-ports.md), `docs/concepts/06-architecture.md` |
 | TLS on the two ports | not decided | open (2) | Tokens and passwords cross the network on both ports. | none yet |
 | Web UI (`web.enabled`) | on, on the admin port only | stricter only: off removes its routes | The web UI adds no route to the repository port. It is behind the login and the loopback address of the admin port. | [0002](../decisions/0002-server-rendered-web-ui.md), [0004](../decisions/0004-two-ports.md) |
+| Token expiry | 90 days; 365 days at most | 05 | A forgotten or leaked token stops working by itself. | `docs/concepts/05-roles-and-auth.md` |
+| Session lifetime and idle timeout | 12 hours after login; 30 minutes without a request | 05 | A stolen cookie has an end, and an unattended browser logs itself out. | `docs/concepts/05-roles-and-auth.md` |
+| Session cookie flags | `Secure`, `HttpOnly`, `SameSite=Strict`, and the `__Host-` prefix | no | The cookie is not sent over plain HTTP, cannot be read by a script, and is not sent on a request that another site started. | `docs/concepts/05-roles-and-auth.md` |
+| Password length of a local account | at least 15 characters | 05 | The password is the only factor of a local account. | `docs/concepts/05-roles-and-auth.md` |
+| Failed logins | after 5 failures in a row the wait doubles from 30 seconds up to 1 hour; after 100 the password is disabled | 05 | Guessing a password online is slowed down and then stopped. | `docs/concepts/05-roles-and-auth.md` |
+| Break-glass session | 1 hour at most, 15 minutes idle; every attempt raises an alert | 05 | The account that works without OIDC is not used for daily work, and a use nobody planned is seen. | `docs/concepts/05-roles-and-auth.md` |
 | Cooldown | 3 days, see [cooldown per package type](#cooldown-per-package-type) | yes, per package type and per mirror | Most hijacked releases are found and removed within 3 days. A version held back that long never reaches a client. | [0005](../decisions/0005-default-cooldown.md) |
-| Version with no publish time | blocked | no | The publish time is optional in several protocols: `upload-time` in PyPI, `pubtime` in Cargo, `Time` in Go, `published` in NuGet. A version let through without one would skip the cooldown. | [0005](../decisions/0005-default-cooldown.md), [PEP 700](https://peps.python.org/pep-0700/), [Cargo registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html), [Go modules reference](https://go.dev/ref/mod), [NuGet package metadata](https://learn.microsoft.com/en-us/nuget/api/registration-base-url-resource) |
+| Version with no publish time | blocked; only an exemption or an allow entry lifts the check | no | The publish time is optional in several protocols: `upload-time` in PyPI, `pubtime` in Cargo, `Time` in Go, `published` in NuGet. A version let through without one would skip the cooldown. | [0005](../decisions/0005-default-cooldown.md), [PEP 700](https://peps.python.org/pep-0700/), [Cargo registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html), [Go modules reference](https://go.dev/ref/mod), [NuGet package metadata](https://learn.microsoft.com/en-us/nuget/api/registration-base-url-resource) |
 | File with no hash in the upstream metadata | blocked | no | There is nothing to verify the file against. PyPI permits an empty `hashes` entry. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 1, [PEP 691](https://peps.python.org/pep-0691/) |
 | Hash check | before every serve, against the upstream metadata and the hash record | no | A corrupted or replaced file never leaves mirror. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 1, [0011](../decisions/0011-local-cache-and-safety-rules.md) |
 | Changed hash of a known version | blocked, with an alert; no exemption, no override in the web UI | no | A file replaced after publication, at the registry or on the way, has the same name and version and other content. | [0011](../decisions/0011-local-cache-and-safety-rules.md) |
 | Version that the feed reports as malware (OSV entries with a `MAL` id) | blocked, also when it is already cached; the cached file goes to quarantine; no exemption | no | A package that is malicious from its first release can stay public longer than any cooldown. The report can arrive after the file was cached. | [OSV schema](https://ossf.github.io/osv-schema/), [OpenSSF Malicious Packages](https://github.com/ossf/malicious-packages) |
-| Feed that cannot be read | fail closed | no | A feed that cannot be read says nothing about a version, so mirror cannot treat the version as clean. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 2 |
+| Maximum feed age | 24 hours (starting value) | yes | A version that the feed reports is served for at most this long after the report. 24 hours is shorter than the cooldown, so a version that leaves the cooldown was checked against feed data that covers at least its first 2 days. A shorter value stops every serve sooner when the feed is down. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 2, `docs/concepts/04-policy-model.md` |
+| Feed data missing or older than the maximum feed age | every version is blocked | no | A feed that was not read says nothing about a version, so mirror cannot treat the version as clean. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 2 |
 | Private namespaces | none declared; a declared one is never asked from an upstream | stricter only: an admin declares them. The rule for a declared one has no setting. | mirror cannot know which names are internal. Without the rule, an attacker who publishes a public package under an internal name gets it installed in place of the internal one. | [GitHub on npm substitution attacks](https://github.blog/security/supply-chain-security/avoiding-npm-substitution-attacks/) |
-| Exemptions | none; each one names one exact version and has an owner, a reason, an expiry date, and an audit log entry | yes: an admin adds one. Its form has no setting. | A security fix must get through the cooldown. An exemption for a whole package or a version range would also let a later hijacked release through. | [0005](../decisions/0005-default-cooldown.md) |
-| Install scripts (npm) | flagged, not blocked | stricter only: an admin can block flagged versions | mirror never unpacks an archive, so the flag is what the metadata says (`hasInstallScript`). npm also compiles a package that has a `binding.gyp` file and no install script, so a block on the flag stops packages that build at install and can still miss code that runs then. The cooldown and the feed apply to both. | [npm scripts](https://docs.npmjs.com/cli/v11/using-npm/scripts), [npm package metadata](https://github.com/npm/registry/blob/main/docs/responses/package-metadata.md) |
-| Dry run | off: a policy blocks from the moment it is saved | yes: an admin can start a policy in dry run | A policy in dry run blocks nothing, so it is never the default. It lets an admin watch a new rule before it stops builds. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 2 |
+| Exemptions | none; each one names one exact version and has an owner, a reason, an expiry date, and an audit log entry. It lifts the publish time check and the cooldown, nothing else. | yes: an admin adds one. Its form has no setting. | A security fix must get through the cooldown. An exemption for a whole package or a version range would also let a later hijacked release through. | [0005](../decisions/0005-default-cooldown.md), `docs/concepts/04-policy-model.md` |
+| Allow list | empty | yes: an admin adds entries. Whether an entry may name a whole package is an open decision of `docs/concepts/04-policy-model.md`. | An allow entry lifts the publish time check and the cooldown. No package skips them because of its name until an admin writes an entry with a reason. | `docs/concepts/04-policy-model.md` |
+| Install scripts (npm) | flagged, not blocked | stricter only: an admin can block flagged versions (`policy.install_scripts`) | mirror never unpacks an archive, so the flag is what the metadata says (`hasInstallScript`). npm also compiles a package that has a `binding.gyp` file and no install script, so a block on the flag stops packages that build at install and can still miss code that runs then. The cooldown and the feed apply to both. | [npm scripts](https://docs.npmjs.com/cli/v11/using-npm/scripts), [npm package metadata](https://github.com/npm/registry/blob/main/docs/responses/package-metadata.md) |
+| Dry run | off: a policy blocks from the moment it is saved | yes: an admin can turn it on globally, for a package type, or for a mirror | Dry run serves what the publish time check and the cooldown would block, so it is never the default. It changes no other check. It lets an admin watch a new cooldown before it stops builds. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 2, `docs/concepts/04-policy-model.md` |
 | Upstream scheme | HTTPS only | open (3) | Someone between mirror and the upstream cannot read credentials or change the metadata that carries the hashes. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 4 |
 | Upstream address | public addresses only; checked on the address mirror connects to, for the first request and for every redirect | open (3) | Metadata, a DNS answer, or a redirect cannot point mirror at a service inside the network. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 4, [OWASP SSRF prevention](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html), [RFC 6890](https://www.rfc-editor.org/rfc/rfc6890) |
 | Upstream credentials after a redirect to another host | not sent | no | A redirect cannot make mirror hand a registry credential to another server. | [OCI distribution specification](https://github.com/opencontainers/distribution-spec/blob/main/spec.md) |
@@ -48,16 +58,16 @@ Names in backticks such as `cache.mode` are working names. `docs/use/config-refe
 | Cache (`cache.mode`) | `on` | stricter only: no mode skips a check | The mode decides whether a copy is kept. A file is verified in every mode. | [0011](../decisions/0011-local-cache-and-safety-rules.md) |
 | Cache limits (`cache.max_size` and the other limits) | set in `docs/concepts/09-storage-and-cache.md` | stricter only | Eviction removes the blob and keeps the hash record. A limit changes how much disk is used. The checks stay the same. | [0011](../decisions/0011-local-cache-and-safety-rules.md) |
 | Hash record after eviction | kept; a file fetched again must match it | no | Cleaning the cache gives an attacker no second "first time". | [0011](../decisions/0011-local-cache-and-safety-rules.md) |
-| Metadata of an upstream that cannot be reached | not served after its lifetime ended | yes: an admin can allow stale metadata up to a maximum age | A stale version list can still offer a version that the upstream removed. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 2 |
-| Encryption of cached files | not decided | open (4) | A copy of the disk holds every cached file, also files from an upstream that needs credentials. | [open decisions](../decisions/README.md#open-decisions) |
+| Stale metadata while an upstream is down (`cache.stale_if_down`) | off: metadata is not served after its lifetime ended | yes: an admin can allow it for at most 7 days | A stale version list can still offer a version that the upstream removed. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 2, `docs/concepts/09-storage-and-cache.md` |
+| Background check of stored files (`cache.scrub_interval`) | every stored file once in 7 days | yes for the interval, 1 to 30 days. No setting turns the check off. | Damage or a change in a file that nobody requests is found before the day the file is needed. | `docs/concepts/09-storage-and-cache.md` |
+| Encryption of cached files | not decided | open (4) | A copy of the disk holds every cached file, also files from an upstream that needs credentials. | [open decisions](../decisions/README.md#open-decisions), `docs/concepts/09-storage-and-cache.md` |
 | Audit log | append only; cleanup never removes an entry | no | After an incident the log says who pulled a version, also when someone wants to hide it. | [0011](../decisions/0011-local-cache-and-safety-rules.md), [0008](../decisions/0008-teams-from-the-first-version.md) |
+| Audit log entry for a served file | written after the hash check and before the first byte is sent; if it cannot be written, the request fails | no | No file leaves mirror without a record of who got it. | `docs/concepts/09-storage-and-cache.md` |
 | Database file | encrypted; the key is in a separate file that only the service user can read (mode 0600) | no | A copy of the database file, for example from a backup, cannot be read without the key file. | [0003](../decisions/0003-sqlite-encrypted-store.md) |
 | Secrets in the database | each field encrypted again with AES-GCM; never returned by the admin API | no | Someone who reads the open database or calls the admin API still gets no upstream credential. | [0003](../decisions/0003-sqlite-encrypted-store.md), [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 6 |
 | Secrets in the config file | none: the file names a file path or an environment variable | no | A config file is copied, committed, and pasted into tickets. | [0007](../decisions/0007-config-file-equal-to-web-ui.md) |
 | Secrets in logs, API responses, and error messages | never written | no | Logs and error messages travel further than the database. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 6 |
 | Broken config file or unreadable policy | mirror does not start and names the line and the reason | no | A config that is only partly read could run with a control missing. | [0007](../decisions/0007-config-file-equal-to-web-ui.md), [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 2 |
-
-An alert is an event that mirror shows to admins and writes to the audit log. How it is delivered is not defined yet.
 
 ## Cooldown per package type
 
@@ -103,6 +113,9 @@ Recommendation: a, because every request then belongs to a token or a user and t
 
 ### 2. TLS on the two ports
 
+The session cookie is `Secure` (`docs/concepts/05-roles-and-auth.md`). On an address other than loopback, nobody can
+log in to the admin port over plain HTTP, whatever the option.
+
 | Option | Trade-off |
 |---|---|
 | a. Plain HTTP unless a certificate is configured | Without configuration, tokens cross the network in clear text. |
@@ -113,7 +126,9 @@ Recommendation: b, because a token then crosses a network in clear text only whe
 
 ### 3. Upstreams inside the network
 
-Some upstreams are internal registries on a private address.
+Some upstreams are internal registries on a private address. The OIDC provider is the same case: the operator names
+its host, and mirror allows that exact host on a private address, HTTPS only (`docs/concepts/06-architecture.md`).
+That is the mechanism of option b.
 
 | Option | Trade-off |
 |---|---|
@@ -125,14 +140,7 @@ Recommendation: b, because the default stays "public only" and each internal hos
 
 ### 4. Encryption of cached files
 
-| Option | Trade-off |
-|---|---|
-| a. None; the files are protected by the permissions of the storage directory | A copy of the disk or a backup holds private packages in the clear. |
-| b. Files from an upstream that needs credentials are encrypted with AES-GCM from the standard library | Those files need a key, and a lost key means they are fetched again. |
-| c. All files are encrypted | Public packages are not secret; every serve pays for decryption. |
-
-Recommendation: b, because only files from an upstream with credentials are secret, and integrity is covered by the
-hash check for all files.
+`docs/concepts/09-storage-and-cache.md` owns this decision and lists the options.
 
 ### 5. What a client gets when an OCI tag moved
 
@@ -151,7 +159,8 @@ This document states the default values only.
 | Topic | Document |
 |---|---|
 | Terms | `docs/concepts/01-overview.md` |
-| Order of the checks, inheritance of policies, exemptions, dry run, and the feed | `docs/concepts/04-policy-model.md` |
-| Roles, tokens, login, and who may add an exemption | `docs/concepts/05-roles-and-auth.md` |
-| Cache settings and their values, cleanup, and quarantine | `docs/concepts/09-storage-and-cache.md` |
+| Order of the checks, inheritance of policies, allow list, exemptions, dry run, install scripts, and the feed | `docs/concepts/04-policy-model.md` |
+| Roles, tokens, login, sessions, passwords, and who may add an exemption | `docs/concepts/05-roles-and-auth.md` |
+| Cache settings and their values, cleanup, quarantine, the background check, and encryption of cached files | `docs/concepts/09-storage-and-cache.md` |
+| The upstream client and the bare health endpoint | `docs/concepts/06-architecture.md` |
 | Names of the config keys | `docs/use/config-reference.md` |
