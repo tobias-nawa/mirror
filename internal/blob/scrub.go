@@ -65,6 +65,15 @@ func (s *Store) scrubArea(ctx context.Context, a Area, lim *limiter, visit func(
 	if err != nil {
 		return err
 	}
+	// A folder removed while the store is open still lists as empty through its open handle on some systems
+	// (macOS), and the pass would report nothing. Its path through the main root must still lead to it.
+	base := dirBlobs
+	if a == AreaQuarantine {
+		base = dirQuarantine
+	}
+	if err := s.rootDirIs(base, ar); err != nil {
+		return err
+	}
 	shards, err := readDir(ar, ".")
 	if err != nil {
 		return err

@@ -20,9 +20,13 @@ func lockMarker(root *os.Root, _ string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", markerName, err)
 	}
-	if err := checkMarkerFile(root, f); err != nil {
+	li, err := root.Lstat(markerName)
+	if err == nil {
+		err = checkMarkerFile(li, f)
+	}
+	if err != nil {
 		_ = f.Close()
-		return nil, err
+		return nil, fmt.Errorf("check %s: %w", markerName, err)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()

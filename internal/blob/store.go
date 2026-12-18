@@ -144,14 +144,10 @@ func (s *Store) checkMarker() error {
 }
 
 // checkMarkerFile refuses a marker that is not a regular file, that is a link, or that is not the file the root
-// sees under its name. A link could point to a blob, and the first start would then write the marker into it. On
+// saw under its name (li). A link could point to a blob, and the first start would then write the marker into it. On
 // Windows the marker is opened by path, so the comparison ties the lock to the folder of the root.
-func checkMarkerFile(root *os.Root, f *os.File) error {
+func checkMarkerFile(li fs.FileInfo, f *os.File) error {
 	fi, err := f.Stat()
-	if err != nil {
-		return fmt.Errorf("check %s: %w", markerName, err)
-	}
-	li, err := root.Lstat(markerName)
 	if err != nil {
 		return fmt.Errorf("check %s: %w", markerName, err)
 	}
