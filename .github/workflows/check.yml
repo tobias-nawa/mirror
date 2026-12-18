@@ -117,7 +117,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Go toolchain that go.mod pins
-        run: echo "GOTOOLCHAIN=go$(awk '$1 == "go" {print $2}' go.mod)" >> "$GITHUB_ENV"
+        # The macOS runners keep Go in the tool cache without putting it on PATH. Any of those versions can start;
+        # GOTOOLCHAIN then makes it download the pinned toolchain and check it against the Go checksum database.
+        run: |
+          if ! command -v go >/dev/null; then
+            ls -d "$RUNNER_TOOL_CACHE"/go/*/*/bin | tail -n 1 >> "$GITHUB_PATH"
+          fi
+          echo "GOTOOLCHAIN=go$(awk '$1 == "go" {print $2}' go.mod)" >> "$GITHUB_ENV"
       - name: Build
         run: go build ./...
       - name: Test
