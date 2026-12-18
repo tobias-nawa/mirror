@@ -30,14 +30,15 @@ const HashSHA256 = "sha256"
 // refuses a name that holds a character a project name cannot hold. It has the signature of policy.Normalizer.
 type Normalizer func(name string) (string, error)
 
-// VersionKey maps a version to the form in which two spellings of one version are equal, and refuses a string that
-// is no version. It has the signature of version.PEP440Key.
-type VersionKey func(version string) (string, error)
+// VersionRule maps a version to one of its forms and refuses a string that is no version. It has the signature of
+// version.PEP440Key and version.PEP440Normal.
+type VersionRule func(version string) (string, error)
 
 // Adapter is the PyPI adapter. It is safe for concurrent use.
 type Adapter struct {
-	normalize  Normalizer
-	versionKey VersionKey
+	normalize     Normalizer
+	versionKey    VersionRule
+	versionNormal VersionRule
 }
 
 var _ ecosystem.Adapter = (*Adapter)(nil)
@@ -49,17 +50,21 @@ type Options struct {
 	// to import the policy package and the version package.
 	Normalize Normalizer
 	// VersionKey is the version rule of the policy for PyPI, version.PEP440Key. The adapter groups the files of a
-	// project page by the key of the version in their names and reports the key as the version, so "1.0" and
-	// "1.0.0" are one version, as PEP 440 says, and the core decides them once.
-	VersionKey VersionKey
+	// project page by the key of the version in their names, so "1.0" and "1.0.0" are one version, as PEP 440
+	// says, and the core decides them once.
+	VersionKey VersionRule
+	// VersionNormal is version.PEP440Normal, the form pip and uv print. A version is reported in the normal form
+	// of the first file of its group, so a person reads "1.0" for files named 1.0, not the key "1". The policy
+	// turns it into the key again.
+	VersionNormal VersionRule
 }
 
-// New returns the adapter. It refuses options without a normalizer or a version key.
+// New returns the adapter. It refuses options without a normalizer or one of the version rules.
 func New(opts Options) (*Adapter, error) {
-	if opts.Normalize == nil || opts.VersionKey == nil {
-		return nil, errors.New("pypi: the adapter needs a name normalizer and a version key")
+	if opts.Normalize == nil || opts.VersionKey == nil || opts.VersionNormal == nil {
+		return nil, errors.New("pypi: the adapter needs a name normalizer and both version rules")
 	}
-	return &Adapter{normalize: opts.Normalize, versionKey: opts.VersionKey}, nil
+	return &Adapter{normalize: opts.Normalize, versionKey: opts.VersionKey, versionNormal: opts.VersionNormal}, nil
 }
 
 // Type returns "pypi".

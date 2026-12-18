@@ -33,18 +33,22 @@ func testNormalize(name string) (string, error) {
 }
 
 // testVersion is the part of PEP 440 these tests need: an optional "v" and epoch, a release, and a suffix of
-// lower-case letters, digits, ".", and "+". Like the key of the core, it is lower case and drops the trailing zeros
-// of the release (https://peps.python.org/pep-0440/#version-matching). The full key is version.PEP440Key, which
-// internal/pypi_policy_test.go passes to the adapter.
+// lower-case letters, digits, ".", and "+". testNormal writes it in lower case without the "v"; testKey also drops
+// the trailing zeros of the release (https://peps.python.org/pep-0440/#version-matching). The full rules are
+// version.PEP440Normal and version.PEP440Key, which internal/pypi_policy_test.go passes to the adapter.
 var testVersion = regexp.MustCompile(`^v?(?:([0-9]+)!)?([0-9]+(?:\.[0-9]+)*)([a-z0-9.+]*)$`)
 
-func testKey(v string) (string, error) {
+func testKey(v string) (string, error) { return testForm(v, true) }
+
+func testNormal(v string) (string, error) { return testForm(v, false) }
+
+func testForm(v string, dropZeros bool) (string, error) {
 	m := testVersion.FindStringSubmatch(strings.ToLower(v))
 	if m == nil {
 		return "", errors.New("not a version")
 	}
 	release := m[2]
-	for strings.HasSuffix(release, ".0") {
+	for dropZeros && strings.HasSuffix(release, ".0") {
 		release = strings.TrimSuffix(release, ".0")
 	}
 	if m[1] != "" {
@@ -55,7 +59,7 @@ func testKey(v string) (string, error) {
 
 func newAdapter(t testing.TB) *Adapter {
 	t.Helper()
-	a, err := New(Options{Normalize: testNormalize, VersionKey: testKey})
+	a, err := New(Options{Normalize: testNormalize, VersionKey: testKey, VersionNormal: testNormal})
 	if err != nil {
 		t.Fatal(err)
 	}

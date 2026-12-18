@@ -33,11 +33,10 @@ func (a *Adapter) Metadata(ctx context.Context, f ecosystem.Fetcher,
 	if t.ep == epProject {
 		return ecosystem.Metadata{Raw: raw, Versions: versions}, nil
 	}
+	// The path names the version. Compare no version: the group reports the normal form of its first file, which
+	// can differ from the one in this file name.
 	want := t.path()
 	for _, v := range versions {
-		if v.Version != t.version {
-			continue
-		}
 		for _, file := range v.Files {
 			if file.Path == want {
 				return ecosystem.Metadata{Raw: raw, Versions: []ecosystem.Version{v}}, nil
@@ -96,17 +95,17 @@ func (a *Adapter) fetchPage(ctx context.Context, f ecosystem.Fetcher,
 func groupVersions(project string, files []distFile) []ecosystem.Version {
 	var out []ecosystem.Version
 	index := make(map[string]int)
-	missing := make(map[string]bool)
+	missing := make(map[int]bool)
 	for _, f := range files {
-		i, ok := index[f.version]
+		i, ok := index[f.key]
 		if !ok {
 			i = len(out)
-			index[f.version] = i
+			index[f.key] = i
 			out = append(out, ecosystem.Version{Package: project, Version: f.version})
 		}
 		v := &out[i]
 		if f.uploaded.IsZero() {
-			missing[f.version] = true
+			missing[i] = true
 		} else if f.uploaded.After(v.Published) {
 			v.Published = f.uploaded
 		}
@@ -126,7 +125,7 @@ func groupVersions(project string, files []distFile) []ecosystem.Version {
 		}
 	}
 	for i := range out {
-		if missing[out[i].Version] {
+		if missing[i] {
 			out[i].Published = time.Time{}
 		}
 	}

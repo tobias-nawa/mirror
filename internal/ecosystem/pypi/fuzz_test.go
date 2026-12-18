@@ -40,8 +40,8 @@ func FuzzParse(f *testing.F) {
 			if !validFilename(tg.filename) {
 				t.Fatalf("accepted file name %q", tg.filename)
 			}
-			if v, err := testKey(req.Version); err != nil || v != req.Version {
-				t.Fatalf("version %q is not a key", req.Version)
+			if v, err := testNormal(req.Version); err != nil || v != req.Version {
+				t.Fatalf("version %q is not a normal form", req.Version)
 			}
 		}
 		if strings.ContainsAny(path, "\x00\\%?# ") {
@@ -79,8 +79,9 @@ func FuzzPage(f *testing.F) {
 			return
 		}
 		for _, file := range files {
-			if v, err := a.fileVersion("foo", file.filename); err != nil || v != file.version {
-				t.Fatalf("accepted file %q", file.filename)
+			v, err := a.fileVersion("foo", file.filename)
+			if key, _ := testKey(file.version); err != nil || v.key != file.key || key != file.key {
+				t.Fatalf("accepted file %q as version %q", file.filename, file.version)
 			}
 			if file.source == "" || strings.Contains(file.source, "#") || strings.HasPrefix(file.source, "../") {
 				t.Fatalf("accepted source %q", file.source)

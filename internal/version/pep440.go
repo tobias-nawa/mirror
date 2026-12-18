@@ -34,14 +34,25 @@ var pep440Pre = map[string]string{
 	"a": "a", "alpha": "a", "b": "b", "beta": "b", "c": "rc", "rc": "rc", "pre": "rc", "preview": "rc",
 }
 
+// PEP440Normal returns the normal form of a PyPI version (https://peps.python.org/pep-0440/#normalization), the
+// form pip and uv print: lower case, no "v", integers without leading zeros, one spelling and separator per part,
+// implicit numbers written as 0, epoch 0 left out, "." between the segments of the local version label. Surrounding
+// whitespace is ignored. "1.0" and "1.0.0" have different normal forms; PEP440Key compares them.
+func PEP440Normal(v string) (string, error) {
+	return pep440(v, false)
+}
+
 // PEP440Key returns the form of a PyPI version in which two versions are equal exactly when PEP 440 calls them
-// equal (https://peps.python.org/pep-0440/#normalization): lower case, no "v", integers without leading zeros, one
-// spelling and separator per part, implicit numbers written as 0. The trailing zeros of the release are dropped,
-// because releases compare with zero padding, so "1.0" equals "1.0.0"
-// (https://peps.python.org/pep-0440/#version-matching). The local version label stays, "." between its segments;
-// its numeric segments compare as integers and lose their leading zeros
-// (https://peps.python.org/pep-0440/#local-version-identifiers). Surrounding whitespace is ignored.
+// equal: the normal form without the trailing zeros of the release, because releases compare with zero padding, so
+// "1.0" equals "1.0.0" (https://peps.python.org/pep-0440/#version-matching). The local version label stays; its
+// numeric segments compare as integers (https://peps.python.org/pep-0440/#local-version-identifiers), which the
+// normal form already writes without leading zeros.
 func PEP440Key(v string) (string, error) {
+	return pep440(v, true)
+}
+
+// pep440 returns the normal form of v, without the trailing zeros of the release when dropZeros is set.
+func pep440(v string, dropZeros bool) (string, error) {
 	if len(v) > maxLen {
 		return "", ErrPEP440
 	}
@@ -60,7 +71,7 @@ func PEP440Key(v string) (string, error) {
 	for i := range release {
 		release[i] = trimZeros(release[i])
 	}
-	for len(release) > 1 && release[len(release)-1] == "0" {
+	for dropZeros && len(release) > 1 && release[len(release)-1] == "0" {
 		release = release[:len(release)-1]
 	}
 	b.WriteString(strings.Join(release, "."))

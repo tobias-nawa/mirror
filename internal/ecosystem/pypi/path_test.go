@@ -40,7 +40,7 @@ func TestParse(t *testing.T) {
 		{"files/python-dateutil/python-dateutil-2.8.2.tar.gz", "", ecosystem.Request{Kind: ecosystem.KindFile,
 			Package: "python-dateutil", Version: "2.8.2", Path: "files/python-dateutil/python-dateutil-2.8.2.tar.gz"}},
 		{"files/django/Django-1.0.ZIP", "", ecosystem.Request{Kind: ecosystem.KindFile, Package: "django",
-			Version: "1", Path: "files/django/Django-1.0.ZIP"}},
+			Version: "1.0", Path: "files/django/Django-1.0.ZIP"}},
 	}
 	a := newAdapter(t)
 	for _, tt := range tests {

@@ -39,7 +39,8 @@ const (
 // HTML attribute, or a JSON string after the usual escaping.
 type distFile struct {
 	filename       string
-	version        string // the version key
+	version        string // the normal form of the version of the first file with the same key
+	key            string // the PEP 440 key of the version
 	source         string // where the core fetches the file
 	sha256         string // lower-case hex; empty when the upstream states no valid sha256
 	requiresPython string // empty when the upstream states none
@@ -99,7 +100,20 @@ func (a *Adapter) parsePage(data []byte, project string) ([]distFile, error) {
 		seen[f.filename] = true
 		files = append(files, f)
 	}
+	nameVersions(files)
 	return files, nil
+}
+
+// nameVersions gives every file of a key the normal form of the first one, so one version has one name.
+func nameVersions(files []distFile) {
+	first := make(map[string]string, len(files))
+	for i, f := range files {
+		if v, ok := first[f.key]; ok {
+			files[i].version = v
+		} else {
+			first[f.key] = f.version
+		}
+	}
 }
 
 // parseEntry checks one file entry. It returns false for an entry that is left out: no valid file name of this
@@ -114,7 +128,7 @@ func (a *Adapter) parseEntry(project string, e map[string]json.RawMessage) (dist
 	if err != nil {
 		return distFile{}, false
 	}
-	f.version = v
+	f.version, f.key = v.normal, v.key
 	src, ok := resolveSource(project, rawURL)
 	if !ok {
 		return distFile{}, false

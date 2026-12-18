@@ -18,12 +18,13 @@ func TestParsePage(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []distFile{
-		{filename: "requests-0.2.0.tar.gz", version: "0.2", source: filesURL + "requests-0.2.0.tar.gz",
-			sha256: oldSum, size: 5533, uploaded: time.Date(2011, 2, 14, 8, 49, 42, 641660000, time.UTC)},
-		{filename: "requests-2.34.2-py3-none-any.whl", version: "2.34.2",
+		{filename: "requests-0.2.0.tar.gz", version: "0.2.0", key: "0.2",
+			source: filesURL + "requests-0.2.0.tar.gz", sha256: oldSum, size: 5533,
+			uploaded: time.Date(2011, 2, 14, 8, 49, 42, 641660000, time.UTC)},
+		{filename: "requests-2.34.2-py3-none-any.whl", version: "2.34.2", key: "2.34.2",
 			source: filesURL + "requests-2.34.2-py3-none-any.whl", sha256: whlHash, requiresPython: ">=3.10",
 			metadataSHA256: metaHash, size: 73075, uploaded: time.Date(2026, 5, 14, 19, 25, 26, 443000000, time.UTC)},
-		{filename: "requests-2.34.2.tar.gz", version: "2.34.2", source: filesURL + "requests-2.34.2.tar.gz",
+		{filename: "requests-2.34.2.tar.gz", version: "2.34.2", key: "2.34.2", source: filesURL + "requests-2.34.2.tar.gz",
 			sha256: sdistSum, requiresPython: ">=3.10", yanked: true, yankedReason: "Yanked due to a bug",
 			size: 142856, uploaded: time.Date(2026, 5, 14, 19, 25, 27, 735762000, time.UTC)},
 	}

@@ -42,7 +42,7 @@ func TestRenderJSON(t *testing.T) {
 		`"upload-time":"2026-05-14T19:25:26.443Z"},` +
 		`{"filename":"requests-2.34.2.tar.gz","url":"` + mirrorBase + `files/requests/requests-2.34.2.tar.gz",` +
 		`"hashes":{"sha256":"` + sdistSum + `"},"requires-python":"\u003e=3.10","yanked":"Yanked due to a bug",` +
-		`"size":142856,"upload-time":"2026-05-14T19:25:27.735762Z"}],"versions":["0.2","2.34.2"]}`
+		`"size":142856,"upload-time":"2026-05-14T19:25:27.735762Z"}],"versions":["0.2.0","2.34.2"]}`
 	if got != want {
 		t.Fatalf("JSON =\n%s\nwant\n%s", got, want)
 	}
@@ -54,7 +54,7 @@ func TestRenderJSON(t *testing.T) {
 func TestRenderHTML(t *testing.T) {
 	a := newAdapter(t)
 	md := ecosystem.Metadata{Raw: []byte(requestsPage(t))}
-	got, err := render(t, a, "simple/requests/", "text/html", md, map[string]bool{"0.2": true})
+	got, err := render(t, a, "simple/requests/", "text/html", md, map[string]bool{"0.2.0": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestRenderAllHidden(t *testing.T) {
 	a := newAdapter(t)
 	md := ecosystem.Metadata{Raw: []byte(requestsPage(t))}
 	for _, accept := range []string{pipAccept, "text/html"} {
-		got, err := render(t, a, "simple/requests/", accept, md, map[string]bool{"0.2": true, "2.34.2": true})
+		got, err := render(t, a, "simple/requests/", accept, md, map[string]bool{"0.2.0": true, "2.34.2": true})
 		if !errors.Is(err, ecosystem.ErrHidden) || got != "" {
 			t.Fatalf("Render = %q, %v, want ErrHidden and nothing written", got, err)
 		}
@@ -139,7 +139,7 @@ func TestRenderEdgeCases(t *testing.T) {
 		{"no size and no time", pageDoc(t, "foo", fileEntry("foo-1.0.tar.gz", oldSum, "x").with("size", nil).
 			with("requires-python", nil).with("yanked", true)),
 			`{"meta":{"api-version":"1.0"},"name":"foo","files":[{"filename":"foo-1.0.tar.gz","url":"` + mirrorBase +
-				`files/foo/foo-1.0.tar.gz","hashes":{"sha256":"` + oldSum + `"},"yanked":true}],"versions":["1"]}`},
+				`files/foo/foo-1.0.tar.gz","hashes":{"sha256":"` + oldSum + `"},"yanked":true}],"versions":["1.0"]}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

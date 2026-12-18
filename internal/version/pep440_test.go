@@ -64,7 +64,31 @@ func TestPEP440Key(t *testing.T) {
 	}
 }
 
-// FuzzPEP440Key feeds version strings to PEP440Key. A key is its own key and has no upper case.
+// TestPEP440Normal covers the normal form, which keeps the trailing zeros of the release, against the key.
+func TestPEP440Normal(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"1.0", "1.0"},
+		{"1.0.0", "1.0.0"},
+		{"0.0", "0.0"},
+		{"V1.0RC1", "1.0rc1"},
+		{"1.0+Ubuntu_01", "1.0+ubuntu.1"},
+		{"0!1.0-1", "1.0.post1"},
+		{"01!2.0.0.Preview-3.REV.DEV7", "1!2.0.0rc3.post0.dev7"},
+		{"2.9.0.post0", "2.9.0.post0"},
+	}
+	for _, tt := range tests {
+		got, err := PEP440Normal(tt.in)
+		if err != nil || got != tt.want {
+			t.Errorf("PEP440Normal(%q) = %q, %v, want %q", tt.in, got, err, tt.want)
+		}
+	}
+	if got, err := PEP440Normal("1.0-"); err == nil {
+		t.Errorf("PEP440Normal(%q) = %q, want an error", "1.0-", got)
+	}
+}
+
+// FuzzPEP440Key feeds version strings to PEP440Key and PEP440Normal. A key is its own key and has no upper case; a
+// normal form is its own normal form and has the key of the input.
 func FuzzPEP440Key(f *testing.F) {
 	for _, s := range []string{"1.0", "v1.0RC1", "1!2.0.post1.dev2+Local-01", "1.0-1", "09.00", "1.0-", " 1.0 "} {
 		f.Add(s)
@@ -77,6 +101,15 @@ func FuzzPEP440Key(f *testing.F) {
 		again, err := PEP440Key(k)
 		if err != nil || again != k || strings.ToLower(k) != k {
 			t.Fatalf("PEP440Key(%q) = %q, whose key is %q (%v)", s, k, again, err)
+		}
+		n, err := PEP440Normal(s)
+		if err != nil {
+			t.Fatalf("PEP440Normal(%q) failed where PEP440Key gave %q", s, k)
+		}
+		nn, err1 := PEP440Normal(n)
+		nk, err2 := PEP440Key(n)
+		if err1 != nil || err2 != nil || nn != n || nk != k {
+			t.Fatalf("PEP440Normal(%q) = %q, whose normal form is %q and key %q, want key %q", s, n, nn, nk, k)
 		}
 	})
 }

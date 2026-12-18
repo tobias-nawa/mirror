@@ -17,7 +17,8 @@ import (
 // package (docs/concepts/06-architecture.md, "Layer rules").
 func newPyPI(t *testing.T) *pypi.Adapter {
 	t.Helper()
-	a, err := pypi.New(pypi.Options{Normalize: policy.NormalizePyPI, VersionKey: version.PEP440Key})
+	a, err := pypi.New(pypi.Options{Normalize: policy.NormalizePyPI, VersionKey: version.PEP440Key,
+		VersionNormal: version.PEP440Normal})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,11 +31,11 @@ func TestPyPIWithPolicyRules(t *testing.T) {
 		path, pkg, version string
 	}{
 		{"simple/zope-interface/", "zope-interface", ""},
-		{"files/zope-interface/zope.interface-5.0.0-cp39-cp39-manylinux2010_x86_64.whl", "zope-interface", "5"},
-		{"files/python-dateutil/python_dateutil-2.9.0.post0-py2.py3-none-any.whl", "python-dateutil", "2.9.post0"},
+		{"files/zope-interface/zope.interface-5.0.0-cp39-cp39-manylinux2010_x86_64.whl", "zope-interface", "5.0.0"},
+		{"files/python-dateutil/python_dateutil-2.9.0.post0-py2.py3-none-any.whl", "python-dateutil", "2.9.0.post0"},
 		{"files/django/Django-5.2.tar.gz", "django", "5.2"},
-		{"files/foo-bar/foo-bar-1.0-1.tar.gz", "foo-bar", "1.post1"},
-		{"files/foo/foo-1.0RC1+Local_01-py3-none-any.whl", "foo", "1rc1+local.1"},
+		{"files/foo-bar/foo-bar-1.0-1.tar.gz", "foo-bar", "1.0.post1"},
+		{"files/foo/foo-1.0RC1+Local_01-py3-none-any.whl", "foo", "1.0rc1+local.1"},
 	}
 	for _, tt := range tests {
 		req, err := a.Parse("GET", tt.path, "")
@@ -56,8 +57,9 @@ func TestPyPIWithPolicyRules(t *testing.T) {
 	}
 }
 
-// TestPyPIDenyEntryMeetsEverySpelling decides the versions the adapter reads from file names against a deny entry
-// written in another spelling: "1.0" blocks the files of 1.0.0 and of its local variants, and nothing else.
+// TestPyPIDenyEntryMeetsEverySpelling decides the versions the adapter reads from file names, in their normal form,
+// against a deny entry written in another spelling: "1.0" blocks the files of 1.0.0 and of its local variants, and
+// nothing else.
 func TestPyPIDenyEntryMeetsEverySpelling(t *testing.T) {
 	a := newPyPI(t)
 	l := policy.Layers{Global: policy.DefaultGlobal(), Type: policy.TypeLayer{Kind: policy.TypeWithCooldown,

@@ -15,9 +15,10 @@ func pypiLayers(l *Layers) {
 	l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizePyPI, VersionKey: version.PEP440Key}
 }
 
-// TestVersionKeys decides versions of requests whose spelling differs from the entry: the policy compares keys, a
-// deny entry without a local label also blocks the local variants, and an allow entry, an exemption, and a release
-// match only the exact key. The publish time is in the cooldown, so only an entry gives another result.
+// TestVersionKeys decides versions of requests whose spelling differs from the entry. The core passes the normal
+// form, which the adapter reports, or any other spelling, and Decide turns it into the key. The policy compares
+// keys, a deny entry without a local label also blocks the local variants, and an allow entry, an exemption, and a
+// release match only the exact key. The publish time is in the cooldown, so only an entry gives another result.
 func TestVersionKeys(t *testing.T) {
 	deny := func(v string) func(*Layers) {
 		return func(l *Layers) {
@@ -51,6 +52,7 @@ func TestVersionKeys(t *testing.T) {
 	}{
 		{"deny 1.0 blocks 1.0.0", deny("1.0"), "1.0.0", false, CodeDenyList},
 		{"deny 1.0.0 blocks 1", deny("1.0.0"), "1", false, CodeDenyList},
+		{"deny 1.0.0 blocks the normal form 1.0", deny("1.0.0"), "1.0", false, CodeDenyList},
 		{"deny 1.0RC1 blocks 1.0rc1", deny("1.0RC1"), "1.0rc1", false, CodeDenyList},
 		{"deny 1.0 blocks a local variant", deny("1.0"), "1.0+ubuntu.1", false, CodeDenyList},
 		{"deny 1.0 does not block 1.0.1", deny("1.0"), "1.0.1", false, CodeCooldownActive},

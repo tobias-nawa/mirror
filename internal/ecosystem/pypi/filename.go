@@ -42,11 +42,17 @@ func validFilename(s string) bool {
 	return true
 }
 
-// fileVersion returns the version key of a distribution file of project, read from its name as pip reads it. The
+// fileVersion is the version of a distribution file in two forms.
+type fileVersion struct {
+	normal string // the PEP 440 normal form, which the adapter reports
+	key    string // the PEP 440 key, by which the adapter groups files
+}
+
+// fileVersion returns the version of a distribution file of project, read from its name as pip reads it. The
 // simple API lists files without their version, so the name is the only place it is stated.
-func (a *Adapter) fileVersion(project, filename string) (string, error) {
+func (a *Adapter) fileVersion(project, filename string) (fileVersion, error) {
 	if !validFilename(filename) {
-		return "", errFilename
+		return fileVersion{}, errFilename
 	}
 	if stem, ok := strings.CutSuffix(filename, wheelExtension); ok {
 		return a.wheelVersion(project, stem)
@@ -57,50 +63,51 @@ func (a *Adapter) fileVersion(project, filename string) (string, error) {
 			return a.sdistVersion(project, filename[:len(filename)-len(ext)])
 		}
 	}
-	return "", errFileType
+	return fileVersion{}, errFileType
 }
 
 // wheelVersion reads "{name}-{version}(-{build})?-{python}-{abi}-{platform}" (the binary distribution format):
 // a name and a version hold no "-", and a build tag starts with a digit.
-func (a *Adapter) wheelVersion(project, stem string) (string, error) {
+func (a *Adapter) wheelVersion(project, stem string) (fileVersion, error) {
 	parts := strings.Split(stem, "-")
 	if len(parts) != 5 && len(parts) != 6 {
-		return "", errWheelName
+		return fileVersion{}, errWheelName
 	}
 	for _, p := range parts {
 		if p == "" {
-			return "", errWheelName
+			return fileVersion{}, errWheelName
 		}
 	}
 	if len(parts) == 6 && (parts[2][0] < '0' || parts[2][0] > '9') {
-		return "", errWheelName
+		return fileVersion{}, errWheelName
 	}
 	if !a.sameName(parts[0], project) {
-		return "", errOtherName
+		return fileVersion{}, errOtherName
 	}
-	return a.key(parts[1])
+	return a.version(parts[1])
 }
 
 // sdistVersion reads "{name}-{version}". An old source distribution can have a "-" in its name, as in
 // "python-dateutil-2.8.2", so the name is the part before the first "-" whose normalized form is the project, as
 // pip finds it (_find_name_version_sep in pip/_internal/index/package_finder.py). At most one "-" can end such a
 // part: a longer part normalizes to a longer name or ends with a "-", which no valid name does.
-func (a *Adapter) sdistVersion(project, stem string) (string, error) {
+func (a *Adapter) sdistVersion(project, stem string) (fileVersion, error) {
 	for i := 0; i < len(stem); i++ {
 		if stem[i] != '-' || !a.sameName(stem[:i], project) {
 			continue
 		}
-		return a.key(stem[i+1:])
+		return a.version(stem[i+1:])
 	}
-	return "", errOtherName
+	return fileVersion{}, errOtherName
 }
 
-// key returns the version key of a version from a file name. A string that is no version gives errFileVersion:
-// pip ignores such files, and the policy cannot match an entry against one.
-func (a *Adapter) key(v string) (string, error) {
-	k, err := a.versionKey(v)
-	if err != nil || k == "" {
-		return "", errFileVersion
+// version returns both forms of a version from a file name. A string that is no version gives errFileVersion: pip
+// ignores such files, and the policy cannot match an entry against one.
+func (a *Adapter) version(v string) (fileVersion, error) {
+	normal, err1 := a.versionNormal(v)
+	key, err2 := a.versionKey(v)
+	if err1 != nil || err2 != nil || normal == "" || key == "" {
+		return fileVersion{}, errFileVersion
 	}
-	return k, nil
+	return fileVersion{normal: normal, key: key}, nil
 }

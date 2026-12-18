@@ -45,7 +45,7 @@ type target struct {
 	ep       endpoint
 	project  string // normalized; empty for the project list
 	filename string // the distribution file, also for its core metadata
-	version  string // the version key of filename
+	version  string // the normal form of the version of filename
 }
 
 // path is the request path of t, built from the checked values.
@@ -126,7 +126,7 @@ func (a *Adapter) parseFile(rest string) (target, error) {
 	if err != nil {
 		return target{}, notFound("the file name is not a distribution of project %s: %v", project, err)
 	}
-	t.version = v
+	t.version = v.normal
 	return t, nil
 }
 

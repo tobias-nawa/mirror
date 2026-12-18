@@ -42,7 +42,7 @@ var (
 func requestsVersions() []ecosystem.Version {
 	sha := func(v string) []ecosystem.Hash { return []ecosystem.Hash{{Algorithm: HashSHA256, Value: v}} }
 	return []ecosystem.Version{
-		{Package: "requests", Version: "0.2", Published: oldTime, Files: []ecosystem.File{
+		{Package: "requests", Version: "0.2.0", Published: oldTime, Files: []ecosystem.File{
 			{Path: "files/requests/requests-0.2.0.tar.gz", Source: filesURL + "requests-0.2.0.tar.gz",
 				Hashes: sha(oldSum), Published: oldTime},
 		}},
@@ -127,8 +127,9 @@ func TestPublishedPerFile(t *testing.T) {
 	}
 }
 
-// TestSpellingsOfOneVersion lists one version in two spellings and a local variant of it. The adapter reports the
-// key of the version, so the core decides "1.0" and "1.0.0" once, and hiding that key hides both files.
+// TestSpellingsOfOneVersion lists one version in two spellings and a local variant of it. The adapter groups the
+// files by the key of their version and reports the normal form of the first file of each group, so the core decides
+// "1.0" and "1.0.0" once, and hiding that version hides both files. A request for the 1.0.0 wheel gets the group.
 func TestSpellingsOfOneVersion(t *testing.T) {
 	page := pageDoc(t, "foo",
 		fileEntry("foo-1.0.tar.gz", oldSum, "2026-12-17T00:00:00Z"),
@@ -142,14 +143,28 @@ func TestSpellingsOfOneVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(md.Versions) != 2 || md.Versions[0].Version != "1" || len(md.Versions[0].Files) != 2 ||
-		md.Versions[1].Version != "1+local" {
-		t.Fatalf("Versions = %+v, want 1 with two files and 1+local", md.Versions)
+	if len(md.Versions) != 2 || md.Versions[0].Version != "1.0" || len(md.Versions[0].Files) != 2 ||
+		md.Versions[1].Version != "1.0+local" {
+		t.Fatalf("Versions = %+v, want 1.0 with two files and 1.0+local", md.Versions)
 	}
-	got, err := render(t, a, "simple/foo/", pipAccept, md, map[string]bool{"1": true})
+	got, err := render(t, a, "simple/foo/", pipAccept, md, map[string]bool{"1.0": true})
 	if err != nil || strings.Contains(got, "foo-1.0.0-") || strings.Contains(got, "foo-1.0.tar.gz") ||
-		!strings.Contains(got, "foo-1.0+local-") {
-		t.Fatalf("Render with 1 hidden = %s, %v, want only the local version", got, err)
+		!strings.Contains(got, `"versions":["1.0+local"]`) {
+		t.Fatalf("Render with 1.0 hidden = %s, %v, want only the local version", got, err)
+	}
+	got, err = render(t, a, "simple/foo/", pipAccept, md, nil)
+	if err != nil || !strings.Contains(got, `"versions":["1.0","1.0+local"]`) {
+		t.Fatalf("Render = %s, %v, want the versions 1.0 and 1.0+local", got, err)
+	}
+	checkFileVersion(t, a, f, "files/foo/foo-1.0.0-py3-none-any.whl", "1.0")
+}
+
+// checkFileVersion fails unless the metadata of a file request is the one version named want.
+func checkFileVersion(t *testing.T, a *Adapter, f *fakeFetcher, path, want string) {
+	t.Helper()
+	md, err := metadata(t, a, f, path)
+	if err != nil || len(md.Versions) != 1 || md.Versions[0].Version != want {
+		t.Fatalf("Metadata(%s) = %+v, %v, want the version %s", path, md.Versions, err, want)
 	}
 }
 
