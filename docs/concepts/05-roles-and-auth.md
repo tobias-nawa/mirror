@@ -18,8 +18,10 @@ Planned design: none of this is built yet. Which numbers are settings is in
 
 - The user port offers what a reader or a developer may do; the admin port offers everything, including that
   ([decision 0015](../decisions/0015-three-ports.md)). The admin port refuses the login of a reader or a developer.
-- A request without a valid credential gets `401` on every port, unless open decision 1 of
-  `docs/concepts/03-security-defaults.md` changes it. The exceptions are the login pages and the bare `/healthz`.
+- A request without a valid credential gets `401` on every port. The exceptions are the login pages, the bare
+  `/healthz`, and a mirror whose setting allows pulls without a token; the audit log then names the address in place
+  of a token ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). The user port and the admin
+  port have no such setting.
 - Each credential works in one place only. A pull token is refused on the user port and the admin port. An API token
   is refused on the repository port and on web UI routes. A session cookie is refused on API routes and on the other
   port. A token stolen from a CI job therefore never reaches a route that changes settings.
@@ -39,6 +41,7 @@ a route. A security admin or admin who logs in on the user port gets only what t
 | Ask for an exemption; see and withdraw one's own requests | `exemptions.request` | user, admin | - | yes | yes | yes |
 | Approve or reject a request of another user, with an expiry; revoke an exemption | `exemptions.approve` | admin | - | - | yes | yes |
 | Block a package or a version | `packages.block` | admin | - | - | yes | yes |
+| Release one exact version that the feed reports as malware, with an owner, a reason, and an expiry date; only where the setting of decision 0029 is on, and each release raises an alert | `packages.release` | admin | - | - | yes | yes |
 | Change policy and security defaults: cooldown, allow and deny lists, private namespaces, dry run | `policy.write` | admin | - | - | yes | yes |
 | Read the audit log (who pulled what, who changed what) | `audit.read` | admin | - | - | yes | yes |
 | Read metrics and detailed health | `metrics.read` | admin | - | - | yes | yes |
@@ -57,7 +60,7 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 | The developer can ask for an exemption but cannot grant one | LP | a developer account lets a new version through |
 | The security admin decides about packages and quarantined files but cannot create users, tokens, or mirrors | LP | a taken-over account makes a second account to hide behind |
 | No token holds `users.write`, `tokens.write`, or `auth.write`; they need a logged-in admin or the command line on the host | LP | a leaked token creates a user, makes another token, or changes how people log in |
-| A request for an exemption is never approved by the user who made it, whatever the role (one person: [open decision 4](#open-decisions)) | SoD | one taken-over or hurried account lets a new version through alone |
+| A request for an exemption is never approved by the user who made it, whatever the role. A setting, off by default, lets a security admin or admin approve their own request; each such approval raises an alert ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | SoD | one taken-over or hurried account lets a new version through alone. An installation with one person has no second approver; there the alert is the control that remains |
 | No user changes their own role or enables their own disabled account | SoD | an account raises its own rights |
 | The last enabled admin cannot be removed, disabled, or given a lower role | | an installation locks itself out |
 | No role can change or delete an audit log entry | SoD | an admin, who may do everything else, hides what was done |
@@ -70,14 +73,14 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 | Personal pull token | repository port | `pull`, for all mirrors or for named mirrors | a user | that user (developer or higher) |
 | Machine pull token | repository port | `pull`, for all mirrors or for named mirrors | nobody; it has a name such as `ci-runner-1` | an admin, or the command line |
 | Personal API token | user API, admin API | a subset of what the owner's role may do | a user | that user; with any scope other than `packages.read` and `exemptions.request`, on the admin port only |
-| Machine API token | user API, admin API | any scopes except `exemptions.approve` | nobody; it has a name such as `siem-export` | an admin, or the command line |
+| Machine API token | user API, admin API | any scopes except `exemptions.approve` and `packages.release` | nobody; it has a name such as `siem-export` | an admin, or the command line |
 
 - A personal token never does more than its owner may do at that moment, and stops working when the owner is disabled.
 - The scopes decide what an API token does, on both APIs. The user API has routes only for `packages.read` and
   `exemptions.request`, so any other scope does nothing there. On the admin API a token does what its scopes say and
   no more: a token with only those two scopes gets only those two things, also on the admin port.
-- An approval is a person's decision, so a machine token cannot approve. A request made with a machine token counts as
-  a request of the admin who created that token, so nobody approves their own request through a token.
+- An approval and a release are a person's decision, so a machine token can do neither. A request made with a
+  machine token counts as a request of the admin who created that token.
 
 | Property | Rule | Reason |
 |---|---|---|
@@ -122,38 +125,45 @@ Password rules. NIST means [SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-
 | Second factor | none for local accounts in the first version, which is why the minimum is 15; a team that needs one uses OIDC | |
 | Forgotten password | an admin, or the command line, sets a one-time password that has to be changed at the next login; mirror sends no reset mail | a reset link is one more way in |
 | Unicode normalization | none: the UTF-8 bytes are compared. NIST recommends NFC; the Go standard library has no normalization | a password with non-ASCII characters can fail when typed on another device |
-| Hash algorithm | [open decision 2](#open-decisions); the stored value names the algorithm and its parameters; one random salt of 16 bytes per password (NIST: at least 32 bits) | after a change of either, a password is hashed again at the user's next login ([OWASP password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)) |
+| Hash algorithm | Argon2id with at least 19 MiB of memory, 2 iterations, and 1 thread ([decision 0024](../decisions/0024-argon2id-password-hash.md); the minimum of [OWASP password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)). The stored value names the algorithm, its values, and its salt; one random salt of 16 bytes per password (NIST: at least 32 bits) | every guess needs that memory, so guessing in parallel on a stolen database is expensive. After a change of the values, a password is hashed again at the user's next successful login |
 | Hash at rest | encrypted per field, like every secret in the database ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)) | the keyed step with a separately stored key that NIST recommends: a copied database alone cannot be attacked offline |
 
 ## OIDC login
 
-mirror is a client of one OpenID Connect provider. It uses the authorization code flow
-([OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html), section 3.1) with PKCE
-([RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636)), as
-[RFC 9700](https://datatracker.ietf.org/doc/html/rfc9700) recommends for clients with a secret.
+mirror is a client of one OpenID Connect provider, with its own code on the standard library
+([decision 0023](../decisions/0023-oidc-own-implementation.md)). It uses only the authorization code flow
+([OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html), section 3.1), always with PKCE
+and the method `S256` ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), `state`, and `nonce`.
 
 1. The user picks the OIDC login. mirror makes a `state`, a `nonce`, and a PKCE `code_verifier` (32 random bytes),
    keeps them on the server under a login cookie that lives 10 minutes, and sends the browser to the provider with
    `response_type=code`, `scope=openid`, and the `S256` challenge.
 2. The provider logs the user in and sends the browser back to the fixed callback address of the port where the
    login started.
-3. mirror compares `state`, then trades the code for an ID token at the provider's token endpoint, with its client
-   secret and the `code_verifier`. A code that was stolen on the way is useless without the verifier.
-4. mirror checks the ID token as section 3.1.3.7 says: issuer, audience, expiry, `nonce`, and signature.
-5. mirror finds or creates the user, works out the role from the claims, and starts a session on that port.
+3. mirror compares `state`. When the provider's discovery document has
+   `authorization_response_iss_parameter_supported`, the response must carry an `iss` parameter that equals the
+   issuer, or the login ends ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207), section 2.4). A response from
+   another provider mixed into this login is refused that way.
+4. mirror trades the code for an ID token at the provider's token endpoint, with the `code_verifier` and, when it
+   has one, its client secret. A code that was stolen on the way is useless without the verifier.
+5. mirror checks the signature of the ID token and does every check of Core section 3.1.3.7: issuer, audience,
+   expiry, and `nonce`. A failed check ends the login.
+6. mirror finds or creates the user, works out the role from the claims, and starts a session on that port.
 
 | Setting | Rule |
 |---|---|
 | Issuer | an `https` address; the `issuer` in the provider's discovery document has to be identical to it ([Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html), section 4.3) |
-| Client secret | a reference in the config file ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)), or an encrypted field in the database |
+| Client secret | optional. With one, it is a reference in the config file ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)) or an encrypted field in the database. A client without a secret works too; PKCE then is what ties the code to this login ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700), section 2.1.1) |
+| Signature algorithms | a fixed list in the code: `RS256`, which every provider has to offer (Discovery, section 3), and `ES256`. A token with another algorithm, or with none, is refused; the algorithm is never taken from the token alone |
 | Callback address | one for the user port and one for the admin port, each built from the configured public address of that port, never from the `Host` header of a request. A port without a public address offers no OIDC login |
-| Calls to the provider | go through `upstream`, the one package that opens outbound connections (`docs/concepts/06-architecture.md`): `https` only, with size and time limits. The provider is a host the operator names, so `upstream` allows that exact host on a private address. This is the mechanism of option b of open decision 3 in `docs/concepts/03-security-defaults.md` |
+| Calls to the provider | go through `upstream`, the one package that opens outbound connections (`docs/concepts/06-architecture.md`): `https` only, with size and time limits. The provider can be on a private address when the operator names its exact host, as for an upstream ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) |
 
 | Claim | Used for |
 |---|---|
 | `iss` and `sub` together | the identity of the user; the only pair the specification calls stable (Core, section 5.7) |
 | `email`, `name` | display only, never to find a user: both can change or be given to another person |
-| the groups claim, `groups` unless configured otherwise | the role, through a mapping such as `mirror-admins` to `admin`, `mirror-security` to `security-admin`, `engineering` to `developer`. It is not a standard claim (Core, section 5.1), so its name is a setting |
+| the groups claim, `groups` unless configured otherwise | the role, through a mapping such as `mirror-admins` to `admin`, `mirror-security` to `security-admin`, `engineering` to `developer`. It is not a standard claim (Core, section 5.1), so its name is a setting. mirror takes it from the ID token, or, when it is not there, from the UserInfo endpoint |
+| UserInfo endpoint | read only with the access token of this login, sent as a bearer token over TLS. The answer counts only when its `sub` equals the `sub` of the ID token (Core, sections 5.3 and 5.3.2) | the groups of another user, or an answer to another login, become the role of this user |
 
 | Case | Behavior |
 |---|---|
@@ -246,6 +256,8 @@ such a port, and only there, the cookie is `mirror_user` or `mirror_admin`, with
 | Session lifetime | 12 hours | 15 minutes to 12 hours: stricter only |
 | Session idle timeout | 30 minutes | 5 to 30 minutes: stricter only |
 | Shortest password | 15 characters | 15 to 128: stricter only |
+| Approval of one's own request | off | on or off; on raises an alert for each such approval |
+| Pulls without a token, per mirror | off | on or off (`docs/concepts/03-security-defaults.md`) |
 
 The OIDC issuer, client, groups claim, and group mapping are settings too. Everything else on this page is fixed:
 the longest rotation overlap, the expiry warning, the waits and the limit for failed logins, the break-glass session,
@@ -272,28 +284,15 @@ Every case below, and every login, logout, and change to a user, role, or token,
 
 ## Open decisions
 
-These are the maintainer's. The rest of this page holds for every option.
+Decisions 1, 2, and 4 are decided; their rules are in the sections above. Decision 3 is the maintainer's.
 
 ### 1. OIDC: a library or our own implementation
 
-| Option | For | Against |
-|---|---|---|
-| `github.com/coreos/go-oidc/v3` (Apache-2.0; v3.22.0 of 2026-12-03) with `golang.org/x/oauth2` (BSD-3-Clause) | discovery, key fetching, and the ID token checks are written and maintained; `x/oauth2` has PKCE helpers | four modules enter the build: these two, `github.com/go-jose/go-jose/v4`, and `cloud.google.com/go/compute/metadata` (both Apache-2.0). Each needs a pin, a license entry, and a record ([decision 0001](../decisions/0001-go-static-binary-few-dependencies.md)). The JOSE library handles far more formats than one ID token needs. The library has to take its HTTP client from `upstream` |
-| Own implementation on the standard library, with signature check | no dependency. The needed part is small: one discovery document, one token request, and a signature check with `crypto/rsa` and `crypto/ecdsa` for a fixed list of `RS256` (every provider has to offer it, Discovery section 3) and `ES256` | parsing and checking the token becomes security code of our own. It needs test vectors, fuzzing, and care with known mistakes such as taking the algorithm from the token |
-| Own implementation without signature check | the least code. Core section 3.1.3.7 allows TLS validation in place of the signature when the ID token comes straight from the token endpoint | one layer only, the TLS connection to the provider: a forged token is not caught by keys that mirror fetched earlier |
-
-Recommendation: our own implementation with signature check, because the needed part is small and the ID token
-arrives over TLS straight from the token endpoint, so a mistake in our check does not open the login by itself.
+Decided: [decision 0023](../decisions/0023-oidc-own-implementation.md).
 
 ### 2. Password hash
 
-| Option | For | Against |
-|---|---|---|
-| Argon2id from `golang.org/x/crypto/argon2` (BSD-3-Clause), at least 19 MiB of memory, 2 iterations, 1 thread | first choice of [OWASP password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), which gives these numbers as the minimum; every guess needs that memory, so guessing in parallel is expensive | a dependency with a record under decision 0001. The module `golang.org/x/crypto` lists `x/net`, `x/sys`, `x/term`, and `x/text` in its `go.mod`. The standard library of the pinned Go version has no `crypto/argon2` |
-| PBKDF2-HMAC-SHA256 from `crypto/pbkdf2` in the standard library, 600,000 iterations | no dependency. OWASP gives this number and prefers PBKDF2 where FIPS 140 is required; NIST SP 800-63B-4 points to the approved schemes of SP 800-132 | a guess needs no memory, so guessing in parallel is cheap. OWASP lists it after Argon2id, scrypt, and bcrypt, which also come from `golang.org/x/crypto` |
-
-Recommendation: Argon2id, because a password is the one secret here that a person picks, and the dependency is one
-package from the Go project. The stored format lets a later change take effect login by login.
+Decided: [decision 0024](../decisions/0024-argon2id-password-hash.md).
 
 ### 3. How the command line on the host is authorized
 
@@ -307,13 +306,7 @@ are the cases where no login works yet or anymore.
 
 ### 4. Approving one's own request in an installation with one person
 
-| Option | For | Against |
-|---|---|---|
-| Never. One person writes exemptions into the config file | no setting that weakens the rule | the detour adds no second person, only an edit and a reload |
-| A setting, off by default, that lets a security admin or admin approve their own request; every such approval raises an alert | one person can run mirror from the admin web UI; the weaker mode is a recorded choice of the operator | a taken-over admin account can turn the setting on, so the alert is the only control left |
-
-Recommendation: the setting, off by default, because an installation with one person has no second approver in
-either option.
+Decided: [decision 0029](../decisions/0029-settings-that-open-a-strict-default.md).
 
 ## Roles in the user flows
 
@@ -333,7 +326,7 @@ The six flows of `docs/concepts/02-user-flows.md`. Every step has a principal th
 | 4. A version is blocked | get the error with the reason | repository | the pull token |
 | | see why and until when | user, admin | reader and higher |
 | | ask for an exemption | user, admin | developer and higher |
-| | approve it with an expiry | admin | security admin or admin, never the user who asked |
+| | approve it with an expiry | admin | security admin or admin; the user who asked only where the setting for one's own request is on |
 | 5. Incident response | block a package now | admin | security admin, admin |
 | | see who pulled it | admin | security admin, admin |
 | | revoke a leaked token | user or admin for one's own, admin for any other | its owner, or an admin |
