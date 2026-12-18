@@ -45,11 +45,25 @@ Long instruction files cost context without improving results, and stale instruc
 - **Keep links and anchors valid,** and keep the skill list at the end of root `AGENTS.md` in sync with
   `tools/agent_files/`.
 
-## 4. Verification before committing
+## 4. A new rule reaches every agent
 
-1. Run `just agents`, then `just lint`. The gates `agents`, `ascii`, `links`, and `codeowners` cover the copies, the
-   budgets, hidden characters, links, and ownership.
-2. Read the text once more against `docs/contribute/style.md`: plain US English, no AI slop.
+Contributors use different coding agents, and some use none. Check every new rule from the weakest reader: an agent
+that reads only `AGENTS.md` and runs `just ready` must end up following it.
+
+1. **Text:** the rule is in `AGENTS.md` or on a page under `docs/` that `AGENTS.md` links. Never only in `CLAUDE.md`,
+   `GEMINI.md`, the config or memory of one agent, a local file, or a chat.
+2. **Gate:** when a program can decide the rule, add a gate in `tools/gates/`. Gates run in `just lint`, the commit
+   hook, and CI, so they hold for every agent and for people. A finding names the fix and the page with the rule.
+3. **Skill:** steps that are needed only for some tasks go into a skill. `just agents` writes the copies for agents
+   that load skills; the last line of `AGENTS.md` names the skill for the others (gate `agents`).
+4. **Names:** `AGENTS.md` and the gates table in `docs/contribute/development.md` name every gate; a test fails
+   otherwise.
+
+## 5. Verification before committing
+
+1. Run `just agents`, then `just lint`. The gates `agents`, `ascii`, `prose`, `links`, and `codeowners` cover the
+   copies, the budgets, hidden characters, wording, links, and ownership.
+2. Read the text once more against `docs/contribute/style.md` (skill `writing-style`): plain US English, no AI slop.
 3. Commits end with `Assisted-by: <agent>:<model>` and nothing else about the tool.
 
 Edit `tools/agent_files/agent-files.md`, never the copies under `.agents/skills/`, `.claude/skills/`, and

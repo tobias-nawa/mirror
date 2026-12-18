@@ -12,7 +12,7 @@ const skill = "---\nname: demo\ndescription: Use when testing.\n---\n\nBody.\n"
 
 func agentFiles(change map[string]string) map[string]string {
 	files := map[string]string{
-		"AGENTS.md":                    "# AGENTS.md\n",
+		"AGENTS.md":                    "# AGENTS.md\n\nSkills: `demo`.\n",
 		"CLAUDE.md":                    importLine,
 		"GEMINI.md":                    importLine,
 		"tools/agent_files/demo.md":    skill,
@@ -30,6 +30,7 @@ func TestAgents(t *testing.T) {
 	runCases(t, []gateCase{
 		{"clean", gateAgents, agentFiles(nil), ""},
 		{"copy differs", gateAgents, agentFiles(map[string]string{".claude/skills/demo/SKILL.md": skill + "x"}), "differs from tools/agent_files/demo.md"},
+		{"skill not named in AGENTS.md", gateAgents, agentFiles(map[string]string{"AGENTS.md": "# AGENTS.md\n"}), "does not name the skill `demo`"},
 		{"stray skill", gateAgents, agentFiles(map[string]string{".agents/skills/other/SKILL.md": skill}), "not generated from"},
 		{"pointer with text", gateAgents, agentFiles(map[string]string{"CLAUDE.md": importLine + "Also do this.\n"}), "CLAUDE.md: must contain only"},
 		{"root too big", gateAgents, agentFiles(map[string]string{"AGENTS.md": strings.Repeat("x", maxRootBytes+1)}), "AGENTS.md: 16385 bytes"},
@@ -44,7 +45,7 @@ func TestAgents(t *testing.T) {
 }
 
 func TestSyncAgents(t *testing.T) {
-	r := tempRepo(t, map[string]string{"AGENTS.md": "# a\n", "CLAUDE.md": importLine, "GEMINI.md": importLine,
+	r := tempRepo(t, map[string]string{"AGENTS.md": "# a\n\nSkills: `demo`.\n", "CLAUDE.md": importLine, "GEMINI.md": importLine,
 		"tools/agent_files/demo.md": skill})
 	if err := syncAgents(r); err != nil {
 		t.Fatal(err)
@@ -158,6 +159,9 @@ func TestCheckTitle(t *testing.T) {
 		{"docs: Add the guide", "subject starts in lower case"},
 		{"docs: add the guide.", "no period"},
 		{"feat: add a thing", "feat changes end with the accepted issue"},
+		{"docs: " + strings.Repeat("x", 64) + " (#12) (#40)", ""},
+		{"docs: " + strings.Repeat("x", 65) + " (#12)", "title has 71 characters before the issue reference, limit 70"},
+		{"build(deps): bump example.org/a/long/module/path/v8 from 8.30.1 to 8.31.0 in the tools group", ""},
 		{"refactor(api)!: rename the token field", "end with the accepted issue"},
 	}
 	for _, tt := range tests {
