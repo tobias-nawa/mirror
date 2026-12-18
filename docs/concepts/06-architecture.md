@@ -13,9 +13,9 @@ config, builds every package, gives each one its settings, and starts the three 
 | Package | Owns | Must not |
 |---|---|---|
 | `config` | reading and checking the config file, the built-in defaults | read the database, open a connection, print the value of a secret |
-| `store` | the database: schema, migrations, every query, encryption of secret fields | offer a way to change or delete an audit entry |
-| `blob` | the storage folder: files named by the sha256 of their content, temporary file, hash, rename, check before every read, eviction, quarantine | take a file name or a path from a caller |
-| `upstream` | every outbound connection, to upstreams, the feed, and the OIDC provider: the SSRF-safe HTTP client, HTTPS and public addresses only unless an admin named the exact host ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), address check on each connection and redirect, size and time limits, attaching upstream credentials | parse package metadata, or send a credential to a host other than the one it belongs to |
+| `store` | the database: schema, every query, encryption of secret fields; the migration files inside the binary, the table of applied migrations, and the backup before a migration ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)) | offer a way to change or delete an audit entry |
+| `blob` | the storage folder (`storage.dir`): files named by the sha256 of their content, temporary file, hash, rename, check before every read, eviction, quarantine | take a file name or a path from a caller |
+| `upstream` | every outbound connection, to upstreams, the feed, and the OIDC provider: the SSRF-safe HTTP client, HTTPS and public addresses only unless an admin named the exact host (`mirrors.<name>.upstream_private_host`, `oidc.private_host`; [decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), address check on each connection and redirect, size and time limits, attaching upstream credentials | parse package metadata, or send a credential to a host other than the one it belongs to |
 | `archive` | reading inside an upstream archive and decompressing upstream data: in memory, as a stream, with fixed limits on the number of entries, the size of one entry, the total size after decompression, and the time ([decision 0021](../decisions/0021-archives-read-in-memory.md)) | write a file, build a path or a command from an entry name, hand what it read to a client |
 | `policy` | the decision for one version: serve or block, with the reason | do I/O, read the clock, import a package of mirror |
 | `ecosystem` | the adapter interface and the types of a package request | know a single package type |
@@ -28,8 +28,8 @@ config, builds every package, gives each one its settings, and starts the three 
 | `service` | the core: the package request; the steps every operation runs (who is calling, permission, input check, one transaction with the audit log entry); the background jobs (feed update, cache cleanup, check of stored files); applying a reloaded config. It alone calls `auth` and writes the audit log. | render HTML or JSON, name a concrete adapter |
 | `service/user` | the user operations: see mirrors, packages, versions, and decisions with their reasons; the client setup; one's own tokens, password, and sessions; ask for an exemption | change policy, mirrors, users, login settings, or the tokens of another user |
 | `service/admin` | the admin operations: every change of policy, mirrors, users, login settings, or the tokens of other users; approving an exemption; metrics and detailed health | run a change outside the steps of the core |
-| `certs` | the CA of mirror: the CA key, the CA certificate, and the server certificate it issues and renews, with the names the operator sets ([decision 0019](../decisions/0019-tls-on-by-default.md)) | open a connection, hand the CA key to a caller |
-| `server` | one HTTP server per port: listener, address, the TLS mode of the port, the client address from a trusted reverse proxy, limits and timeouts, the bare health route | know a route other than the bare health route, read the CA key |
+| `certs` | the CA of mirror: the CA key, the CA certificate, and the server certificate it issues and renews, with the names the operator sets in `tls.names` ([decision 0019](../decisions/0019-tls-on-by-default.md)) | open a connection, hand the CA key to a caller |
+| `server` | one HTTP server per port: listener, address, the TLS mode of the port (`<port>.tls`), the client address from a trusted reverse proxy (`<port>.trusted_proxies`), limits and timeouts, the bare health route | know a route other than the bare health route, read the CA key |
 | `repoapi` | the routes of the repository port, and the interface with the one function through which it reaches the core | change a setting, import any package but `ecosystem` |
 | `web` | what both web UIs share: layout templates, embedded static files, rendering | register a route, call an operation |
 | `i18n` | the translated text of the two web UIs: one XLIFF file per language inside the binary, read at start; English is the source and the fallback ([decision 0028](../decisions/0028-web-ui-languages.md)) | translate the command line, logs, API errors, or reason codes |
@@ -41,6 +41,10 @@ config, builds every package, gives each one its settings, and starts the three 
 Code that differs per operating system (service control, signals, disk space, file permissions) lives in files with an
 operating system suffix, such as `_windows.go`. Each has a twin for the other systems with the same function names,
 so no caller has a condition for the system. A gate cross-compiles every supported target on each pull request.
+
+The command that installs a new version of mirror
+([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) is not designed on this page. Issue #105
+defines it.
 
 ## Layer rules
 
@@ -83,7 +87,7 @@ row. Every row names only rows above it, so the table has no cycle.
 - Test files follow the same rows. A test that needs several packages lives next to `layers_test.go`.
 - Calls to the feed and to the OIDC provider go through `upstream`
   ([decision 0023](../decisions/0023-oidc-own-implementation.md)). The OIDC provider can be on a private address
-  when the operator names its exact host
+  when the operator names its exact host in `oidc.private_host`
   ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)).
 
 ## The adapter interface
@@ -149,7 +153,8 @@ What the core does with the answers:
   sha256 for the blob name and the hash record. A file without a hash in the metadata is blocked.
 - `Source` is data from the upstream. `upstream` applies its address check to it as to any other URL.
 - The message it gives to `Refuse` for a block carries a link to the page of that version on the user web UI when the
-  public address of the user port is set (`docs/concepts/07-configuration.md`). Without that setting it has no link.
+  public address of the user port is set (`user.public_url`, `docs/concepts/07-configuration.md`). Without that
+  setting it has no link.
 
 ### Checked against two package types
 
@@ -173,20 +178,21 @@ settings, and limits ([decision 0015](../decisions/0015-three-ports.md)).
 |---|---|---|---|
 | Routes from | `repoapi` | `userapi`, `userweb` | `userapi`, `userweb`, `adminapi`, `adminweb` |
 | Serves | the package endpoints `/<type>/<name>/...` of every configured mirror | the user web UI and the user API | everything the user port serves, the admin web UI, the admin API, metrics, detailed health |
-| Callers | package clients with a pull token. A mirror can allow pulls without a token ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). | readers and developers; every user can use it | security admins and admins |
+| Callers | package clients with a pull token. A mirror can allow pulls without a token (`mirrors.<name>.pull_without_token`, [decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). | readers and developers; every user can use it | security admins and admins |
 | Routes that change policy, mirrors, users, login settings, or the tokens of other users | none | none | all of them, and approving an exemption |
 | Bare `/healthz`: no token, no information | yes | yes | detailed health instead, with a login |
-| Default address | loopback | loopback | loopback |
-| Default port ([decision 0022](../decisions/0022-port-numbers.md)) | 6477 | 6478 | 7377 |
-| TLS | on by default on every address, with a certificate from the CA of mirror. The other modes, set for this port: a certificate and key of the operator, a reverse proxy that ends TLS, or plain HTTP ([decision 0019](../decisions/0019-tls-on-by-default.md)). | the same | the same |
+| Default address (`<port>.addresses`) | loopback | loopback | loopback |
+| Default port (`<port>.port`, [decision 0022](../decisions/0022-port-numbers.md)) | 6477 | 6478 | 7377 |
+| TLS (`<port>.tls`) | on by default on every address, with a certificate from the CA of mirror. The other modes, set for this port: a certificate and key of the operator, a reverse proxy that ends TLS, or plain HTTP ([decision 0019](../decisions/0019-tls-on-by-default.md)). | the same | the same |
 | Browser protection | none: no cookies, no forms | state-changing cross-origin requests are rejected ([`http.CrossOriginProtection`](https://pkg.go.dev/net/http#CrossOriginProtection)) | the same |
-| Can be turned off | no | web UI and API each; with both off the port is not opened | the same |
+| Can be turned off | no | web UI and API each (`user.web_ui`, `user.api`); with both off the port is not opened | the same (`admin.web_ui`, `admin.api`) |
 
 - A web UI and its API share a port and are separated by path. `docs/concepts/08-api.md` defines the paths.
 - Every call into the core carries the port it came in on. How a session is bound to its port is defined in
   `docs/concepts/05-roles-and-auth.md`.
-- In the reverse proxy mode, `server` takes the client address from the header of a proxy it trusts. No other
-  package reads that header. For a port in the plain HTTP mode, `server` logs a warning at every start and reload.
+- In the reverse proxy mode, `server` takes the client address from the header of a proxy it trusts
+  (`<port>.trusted_proxies`). No other package reads that header. For a port in the plain HTTP mode, `server` logs a
+  warning at every start and reload.
 
 Routes that change settings exist only on the admin port. Three things hold this:
 
@@ -235,11 +241,11 @@ sequenceDiagram
 
 | Step | Control | Acts in | When it fails (codes of `docs/concepts/04-policy-model.md`) |
 |---|---|---|---|
-| 1 | Authentication. On a mirror that allows pulls without a token ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), the request goes on and the audit log names the address. Only the limits on request size and rate in `server` come before it. | `auth`, called by `service` | rejected; nothing is parsed or fetched |
+| 1 | Authentication. On a mirror that allows pulls without a token (`mirrors.<name>.pull_without_token`, [decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), the request goes on and the audit log names the address. Only the limits on request size and rate in `server` come before it. | `auth`, called by `service` | rejected; nothing is parsed or fetched |
 | 2 | Permission of the token for this mirror | `auth`, called by `service` | rejected |
 | 3 | Only paths the protocol knows | adapter | `not-found`; no upstream is asked |
 | 4 | Policy before any upstream request: private namespaces | `policy` | block `private-namespace`; the name is never sent to an upstream |
-| 5, 6 | Upstream fetch through the SSRF-safe client: HTTPS only, every redirect checked again, size and time limits, public addresses only unless an admin named the exact host ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | `upstream` | `upstream-unavailable` or `size-limit`: unknown metadata is not served |
+| 5, 6 | Upstream fetch through the SSRF-safe client: every redirect checked again, size and time limits, HTTPS and public addresses only unless an admin named the exact host (`mirrors.<name>.upstream_private_host`, [decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | `upstream` | `upstream-unavailable` or `size-limit`: unknown metadata is not served |
 | 7 | Policy for the version: all checks, in the order that `docs/concepts/04-policy-model.md` defines. A missing publish time blocks. | `policy` | block with the reason code of the check, in the form `Refuse` gives it |
 | 8 | Upstream fetch of the file, same client. Only a file the metadata names. | `upstream`, then `blob` | `upstream-unavailable`, `size-limit`, or `storage-full` |
 | 9 | Hash check against the upstream metadata and against the hash record. The first sight writes the hash record. A check that reads inside the file runs after it, on the temporary file, through `archive`. | `service` compares what `blob` computed | `download-mismatch`; against the hash record: block `hash-mismatch` and an alert, with no override |
@@ -342,16 +348,22 @@ The narrow forms:
 
 | State | Where | What | Read and written by |
 |---|---|---|---|
-| Database | one encrypted SQLite file outside the storage folder ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)) | settings that are not in the config file: mirrors, policies, lists, exemptions; users, roles, tokens; upstream credentials; hash records; parsed metadata; the list of blobs with size, last use, pin, and quarantine; feed entries; the audit log ([decision 0027](../decisions/0027-audit-log-in-the-database.md)) | `store` only |
-| Blob files | the storage folder | package files, files that are being downloaded, quarantined files. Files from an upstream that needs credentials are stored encrypted, by `blob`, with a second key file next to the key file of the database ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)). | `blob` only |
+| Database | one encrypted SQLite file outside the storage folder, at `database.path` ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)) | settings that are not in the config file: mirrors, policies, lists, exemptions; users, roles, tokens; upstream credentials; hash records; parsed metadata; the list of blobs with size, last use, pin, and quarantine; feed entries; the audit log ([decision 0027](../decisions/0027-audit-log-in-the-database.md)) | `store` only |
+| Blob files | the storage folder, `storage.dir` | package files, files that are being downloaded, quarantined files. Files from an upstream that needs credentials are stored encrypted, by `blob`, with a second key file next to the key file of the database ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)). | `blob` only |
 | Config file | a path the operator chooses | settings, and references to secrets, never the secrets | read by `config` at start and at a reload; written only by `mirror config init` |
-| CA key | its own file outside the storage folder, protected like the key file of the database | the private key of the CA of mirror. A client that trusts the CA trusts every certificate this key signs. | `certs` only; created at the first start |
+| CA key | its own file in `tls.ca_dir`, outside the storage folder, protected like the key file of the database | the private key of the CA of mirror. A client that trusts the CA trusts every certificate this key signs. | `certs` only; created at the first start |
 | CA certificate | next to the CA key | public: the one file the operator gives to clients. mirror shows its fingerprint at the start. | written by `certs`; `service` gets a copy for the client setup page |
 | Server certificate | memory | issued by `certs` at every start and renewed by it; clients keep the same CA certificate | `certs`, used by `server` |
-| Key file | its own file outside the storage folder, mode 0600 | the key of the database | read by `store` at start. `mirror serve` creates it at the first start, when neither the database nor the key file exists; the installer may create it earlier ([decision 0009](../decisions/0009-installer-subcommand.md)). A database without its key file: mirror refuses to start. |
+| Database backups | next to the database; `docs/concepts/09-storage-and-cache.md` says where | copies of the database from before a migration, encrypted with the same key ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)) | `store` only |
+| Key file | its own file outside the storage folder, at `database.key_file`, mode 0600 | the key of the database | read by `store` at start. `mirror serve` creates it at the first start, when neither the database nor the key file exists; the installer may create it earlier ([decision 0009](../decisions/0009-installer-subcommand.md)). A database without its key file: mirror refuses to start. |
 
 `docs/concepts/09-storage-and-cache.md` defines tables, cache limits, cleanup, and the place of raw metadata
 documents. `docs/concepts/07-configuration.md` defines the settings and the default paths.
+
+The database runs in a rollback journal mode, because the encrypting file layer of the driver has no write-ahead log
+([its documentation](https://pkg.go.dev/modernc.org/sqlite/vfs/xts)). `store` commits the writes of requests that run
+at the same time together, so the audit log entries of many pulls share one commit. No code opens the database file
+next to the driver.
 
 A secret has one type in the code. Its text form and its JSON form are always the redacted form, so no call site
 can print a secret by mistake.
