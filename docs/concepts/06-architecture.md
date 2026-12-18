@@ -16,6 +16,7 @@ config, builds every package, gives each one its settings, and starts the three 
 | `store` | the database: schema, migrations, every query, encryption of secret fields | offer a way to change or delete an audit entry |
 | `blob` | the storage folder: files named by the sha256 of their content, temporary file, hash, rename, check before every read, eviction, quarantine | take a file name or a path from a caller |
 | `upstream` | every outbound connection, to upstreams, the feed, and the OIDC provider: the SSRF-safe HTTP client, HTTPS only, address check on each connection and redirect, size and time limits, attaching upstream credentials | parse package metadata, or send a credential to a host other than the one it belongs to |
+| `archive` | reading inside an upstream archive and decompressing upstream data: in memory, as a stream, with fixed limits on the number of entries, the size of one entry, the total size after decompression, and the time ([decision 0021](../decisions/0021-archives-read-in-memory.md)) | write a file, build a path or a command from an entry name, hand what it read to a client |
 | `policy` | the decision for one version: serve or block, with the reason | do I/O, read the clock, import a package of mirror |
 | `ecosystem` | the adapter interface and the types of a package request | know a single package type |
 | `ecosystem/<type>` | one adapter each: `gomod`, `pypi`, `npm`, `oci`, `cargo`, `maven`, `nuget` | open a connection, write a file, decide policy |
@@ -36,6 +37,10 @@ config, builds every package, gives each one its settings, and starts the three 
 | `adminapi` | the routes of the admin API under `/api/v1`, metrics, detailed health | hold logic: one route calls one operation of `service/admin` |
 | `adminweb` | the pages of the admin web UI | the same as `userweb` |
 
+Code that differs per operating system (service control, signals, disk space, file permissions) lives in files with an
+operating system suffix, such as `_windows.go`. Each has a twin for the other systems with the same function names,
+so no caller has a condition for the system. A gate cross-compiles every supported target on each pull request.
+
 ## Layer rules
 
 The table is the content of the planned test `internal/layers_test.go`. A package may import only the packages in its
@@ -47,6 +52,7 @@ row. Every row names only rows above it, so the table has no cycle.
 | `store` | nothing | |
 | `blob` | nothing | |
 | `upstream` | nothing | |
+| `archive` | nothing | an archive reader that runs on hostile input gets a path to the disk, the network, or the database. Only `service` imports it. |
 | `policy` | nothing | a decision that depends on anything but its input: a version gets the same decision on every path |
 | `ecosystem` | nothing | |
 | `ecosystem/<type>` | `ecosystem` | code that parses hostile input gets a path to the network, the disk, the database, or the policy |
@@ -59,7 +65,7 @@ row. Every row names only rows above it, so the table has no cycle.
 | `certs` | nothing | code that holds the CA key gets a path to the network or the database |
 | `server` | `certs` | a certificate that is signed anywhere but in `certs`: only `server` and `cmd/mirror` import it |
 | `web` | nothing | |
-| `service` | `config`, `store`, `blob`, `upstream`, `policy`, `ecosystem`, `audit`, `feed`, `auth` | |
+| `service` | `config`, `store`, `blob`, `upstream`, `archive`, `policy`, `ecosystem`, `audit`, `feed`, `auth` | |
 | `service/user` | `store`, `service` | a user operation that skips the permission check or the audit log entry of the core |
 | `service/admin` | `store`, `service` | the same, for an admin operation |
 | `userapi` | `service/user` | an admin operation linked into the user port: a stolen admin password changes nothing there |
@@ -124,7 +130,8 @@ type File struct {
 }
 
 // Fetcher is the only way an adapter reaches an upstream. The core implements it on
-// internal/upstream and adds the metadata cache, the limits, and the credentials.
+// internal/upstream and adds the metadata cache, the limits, the credentials, and,
+// where the adapter asks for it, decompression through internal/archive.
 type Fetcher interface {
 	Get(ctx context.Context, source, accept string) (io.ReadCloser, error)
 }
@@ -151,8 +158,8 @@ What the core does with the answers:
 | `Render` | drops hidden versions, points `dist-tags.latest` to a version that is left, rewrites `dist.tarball` to the mirror, builds the abbreviated form when `Form` asks for it | never called: `Rewrites` is false and the bytes go out unchanged, so the signature stays valid. A block acts on the file request only. |
 | `Hashes` | one tarball; algorithm and hash from `dist.integrity` | one package file, hash from the index (`SHA256` in an APT `Packages` entry) |
 
-Two things stay open: APT and RPM indexes are compressed (see the `compress/*` rule below), and whether
-`repodata/repomd.xml` is signed is not verified here.
+APT and RPM indexes are compressed: the core decompresses them through `archive` before the adapter parses them.
+Whether `repodata/repomd.xml` is signed is not verified here.
 
 ## Three servers in one binary
 
@@ -231,7 +238,7 @@ sequenceDiagram
 | 5, 6 | Upstream fetch through the SSRF-safe client: HTTPS only, every redirect checked again, size and time limits, public addresses only unless open decision 3 of `docs/concepts/03-security-defaults.md` changes it | `upstream` | `upstream-unavailable` or `size-limit`: unknown metadata is not served |
 | 7 | Policy for the version: all checks, in the order that `docs/concepts/04-policy-model.md` defines. A missing publish time blocks. | `policy` | block with the reason code of the check, in the form `Refuse` gives it |
 | 8 | Upstream fetch of the file, same client. Only a file the metadata names. | `upstream`, then `blob` | `upstream-unavailable`, `size-limit`, or `storage-full` |
-| 9 | Hash check against the upstream metadata and against the hash record. The first sight writes the hash record. | `service` compares what `blob` computed | `download-mismatch`; against the hash record: block `hash-mismatch` and an alert, with no override |
+| 9 | Hash check against the upstream metadata and against the hash record. The first sight writes the hash record. A check that reads inside the file runs after it, on the temporary file, through `archive`. | `service` compares what `blob` computed | `download-mismatch`; against the hash record: block `hash-mismatch` and an alert, with no override |
 | 10 | Blob store: the hash is checked before the file is handed out ([decision 0011](../decisions/0011-local-cache-and-safety-rules.md)) | `blob` | `quarantined`, or the repair that `docs/concepts/09-storage-and-cache.md` defines |
 | 11 | Audit log entry, written before the first byte is sent | `audit`, called by `service` | `audit-unavailable`; nothing is sent |
 
@@ -278,6 +285,10 @@ flowchart TD
 A file that fails the check in step 2 changes nothing: the running settings stay in force, and the error names the
 line and the reason. Which settings need a restart is listed in `docs/concepts/07-configuration.md`.
 
+Each listener reads its TLS settings through one pointer that a reload swaps
+([`tls.Config.GetConfigForClient`](https://pkg.go.dev/crypto/tls#Config)), so a new certificate needs no restart.
+Open connections keep the old one.
+
 ## Rules a gate can check
 
 All rules in this section are proposed. They apply to `cmd/` and `internal/`, not to `tools/`.
@@ -288,7 +299,7 @@ All rules in this section are proposed. They apply to `cmd/` and `internal/`, no
 | `os/exec` only in the installer package (planned, [decision 0009](../decisions/0009-installer-subcommand.md)) | 4, 7 | a crafted name or file that ends up in a command line | yes; the installer package gets its rows on this page when it is designed |
 | HTTP clients and dialers only in `internal/upstream` | 4 | a second client that skips the address check and reaches `127.0.0.1` or `169.254.169.254` | no, see 1 |
 | `database/sql` only in `internal/store` | none directly: [decision 0003](../decisions/0003-sqlite-encrypted-store.md); backs 6 | a second SQL path that reads a secret field without its encryption | yes; the driver import is held to `store` too |
-| No `archive/*` and no `compress/*` for upstream content | 4 | archive entries that leave the directory; a small file that expands until disk or memory is full | `archive/*` yes, with one open case; `compress/*` no, see 2 |
+| `archive/*` and `compress/*` readers only in `internal/archive` | 4; [decision 0021](../decisions/0021-archives-read-in-memory.md) | an archive entry written to disk under a name from the archive; a small file that expands until disk or memory is full | yes, in this form; see 2 |
 | No `InsecureSkipVerify` | 1, 4 | someone on the network path replaces the metadata and the hashes in it, and the hash check passes | yes, in tests too: a test server brings a client that trusts it |
 | No `text/template` for HTML | 4 | a package description from an upstream runs as script in the browser of an admin | no, see 3 |
 | No default router: no `http.DefaultServeMux`, `http.Handle`, `http.HandleFunc`, no import of `net/http/pprof` or `expvar` (added here) | 5 | an import [registers debug routes](https://pkg.go.dev/net/http/pprof) on the default router, and they appear on every port | yes |
@@ -301,18 +312,21 @@ The narrow forms:
    `http.DefaultClient`, `http.Get`, `http.Post*`, `httputil.ReverseProxy`, `net.Dial*`, `net.Resolver`, `tls.Dial*`,
    and the like. Test files are exempt: a test talks to its own test server. An OIDC library that builds its own
    client breaks this rule and cannot be used.
-2. Decompression. The gate matches reader constructors such as `gzip.NewReader`, `zip.NewReader`, and
-   `tar.NewReader`; compressing a response for a client is not unpacking. Four cases:
+2. Archives and decompression. Decided: [decision 0021](../decisions/0021-archives-read-in-memory.md). The gate
+   matches reader constructors such as `gzip.NewReader`, `zip.NewReader`, and `tar.NewReader`; compressing a
+   response for a client is not reading upstream data and stays allowed.
+   - What `archive` reads is used for checks only. A client always gets the stored file, byte for byte. mirror and a
+     client can read the same archive differently, so a check on the content is a check of what mirror read.
+   - A file over a limit is blocked, with a reason code. `archive` has fuzz tests and tests with hostile archives.
+   - Which package types read inside an archive, and for which check, is decided per adapter. The first known use is
+     the hash of a Go module, which the checksum database computes over the files inside the zip
+     ([`dirhash.Hash1`](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#Hash1)).
+   - APT clients must support xz for indexes, and RPM metadata can be bz2, gz, zck, zstd, or xz (sources in the
+     adapter check). The [standard library](https://pkg.go.dev/compress) of Go 1.27 has no xz and no zstd reader:
+     an open decision.
    - `net/http` decodes a gzip response by itself when it asked for gzip
      ([`Transport.DisableCompression`](https://pkg.go.dev/net/http#Transport)), and no import shows it. `upstream`
-     turns this off or counts the decoded bytes against the size limit.
-   - APT clients must support xz for indexes, and RPM metadata can be bz2, gz, zck, zstd, or xz (sources in the
-     adapter check). An adapter needs the index to learn the checksum of a package file. Narrow form: `compress/*`
-     readers only in one function of `internal/ecosystem/distro`, which decodes a metadata index in memory up to a
-     size limit. The [standard library](https://pkg.go.dev/compress) of Go 1.27 has no xz and no zstd reader.
-   - The Go checksum database hashes the files inside a module zip, not the zip bytes
-     ([`dirhash.Hash1`](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#Hash1)). Checking a module against it
-     means reading zip entries. This is the open case of `archive/*`; it is settled before the Go adapter is built.
+     turns this off, so that every decompression runs in `archive` under its limits.
    - The malware feed needs no archive: the [OSV export](https://google.github.io/osv.dev/data/) has single records.
 3. Templates. A gate cannot see what is HTML. Narrow form: no `text/template` in `cmd/` and `internal/`, and no
    conversion of a value that is not a constant to `template.HTML`, `template.JS`, `template.CSS`, or `template.URL`.
@@ -331,6 +345,9 @@ The narrow forms:
 
 `docs/concepts/09-storage-and-cache.md` defines tables, cache limits, cleanup, and the place of raw metadata
 documents. `docs/concepts/07-configuration.md` defines the settings and the default paths.
+
+A secret has one type in the code. Its text form and its JSON form are always the redacted form, so no call site
+can print a secret by mistake.
 
 ## Open decisions
 
