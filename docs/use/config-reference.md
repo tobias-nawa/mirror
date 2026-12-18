@@ -13,7 +13,7 @@ mirror config check --config /etc/mirror/mirror.toml   # check it, start nothing
 
 ## Types
 
-The types use only what both candidate formats have, so the keys hold for either.
+The types use only what every candidate format has, so the keys hold for each.
 
 | Type | Written as | Example |
 |---|---|---|
@@ -24,8 +24,8 @@ The types use only what both candidate formats have, so the keys hold for either
 | size | a string: a whole number and `MB`, `GB`, `TB` (powers of 1000) or `MiB`, `GiB`, `TiB` (powers of 1024) | `"50GB"` |
 | percent | a string: a whole number from 0 to 99 and `%` | `"10%"` |
 | time | a string: date and time with a zone, as in [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) | `"2026-12-19T00:00:00Z"` |
-| path | a string; a relative path counts from the working directory of the process | `"/var/lib/mirror"` |
-| IP address | a string: an IPv4 or IPv6 address, no host name | `"127.0.0.1"` |
+| path | a string; a relative path counts from the working directory of the process | `"/var/lib/mirror/storage"` |
+| IP address | a string: an IPv4 or IPv6 address, no host name and no port | `"127.0.0.1"` |
 | URL | a string: `https` only, no user, password, query, or fragment | `"https://pypi.org/simple/"` |
 | secret reference | a string: `"file:<absolute path>"` or `"env:<NAME>"` ([rules](../concepts/07-configuration.md#secrets)) | `"env:MIRROR_OIDC_CLIENT_SECRET"` |
 | list | values of one type in square brackets | `["openid", "email"]` |
@@ -57,12 +57,14 @@ Start settings: they exist only in the file.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
-| `storage.dir` | path | `"mirror-data"` | a folder that the service user can write to | `dir = "/var/lib/mirror"` |
-| `database.path` | path | `mirror.db` in `storage.dir` | a file path | `path = "/var/lib/mirror/mirror.db"` |
-| `database.key_file` | path | `database.key` in `storage.dir` | a file that only the service user can read | `key_file = "/etc/mirror/database.key"` |
+| `storage.dir` | path | `"mirror-data/storage"` | the storage folder; only the service user may read or write it | `dir = "/var/lib/mirror/storage"` |
+| `database.path` | path | `"mirror-data/mirror.db"` | a file outside the storage folder | `path = "/var/lib/mirror/mirror.db"` |
+| `database.key_file` | path | `"mirror-data/database.key"` | a file outside the storage folder that only the service user can read | `key_file = "/etc/mirror/database.key"` |
 
-The database is always encrypted ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)); no key turns that
-off. `docs/concepts/09-storage-and-cache.md` defines what is stored where.
+- The storage folder holds only `blobs/`, `tmp/`, and `quarantine/` (`docs/concepts/09-storage-and-cache.md`).
+- The database is always encrypted ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)); no key turns that
+  off. When `mirror serve` creates the key file is in
+  [configuration](../concepts/07-configuration.md#secrets).
 
 ## The two servers
 
@@ -71,19 +73,23 @@ Start settings. `[repository]` is the repository port and `[admin]` is the admin
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
-| `repository.address` | IP address | `"0.0.0.0"` | any address of the host | `address = "192.0.2.10"` |
+| `repository.addresses` | list of IP addresses | `["0.0.0.0", "::"]`: all addresses of the host | one listener per entry; an address the host does not have stops the start | `addresses = ["192.0.2.10"]` |
 | `repository.port` | integer | open decision | 1 to 65535 | open decision |
 | `repository.tls_cert_file` | path | not set | a certificate chain in PEM; only together with `tls_key_file` | `tls_cert_file = "/etc/mirror/tls/repository.crt"` |
 | `repository.tls_key_file` | path | not set | a private key in PEM that only the service user can read | `tls_key_file = "/etc/mirror/tls/repository.key"` |
-| `admin.address` | IP address | `"127.0.0.1"` | any address of the host | `address = "127.0.0.1"` |
+| `admin.addresses` | list of IP addresses | `["127.0.0.1"]` | as for the repository port | `addresses = ["127.0.0.1", "::1"]` |
 | `admin.port` | integer | open decision | 1 to 65535, not the repository port | open decision |
 | `admin.tls_cert_file` | path | not set | as for the repository port | `tls_cert_file = "/etc/mirror/tls/admin.crt"` |
 | `admin.tls_key_file` | path | not set | as for the repository port | `tls_key_file = "/etc/mirror/tls/admin.key"` |
 | `admin.public_url` | URL | not set | the address of the admin port as a browser reaches it; required with `[oidc]` | `public_url = "https://mirror-admin.example.com"` |
 
-- An `admin.address` other than loopback opens administration to the network. That is the operator's explicit choice.
+- `"0.0.0.0"` is every IPv4 address of the host and `"::"` is every IPv6 address. Neither covers the other family.
+  With the built-in default, a family that the host does not have is skipped.
+- The default of `repository.addresses` depends on open decision 2 of `docs/concepts/03-security-defaults.md`.
+- An entry of `admin.addresses` other than loopback opens administration to the network. That is the operator's
+  explicit choice.
 - Without the two TLS keys a server speaks plain HTTP. Whether that is allowed on an address other than loopback is
-  defined in `docs/concepts/03-security-defaults.md`.
+  the same open decision.
 
 ## Web UI and admin API
 
@@ -127,6 +133,8 @@ database and has no setting.
   ([decision 0005](../decisions/0005-default-cooldown.md)). The global cooldown does not apply to them, and a cooldown
   key for one of them stops the start: a key that does nothing would look like protection.
 - A key at a level where it is not allowed stops the start.
+- Whether the cooldown of a package may be shorter than the cooldown of its mirror is an open decision in
+  `docs/concepts/04-policy-model.md`.
 - What a dry run covers is defined in `docs/concepts/04-policy-model.md`. A hash mismatch blocks in every mode.
 - Changing the default cooldown is a change to a security default
   ([decision 0005](../decisions/0005-default-cooldown.md)).
@@ -148,9 +156,12 @@ What an entry does in a decision is defined in `docs/concepts/04-policy-model.md
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
-| `package` | string | required | the exact package name of the package type | `package = "event-stream"` |
-| `version` | string | not set: every version | one exact version | `version = "3.3.6"` |
-| `reason` | string | required | text; it goes into the audit log and the block message | `reason = "GHSA-mh6f-8j2x-4483"` |
+| `package` | string | required | the exact package name; in a deny entry also a name prefix that ends in `*` | `package = "event-stream"` |
+| `version` | string | not set: every version | one exact version; not together with a prefix | `version = "3.3.6"` |
+| `reason` | string | required | text; it goes into the audit log and, for a deny entry, into the block message | `reason = "GHSA-mh6f-8j2x-4483"` |
+
+An allow entry names one exact package or one exact version, never a prefix; whether an entry without a version
+stays allowed is an open decision in `docs/concepts/04-policy-model.md`.
 
 ```toml
 [[mirrors.npmjs.policy.deny]]
@@ -206,24 +217,27 @@ upstream = "https://proxy.golang.org/"
 
 ## Cache
 
-What each setting does, and the defaults per package type, are defined in `docs/concepts/09-storage-and-cache.md`.
-The fixed safety rules of the cache have no key ([decision 0011](../decisions/0011-local-cache-and-safety-rules.md)).
+What each setting does, its range, and the defaults per package type are defined in
+`docs/concepts/09-storage-and-cache.md`. The fixed safety rules of the cache have no key
+([decision 0011](../decisions/0011-local-cache-and-safety-rules.md)).
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
-| `cache.mode` | string | `"on"` | `"on"`; `"off"`: pass through, still verified; `"keep"`: never remove | `mode = "keep"` |
-| `cache.max_size` | size | `"50GB"` | more than 0 | `max_size = "200GB"` |
-| `cache.max_unused` | duration | `"90d"` | longer than `"0"` | `max_unused = "30d"` |
-| `cache.min_free_disk` | percent | `"10%"` | `"0%"` to `"99%"` | `min_free_disk = "20%"` |
-| `cache.max_artifact_size` | size | per package type | more than 0 | `max_artifact_size = "2GB"` |
-| `cache.metadata_ttl` | duration | per package type | `"0"` or longer | `metadata_ttl = "10m"` |
-| `cache.stale_if_down` | duration | `"0"` | `"0"`: never use an expired version list; otherwise the longest time to use one while the upstream is down | `stale_if_down = "24h"` |
+| `cache.mode` | string | `"on"` | `"on"`; `"off"`: store nothing, still verify; `"keep"`: never evict | `mode = "keep"` |
+| `cache.max_size` | size | `"50GB"` | at least the largest `cache.max_artifact_size` in effect | `max_size = "200GB"` |
+| `cache.max_unused` | duration | `"90d"` | `"1d"` or longer | `max_unused = "30d"` |
+| `cache.min_free_disk` | percent | `"10%"` | `"1%"` to `"90%"` | `min_free_disk = "20%"` |
+| `cache.max_artifact_size` | size | per package type | `"1MB"` up to `cache.max_size` | `max_artifact_size = "2GB"` |
+| `cache.metadata_ttl` | duration | per package type | `"0"` (fetch on every request) to `"24h"` | `metadata_ttl = "10m"` |
+| `cache.stale_if_down` | duration | `"0"` | `"0"`: off; or `"1m"` to `"7d"`, the longest time to serve metadata past its lifetime while the upstream is down | `stale_if_down = "24h"` |
+| `cache.scrub_interval` | duration | `"7d"` | `"1d"` to `"30d"`; the scrub cannot be turned off | `scrub_interval = "3d"` |
+| `cache.scrub_rate` | size | `"32MB"` | the most bytes the scrub reads per second; `"1MB"` or more | `scrub_rate = "100MB"` |
 
 | Key | global | package type | mirror |
 |---|---|---|---|
 | `cache.mode`, `cache.max_size`, `cache.max_unused`, `cache.stale_if_down` | yes | no | yes |
-| `cache.min_free_disk` | yes | no | no |
 | `cache.max_artifact_size`, `cache.metadata_ttl` | yes | yes | yes |
+| `cache.min_free_disk`, `cache.scrub_interval`, `cache.scrub_rate` | yes | no | no |
 
 ```toml
 [cache]
@@ -238,8 +252,9 @@ mode = "keep"
 
 ## Exemptions
 
-One `[[exemptions]]` entry lets one exact version through before its cooldown ends. Every key is required: an
-exemption without an owner or an end would stay in force unnoticed.
+One `[[exemptions]]` entry lifts the publish time check and the cooldown for one exact version, and nothing else
+(`docs/concepts/04-policy-model.md`). Every key is required: an exemption without an owner or an end would stay in
+force unnoticed.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
@@ -260,7 +275,7 @@ reason = "needed for the release of 2026-12-16"
 expires = "2026-12-19T00:00:00Z"
 ```
 
-An exemption lifts the cooldown and nothing else (`docs/concepts/04-policy-model.md`).
+An exemption in the file needs no request and no approval; the review of the file change takes their place.
 
 ## Pins
 
@@ -281,8 +296,9 @@ version = "v0.62.0"
 
 ## OIDC
 
-OIDC login is off until `oidc.issuer` is set. Then `client_id`, `client_secret`, and `admin.public_url` are required.
-Roles and what a user without a mapped role may do are defined in `docs/concepts/05-roles-and-auth.md`.
+OIDC login is off until `oidc.issuer` is set. Then `client_id`, `client_secret`, `admin.public_url`, and at least
+one entry in `role_map` are required. The login flow and the roles are defined in
+`docs/concepts/05-roles-and-auth.md`.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
@@ -291,7 +307,7 @@ Roles and what a user without a mapped role may do are defined in `docs/concepts
 | `oidc.client_secret` | secret reference | not set | `file:` or `env:` | `client_secret = "env:MIRROR_OIDC_CLIENT_SECRET"` |
 | `oidc.scopes` | list of strings | `["openid", "profile", "email"]` | must contain `"openid"` ([OpenID Connect Core, 3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest)) | `scopes = ["openid", "email", "groups"]` |
 | `oidc.role_claim` | string | `"groups"` | the name of the claim that lists the groups of a user | `role_claim = "roles"` |
-| `oidc.role_map` | table | empty | group name = role name | `"mirror-admins" = "admin"` |
+| `oidc.role_map` | table | empty | group name = role: `"reader"`, `"developer"`, `"security-admin"`, or `"admin"`; an unknown role stops the start | `"mirror-security" = "security-admin"` |
 
 ```toml
 [oidc]
@@ -301,7 +317,30 @@ client_secret = "env:MIRROR_OIDC_CLIENT_SECRET"
 
 [oidc.role_map]
 "mirror-admins" = "admin"
+"mirror-security" = "security-admin"
+"engineering" = "developer"
 ```
+
+## Login and tokens
+
+The rules behind these settings, and the numbers that no setting changes, are in
+`docs/concepts/05-roles-and-auth.md`. Another number of that document gets a key here once it is marked as a setting
+there.
+
+| Key | Type | Default | Allowed values | Example |
+|---|---|---|---|---|
+| `auth.local_accounts` | boolean | `true` | `true`; `false`: no login with a local account | `local_accounts = false` |
+| `auth.token_expiry` | duration | `"90d"` | `"1d"` to `"365d"`; the expiry of a new token when none is given | `token_expiry = "30d"` |
+| `auth.token_rotation_overlap` | duration | `"24h"` | `"0"` to `"7d"`; how long a rotated token still works | `token_rotation_overlap = "1h"` |
+
+## Feed
+
+| Key | Type | Default | Allowed values | Example |
+|---|---|---|---|---|
+| `feed.max_age` | duration | the value in `docs/concepts/03-security-defaults.md` | longer than `"0"`; global only | `max_age = "12h"` |
+
+With feed data older than `feed.max_age`, a version that the feed does not list is blocked
+(`docs/concepts/04-policy-model.md`).
 
 ## Rules without a key
 
@@ -309,13 +348,13 @@ These rules are always on. No key, no command, and no action in the web UI turns
 
 | Rule | It stops |
 |---|---|
-| The web UI and the admin API need a login; the repository port needs a token | a machine in the network that reads packages or changes the policy without an account |
+| The web UI and the admin API need a login; every route of the repository port except the bare `/healthz` needs a token; unless open decision 1 of `docs/concepts/03-security-defaults.md` changes it | a machine in the network that reads packages or changes the policy without an account |
 | A version without a publish time is blocked | a fresh release that passes the cooldown because its age is unknown |
 | A changed hash for a known version is a block and an alert | a file that was replaced at the upstream after its release |
 | A file is served only after its hash was verified | a damaged or swapped download |
 | A version reported as malware is blocked, also in the cache | a known malicious release that was cached before the report |
-| Upstreams are reached only over HTTPS, only at public addresses, and every redirect is checked again | an upstream answer that sends mirror to an internal service |
-| An exemption names one exact version and has an owner, a reason, and an end | an exception that also covers a later, hijacked release |
+| Upstreams are reached only over HTTPS, only at public addresses, and every redirect is checked again; unless open decision 3 of `docs/concepts/03-security-defaults.md` changes it | an upstream answer that sends mirror to an internal service |
+| An exemption names one exact version, has an owner, a reason, and an end, and lifts only the publish time check and the cooldown | an exception that also covers a later, hijacked release |
 | The database file is encrypted, and secrets in it are encrypted per field | a copied database file that gives away upstream credentials |
 | Admin routes do not exist on the repository port | a package client that reaches administration |
 
@@ -334,25 +373,27 @@ built-in default as a comment. A value that is set here is read-only in the web 
 
 version = 1
 
-# Where mirror keeps the cache and the database.
+# The storage folder: cached files, downloads in progress, and quarantined files. Nothing else.
 [storage]
-# dir = "mirror-data"
+# dir = "mirror-data/storage"
 
-# The database is always encrypted. Back up the key file: without it the database cannot be read.
+# The database is always encrypted. Database and key file are outside the storage folder.
+# Back up the key file: without it the database cannot be read.
 [database]
 # path = "mirror-data/mirror.db"
 # key_file = "mirror-data/database.key"
 
 # The repository port. Package clients fetch from it. It has no admin routes.
 [repository]
-# address = "0.0.0.0"
+# One listener per entry. "0.0.0.0" is every IPv4 address of the host, "::" every IPv6 address.
+# addresses = ["0.0.0.0", "::"]
 # port: no default yet, the port numbers are an open decision
 # example: tls_cert_file = "/etc/mirror/tls/repository.crt"
 # example: tls_key_file = "/etc/mirror/tls/repository.key"
 
 # The admin port: web UI and admin API. An address other than loopback opens administration to the network.
 [admin]
-# address = "127.0.0.1"
+# addresses = ["127.0.0.1"]
 # port: no default yet, the port numbers are an open decision
 # example: tls_cert_file = "/etc/mirror/tls/admin.crt"
 # example: tls_key_file = "/etc/mirror/tls/admin.key"
@@ -388,15 +429,18 @@ version = 1
 
 # Cache limits. The same keys can be set per mirror in [mirrors.<name>.cache].
 [cache]
-# "on", "off" (pass through, still verified), or "keep" (never remove).
+# "on", "off" (store nothing, still verify), or "keep" (never evict).
 # mode = "on"
 # max_size = "50GB"
-# Remove a file that nobody fetched for this long.
+# Evict a file that was not served for this long.
 # max_unused = "90d"
 # Keep this share of the disk free.
 # min_free_disk = "10%"
-# Longest time to use an expired version list while the upstream is down. "0": never.
+# Longest time to serve metadata past its lifetime while the upstream is down. "0": off.
 # stale_if_down = "0"
+# Read and check every stored file once in this time, at most this many bytes per second.
+# scrub_interval = "7d"
+# scrub_rate = "32MB"
 # max_artifact_size and metadata_ttl: the default depends on the package type
 # example: max_artifact_size = "2GB"
 # example: metadata_ttl = "10m"
@@ -416,14 +460,14 @@ version = 1
 # upstream_auth = "bearer"
 # upstream_secret = "file:/etc/mirror/secrets/npm-internal"
 
-# Block a package or one version in a mirror or in a package type.
+# Block a package, one version, or every name with a prefix ("example-*") in a mirror or in a package type.
 # example:
 # [[mirrors.npmjs.policy.deny]]
 # package = "event-stream"
 # version = "3.3.6"
 # reason = "GHSA-mh6f-8j2x-4483"
 
-# Let one exact version through before its cooldown ends. Every key is required.
+# Lift the publish time check and the cooldown for one exact version. Every key is required.
 # example:
 # [[exemptions]]
 # mirror = "npmjs"
@@ -440,7 +484,21 @@ version = 1
 # package = "left-pad"
 # version = "1.3.0"
 
-# Login through an identity provider. Needs public_url in [admin].
+# Login and tokens.
+[auth]
+# local_accounts = true
+# A new token expires after this time unless it gets its own expiry.
+# token_expiry = "90d"
+# A rotated token still works for this long.
+# token_rotation_overlap = "24h"
+
+# The malware feed. With older feed data, a version that the feed does not list is blocked.
+[feed]
+# max_age: the default is not set yet
+# example: max_age = "12h"
+
+# Login through an identity provider. Needs public_url in [admin] and at least one entry in the role map.
+# Roles: "reader", "developer", "security-admin", "admin".
 # example:
 # [oidc]
 # issuer = "https://login.example.com/"
@@ -451,4 +509,5 @@ version = 1
 #
 # [oidc.role_map]
 # "mirror-admins" = "admin"
+# "mirror-security" = "security-admin"
 ```
