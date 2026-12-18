@@ -19,12 +19,21 @@ const maxDirFiles = 60
 // sourceRoots are the directories the limit applies to. Documentation folders such as docs/decisions grow by design.
 var sourceRoots = []string{"cmd/", "internal/", "tools/", "scripts/", "api/"}
 
+// docsFolders are the folders under docs/. The repository holds code and documentation (AGENTS.md, "What goes into
+// the repository"); a new kind of page needs a folder the maintainer added here, so research notes and plans do not
+// arrive as a new folder.
+const docsFolders = "concepts screens decisions contribute maintain use"
+
 // gateTree keeps the tree portable: no symlinks (git checks them out as text files on Windows without developer
 // mode) and no two paths that differ only in case (they collide on Windows and macOS).
 func gateTree(r *repo) []finding {
 	var out []finding
 	lower := map[string]string{}
 	for _, p := range r.files {
+		if parts := strings.Split(p, "/"); len(parts) > 2 && parts[0] == "docs" && !oneOf(docsFolders, parts[1]) {
+			out = append(out, finding{p, 0, "docs/" + parts[1] + "/ is not one of the documentation folders (" + docsFolders +
+				"): research notes, plans, and working notes stay in work/"})
+		}
 		if r.modes[p] == "120000" || isSymlink(r.root, p) {
 			out = append(out, finding{p, 0, "symlink: copy the file instead"})
 		}

@@ -39,7 +39,7 @@ var repoGates = []gate{
 	{"size", "file 500 lines; function 80 lines, complexity 15, 6 parameters, nesting depth 5", gateSize},
 	{"dirsize", "at most 60 files in a source directory", gateDirSize},
 	{"comments", "TODO(#n) only, no banner comments, no commented-out code", gateComments},
-	{"tree", "no symlinks, no paths that differ only in case", gateTree},
+	{"tree", "no symlinks, no paths that differ only in case, only known folders under docs/", gateTree},
 	{"prose", "Markdown without marketing words, filler phrases, UK spellings, or a space before %", gateProse},
 	{"links", "relative Markdown links and anchors resolve", gateLinks},
 	{"agents", "skill copies in sync, pointer files, size budgets, no hidden content", gateAgents},
