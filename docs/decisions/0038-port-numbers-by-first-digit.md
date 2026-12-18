@@ -25,11 +25,13 @@ each other, one pattern is easy to remember, and all five numbers meet the condi
 
 | Port | Purpose | Default state |
 |---|---|---|
-| 6477 | repository port, for package clients | open |
-| 5477 | user port, user web UI and user API | open |
-| 4477 | admin port, admin web UI and admin API | open on loopback only |
+| 6477 | repository port, for package clients | on, on loopback |
+| 5477 | user port, user web UI and user API | on, on loopback |
+| 4477 | admin port, admin web UI and admin API | on, on loopback |
 | 10477 | cluster port, between the nodes | closed |
-| 20477 | metrics port | closed |
+| 20477 | metrics port | off |
+
+- Every port binds to loopback until the operator names other addresses, as before. Only the numbers change.
 
 - 6477 spells "MIRR" on a phone keypad.
 - Each number is a default. An operator can set another one per port.
