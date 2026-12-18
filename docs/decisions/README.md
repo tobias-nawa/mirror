@@ -39,6 +39,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0011](0011-local-cache-and-safety-rules.md) | Local cache with limits and fixed safety rules | accepted |
 | [0012](0012-release-order-and-signing.md) | Releases after local operation, signed offline | accepted |
 | [0013](0013-pinned-development-tools.md) | Development tools run from pinned Go modules | accepted |
+| [0014](0014-mit-license.md) | MIT license, not a copyleft license | accepted |
 
 ## Open decisions
 
