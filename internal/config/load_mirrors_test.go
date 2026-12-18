@@ -1,0 +1,167 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+const privateMirror = "[mirrors.p]\ntype = \"npm\"\nupstream = \"https://npm.example.com/\"\n" +
+	"upstream_private_host = \"npm.example.com\"\n"
+
+func TestLoadMirrors(t *testing.T) {
+	runLoadCases(t, []loadCase{
+		{"upper case name", "[mirrors.NPM]", "m.toml:2:1: invalid mirror name. A name has 1 to 63 characters"},
+		{"name starts with hyphen", "[mirrors.\"-a\"]", "invalid mirror name."},
+		{"name ends with hyphen", "[mirrors.a-]", "invalid mirror name."},
+		{"long name", "[mirrors." + strings.Repeat("a", 64) + "]", "invalid mirror name."},
+		{"empty mirror", "[mirrors.m]", "m.toml:2:1: mirrors.m.type is required. Add the key to the table."},
+		{"no upstream", "[mirrors.m]\ntype = \"npm\"", "mirrors.m.upstream is required."},
+		{"empty type", "[mirrors.m]\ntype = \"\"\nupstream = \"https://a/\"", "mirrors.m.type must not be empty."},
+		{"unknown type", "[mirrors.m]\ntype = \"deb\"\nupstream = \"https://a/\"", "mirrors.m.type must be a package type"},
+		{"unknown key", npmMirror + "mode = \"on\"", "m.toml:5:1: unknown key."},
+		{"http upstream", "[mirrors.m]\ntype = \"npm\"\nupstream = \"http://registry.npmjs.org/\"",
+			"m.toml:4:12: mirrors.m.upstream is an http URL. Use https"},
+		{"upstream with user", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https://u@a/\"", "must not hold a user"},
+		{"upstream with query", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https://a/?x=1\"", "a query, or a fragment"},
+		{"upstream with space", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https://a/ b\"", "without spaces"},
+		{"upstream port 0", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https://a:0/\"", "has a port outside"},
+		{"upstream bad port", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https://a:99999/\"", "has a port outside"},
+		{"upstream bad host", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https://a_b/\"", "has a host that is"},
+		{"upstream opaque", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https:a\"", "must be a URL such as"},
+		{"plain http on https", privateMirror + "upstream_plain_http = true",
+			"m.toml:6:23: mirrors.p.upstream_plain_http is true and upstream is an https URL."},
+		{"plain http without host", "[mirrors.m]\ntype = \"npm\"\nupstream = \"http://npm.example.com/\"\n" +
+			"upstream_plain_http = true", "mirrors.m.upstream_plain_http needs upstream_private_host"},
+		{"ca file without host", npmMirror + "upstream_ca_file = \"/etc/ca.pem\"",
+			"mirrors.m.upstream_ca_file needs upstream_private_host"},
+		{"private host with port", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https://npm.example.com:8443/\"\n" +
+			"upstream_private_host = \"npm.example.com:8443\"",
+			"mirrors.m.upstream_private_host must be the host of upstream, written again exactly, without a port."},
+		{"private host other case", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https://npm.example.com/\"\n" +
+			"upstream_private_host = \"NPM.example.com\"", "upstream_private_host must be the host of upstream"},
+		{"auth value", npmMirror + "upstream_auth = \"token\"", `upstream_auth must be "none", "basic", or "bearer".`},
+		{"basic without user", npmMirror + "upstream_auth = \"basic\"\nupstream_secret = \"env:X\"",
+			`mirrors.m.upstream_auth is "basic" and upstream_user is not set.`},
+		{"user without basic", npmMirror + "upstream_user = \"u\"",
+			`mirrors.m.upstream_user is set only with upstream_auth = "basic".`},
+		{"bearer without secret", npmMirror + "upstream_auth = \"bearer\"",
+			`mirrors.m.upstream_auth is "bearer" and upstream_secret is not set.`},
+		{"secret without auth", npmMirror + "upstream_secret = \"env:X\"",
+			`mirrors.m.upstream_secret is not used with upstream_auth = "none".`},
+		{"credentials need encryption", npmMirror + "upstream_auth = \"bearer\"\nupstream_secret = \"env:X\"",
+			"mirrors.m.upstream_auth is not supported yet: files of an upstream with credentials need the encryption"},
+		{"basic needs encryption", npmMirror + "upstream_auth = \"basic\"\nupstream_user = \"u\"\n" +
+			"upstream_secret = " + lit("file:"+absPath()), "is not supported yet"},
+		{"secret value", npmMirror + "upstream_auth = \"bearer\"\nupstream_secret = \"hunter2\"",
+			"m.toml:6:19: mirrors.m.upstream_secret must be a reference (file: or env:). Move the value to a file"},
+		{"relative secret file", npmMirror + "upstream_auth = \"bearer\"\nupstream_secret = \"file:secret\"",
+			"upstream_secret must name an absolute path after file:."},
+		{"lower case variable", npmMirror + "upstream_auth = \"bearer\"\nupstream_secret = \"env:token\"",
+			"upstream_secret must name an environment variable after env: that matches [A-Z_][A-Z0-9_]*."},
+		{"pull without token string", npmMirror + "pull_without_token = \"yes\"", "is a string and must be a boolean."},
+	})
+}
+
+func TestLoadMirrorPolicies(t *testing.T) {
+	runLoadCases(t, []loadCase{
+		{"namespace not declared", npmMirror + "[mirrors.m.policy]\nserve_private_namespaces = [\"@x/*\"]\nreason = \"r\"",
+			"mirrors.m.policy.serve_private_namespaces names an entry that types.npm.private_namespaces does not hold."},
+		{"namespace written differently", "[types.npm]\nprivate_namespaces = [\"@x/*\"]\n" + npmMirror +
+			"[mirrors.m.policy]\nserve_private_namespaces = [\"@x/a*\"]\nreason = \"r\"", "does not hold."},
+		{"namespace of another type", "[types.pypi]\nprivate_namespaces = [\"x\"]\n" + npmMirror +
+			"[mirrors.m.policy]\nserve_private_namespaces = [\"x\"]\nreason = \"r\"", "types.npm.private_namespaces"},
+		{"namespace served twice", "[types.npm]\nprivate_namespaces = [\"@x/*\"]\n" + npmMirror +
+			"[mirrors.m.policy]\nserve_private_namespaces = [\"@x/*\"]\nreason = \"r\"\n" + privateMirror +
+			"[mirrors.p.policy]\nserve_private_namespaces = [\"@x/*\"]\nreason = \"r\"",
+			"mirrors.p.policy.serve_private_namespaces names an entry that the mirror m serves too."},
+		{"namespace without reason", "[types.npm]\nprivate_namespaces = [\"@x/*\"]\n" + npmMirror +
+			"[mirrors.m.policy]\nserve_private_namespaces = [\"@x/*\"]",
+			"mirrors.m.policy.serve_private_namespaces is set and the table has no reason."},
+		{"oci mirror cooldown", "[mirrors.d]\ntype = \"oci\"\nupstream = \"https://registry-1.docker.io/\"\n" +
+			"[mirrors.d.policy]\ncooldown = \"3d\"",
+			"m.toml:6:12: mirrors.d.policy.cooldown is not allowed: the package type oci has no cooldown."},
+		{"pypi mirror install scripts", "[mirrors.p]\ntype = \"pypi\"\nupstream = \"https://pypi.org/simple/\"\n" +
+			"[mirrors.p.policy]\ninstall_scripts = \"block\"", "only the package type npm has install scripts."},
+		{"mirror shorter than type", "[types.npm.policy]\ncooldown = \"7d\"\n" + npmMirror +
+			"[mirrors.m.policy]\ncooldown = \"5d\"", `mirrors.m.policy.cooldown is shorter than "7d"`},
+		{"package dry run", npmMirror + "[mirrors.m.packages.a.policy]\ndry_run = true",
+			"mirrors.m.packages.a.policy.dry_run is not allowed at this level."},
+		{"package name with space", npmMirror + "[mirrors.m.packages.\"a b\".policy]\ncooldown = \"7d\"",
+			"invalid package name in [mirrors.m.packages]."},
+		{"package unknown key", npmMirror + "[mirrors.m.packages.a]\ncooldown = \"7d\"", "m.toml:6:1: unknown key."},
+		{"package shorter than mirror", npmMirror + "[mirrors.m.policy]\ncooldown = \"7d\"\n" +
+			"[mirrors.m.packages.\"left-pad\".policy]\ncooldown = \"5d\"",
+			`mirrors.m.packages.left-pad.policy.cooldown is shorter than "7d"`},
+		{"oci package cooldown", "[mirrors.d]\ntype = \"oci\"\nupstream = \"https://r/\"\n" +
+			"[mirrors.d.packages.a.policy]\ncooldown = \"3d\"", "the package type oci has no cooldown."},
+	})
+}
+
+// absPath returns an absolute path on the system that runs the test.
+func absPath() string {
+	return resolvedPath("secret")
+}
+
+func TestLoadMirrorValues(t *testing.T) {
+	s := mustLoad(t, `
+[types.npm]
+private_namespaces = ["@example-corp/*"]
+
+[mirrors.npmjs]
+type = "npm"
+upstream = "https://registry.npmjs.org/"
+pull_without_token = true
+
+[mirrors.npm-internal]
+type = "npm"
+upstream = "http://npm.example.com:8080/npm/"
+upstream_private_host = "npm.example.com"
+upstream_ca_file = "/etc/mirror/tls/internal-ca.crt"
+upstream_plain_http = true
+
+[mirrors.npm-internal.policy]
+serve_private_namespaces = ["@example-corp/*"]
+reason = "our own packages come from the internal registry"
+
+[mirrors.npm-internal.cache]
+mode = "keep"
+max_size = "2TB"
+
+[mirrors.npmjs.packages."typescript".policy]
+cooldown = "1d"
+reason = "pinned by a lockfile"
+`)
+	m := s.Mirrors["npm-internal"]
+	if m.UpstreamAuth != "none" || !m.UpstreamPlainHTTP || m.Cache.Mode != "keep" || *m.Cache.MaxSize != 2000*gB ||
+		m.Policy.ServePrivateNamespaces[0] != "@example-corp/*" {
+		t.Errorf("npm-internal = %+v", m)
+	}
+	n := s.Mirrors["npmjs"]
+	if !n.PullWithoutToken || *n.Packages["typescript"].Cooldown != day || n.Policy.Cooldown != nil {
+		t.Errorf("npmjs = %+v", n)
+	}
+	if s.artifactLimit("npm", m) != 500*mB {
+		t.Errorf("artifact limit = %v, want the built-in 500MB", s.artifactLimit("npm", m))
+	}
+}
+
+func TestLoadNoFindingRepeatsASecret(t *testing.T) {
+	const secret = "hunter2-do-not-print"
+	for _, in := range []string{
+		npmMirror + "upstream_auth = \"bearer\"\nupstream_secret = \"" + secret + "\"",
+		"[oidc]\nissuer = \"https://login.example.com/\"\nclient_secret = \"" + secret + "\"",
+		"[oidc]\nclient_secret = \"env:" + secret + "\"",
+		"[policy]\ncooldown = \"" + secret + "\"",
+		"[mirrors.m]\ntype = \"npm\"\nupstream = \"https://" + secret + "@a/\"",
+		"[log]\n" + secret + " = 1",
+		"[oidc]\nissuer = \"https://login.example.com/\"\nclient_id = \"m\"\n[oidc.role_map]\n\"" + secret + "\" = 1",
+	} {
+		_, err := Load("m.toml", []byte("version = 1\n"+in))
+		if err == nil || strings.Contains(err.Error(), secret) {
+			t.Errorf("findings repeat the value or are missing: %v", err)
+		}
+	}
+}
