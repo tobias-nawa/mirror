@@ -46,6 +46,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0018](0018-tls-default-off-loopback.md) | TLS off loopback is the default, and the operator can turn it off | superseded by 0019 |
 | [0019](0019-tls-on-by-default.md) | TLS is on by default, with a certificate authority of mirror's own | accepted |
 | [0020](0020-config-file-format.md) | The config file is a strict subset of TOML, read by our own parser | accepted |
+| [0021](0021-archives-read-in-memory.md) | Archives are read in memory with limits, never extracted or executed | accepted |
 
 ## Open decisions
 
