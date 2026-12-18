@@ -1,0 +1,170 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package config
+
+import (
+	"fmt"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// clusterPort is the port between the nodes (decision 0038). It has no key, and no other port may take it.
+const clusterPort = 10477
+
+// rules checks the keys of different tables that must fit together. It runs after every table was read without a
+// finding, so each value has its type and its range.
+func (l *loader) rules() {
+	l.portRules()
+	l.listenerRules("repository", &l.s.Repository)
+	for _, p := range []struct {
+		name string
+		w    *WebListener
+	}{{"user", &l.s.User}, {"admin", &l.s.Admin}} {
+		l.listenerRules(p.name, &p.w.Listener)
+		l.publicURLRule(p.name, p.w)
+	}
+	l.pathRules()
+	l.cacheRules()
+	l.startWarnings()
+}
+
+// portRules checks that every port of the node differs, the metrics port and the cluster port included.
+func (l *loader) portRules() {
+	ports := []struct {
+		key  string
+		port int
+	}{
+		{"repository.port", l.s.Repository.Port}, {"user.port", l.s.User.Port}, {"admin.port", l.s.Admin.Port},
+		{"metrics.port", l.s.Metrics.Port}, {"the cluster port", clusterPort},
+	}
+	for i, a := range ports {
+		for _, b := range ports[:i] {
+			if a.port == b.port {
+				l.at(fmt.Sprintf("%s and %s are both %d. Every port of the node differs.", b.key, a.key, a.port),
+					a.key, b.key)
+			}
+		}
+	}
+}
+
+// listenerRules checks the TLS mode of a port against the keys it needs (decision 0019).
+func (l *loader) listenerRules(name string, ln *Listener) {
+	key := func(k string) string { return name + "." + k }
+	switch ln.TLS {
+	case TLSCertificate:
+		for _, k := range []string{"tls_cert_file", "tls_key_file"} {
+			if !l.s.FromFile(key(k)) {
+				l.at(fmt.Sprintf(`%s is "certificate" and %s is not set. Set both files, or remove the tls line.`,
+					key("tls"), k), key("tls"))
+			}
+		}
+	case TLSProxy:
+		if len(ln.TrustedProxies) == 0 {
+			l.at(fmt.Sprintf(`%s is "proxy" and trusted_proxies is empty. List the addresses of the proxy.`,
+				key("tls")), key("tls"))
+		}
+	}
+	for _, k := range []string{"tls_cert_file", "tls_key_file"} {
+		if ln.TLS != TLSCertificate && l.s.FromFile(key(k)) {
+			l.at(fmt.Sprintf(`%s is set only with tls = "certificate". Remove the key, or set the mode.`, key(k)), key(k))
+		}
+	}
+	if ln.TLS != TLSProxy && l.s.FromFile(key("trusted_proxies")) {
+		l.at(fmt.Sprintf(`%s is set only with tls = "proxy". Remove the key, or set the mode.`,
+			key("trusted_proxies")), key("trusted_proxies"))
+	}
+}
+
+// publicURLRule checks public_url: a URL whose scheme matches the TLS mode of the port, http only with tls = "off".
+func (l *loader) publicURLRule(name string, w *WebListener) {
+	key := name + ".public_url"
+	if w.PublicURL == "" && !l.s.FromFile(key) {
+		return
+	}
+	u, msg := parseURL(w.PublicURL)
+	switch {
+	case msg != "":
+		l.at(key+" "+msg, key)
+	case u.Scheme == "http" && w.TLS != TLSOff:
+		l.at(fmt.Sprintf(`%s is an http URL and %s.tls is %q. Write https, the scheme a browser uses for the port.`,
+			key, name, w.TLS), key)
+	case u.Scheme == "https" && w.TLS == TLSOff:
+		l.at(fmt.Sprintf(`%s is an https URL and %s.tls is "off". Write http, or turn TLS on.`, key, name), key)
+	}
+}
+
+// pathRules checks that the database, its key, and the CA are outside the storage folder: the storage folder holds
+// only blobs/, tmp/, and quarantine/ (docs/concepts/09-storage-and-cache.md).
+func (l *loader) pathRules() {
+	storage := cleanAbs(l.s.Storage.Dir)
+	for _, p := range []struct{ key, path string }{
+		{"database.path", l.s.Database.Path}, {"database.key_file", l.s.Database.KeyFile}, {"tls.ca_dir", l.s.TLS.CADir},
+	} {
+		if inside(storage, cleanAbs(p.path)) {
+			l.at(p.key+" is inside the storage folder of storage.dir. Move it outside.", p.key, "storage.dir")
+		}
+	}
+	if cleanAbs(l.s.Database.Path) == cleanAbs(l.s.Database.KeyFile) {
+		l.at("database.key_file is the same file as database.path. Name another file.", "database.key_file",
+			"database.path")
+	}
+}
+
+// cleanAbs returns the absolute, cleaned form of a path, the way the start would open it. Windows and macOS compare
+// paths without case by default, so the form is lower case there.
+func cleanAbs(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	p = filepath.Clean(p)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		p = strings.ToLower(p)
+	}
+	return p
+}
+
+// inside reports whether p is dir or a path below it.
+func inside(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// artifactLimit returns the cache.max_artifact_size in force for a package type, or for one mirror of it: the most
+// specific level that sets it, else the built-in value of the type.
+func (s *Settings) artifactLimit(typ string, m *Mirror) Size {
+	var mirrorLevel *Size
+	if m != nil {
+		mirrorLevel = m.Cache.MaxArtifactSize
+	}
+	if v := firstSet(mirrorLevel, s.Types[typ].Cache.MaxArtifactSize, s.Cache.MaxArtifactSize); v != nil {
+		return *v
+	}
+	return typeCache[typ].maxArtifact
+}
+
+// cacheRules checks that each cache.max_size is at least the largest cache.max_artifact_size in force under it: a
+// file larger than the cache could never be stored.
+func (l *loader) cacheRules() {
+	global := *l.s.Cache.MaxSize
+	for _, t := range packageTypes {
+		if limit := l.s.artifactLimit(t, nil); limit > global {
+			l.at(fmt.Sprintf("cache.max_size, %q, is smaller than the cache.max_artifact_size of the package type "+
+				"%s, %q. Raise max_size, or lower max_artifact_size.", global, t, limit),
+				"cache.max_size", "types."+t+".cache.max_artifact_size", "cache.max_artifact_size")
+			return
+		}
+	}
+	for _, name := range sortedKeys(l.s.Mirrors) {
+		m := l.s.Mirrors[name]
+		size := *firstSet(m.Cache.MaxSize, l.s.Cache.MaxSize)
+		if limit := l.s.artifactLimit(m.Type, m); limit > size {
+			p := "mirrors." + name + ".cache."
+			l.at(fmt.Sprintf("the cache.max_size of the mirror %s, %q, is smaller than its cache.max_artifact_size, "+
+				"%q. Raise max_size, or lower max_artifact_size.", name, size, limit),
+				p+"max_size", p+"max_artifact_size", "types."+m.Type+".cache.max_artifact_size",
+				"cache.max_artifact_size", "cache.max_size")
+		}
+	}
+}
