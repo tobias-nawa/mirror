@@ -128,6 +128,25 @@ func privateWordMsg(line int) string {
 	return fmt.Sprintf("contains the private word on line %d of %s", line, privateWordsFile)
 }
 
+// titleHits checks a pull request title, which becomes the subject of the squash commit.
+func (w privateWords) titleHits(title string) []string {
+	if n := w.match(title); n > 0 {
+		return []string{"title " + privateWordMsg(n)}
+	}
+	return nil
+}
+
+// lineHits checks a pull request text line by line, so a finding can point at the line without quoting it.
+func (w privateWords) lineHits(text string) []string {
+	var out []string
+	for i, line := range strings.Split(text, "\n") {
+		if n := w.match(line); n > 0 {
+			out = append(out, fmt.Sprintf("line %d %s", i+1, privateWordMsg(n)))
+		}
+	}
+	return out
+}
+
 // problemText returns the list problems in the form of the commit checks.
 func (w privateWords) problemText() []string {
 	var out []string

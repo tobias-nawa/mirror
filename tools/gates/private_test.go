@@ -148,18 +148,51 @@ func TestPrivateWordsInAClone(t *testing.T) {
 		expect(t, gatePrivate(r), "a.md:1: contains the private word on line 3")
 		problemsContain(t, "commits", checkCommits(r, "HEAD"), ": contains the private word on line 3")
 	}
-	msg := filepath.Join(t.TempDir(), "COMMIT_EDITMSG")
+	dir := t.TempDir()
+	msg, body := filepath.Join(dir, "COMMIT_EDITMSG"), filepath.Join(dir, "body.md")
 	if err := os.WriteFile(msg, []byte("docs: add zorblax\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(worktree)
-	var stdout, stderr bytes.Buffer
-	if got := run([]string{"commit-msg", msg}, &stdout, &stderr); got != exitFail {
-		t.Errorf("commit-msg = %d, want %d; output:\n%s", got, exitFail, stderr.String())
+	text := "Change type: none\nAI use: none\n\nTested on QUUXHOST-7.\n"
+	if err := os.WriteFile(body, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	out := stdout.String() + stderr.String()
-	problemsContain(t, "commit-msg", []string{out}, "contains the private word on line 3")
-	assertNoWord(t, out, testWords)
+	t.Setenv("PR_TITLE", "docs: add x")
+	t.Chdir(worktree)
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"commit-msg", msg}, "contains the private word on line 3"},
+		{[]string{"pr-title", "docs: add zorblax"}, "[pr-title] title contains the private word on line 3"},
+		{[]string{"pr-text", body}, "[pr-text] line 4 contains the private word on line 4"},
+	}
+	for _, tt := range tests {
+		var stdout, stderr bytes.Buffer
+		if got := run(tt.args, &stdout, &stderr); got != exitFail {
+			t.Errorf("%s = %d, want %d; output:\n%s", tt.args[0], got, exitFail, stderr.String())
+		}
+		out := stdout.String() + stderr.String()
+		problemsContain(t, tt.args[0], []string{out}, tt.want)
+		assertNoWord(t, out, testWords)
+	}
+}
+
+// TestPrivateWordsCleanPullRequest runs the pull request checks in a clone with a list and a clean text.
+func TestPrivateWordsCleanPullRequest(t *testing.T) {
+	_, worktree := gitRepo(t)
+	body := filepath.Join(t.TempDir(), "body.md")
+	if err := os.WriteFile(body, []byte("Change type: none\nAI use: none\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PR_TITLE", "docs: add x")
+	t.Chdir(worktree)
+	for _, args := range [][]string{{"pr-title", "docs: add x"}, {"pr-text", body}} {
+		var stdout, stderr bytes.Buffer
+		if got := run(args, &stdout, &stderr); got != exitOK {
+			t.Errorf("%s = %d, want %d; output:\n%s", args[0], got, exitOK, stderr.String())
+		}
+	}
 }
 
 func TestPrivateWordsPathOutsideGit(t *testing.T) {

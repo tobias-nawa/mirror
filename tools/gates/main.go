@@ -97,7 +97,8 @@ func inputCheck(args []string) (problems []string, handled bool) {
 		if arg == "" {
 			arg = os.Getenv("PR_TITLE")
 		}
-		return checkTitle(arg), true
+		hits := func(w privateWords) []string { return w.titleHits(arg) }
+		return withPrivateWords(checkTitle(arg), hits), true
 	case "pr-text":
 		body := os.Getenv("PR_BODY")
 		if arg != "" {
@@ -107,11 +108,23 @@ func inputCheck(args []string) (problems []string, handled bool) {
 			}
 			body = string(data)
 		}
-		return checkBody(os.Getenv("PR_TITLE"), body), true
+		hits := func(w privateWords) []string { return w.lineHits(body) }
+		return withPrivateWords(checkBody(os.Getenv("PR_TITLE"), body), hits), true
 	case "commit-msg":
 		return commitMsgCheck(arg), true
 	}
 	return nil, false
+}
+
+// withPrivateWords adds the hits of the local private word list to the problems of a text check. The list is looked
+// up from the working directory; CI has none, so there the check is unchanged.
+func withPrivateWords(problems []string, hits func(privateWords) []string) []string {
+	path, err := privateWordsPath(".")
+	if err != nil {
+		return append(problems, err.Error())
+	}
+	words := loadPrivateWords(path)
+	return append(append(problems, words.problemText()...), hits(words)...)
 }
 
 func report(stderr io.Writer, name string, problems []string) int {
@@ -174,12 +187,7 @@ func commitMsgCheck(file string) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	path, err := privateWordsPath(".")
-	if err != nil {
-		return []string{err.Error()}
-	}
-	words := loadPrivateWords(path)
-	return append(words.problemText(), checkCommitMessage(string(data), words)...)
+	return withPrivateWords(nil, func(w privateWords) []string { return checkCommitMessage(string(data), w) })
 }
 
 // checkCommits validates every commit message of a range.

@@ -96,7 +96,8 @@ ignores the file, and every linked worktree of the clone reads the same file.
 - Blank lines and lines that start with `#` are skipped.
 - A word also matches inside a longer word, and case does not matter.
 - The gate checks every file it reads and your commit messages (`just lint` and the commit hook).
-- A finding names the file and line, or the commit, and the line of the list. The gate never prints a word.
+- `pr-title` and `pr-text` check a pull request title and text against the same list.
+- A finding names the file and line, the commit, or the line of the pull request text, and the line of the list. The gate never prints a word.
 
 Without the file the gate checks only its patterns, as in CI.
 
