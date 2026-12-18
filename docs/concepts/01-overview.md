@@ -125,7 +125,7 @@ another mode for the port ([decision 0019](../decisions/0019-tls-on-by-default.m
 |---|---|---|
 | Publishes a malicious version to a public registry | stolen maintainer account, typosquat, a package made to be malicious | cooldown, malware feed, private namespaces, exemptions only for exact versions |
 | Changes a file that was already published, or sits between mirror and the upstream | compromised registry or CDN, moved tag | hash check against the metadata, hash records, HTTPS only |
-| Sends hostile responses to mirror itself | redirect to an internal address, oversized file, crafted file name, archive bomb | SSRF-safe client, size and time limits, file names never built from upstream input, archives never unpacked or run |
+| Sends hostile responses to mirror itself | redirect to an internal address, oversized file, crafted file name, archive bomb | SSRF-safe client, size and time limits, file names never built from upstream input, archives never extracted to disk or run, and read only in memory with limits |
 | Can reach the repository port without a token | another machine in the network | login required by default, no admin routes on that port, rate limits, TLS by default |
 | Holds a stolen client token | leaked pipeline secret | tokens are read only, can be revoked, and every use is in the audit log |
 | Can reach the user port | a developer account that was taken over, cross-site request from a browser | login, roles, cross-origin protection, no route that changes settings |
