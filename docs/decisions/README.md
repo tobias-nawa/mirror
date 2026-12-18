@@ -47,7 +47,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0019](0019-tls-on-by-default.md) | TLS is on by default, with a certificate authority of mirror's own | accepted |
 | [0020](0020-config-file-format.md) | The config file is a strict subset of TOML, read by our own parser | accepted |
 | [0021](0021-archives-read-in-memory.md) | Archives are read in memory with limits, never extracted or executed | accepted |
-| [0022](0022-port-numbers.md) | The ports are 6477, 6478, and 7377 | accepted |
+| [0022](0022-port-numbers.md) | The ports are 6477, 6478, and 7377 | superseded by 0038 |
 | [0023](0023-oidc-own-implementation.md) | The OIDC login is our own code on the standard library | accepted |
 | [0024](0024-argon2id-password-hash.md) | Passwords are hashed with Argon2id | accepted |
 | [0025](0025-windows-acl-with-x-sys.md) | File permissions on Windows are set and read with golang.org/x/sys | accepted |
@@ -59,6 +59,13 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0031](0031-updates-are-installed-by-a-person.md) | mirror reports a new version, and a person installs it | accepted |
 | [0032](0032-built-in-database-only.md) | The built-in database is the only database | accepted |
 | [0033](0033-cluster-with-a-quorum-and-own-consensus-code.md) | Cluster mode uses a quorum, with consensus code of our own | accepted |
+| [0034](0034-local-socket-for-commands.md) | Commands and the terminal UI reach the running mirror through a local socket | accepted |
+| [0035](0035-terminal-ui-with-own-code.md) | A terminal UI from the first version, in our own code on golang.org/x/term | accepted |
+| [0036](0036-mirror-assigns-the-kinds-of-nodes.md) | mirror assigns the kinds of nodes from the number of nodes | accepted |
+| [0037](0037-a-node-serves-only-with-a-fresh-confirmation.md) | A node answers package requests only with a fresh confirmation of the leader | accepted |
+| [0038](0038-port-numbers-by-first-digit.md) | Five default ports that end in 477 | accepted |
+| [0039](0039-alerts-through-a-status-endpoint-and-metrics.md) | Alerts reach the operator through a status endpoint and a metrics port | accepted |
+| [0040](0040-clients-reach-a-cluster-through-a-load-balancer.md) | Clients reach a cluster through the operator's load balancer, or through one failover address | accepted |
 
 ## Open decisions
 
