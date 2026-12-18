@@ -18,7 +18,7 @@ const (
 )
 
 var (
-	titleRE     = regexp.MustCompile(`^([a-z]+)(?:\(([a-z-]+)\))?(!)?: (.+)$`)
+	titleRE     = regexp.MustCompile(`^([a-z]+)(?:\(([a-z0-9-]+)\))?(!)?: (.+)$`)
 	issueRefRE  = regexp.MustCompile(`\(#\d+\)$`)
 	closesRE    = regexp.MustCompile(`(?im)^(closes|fixes|resolves) #\d+\b`)
 	aiUseRE     = regexp.MustCompile(`(?m)^AI use:[ \t]*(.*)$`)
