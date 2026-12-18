@@ -27,7 +27,8 @@ config, builds every package, gives each one its settings, and starts the three 
 | `service` | the core: the package request; the steps every operation runs (who is calling, permission, input check, one transaction with the audit log entry); the background jobs (feed update, cache cleanup, check of stored files); applying a reloaded config. It alone calls `auth` and writes the audit log. | render HTML or JSON, name a concrete adapter |
 | `service/user` | the user operations: see mirrors, packages, versions, and decisions with their reasons; the client setup; one's own tokens, password, and sessions; ask for an exemption | change policy, mirrors, users, login settings, or the tokens of another user |
 | `service/admin` | the admin operations: every change of policy, mirrors, users, login settings, or the tokens of other users; approving an exemption; metrics and detailed health | run a change outside the steps of the core |
-| `server` | one HTTP server per port: listener, address, TLS, the client address from a trusted reverse proxy, limits and timeouts, the bare health route. It opens no listener off loopback that has no TLS mode (decision 0018). | know a route other than the bare health route |
+| `certs` | the CA of mirror: the CA key, the CA certificate, and the server certificate it issues and renews, with the names the operator sets ([decision 0019](../decisions/0019-tls-on-by-default.md)) | open a connection, hand the CA key to a caller |
+| `server` | one HTTP server per port: listener, address, the TLS mode of the port, the client address from a trusted reverse proxy, limits and timeouts, the bare health route | know a route other than the bare health route, read the CA key |
 | `repoapi` | the routes of the repository port, and the interface with the one function through which it reaches the core | change a setting, import any package but `ecosystem` |
 | `web` | what both web UIs share: layout templates, embedded static files, rendering | register a route, call an operation |
 | `userapi` | the routes of the user API | hold logic: one route calls one operation of `service/user` |
@@ -55,7 +56,8 @@ row. Every row names only rows above it, so the table has no cycle.
 | `feed` | `store`, `upstream` | a feed update that is pointed at an internal address |
 | `auth` | `store`, `upstream` | a login that is pointed at an internal address |
 | `repoapi` | `ecosystem` | an operation of a user or an admin, a token function, or a database call linked into the repository port |
-| `server` | nothing | |
+| `certs` | nothing | code that holds the CA key gets a path to the network or the database |
+| `server` | `certs` | a certificate that is signed anywhere but in `certs`: only `server` and `cmd/mirror` import it |
 | `web` | nothing | |
 | `service` | `config`, `store`, `blob`, `upstream`, `policy`, `ecosystem`, `audit`, `feed`, `auth` | |
 | `service/user` | `store`, `service` | a user operation that skips the permission check or the audit log entry of the core |
@@ -68,8 +70,8 @@ row. Every row names only rows above it, so the table has no cycle.
 - A key is a path under `internal/`. `<type>` and `<format>` match every directory at that depth; a literal row wins.
   A row covers its own directory only: `service` does not cover `service/user`.
 - A directory under `internal/` without a row fails the test. So does a row without a directory.
-- `cmd/mirror` may import every package. It passes the core to `repoapi` and the routers to `server`. No package
-  under `internal/` imports `cmd/`.
+- `cmd/mirror` may import every package. It passes the core to `repoapi`, the routers to `server`, and the CA
+  certificate, which is public, to the core. No package under `internal/` imports `cmd/`.
 - Test files follow the same rows. A test that needs several packages lives next to `layers_test.go`.
 - Calls to the feed and to the OIDC provider go through `upstream`. The operator names the host of the OIDC provider,
   so `upstream` allows that exact host on a private address, HTTPS only: the mechanism of option b in open decision 3
@@ -165,7 +167,7 @@ settings, and limits ([decision 0015](../decisions/0015-three-ports.md)).
 | Routes that change policy, mirrors, users, login settings, or the tokens of other users | none | none | all of them, and approving an exemption |
 | Bare `/healthz`: no token, no information | yes | yes | detailed health instead, with a login |
 | Default address | loopback | loopback | loopback |
-| Off loopback | one of three TLS modes, set for this port: a certificate and key, a reverse proxy that ends TLS, or plain HTTP that the operator turns on in writing. With none set, mirror does not start (decision 0018). | the same | the same |
+| TLS | on by default on every address, with a certificate from the CA of mirror. The other modes, set for this port: a certificate and key of the operator, a reverse proxy that ends TLS, or plain HTTP ([decision 0019](../decisions/0019-tls-on-by-default.md)). | the same | the same |
 | Browser protection | none: no cookies, no forms | state-changing cross-origin requests are rejected ([`http.CrossOriginProtection`](https://pkg.go.dev/net/http#CrossOriginProtection)) | the same |
 | Can be turned off | no | web UI and API each; with both off the port is not opened | the same |
 
@@ -173,7 +175,7 @@ settings, and limits ([decision 0015](../decisions/0015-three-ports.md)).
 - Every call into the core carries the port it came in on. How a session is bound to its port is defined in
   `docs/concepts/05-roles-and-auth.md`.
 - In the reverse proxy mode, `server` takes the client address from the header of a proxy it trusts. No other
-  package reads that header. In the plain HTTP mode, `server` logs a warning for that port at every start.
+  package reads that header. For a port in the plain HTTP mode, `server` logs a warning at every start and reload.
 
 Routes that change settings exist only on the admin port. Three things hold this:
 
@@ -291,7 +293,7 @@ All rules in this section are proposed. They apply to `cmd/` and `internal/`, no
 | No `text/template` for HTML | 4 | a package description from an upstream runs as script in the browser of an admin | no, see 3 |
 | No default router: no `http.DefaultServeMux`, `http.Handle`, `http.HandleFunc`, no import of `net/http/pprof` or `expvar` (added here) | 5 | an import [registers debug routes](https://pkg.go.dev/net/http/pprof) on the default router, and they appear on every port | yes |
 | No `os`, `net`, `net/http`, `path/filepath` in `internal/ecosystem/` and `internal/policy` (added here) | 4 | the same as the layer rows for adapters and `policy`, for the standard library | yes |
-| Listeners only in `internal/server`: no `net.Listen*`, `http.Server`, `http.ListenAndServe*` elsewhere (added here) | 5; decision 0018 | a listener opened elsewhere skips the loopback default and the check for a TLS mode, and speaks plain HTTP on the network without the operator's choice | yes |
+| Listeners only in `internal/server`, and `x509.CreateCertificate` only in `internal/certs` (added here) | 5; [decision 0019](../decisions/0019-tls-on-by-default.md) | a listener opened elsewhere speaks plain HTTP without the operator's choice and skips the loopback default; a second place that signs certificates needs the CA key | yes |
 
 The narrow forms:
 
@@ -322,6 +324,9 @@ The narrow forms:
 | Database | one encrypted SQLite file outside the storage folder ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)) | settings that are not in the config file: mirrors, policies, lists, exemptions; users, roles, tokens; upstream credentials; hash records; parsed metadata; the list of blobs with size, last use, pin, and quarantine; feed entries; the audit log (open decision) | `store` only |
 | Blob files | the storage folder | package files, files that are being downloaded, quarantined files. Their encryption is an open decision in `docs/concepts/09-storage-and-cache.md`; every option lives in `blob`. | `blob` only |
 | Config file | a path the operator chooses | settings, and references to secrets, never the secrets | read by `config` at start and at a reload; written only by `mirror config init` |
+| CA key | its own file outside the storage folder, protected like the key file of the database | the private key of the CA of mirror. A client that trusts the CA trusts every certificate this key signs. | `certs` only; created at the first start |
+| CA certificate | next to the CA key | public: the one file the operator gives to clients. mirror shows its fingerprint at the start. | written by `certs`; `service` gets a copy for the client setup page |
+| Server certificate | memory | issued by `certs` at every start and renewed by it; clients keep the same CA certificate | `certs`, used by `server` |
 | Key file | its own file outside the storage folder, mode 0600 | the key of the database | read by `store` at start. `mirror serve` creates it at the first start, when neither the database nor the key file exists; the installer may create it earlier ([decision 0009](../decisions/0009-installer-subcommand.md)). A database without its key file: mirror refuses to start. |
 
 `docs/concepts/09-storage-and-cache.md` defines tables, cache limits, cleanup, and the place of raw metadata
@@ -333,4 +338,5 @@ documents. `docs/concepts/07-configuration.md` defines the settings and the defa
 |---|---|---|
 | Where the package request runs | (a) in `service`, reached by `repoapi` through an interface, as written above; (b) a package of its own below `service`; (c) in `repoapi` | (a): the pages that show a decision need the same code, and no package is added. (b) is equal in safety and adds one package. (c) puts the core into an HTTP package. |
 | Where the audit log is stored | (a) a table in the database; (b) an append-only file next to it | (a): one transaction for a change and its event, encrypted, searchable after an incident. (b) survives a lost database but needs its own search and encryption. |
+| Name constraints on the CA certificate | (a) limit the CA to the names of this mirror; (b) no limit | none yet: test with the real clients first, because a client that rejects the constraint cannot connect. |
 | xz and zstd for APT and RPM indexes | (a) a dependency for each; (b) own decoders; (c) only upstreams that also offer gzip | none yet: decide before the RPM and APT adapters are built. (c) needs no new code, but the Debian format tells servers to offer only xz. |
