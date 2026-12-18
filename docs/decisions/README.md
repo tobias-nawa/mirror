@@ -43,7 +43,8 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0015](0015-three-ports.md) | Three ports for packages, users, and administration | accepted |
 | [0016](0016-tls-off-loopback.md) | A port off loopback needs TLS | superseded by 0018 |
 | [0017](0017-operators-set-their-policy.md) | Strict defaults, and the operator sets the policy | accepted |
-| [0018](0018-tls-default-off-loopback.md) | TLS off loopback is the default, and the operator can turn it off | accepted |
+| [0018](0018-tls-default-off-loopback.md) | TLS off loopback is the default, and the operator can turn it off | superseded by 0019 |
+| [0019](0019-tls-on-by-default.md) | TLS is on by default, with a certificate authority of mirror's own | accepted |
 
 ## Open decisions
 
