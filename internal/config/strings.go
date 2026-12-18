@@ -140,11 +140,12 @@ func (p *parser) unicodeEscape(b *strings.Builder, pos Pos, digits int) *Error {
 		return p.errAt(pos, "the escape \\%c needs %d hex digits.", p.data[p.off+1], digits)
 	}
 	v, err := strconv.ParseUint(string(p.data[begin:end]), 16, 32)
-	r := rune(v)
-	switch {
-	case err != nil || !utf8.ValidRune(r):
+	if err != nil || v > utf8.MaxRune || !utf8.ValidRune(rune(v)) {
 		return p.errAt(pos, "the escape does not name a Unicode character. Use a code from U+0000 to U+10FFFF, "+
 			"without U+D800 to U+DFFF.")
+	}
+	r := rune(v)
+	switch {
 	case isControl(r):
 		return p.errAt(pos, "the escape is the control character %U. A value is one line of text; remove it.", r)
 	}
