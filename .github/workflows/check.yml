@@ -121,7 +121,9 @@ jobs:
         # GOTOOLCHAIN then makes it download the pinned toolchain and check it against the Go checksum database.
         run: |
           if ! command -v go >/dev/null; then
-            ls -d "$RUNNER_TOOL_CACHE"/go/*/*/bin | tail -n 1 >> "$GITHUB_PATH"
+            for dir in "$RUNNER_TOOL_CACHE"/go/*/*/bin; do :; done # the last match
+            test -x "$dir/go" || { echo "no Go in the tool cache"; exit 1; }
+            echo "$dir" >> "$GITHUB_PATH"
           fi
           echo "GOTOOLCHAIN=go$(awk '$1 == "go" {print $2}' go.mod)" >> "$GITHUB_ENV"
       - name: Build
