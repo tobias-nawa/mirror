@@ -58,7 +58,8 @@ does not reopen a recorded decision; open an issue with new facts instead.
   `type(scope)!: subject (#n)`. Lower-case subject, no period, at most 70 characters before `(#n)`.
   - Types: `feat fix perf docs test refactor build ci chore revert`.
   - Scopes: `policy`, `store`, `blob`, `upstream`, `feed`, `auth`, `audit`, `api`, `web`, `config`, `cli`, `ecosystem`,
-    `installer`, `agents`, `tools`, `scripts`, `docs`, `ci`, `release`, `deps`.
+    `installer`, `agents`, `tools`, `scripts`, `docs`, `ci`, `release`, `deps`, `archive`, `certs`, `server`,
+    `service`, `i18n`, `cluster`, `tui`, `metrics`.
   - `(#n)` (the accepted issue) is required for `feat`, `fix`, `perf`, and breaking changes. A breaking change has `!`
     or a `BREAKING CHANGE: <what to do>` paragraph.
   - Example: `fix(policy): block a version without a publish time (#123)`.
