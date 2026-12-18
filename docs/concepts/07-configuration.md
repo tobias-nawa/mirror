@@ -1,11 +1,12 @@
 # Configuration
 
-How mirror gets its settings from a config file, the database, and the web UI, and how to run it without the web UI.
+How mirror gets its settings from a config file, the database, and the admin web UI, and how to run it without a
+web UI.
 
 Planned design: the binary only prints its version today. Every example block is in the proposed format, decision
 open ([Open decisions](#open-decisions)). Every key is in the [config reference](../use/config-reference.md).
 
-## Run without the web UI
+## Run without a web UI
 
 ```sh
 export MIRROR_CONFIG=/etc/mirror/mirror.toml
@@ -14,36 +15,41 @@ mirror config check                            # check the file, start nothing
 mirror user add alice --role admin             # create the first user
 mirror token create --kind pull --name ci-runner-1   # print a pull token for a pipeline, once
 mirror serve                                   # start
+mirror config reload                           # apply a changed file to the running mirror
 ```
 
 | In the file | Result |
 |---|---|
-| `web.enabled = false` | The routes of the web UI are not registered. The admin API stays on the admin port. |
-| `web.enabled = false` and `api.enabled = false` | The admin port is not opened. The commands above still work. |
+| `web_ui = false` in `[user]` or `[admin]` | The routes of that web UI are not registered. The API of that port stays. |
+| `web_ui = false` and `api = false` in `[user]` or `[admin]` | That port is not opened ([decision 0015](../decisions/0015-three-ports.md)). The commands above still work. |
+| no config file | The three ports listen on loopback and speak plain HTTP (decision 0018). |
 
 ## Where a setting lives
 
 | Place | Holds | Changed by |
 |---|---|---|
 | Built-in defaults | a value for every setting; `docs/concepts/03-security-defaults.md` lists the ones that protect | a release |
-| Config file | any setting, never a user or a token | an editor, then a restart |
-| Database | settings the file does not set; users and tokens | the web UI, the admin API, `mirror user`, `mirror token` |
+| Config file | any setting, never a user or a token | an editor, then `mirror config reload` |
+| Database | settings the file does not set; users and tokens | the admin web UI, the admin API, `mirror user`, `mirror token`; in force from the next request |
 
 - The path of the file comes from `--config <path>` or, without the flag, from the environment variable
   `MIRROR_CONFIG`. mirror looks in no other place, so a file left in some folder cannot change the policy.
 - Without both, mirror runs with the built-in defaults and logs `no config file, using the built-in defaults`. The
   defaults contain no mirror: nothing is served until an admin adds one.
-- mirror reads the file once, at start. A changed file takes effect at the next start.
+- mirror reads the file at start and at each [reload](#reload). Nothing watches the file: a half-saved file must not
+  be applied.
+- Settings are changed on the admin port only. The user web UI and the user API change no setting. "The UI" below is
+  the admin web UI.
 - There are no flags or environment variables for single settings. A third source would bring back the question of
   which one wins.
-- At every start mirror writes to the audit log which keys got another value from the file since the last start.
+- At every start and every reload mirror writes to the audit log which keys got another value from the file.
 
 ## Which value wins
 
 For each key, the first source in this order that has a value
 ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)):
 
-| Order | Source | Example for the global cooldown | Effective | In the web UI |
+| Order | Source | Example for the global cooldown | Effective | In the admin web UI |
 |---|---|---|---|---|
 | 1 | config file | the file has `policy.cooldown = "7d"` | 7 days | read-only, marked "from the config file" |
 | 2 | database | the file does not set it; an admin saved 5 days in the UI | 5 days | can be changed |
@@ -54,11 +60,11 @@ For each key, the first source in this order that has a value
 | The unit is the key. | The file sets `mirrors.npmjs.upstream` and not `mirrors.npmjs.policy.cooldown`. The upstream is read-only in the UI; the cooldown of that mirror can be changed there. |
 | A mirror in the file is complete in the file. | `[mirrors.npmjs]` needs `type` and `upstream` in the file. Its optional keys may be left to the UI. |
 | Lists are merged by entry. | `[[exemptions]]`, `[[pins]]`, `policy.allow`, `policy.deny`, and `private_namespaces`: entries from the file are read-only, and the UI adds and removes its own. If both hold the same entry, the one from the file counts. |
-| Start settings exist only in the file. | Storage, database, the two servers, `web.enabled`, `api.enabled`, and logging are needed before the database is open. The UI shows them read-only. |
+| Start settings exist only in the file. | Storage, database, the three servers with their switches, and logging are needed before the database is open, or decide what can be reached at all. The UI shows them read-only. |
 | Users and tokens exist only in the database. | The file has no key for a password or a token. |
 | The source is decided per key, before inheritance. | The file sets `policy.cooldown = "7d"`. An admin sets the cooldown of the mirror `npmjs` to 1 day in the UI. These are two keys, so both are in force; `docs/concepts/04-policy-model.md` defines which one applies to a request. To fix the cooldown of a mirror, set it for that mirror in the file. |
 | A write to a key from the file is refused. | The UI disables the field. The admin API answers with an error that names the key and the file, and stores nothing. |
-| An entry that points to nothing has no effect. | An exemption in the file for a mirror that was removed in the UI is ignored and listed as a warning at start and in `mirror config show`. |
+| An entry that points to nothing has no effect. | An exemption in the file for a mirror that was removed in the UI is ignored and listed as a warning at start, at a reload, and in `mirror config show`. |
 
 ## A broken file stops the start
 
@@ -74,7 +80,8 @@ entry or the longer cooldown that the operator wrote.
 | `version` | missing; `version = 2` on a binary that reads version 1 |
 | Every key and table is known | `cooldwon = "7d"` |
 | Types and allowed values | `cooldown = 3`; `mode = "auto"` in `[cache]`; an upstream that is not an `https` URL |
-| Keys fit together | a mirror without `upstream`; a cooldown on an OCI mirror; a TLS certificate without its private key |
+| Keys fit together | a mirror without `upstream`; a cooldown on an OCI mirror; a TLS certificate without its private key; a shorter cooldown without `reason` |
+| A port off loopback has a TLS mode (decision 0018) | `addresses = ["192.0.2.10"]` in `[user]` without `tls` |
 | Secret references | a plain value where a reference is required; an unset environment variable |
 
 Each finding is one line: the file, the line, what is wrong, and what to do.
@@ -82,11 +89,41 @@ Each finding is one line: the file, the line, what is wrong, and what to do.
 ```text
 mirror.toml:1: unsupported config version 2. This mirror reads version 1. Use a file with version = 1.
 mirror.toml:14: unknown key `cooldwon` in [policy]. Fix the key and start again.
+mirror.toml:9: the user port listens on 192.0.2.10 and has no TLS mode. Set tls to "certificate", "proxy", or "off".
 mirror.toml:27: mirrors.docker-hub.policy.cooldown: the package type oci has no cooldown. Remove the key.
 mirror.toml:33: oidc.client_secret must be a reference (file: or env:). Move the value to a file and name the file.
 ```
 
 The last message does not repeat the value: a pasted password must not reach the terminal or the log.
+
+Nothing falls back to plain HTTP by itself. A port with `tls = "off"` on an address other than loopback is the
+operator's written choice: mirror starts, logs a warning for that port at every start and reload, and the choice is
+in the audit log. Tokens, passwords, and session cookies then cross the network in clear text.
+
+## Reload
+
+`mirror config reload` applies a changed file to the running mirror. Only three keys need a restart; the
+[reference](../use/config-reference.md#how-a-change-takes-effect) says for every key how a change takes effect.
+
+| Step | What happens |
+|---|---|
+| 1 | The command runs every check of the start on the file. With a finding it stops here. |
+| 2 | The running mirror reads the file, runs the same checks, and reads the `file:` secrets and the TLS files again. |
+| 3 | It opens every new listener, then puts all changes in force together, then closes the listeners that are gone. A request that is being answered finishes with the old settings. |
+| 4 | It writes one audit log entry with the keys that changed, and their old and new values without secrets. |
+
+| Case | Result |
+|---|---|
+| A check fails, in step 1 or 2 | Nothing changes and the running settings stay in force. The findings name line and reason. Exit code 1. |
+| A new listener cannot be opened, for example because the port is in use | Nothing changes, and the old listeners stay open. Exit code 1. |
+| A key that needs a restart has another value | The reload is refused as a whole and names the key. After a reload, the running settings always equal the file. |
+| No mirror runs with this file | Exit code 1. |
+| The file is unchanged | `reloaded <path>: no change`, exit code 0. |
+
+- An `env:` reference is read from the environment of the running process, which a reload cannot change. A new value
+  of the variable needs a restart; a `file:` reference is read again at every reload.
+- There is no signal for a reload: a signal cannot return the findings to the caller, and Windows has none. A service
+  definition calls the command.
 
 ## Version and unknown keys
 
@@ -124,14 +161,14 @@ client_secret = "env:MIRROR_OIDC_CLIENT_SECRET"
 
 - Secret references in version 1: `mirrors.<name>.upstream_secret` and `oidc.client_secret`.
 - An upstream URL with a user or a password in it is refused for the same reason.
-- mirror resolves a reference at start and keeps the secret in memory. It never writes it to the database, the log,
-  an API response, or the output of a command.
+- mirror resolves a reference at start and at each reload and keeps the secret in memory. It never writes it to the
+  database, the log, an API response, or the output of a command.
 - The database key and TLS private keys are files named by path (`database.key_file`, `tls_key_file`), under the same
   permission rule.
 - `mirror serve` creates the key file with mode 0600 at the first start, when neither the database nor the key file
   exists. The installer may create it earlier. A database without its key file stops the start: a new key could not
   read it.
-- A secret that an admin enters in the web UI, for a key the file does not set, is stored in the database and
+- A secret that an admin enters in the admin web UI, for a key the file does not set, is stored in the database and
   encrypted per field ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)).
 - The permission check on Windows is defined with the installer
   ([decision 0009](../decisions/0009-installer-subcommand.md)).
@@ -153,6 +190,7 @@ of that document.
 |---|---|---|---|
 | `mirror config init [--output <path>]` | Writes the commented default file with mode 0600. Without `--output` it writes to stdout. Exit 1 if the path exists; it never overwrites. | the path it wrote | a secret or a value of this machine; the file is the same everywhere |
 | `mirror config check [--skip-secrets]` | Runs every check of the start, including reading the secret references. Opens no port and no database, and contacts no upstream. `--skip-secrets` checks only the form of the references, for a machine that does not hold the secrets. | `ok: <path>, version 1, <n> mirrors`, or the findings; expired exemptions as warnings, which keep exit code 0 | a secret, also not in a finding |
+| `mirror config reload` | Applies a changed file to the running mirror, as [Reload](#reload) says. | `reloaded <path>: <n> keys changed`, then one line per key | a secret, also not as an old or new value |
 | `mirror config show` | Prints the effective value of every setting from the file, the database, and the defaults. | one line per key: `<key> = <value>  # default`, `# file`, or `# database` | a secret: it prints the reference, or `(set in the database)`; no user, token, or key file content |
 | `mirror token create --kind pull --name <name> [--mirror <name>]... [--expires <duration>]` | Creates a machine pull token for all mirrors, or for the named ones. It expires after `auth.token_expiry` unless `--expires` says otherwise. | the token on stdout and nothing else there; its ID and expiry on stderr | the token a second time: no command, log, or API shows it again |
 | `mirror token create --kind api --name <name> --scope <scope>... [--expires <duration>]` | Creates a machine API token with the named scopes. Exit 1 for a scope that no token may hold. | as above | as above |
@@ -202,39 +240,45 @@ file must add no dependency. The key names and types in the reference hold for e
 
 | Decision | Options | Trade-off | Recommendation |
 |---|---|---|---|
-| The database holds a value and the file starts to set the same key | keep the database value unused, or delete it at start with an audit log entry | a kept value comes back when the key leaves the file, possibly weaker than the default; a deleted value is lost when the key was added by mistake | delete it, so that removing a key from the file always leads to the default |
-| Commands for what is no setting, without the web UI and the admin API: read the audit log, the blocked versions, and the cache use; block a package at once; acknowledge an alert; evict a blob; delete a quarantined file; end a session | the admin API only, or commands that are not in the list above | with `web.enabled` and `api.enabled` off nobody can see who pulled a version, and a block needs a changed file and a restart | add the commands in a separate issue, the audit log and the block first |
-| A setting or list entry in the database, with the web UI and the admin API off | a start setting that makes mirror ignore every setting in the database (users and tokens stay), or a command that removes one | without either, an exemption or a mirror that was once added in the UI stays in force and only `mirror config show` reveals it | the start setting: the file is then the whole truth |
-| Port numbers | any two free ports | `repository.port` and `admin.port` have no default until the decision; on Linux a port below 1024 needs an extra right to bind ([ip(7)](https://man7.org/linux/man-pages/man7/ip.7.html)) | two fixed ports above 1023 |
+| The database holds a value and the file starts to set the same key | keep the database value unused, or delete it at start or reload with an audit log entry | a kept value comes back when the key leaves the file, possibly weaker than the default; a deleted value is lost when the key was added by mistake | delete it, so that removing a key from the file always leads to the default |
+| Commands for what is no setting, without the admin web UI and the admin API: read the audit log, the blocked versions, and the cache use; acknowledge an alert; evict a blob; delete a quarantined file; end a session | the admin API only, or commands that are not in the list above | with `web_ui` and `api` off in `[admin]` nobody can see who pulled a version; a deny entry needs no command, the file and a reload put it in force | add the commands in a separate issue, the audit log first |
+| How `mirror config reload` reaches the running mirror | through the database, like the other commands (open decision 3 of `docs/concepts/05-roles-and-auth.md`); a call to the admin API; a local socket or named pipe | the database needs no open port and no token and works the same on Linux, macOS, and Windows; the admin API fails with `api = false`; a socket is one more local interface to protect | through the database |
+| A setting or list entry in the database, with the admin web UI and the admin API off | a start setting that makes mirror ignore every setting in the database (users and tokens stay), or a command that removes one | without either, an exemption or a mirror that was once added in the UI stays in force and only `mirror config show` reveals it | the start setting: the file is then the whole truth |
+| Port numbers | any three free ports | `repository.port`, `user.port`, and `admin.port` have no default until the decision; on Linux a port below 1024 needs an extra right to bind ([ip(7)](https://man7.org/linux/man-pages/man7/ip.7.html)) | three fixed ports above 1023 |
 | OIDC library; encryption of cached files | open decision 1 of `docs/concepts/05-roles-and-auth.md`; the open decision of `docs/concepts/09-storage-and-cache.md` | the `[oidc]` keys hold for either OIDC option; cache encryption has no key in version 1 | none here |
 
 ## Web UI actions and their equivalents
 
-Actions that change something. A screen may add an action only together with a row here.
+Actions that change something, on the port where [decision 0015](../decisions/0015-three-ports.md) puts them. The
+admin web UI also offers what the user web UI offers. A screen may add an action only together with a row here.
 
-| Action in the web UI | Config key or command |
-|---|---|
-| Create the first admin in the setup wizard | `mirror user add <name> --role <role>` |
-| Add, change, or remove a mirror | `[mirrors.<name>]` with `type`, `upstream`, `upstream_auth`, `upstream_user`, `upstream_secret` |
-| Set the cooldown globally, for a package type, a mirror, or a package | `policy.cooldown` at that level |
-| Turn the dry run of a policy on or off | `policy.dry_run` at that level |
-| Flag or block npm install scripts | `policy.install_scripts` |
-| Allow or deny a package or a version, also during an incident | `policy.allow` and `policy.deny` under `[types.<type>]` or `[mirrors.<name>]` |
-| Grant, shorten, or revoke an exemption | `[[exemptions]]`; the review of the file change is the approval |
-| Remove a mirror, an entry, or a value that was added in the web UI | the admin API; without it see [Open decisions](#others) |
-| Block a package at once, acknowledge an alert, evict a blob, delete a quarantined file, end a session | the admin API; without it see [Open decisions](#others) |
-| Declare a private namespace | `types.<type>.private_namespaces` |
-| Change the cache limits and the scrub, globally, for a package type, or for a mirror | `[cache]`, `[types.<type>.cache]`, `[mirrors.<name>.cache]` |
-| Pin a package or a version in the cache, or remove the pin | `[[pins]]` |
-| Set the maximum feed age | `feed.max_age` |
-| Set up OIDC login and map its groups to roles | `[oidc]`, `[oidc.role_map]`, `admin.public_url` |
-| Turn local accounts on or off; set the token expiry and the rotation overlap | `[auth]` |
-| Add a user, change a role, set a password, disable, enable, or remove a user | `mirror user ...` |
-| Create or rotate the break-glass admin | `mirror user break-glass` |
-| Create, rotate, list, or revoke a machine token | `mirror token ...` |
-| See every setting and where it comes from | `mirror config show` |
+| Action | Web UI | Config key or command |
+|---|---|---|
+| Create the first admin in the setup wizard | admin | `mirror user add <name> --role admin` |
+| Add, change, or remove a mirror | admin | `[mirrors.<name>]` with `type`, `upstream`, `upstream_auth`, `upstream_user`, `upstream_secret` |
+| Set the cooldown globally, for a package type, a mirror, or a package | admin | `policy.cooldown` at that level, with `policy.reason` when it gets shorter |
+| Turn the dry run of a policy on or off | admin | `policy.dry_run` at that level |
+| Flag or block npm install scripts | admin | `policy.install_scripts` |
+| Allow or deny a package or a version, also during an incident | admin | `policy.allow` and `policy.deny` under `[types.<type>]` or `[mirrors.<name>]`, then a reload |
+| Approve or reject a request; grant, shorten, or revoke an exemption | admin | `[[exemptions]]`; the review of the file change is the approval |
+| Ask for an exemption; see or withdraw one's own request | user | ask the owner of the config file for an `[[exemptions]]` entry |
+| Declare a private namespace | admin | `types.<type>.private_namespaces` |
+| Change the cache limits and the scrub, globally, for a package type, or for a mirror | admin | `[cache]`, `[types.<type>.cache]`, `[mirrors.<name>.cache]` |
+| Pin a package or a version in the cache, or remove the pin | admin | `[[pins]]` |
+| Set the maximum feed age | admin | `feed.max_age` |
+| Set up OIDC login and map its groups to roles | admin | `[oidc]`, `[oidc.role_map]`, `public_url` in `[user]` and `[admin]` |
+| Change the login settings | admin | `[auth]` |
+| Add a user, change a role, set a password, disable, enable, or remove a user | admin | `mirror user ...` |
+| Create or rotate the break-glass admin | admin | `mirror user break-glass` |
+| Create, rotate, list, or revoke a machine token or the token of another user | admin | `mirror token ...` |
+| Create, rotate, or revoke one's own token | user | none for a personal token; the operator creates a machine token with `mirror token create` |
+| Change one's own password | user | `mirror user set-password <name>`, run by the operator |
+| See every setting and where it comes from | admin | `mirror config show` |
+| Remove a mirror, an entry, or a value that was added in the admin web UI | admin | the admin API; without it see [Open decisions](#others) |
+| Acknowledge an alert, evict a blob, delete a quarantined file | admin | the admin API; without it see [Open decisions](#others) |
+| End a session, one's own on the user web UI | user, admin | the admin API; without it see [Open decisions](#others) |
 
-A change in the file needs `mirror config check` and a restart. An exemption in the file needs no request and no
-approval step. Personal tokens belong to a user and are created by that user, in the web UI or the admin API. Views
-that change nothing (dashboard, package details, blocked versions, audit log, cache use, client setup) are in the
-admin API (`docs/concepts/08-api.md`); for the command line see [Open decisions](#others).
+A change in the file is put in force by `mirror config reload`. An exemption in the file needs no request and no
+approval step. Views that change nothing are in the two APIs (`docs/concepts/08-api.md`): mirrors, packages, decisions
+with their reasons, and the client setup in the user API; the audit log, the alerts, and the cache use in the admin
+API. For the command line see [Open decisions](#others).

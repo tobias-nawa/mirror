@@ -3,12 +3,13 @@
 Every setting of the mirror config file: key, type, default, allowed values, and one example.
 
 Planned: the binary only prints its version today. Every example block is in the proposed format, decision open
-([open decisions](../concepts/07-configuration.md#open-decisions)). How the file, the database, and the web UI work
-together, and what happens on an error, is in [configuration](../concepts/07-configuration.md).
+([open decisions](../concepts/07-configuration.md#open-decisions)). How the file, the database, and the admin web UI
+work together, and what happens on an error, is in [configuration](../concepts/07-configuration.md).
 
 ```sh
 mirror config init --output /etc/mirror/mirror.toml    # write the default file at the end of this page
 mirror config check --config /etc/mirror/mirror.toml   # check it, start nothing
+mirror config reload --config /etc/mirror/mirror.toml  # apply a changed file to the running mirror
 ```
 
 ## Types
@@ -66,41 +67,63 @@ Start settings: they exist only in the file.
   off. When `mirror serve` creates the key file is in
   [configuration](../concepts/07-configuration.md#secrets).
 
-## The two servers
+## The three servers
 
-Start settings. `[repository]` is the repository port and `[admin]` is the admin port
-([decision 0004](../decisions/0004-two-ports.md)).
-
-| Key | Type | Default | Allowed values | Example |
-|---|---|---|---|---|
-| `repository.addresses` | list of IP addresses | `["0.0.0.0", "::"]`: all addresses of the host | one listener per entry; an address the host does not have stops the start | `addresses = ["192.0.2.10"]` |
-| `repository.port` | integer | open decision | 1 to 65535 | open decision |
-| `repository.tls_cert_file` | path | not set | a certificate chain in PEM; only together with `tls_key_file` | `tls_cert_file = "/etc/mirror/tls/repository.crt"` |
-| `repository.tls_key_file` | path | not set | a private key in PEM that only the service user can read | `tls_key_file = "/etc/mirror/tls/repository.key"` |
-| `admin.addresses` | list of IP addresses | `["127.0.0.1"]` | as for the repository port | `addresses = ["127.0.0.1", "::1"]` |
-| `admin.port` | integer | open decision | 1 to 65535, not the repository port | open decision |
-| `admin.tls_cert_file` | path | not set | as for the repository port | `tls_cert_file = "/etc/mirror/tls/admin.crt"` |
-| `admin.tls_key_file` | path | not set | as for the repository port | `tls_key_file = "/etc/mirror/tls/admin.key"` |
-| `admin.public_url` | URL | not set | the address of the admin port as a browser reaches it; required with `[oidc]` | `public_url = "https://mirror-admin.example.com"` |
-
-- `"0.0.0.0"` is every IPv4 address of the host and `"::"` is every IPv6 address. Neither covers the other family.
-  With the built-in default, a family that the host does not have is skipped.
-- The default of `repository.addresses` depends on open decision 2 of `docs/concepts/03-security-defaults.md`.
-- An entry of `admin.addresses` other than loopback opens administration to the network. That is the operator's
-  explicit choice.
-- Without the two TLS keys a server speaks plain HTTP. Whether that is allowed on an address other than loopback is
-  the same open decision.
-
-## Web UI and admin API
-
-Start settings.
+Start settings. `<port>` is `repository`, `user`, or `admin`: the repository port, the user port, and the admin port
+([decision 0015](../decisions/0015-three-ports.md)). Each has a table of its own with these keys.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
-| `web.enabled` | boolean | `true` | `true`, `false`: the routes of the web UI are not registered | `enabled = false` |
-| `api.enabled` | boolean | `true` | `true`, `false`: the routes under `/api/v1` are not registered | `enabled = true` |
+| `<port>.addresses` | list of IP addresses | `["127.0.0.1"]` | one listener per entry; an address the host does not have stops the start | `addresses = ["192.0.2.10"]` |
+| `<port>.port` | integer | open decision | 1 to 65535; the three ports differ | open decision |
+| `<port>.tls` | string | `"off"` if every address is loopback; none otherwise | `"certificate"`, `"proxy"`, `"off"` | `tls = "certificate"` |
+| `<port>.tls_cert_file` | path | not set | a certificate chain in PEM; required with `"certificate"`, refused otherwise | `tls_cert_file = "/etc/mirror/tls/user.crt"` |
+| `<port>.tls_key_file` | path | not set | a private key in PEM that only the service user can read; required with `"certificate"`, refused otherwise | `tls_key_file = "/etc/mirror/tls/user.key"` |
+| `<port>.trusted_proxies` | list of strings | empty | IP addresses, or prefixes such as `"192.0.2.0/28"`; required with `"proxy"`, refused otherwise | `trusted_proxies = ["192.0.2.5"]` |
+| `user.public_url`, `admin.public_url` | URL | not set | the address of that port as a browser reaches it; `http` only if the `tls` of that port is `"off"` | `public_url = "https://mirror.example.com"` |
+| `user.web_ui`, `admin.web_ui` | boolean | `true` | `true`; `false`: the routes of that web UI are not registered | `web_ui = false` |
+| `user.api`, `admin.api` | boolean | `true` | `true`; `false`: the routes of that API are not registered | `api = false` |
 
-With both `false`, the admin port is not opened.
+The TLS mode of a port (decision 0018):
+
+| `tls` | Meaning | Needs |
+|---|---|---|
+| `"certificate"` | mirror ends TLS on that port | `tls_cert_file` and `tls_key_file` |
+| `"proxy"` | a reverse proxy in front of mirror ends TLS | `trusted_proxies`. mirror accepts connections on that port only from these addresses, and takes the client address from the last entry of the `X-Forwarded-For` header, which the proxy wrote. A client cannot write its own address into the audit log. |
+| `"off"` | plain HTTP | nothing. On an address other than loopback, mirror logs a warning for that port at every start and reload, and the choice is in the audit log. |
+
+- A port with an address other than loopback and no `tls` key stops the start. The message names the port and the
+  three values. Nothing falls back to plain HTTP by itself.
+- With `"off"` on another address, tokens, passwords, and session cookies cross the network in clear text. The `go`
+  command sends credentials from `GOAUTH` only over HTTPS
+  ([Go modules reference](https://go.dev/ref/mod#private-module-proxy-auth)). What it means for the login of a web UI
+  is in `docs/concepts/05-roles-and-auth.md`.
+- Loopback is `127.0.0.0/8` and `::1`. `"0.0.0.0"` is every IPv4 address of the host and `"::"` is every IPv6
+  address; neither covers the other family.
+- An entry of `admin.addresses` other than loopback opens administration to that network.
+- A block message links to the page of the version on the user web UI only if `user.public_url` is set. mirror never
+  builds an address from the `Host` header of a request.
+- A port with `web_ui` and `api` both `false` is not opened. The repository port has no switch.
+
+## How a change takes effect
+
+| Class | Changed where | In force |
+|---|---|---|
+| live | in the admin web UI, in the admin API, or by a command; or in the file | from the next request; for the file, after `mirror config reload` |
+| reload | in the file only | after `mirror config reload` |
+| restart | in the file only | at the next start; a reload with such a change is refused |
+
+| Keys | Class | Reason |
+|---|---|---|
+| `storage.dir` | restart | One process owns the storage folder and opens it once, at start. A move under running requests would leave blobs in two places. |
+| `database.path`, `database.key_file` | restart | The database is opened with its key once. A second database under running requests would split the hash records and the audit log. |
+| `<port>.addresses`, `<port>.port` | reload | mirror opens the new listener with every check of the start before it closes the old one. No check is dropped, and requests in progress finish. |
+| `<port>.tls`, `<port>.tls_cert_file`, `<port>.tls_key_file`, `<port>.trusted_proxies` | reload | A renewed certificate must not need a restart. New connections get the new settings. |
+| `public_url`, `web_ui`, `api` | reload | The routes of a port are built again and replaced as a whole. |
+| `log.level`, `log.format` | reload | |
+| `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]` | live | |
+
+What a reload checks and what a broken file does is in [configuration](../concepts/07-configuration.md#reload).
 
 ## Logging
 
@@ -119,6 +142,7 @@ database and has no setting.
 | `policy.cooldown` | duration | `"3d"` | `"0"` (no cooldown) or longer | `cooldown = "7d"` |
 | `policy.dry_run` | boolean | `false` | `true`: dry run, the policy records what it would block; `false` | `dry_run = true` |
 | `policy.install_scripts` | string | `"flag"` | `"flag"`, `"block"` | `install_scripts = "block"` |
+| `policy.reason` | string | not set | text; required where the table relaxes the policy, see below | `reason = "built by our own pipeline"` |
 | `policy.allow` | list of entries | empty | see [Allow and deny entries](#allow-and-deny-entries) | see there |
 | `policy.deny` | list of entries | empty | see [Allow and deny entries](#allow-and-deny-entries) | see there |
 
@@ -126,6 +150,7 @@ database and has no setting.
 |---|---|---|---|---|
 | `policy.cooldown` | yes | `go`, `pypi`, `npm`, `cargo`, `maven`, `nuget` | of these types | yes |
 | `policy.dry_run` | yes | yes | yes | no |
+| `policy.reason` | yes | yes | yes | yes |
 | `policy.install_scripts` | no | `npm` | of the type `npm` | no |
 | `policy.allow`, `policy.deny` | no | yes | yes | no |
 
@@ -133,8 +158,10 @@ database and has no setting.
   ([decision 0005](../decisions/0005-default-cooldown.md)). The global cooldown does not apply to them, and a cooldown
   key for one of them stops the start: a key that does nothing would look like protection.
 - A key at a level where it is not allowed stops the start.
-- Whether the cooldown of a package may be shorter than the cooldown of its mirror is an open decision in
-  `docs/concepts/04-policy-model.md`.
+- A cooldown may be shorter or longer than the one of the level above
+  ([decision 0017](../decisions/0017-operators-set-their-policy.md)). A `policy` table that sets a shorter cooldown
+  than the level above, or `dry_run = true`, needs `reason`; for `[policy]` the level above is the built-in default.
+  The reason goes into the audit log. Without it the start stops: a relaxed rule must say why it exists.
 - What a dry run covers is defined in `docs/concepts/04-policy-model.md`. A hash mismatch blocks in every mode.
 - Changing the default cooldown is a change to a security default
   ([decision 0005](../decisions/0005-default-cooldown.md)).
@@ -148,6 +175,10 @@ cooldown = "7d"
 
 [mirrors.npmjs.packages."left-pad".policy]
 cooldown = "14d"
+
+[mirrors.npmjs.packages."typescript".policy]
+cooldown = "1d"
+reason = "the compiler is pinned by a lockfile and reviewed on update"
 ```
 
 ### Allow and deny entries
@@ -160,8 +191,9 @@ What an entry does in a decision is defined in `docs/concepts/04-policy-model.md
 | `version` | string | not set: every version | one exact version; not together with a prefix | `version = "3.3.6"` |
 | `reason` | string | required | text; it goes into the audit log and, for a deny entry, into the block message | `reason = "GHSA-mh6f-8j2x-4483"` |
 
-An allow entry names one exact package or one exact version, never a prefix; whether an entry without a version
-stays allowed is an open decision in `docs/concepts/04-policy-model.md`.
+An allow entry names a package or one exact version, never a prefix
+([decision 0017](../decisions/0017-operators-set-their-policy.md)). It lifts the publish time check and the cooldown,
+and no other check.
 
 ```toml
 [[mirrors.npmjs.policy.deny]]
@@ -194,7 +226,7 @@ One table per mirror. The built-in defaults contain no mirror.
 | `mirrors.<name>.upstream_secret` | secret reference | not set | required with `"basic"` (the password) and `"bearer"` (the token), refused with `"none"` | `upstream_secret = "file:/etc/mirror/secrets/npm-internal"` |
 | `mirrors.<name>.policy` | table | see [Policy](#policy) | | `[mirrors.npmjs.policy]` |
 | `mirrors.<name>.cache` | table | see [Cache](#cache) | | `[mirrors.npmjs.cache]` |
-| `mirrors.<name>.packages."<package>".policy` | table | see [Policy](#policy) | only `cooldown` | `[mirrors.npmjs.packages."left-pad".policy]` |
+| `mirrors.<name>.packages."<package>".policy` | table | see [Policy](#policy) | only `cooldown` and `reason` | `[mirrors.npmjs.packages."left-pad".policy]` |
 
 The name is part of the package path: clients reach the mirror `npmjs` at `/npm/npmjs/` on the repository port.
 
@@ -296,8 +328,8 @@ version = "v0.62.0"
 
 ## OIDC
 
-OIDC login is off until `oidc.issuer` is set. Then `client_id`, `client_secret`, `admin.public_url`, and at least
-one entry in `role_map` are required. The login flow and the roles are defined in
+OIDC login is off until `oidc.issuer` is set. Then `client_id`, `client_secret`, at least one entry in `role_map`,
+and `public_url` for every port whose web UI is on are required. The login flow and the roles are defined in
 `docs/concepts/05-roles-and-auth.md`.
 
 | Key | Type | Default | Allowed values | Example |
@@ -348,11 +380,11 @@ With feed data older than `feed.max_age`, a version that the feed does not list 
 
 ## Rules without a key
 
-These rules are always on. No key, no command, and no action in the web UI turns them off.
+These rules are always on. No key, no command, and no action in a web UI turns them off.
 
 | Rule | It stops |
 |---|---|
-| The web UI and the admin API need a login; every route of the repository port except the bare `/healthz` needs a token; unless open decision 1 of `docs/concepts/03-security-defaults.md` changes it | a machine in the network that reads packages or changes the policy without an account |
+| The two web UIs and the two APIs need a login; every route of the repository port except the bare `/healthz` needs a token; unless open decision 1 of `docs/concepts/03-security-defaults.md` changes it | a machine in the network that reads packages or changes the policy without an account |
 | A version without a publish time is blocked | a fresh release that passes the cooldown because its age is unknown |
 | A changed hash for a known version is a block and an alert | a file that was replaced at the upstream after its release |
 | A file is served only after its hash was verified | a damaged or swapped download |
@@ -360,20 +392,20 @@ These rules are always on. No key, no command, and no action in the web UI turns
 | Upstreams are reached only over HTTPS, only at public addresses, and every redirect is checked again; unless open decision 3 of `docs/concepts/03-security-defaults.md` changes it | an upstream answer that sends mirror to an internal service |
 | An exemption names one exact version, has an owner, a reason, and an end, and lifts only the publish time check and the cooldown | an exception that also covers a later, hijacked release |
 | The database file is encrypted, and secrets in it are encrypted per field | a copied database file that gives away upstream credentials |
-| Admin routes do not exist on the repository port | a package client that reaches administration |
+| Routes that change settings exist only on the admin port | a package client, or a stolen password on the user port, that reaches administration |
 
 ## Default file
 
 `mirror config init` writes this file. It is safe as written: only `version` is set, and every other line shows the
-built-in default as a comment. A value that is set here is read-only in the web UI.
+built-in default as a comment. A value that is set here is read-only in the admin web UI.
 
 ```toml
 # mirror config file, version 1.
 #
 # A commented line with a key shows the built-in default. Remove the "#" to set the value in this file.
-# A value set in this file is read-only in the web UI. A value not set here can be changed there.
+# A value set in this file is read-only in the admin web UI. A value not set here can be changed there.
 # Lines and blocks marked "example" have no default.
-# Check the file before every start: mirror config check
+# Check a changed file with "mirror config check" and apply it with "mirror config reload".
 
 version = 1
 
@@ -387,29 +419,45 @@ version = 1
 # path = "mirror-data/mirror.db"
 # key_file = "mirror-data/database.key"
 
-# The repository port. Package clients fetch from it. It has no admin routes.
+# The repository port. Package clients fetch from it.
 [repository]
 # One listener per entry. "0.0.0.0" is every IPv4 address of the host, "::" every IPv6 address.
-# addresses = ["0.0.0.0", "::"]
+# addresses = ["127.0.0.1"]
 # port: no default yet, the port numbers are an open decision
+# TLS mode. On loopback the default is "off". A port on another address has no default and needs one of:
+#   "certificate": mirror ends TLS with the two files below
+#   "proxy": a reverse proxy ends TLS; only the addresses in trusted_proxies may connect
+#   "off": plain HTTP; tokens and passwords cross the network in clear text, and mirror warns at every start
+# tls = "off"
 # example: tls_cert_file = "/etc/mirror/tls/repository.crt"
 # example: tls_key_file = "/etc/mirror/tls/repository.key"
+# example: trusted_proxies = ["192.0.2.5"]
 
-# The admin port: web UI and admin API. An address other than loopback opens administration to the network.
+# The user port: user web UI and user API, for readers and developers. It changes no setting.
+[user]
+# addresses = ["127.0.0.1"]
+# port: no default yet, the port numbers are an open decision
+# tls = "off"
+# example: tls_cert_file = "/etc/mirror/tls/user.crt"
+# example: tls_key_file = "/etc/mirror/tls/user.key"
+# example: trusted_proxies = ["192.0.2.5"]
+# The address of this port as a browser reaches it. A block message links to it.
+# example: public_url = "https://mirror.example.com"
+# false: the routes are not registered. With both false, the port stays closed.
+# web_ui = true
+# api = true
+
+# The admin port: admin web UI and admin API. An address other than loopback opens administration to that network.
 [admin]
 # addresses = ["127.0.0.1"]
 # port: no default yet, the port numbers are an open decision
+# tls = "off"
 # example: tls_cert_file = "/etc/mirror/tls/admin.crt"
 # example: tls_key_file = "/etc/mirror/tls/admin.key"
+# example: trusted_proxies = ["192.0.2.5"]
 # example: public_url = "https://mirror-admin.example.com"
-
-# false: the routes of the web UI are not registered.
-[web]
-# enabled = true
-
-# false: the routes of the admin API are not registered. With web and api both false, the admin port stays closed.
-[api]
-# enabled = true
+# web_ui = true
+# api = true
 
 [log]
 # level = "info"
@@ -419,6 +467,7 @@ version = 1
 # tables [types.<type>.policy], [mirrors.<name>.policy], and [mirrors.<name>.packages."<package>".policy].
 [policy]
 # A version must have been public for this long before it is served. Not used for oci, rpm, apt, apk, pacman.
+# A table that sets a shorter cooldown than the level above, or dry_run = true, needs a reason.
 # cooldown = "3d"
 # true: dry run. The policy records what it would block. A hash mismatch still blocks.
 # dry_run = false
@@ -449,7 +498,7 @@ version = 1
 # example: max_artifact_size = "2GB"
 # example: metadata_ttl = "10m"
 
-# Mirrors. There is none by default, so nothing is served until one is added here or in the web UI.
+# Mirrors. There is none by default, so nothing is served until one is added here or in the admin web UI.
 # Clients reach this one at /npm/npmjs/ on the repository port.
 # example:
 # [mirrors.npmjs]
@@ -508,7 +557,7 @@ version = 1
 # max_age: the default is not set yet
 # example: max_age = "12h"
 
-# Login through an identity provider. Needs public_url in [admin] and at least one entry in the role map.
+# Login through an identity provider. Needs public_url in [user] and [admin] and one entry in the role map.
 # Roles: "reader", "developer", "security-admin", "admin".
 # example:
 # [oidc]
