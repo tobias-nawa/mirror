@@ -118,11 +118,14 @@ func (p *Policy) isNormalized(name string) bool {
 	return err == nil && out == name
 }
 
-// normalizeLayers returns a copy of the layers with every name normalized.
+// normalizeLayers returns a copy of the layers with every name normalized and every version turned into its key.
 func normalizeLayers(l Layers) (Layers, error) {
-	norm := l.Type.Normalize
+	norm, key := l.Type.Normalize, l.Type.VersionKey
 	if norm == nil {
 		return l, errNoNormalizer
+	}
+	if key == nil {
+		return l, errNoVersionKey
 	}
 	var errs []error
 	entries := func(in []Entry) []Entry {
@@ -130,6 +133,7 @@ func normalizeLayers(l Layers) (Layers, error) {
 		for i, e := range in {
 			out[i] = e
 			out[i].Package, errs = collect(errs, norm, e.Package)
+			out[i].Version, errs = collectVersion(errs, key, e.Version)
 		}
 		return out
 	}
@@ -138,6 +142,7 @@ func normalizeLayers(l Layers) (Layers, error) {
 		for i, g := range in {
 			out[i] = g
 			out[i].Package, errs = collect(errs, norm, g.Package)
+			out[i].Version, errs = collectVersion(errs, key, g.Version)
 		}
 		return out
 	}

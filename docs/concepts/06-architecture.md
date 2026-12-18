@@ -19,7 +19,8 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `blob` | the storage folder (`storage.dir`): files named by the sha256 of their content, temporary file, hash, rename, check before every read, eviction, quarantine | take a file name or a path from a caller |
 | `upstream` | every outbound connection, to upstreams, the feed, and the OIDC provider: the SSRF-safe HTTP client, HTTPS and public addresses only unless an admin named the exact host (`mirrors.<name>.upstream_private_host`, `oidc.private_host`; [decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), address check on each connection and redirect, size and time limits, attaching upstream credentials | parse package metadata, or send a credential to a host other than the one it belongs to |
 | `archive` | reading inside an upstream archive and decompressing upstream data: in memory, as a stream, with fixed limits on the number of entries, the size of one entry, the total size after decompression, and the time ([decision 0021](../decisions/0021-archives-read-in-memory.md)) | write a file, build a path or a command from an entry name, hand what it read to a client |
-| `policy` | the decision for one version: serve or block, with the reason | do I/O, read the clock, import a package of mirror |
+| `version` | the version rules of the package types: the PEP 440 key and normal form of PyPI, the SemVer key of npm, the canonical version of Go modules | do I/O, import a package of mirror |
+| `policy` | the decision for one version: serve or block, with the reason | do I/O, read the clock, import a package of mirror other than `version` |
 | `ecosystem` | the adapter interface and the types of a package request | know a single package type |
 | `ecosystem/<type>` | one adapter each: `gomod`, `pypi`, `npm`, `oci`, `cargo`, `maven`, `nuget` | open a connection, write a file, decide policy |
 | `ecosystem/distro` | what the Linux distribution formats share: signed metadata passed through, the list of files and checksums | the same as an adapter |
@@ -67,7 +68,8 @@ row. Every row names only rows above it, so the table has no cycle.
 | `blob` | nothing | |
 | `upstream` | nothing | |
 | `archive` | nothing | an archive reader that runs on hostile input gets a path to the disk, the network, or the database. Only `service` imports it. |
-| `policy` | nothing | a decision that depends on anything but its input: a version gets the same decision on every path |
+| `version` | nothing | two rules for one version: the policy, the feed, and the adapter compare a version by one key. `cmd/mirror` passes it to an adapter. |
+| `policy` | `version` | a decision that depends on anything but its input: a version gets the same decision on every path |
 | `ecosystem` | nothing | |
 | `ecosystem/<type>` | `ecosystem` | code that parses hostile input gets a path to the network, the disk, the database, or the policy |
 | `ecosystem/distro` | `ecosystem` | the same |
@@ -75,7 +77,7 @@ row. Every row names only rows above it, so the table has no cycle.
 | `audit` | `store` | |
 | `command` | `store`, `audit` | a change that is written without the applied index or without its audit log entry; an apply that leaves two nodes with different state |
 | `cluster` | `store`, `command` | a message from another node that reaches an operation, the policy, an upstream, or a blob: a node hands over commands and nothing else |
-| `feed` | `store`, `upstream` | a feed update that is pointed at an internal address |
+| `feed` | `store`, `upstream`, `version` | a feed update that is pointed at an internal address |
 | `auth` | `store`, `upstream` | a login that is pointed at an internal address |
 | `repoapi` | `ecosystem` | an operation of a user or an admin, a token function, or a database call linked into the repository port |
 | `metrics` | nothing | an operation of a user or an admin linked into the metrics port: a stolen metrics token reads numbers and nothing else |
@@ -85,7 +87,7 @@ row. Every row names only rows above it, so the table has no cycle.
 | `i18n` | nothing | translated text in an API error, a log line, or a reason code, where scripts and searches need one fixed text. Only `userweb`, `adminweb`, and `tui` import it. |
 | `hostcall` | nothing | a command that opens the database next to the running server: two writers on one file, and a change that skips the core |
 | `tui` | `i18n`, `hostcall` | the same, for the terminal UI |
-| `service` | `config`, `store`, `blob`, `upstream`, `archive`, `policy`, `ecosystem`, `audit`, `command`, `cluster`, `feed`, `auth`, `metrics` | |
+| `service` | `config`, `store`, `blob`, `upstream`, `archive`, `version`, `policy`, `ecosystem`, `audit`, `command`, `cluster`, `feed`, `auth`, `metrics` | |
 | `service/user` | `store`, `service` | a user operation that skips the permission check or the audit log entry of the core |
 | `service/admin` | `store`, `service` | the same, for an admin operation |
 | `userapi` | `service/user` | an admin operation linked into the user port: a stolen admin password changes nothing there |

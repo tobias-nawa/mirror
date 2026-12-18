@@ -4,8 +4,12 @@
 package policy
 
 import (
+	"errors"
+	"regexp"
 	"testing"
 	"time"
+
+	"github.com/tobias-nawa/mirror/internal/version"
 )
 
 // The current time and the feed read time of every example in docs/concepts/04-policy-model.md.
@@ -34,6 +38,7 @@ func npmType() TypeLayer {
 	return TypeLayer{
 		Kind:              TypeNPM,
 		Normalize:         NormalizeNPM,
+		VersionKey:        version.SemVerKey,
 		PrivateNamespaces: []string{"@acme/*"},
 		Deny:              []Entry{{Package: "event-stream", Version: "3.3.6", Reason: "incident"}},
 		Allow:             []Entry{{Package: "typescript", Reason: "trusted publisher"}},
@@ -51,13 +56,31 @@ func exampleLayers(mirror string) Layers {
 	case "npm-internal":
 		l.Mirror = MirrorLayer{ServePrivateNamespaces: []string{"@acme/*"}}
 	case "go-main":
-		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact}
+		l.Type = goType()
 	case "pypi-html":
-		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizePyPI}
+		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizePyPI, VersionKey: version.PEP440Key}
 	case "oci-main":
-		l.Type = TypeLayer{Kind: TypeWithoutCooldown, Normalize: NormalizeExact}
+		l.Type = ociType()
 	}
 	return l
+}
+
+func goType() TypeLayer {
+	return TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact, VersionKey: version.GoKey}
+}
+
+// ociTag stands in for the version key of OCI, which its adapter brings: a tag as the distribution specification
+// defines it (https://github.com/opencontainers/distribution-spec/blob/main/spec.md#pulling-manifests).
+var ociTag = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$`)
+
+func ociType() TypeLayer {
+	key := func(v string) (string, error) {
+		if !ociTag.MatchString(v) {
+			return "", errors.New("not an OCI tag")
+		}
+		return v, nil
+	}
+	return TypeLayer{Kind: TypeWithoutCooldown, Normalize: NormalizeExact, VersionKey: key}
 }
 
 type example struct {

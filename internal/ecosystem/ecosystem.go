@@ -33,8 +33,9 @@ type Adapter interface {
 	Metadata(ctx context.Context, f Fetcher, req Request) (Metadata, error)
 
 	// Render writes the metadata in the form req asks for, without the versions in hidden, and with file URLs
-	// that point to base, the URL of this mirror. It returns ErrHidden, and writes nothing, when every version
-	// the answer could name is hidden. The core then answers with the block of the newest hidden version.
+	// that point to base, the URL of this mirror. A key of hidden is a version, or the Path of a file that the
+	// core blocks on its own (see File.Published). It returns ErrHidden, and writes nothing, when every version
+	// or file the answer could name is hidden. The core then answers with the block of the newest hidden version.
 	Render(w io.Writer, req Request, md Metadata, hidden map[string]bool, base string) error
 
 	// Refuse returns the answer for a block or an error, in the form the client of this type shows it. code is a
@@ -57,7 +58,10 @@ type Request struct {
 	Package string // empty when the metadata covers a whole repository
 	Version string // empty when the request names no version, as a version list does
 	Path    string // what the client asked for, after /<type>/<name>/
-	Form    string // the variant of the metadata the client asked for; empty when the type has one form
+	// Form is the variant of the metadata the client asked for; empty when the type has one form. An adapter
+	// that serves several media types sets it to the media type of the answer, which the core sends as the
+	// Content-Type.
+	Form string
 }
 
 // Metadata is what an adapter read from the upstream for one request.
@@ -86,6 +90,10 @@ type File struct {
 	Path   string // where a client asks for the file
 	Source string // where the core fetches it: relative to the upstream URL, or absolute
 	Hashes []Hash // algorithm and value, as the upstream metadata or a trusted log states them
+	// Published is the publish time of this file, where the package type states one per file, as PyPI does with
+	// upload-time. The core then decides the age checks for each file and hides a blocked file by its Path
+	// (docs/concepts/04-policy-model.md). Zero means Version.Published decides.
+	Published time.Time
 }
 
 // Hash is one stated hash of a file. The algorithm names how the core computes the value; an adapter documents
