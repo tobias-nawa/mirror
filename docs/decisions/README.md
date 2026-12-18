@@ -55,6 +55,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0027](0027-audit-log-in-the-database.md) | The audit log is a table in the database | accepted |
 | [0028](0028-web-ui-languages.md) | The web UIs are in English and German, from XLIFF files inside the binary | accepted |
 | [0029](0029-settings-that-open-a-strict-default.md) | Which strict defaults have a setting | accepted |
+| [0030](0030-migrations-at-start-after-a-backup.md) | Database migrations run at start, forward only, after a backup | accepted |
 
 ## Open decisions
 
