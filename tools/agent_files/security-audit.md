@@ -47,7 +47,7 @@ finding counts. Use the `just` recipes where they exist (`just` lists them). Nev
 Inspect live source files line by line across all in-scope areas:
 
 - **A1 Upstream data:** metadata parsers per ecosystem, size and time limits, redirect handling, SSRF checks after DNS
-  resolution, URL rewriting, archive handling (never unpacked, never executed), publish-time sources.
+  resolution, URL rewriting, archive handling (never extracted to disk, never executed, read only in memory with limits), publish-time sources.
 - **A2 Policy engine:** order of checks, fail-closed paths, cooldown arithmetic and clock handling, exemptions (scope,
   owner, expiry), hash pinning that survives cache eviction, malware feed re-checks, dry-run mode that never serves
   what it would block.

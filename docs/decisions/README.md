@@ -45,12 +45,13 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0017](0017-operators-set-their-policy.md) | Strict defaults, and the operator sets the policy | accepted |
 | [0018](0018-tls-default-off-loopback.md) | TLS off loopback is the default, and the operator can turn it off | superseded by 0019 |
 | [0019](0019-tls-on-by-default.md) | TLS is on by default, with a certificate authority of mirror's own | accepted |
+| [0020](0020-config-file-format.md) | The config file is a strict subset of TOML, read by our own parser | accepted |
+| [0021](0021-archives-read-in-memory.md) | Archives are read in memory with limits, never extracted or executed | accepted |
 
 ## Open decisions
 
 These have no record yet. Each gets an issue with the label `decision-needed` and a record when decided.
 
-- Config file format (TOML or JSON).
 - Port numbers for the repository port, the user port, and the admin port.
 - OIDC library.
 - Encryption of cached package files (candidate: only files from upstreams with credentials).
