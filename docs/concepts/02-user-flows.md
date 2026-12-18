@@ -332,7 +332,7 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
   that only reads or checks a file, such as `mirror config check`, works without a running mirror.
 - The terminal UI shows what the operator of the machine needs: status, cluster, updates, database and backups,
   and certificates ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). Every action in it is also a
-  command. Issue [#111](https://github.com/tobias-nawa/mirror/issues/111) holds the details.
+  command. [Operation on the host](11-host-operation.md) holds the details.
 - Alerts at night: mirror sends nothing itself. A monitoring system reads the status endpoint on the admin port
   and the metrics port, which is off by default
   ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)). Issue
