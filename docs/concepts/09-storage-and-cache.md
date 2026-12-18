@@ -168,8 +168,8 @@ reason code `malware-release` is in `docs/concepts/04-policy-model.md`.
 - A release never moves a file out of quarantine, and no serve reads from `quarantine/`.
 - For a released version, mirror fetches the file again from the upstream through the write path. It must match the
   hash record, or the request fails with `hash-mismatch`.
-- If the upstream no longer has the file, the version cannot be served. The request fails with `quarantined`, and the
-  message says that the upstream no longer has the file.
+- If the upstream no longer has the file, the version cannot be served. The request fails with `not-found`
+  (`docs/concepts/04-policy-model.md`), and the message says that the upstream no longer has the file.
 - The fetched copy is a blob under `blobs/` like any other, next to the copy in quarantine.
 - When the release expires or is removed, the fetched copy goes to quarantine like any reported file. If the same
   file is there already, the copy is deleted.
