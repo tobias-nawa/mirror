@@ -45,7 +45,7 @@ type VersionRule func(version string) (string, error)
 // Options configure an Adapter. The layer rules forbid this package to import the policy package and the version
 // package, so the core passes their rules.
 type Options struct {
-	// Normalize is the name rule of the policy for Cargo. The adapter reports every crate name in this form, so a
+	// Normalize is the name rule of the policy for Cargo, policy.NormalizeCargo. The adapter reports every crate name in this form, so a
 	// policy entry and a request meet one rule. The index treats "-" and "_" and the case of letters as the same
 	// name: crates.io refuses a name that differs from another one only there
 	// (https://doc.rust-lang.org/cargo/reference/registry-index.html, "Name restrictions").

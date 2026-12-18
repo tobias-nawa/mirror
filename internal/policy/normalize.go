@@ -21,6 +21,7 @@ var (
 	errNPMName      = errors.New("not an npm package name")
 	errPrefixEnd    = errors.New("the normalizer changed the end of a name prefix")
 	errPyPIChar     = errors.New("a PyPI name holds only ASCII letters, digits, and the characters . _ -")
+	errCargoName    = errors.New("a crate name has 1 to 64 ASCII letters, digits, - and _, with a letter first")
 )
 
 // NormalizeExact keeps the name as it is. Go module paths are case-sensitive: the module proxy protocol encodes an
@@ -77,6 +78,35 @@ func NormalizePyPI(name string) (string, error) {
 	}
 	return b.String(), nil
 }
+
+// maxCargoName is the longest crate name crates.io takes: "max 64"
+// (https://doc.rust-lang.org/cargo/reference/registry-index.html, "Name restrictions").
+const maxCargoName = 64
+
+// NormalizeCargo lowercases a crate name and writes every "_" as "-". The index compares names that way: crates.io
+// has "case-insensitive collision detection" and "prevent[s] differences of - vs _" (registry-index.html, "Name
+// restrictions"), and cargo asks for the index file of the lower-case name. It refuses a name that crates.io
+// refuses: only ASCII, only alphanumeric, "-", and "_", the first character alphabetic, and at most 64 characters.
+func NormalizeCargo(name string) (string, error) {
+	if name == "" || len(name) > maxCargoName || !isASCIILetter(name[0]) {
+		return "", errCargoName
+	}
+	b := []byte(name)
+	for i, c := range b {
+		switch {
+		case 'A' <= c && c <= 'Z':
+			b[i] = c + 'a' - 'A'
+		case c == '_':
+			b[i] = '-'
+		case 'a' <= c && c <= 'z', '0' <= c && c <= '9', c == '-':
+		default:
+			return "", errCargoName
+		}
+	}
+	return string(b), nil
+}
+
+func isASCIILetter(c byte) bool { return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' }
 
 func hasSpaceOrControl(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })

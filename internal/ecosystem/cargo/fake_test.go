@@ -16,8 +16,8 @@ import (
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 )
 
-// testNormalize folds the case and "_" to "-", the rule the policy is expected to apply to crate names. The core
-// passes the normalizer of the policy package, which the layer rules keep out of these tests.
+// testNormalize folds the case and "_" to "-", as policy.NormalizeCargo does. The layer rules keep the policy
+// package out of these tests; internal/cargo_policy_test.go runs the adapter with the rule of the policy.
 func testNormalize(name string) (string, error) {
 	if name == "" || strings.ContainsAny(name, " /.") {
 		return "", errors.New("not a crate name")

@@ -39,6 +39,18 @@ func TestNormalizers(t *testing.T) {
 		{"npm refuses an empty scope", NormalizeNPM, "@/x", "", errNPMName},
 		{"npm refuses a space", NormalizeNPM, "a b", "", errNPMName},
 		{"Go keeps the case", NormalizeExact, "github.com/BurntSushi/toml", "github.com/BurntSushi/toml", nil},
+		{"Cargo lowercase and underscore", NormalizeCargo, "Serde_JSON", "serde-json", nil},
+		{"Cargo keeps a dash and digits", NormalizeCargo, "base64-url2", "base64-url2", nil},
+		{"Cargo keeps 64 characters", NormalizeCargo, strings.Repeat("a", 64), strings.Repeat("a", 64), nil},
+		{"Cargo refuses 65 characters", NormalizeCargo, strings.Repeat("a", 65), "", errCargoName},
+		{"Cargo refuses an empty name", NormalizeCargo, "", "", errCargoName},
+		{"Cargo refuses a leading digit", NormalizeCargo, "1password", "", errCargoName},
+		{"Cargo refuses a leading underscore", NormalizeCargo, "_x", "", errCargoName},
+		{"Cargo refuses a leading dash", NormalizeCargo, "-x", "", errCargoName},
+		{"Cargo refuses a dot", NormalizeCargo, "a.b", "", errCargoName},
+		{"Cargo refuses a slash", NormalizeCargo, "a/b", "", errCargoName},
+		{"Cargo refuses a non-ASCII letter", NormalizeCargo, "caf\u00e9", "", errCargoName},
+		{"Cargo underscore inside", NormalizeCargo, "Tokio_a", "tokio-a", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -67,6 +79,9 @@ func TestDenyEntryIsNormalized(t *testing.T) {
 		{"npm trailing space", NormalizeNPM, "event-stream ", "3.3.6", errSpace},
 		{"npm tab inside", NormalizeNPM, "event\tstream", "3.3.6", errSpace},
 		{"Go leading space", NormalizeExact, " event-stream", "3.3.6", errSpace},
+		{"Cargo case and underscore", NormalizeCargo, "Event_Stream", "3.3.6", nil},
+		{"Cargo prefix", NormalizeCargo, "Event_*", "", nil},
+		{"Cargo dot", NormalizeCargo, "event.stream", "3.3.6", errCargoName},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -107,6 +122,30 @@ func TestPackageCooldownIsNormalized(t *testing.T) {
 	l.Packages = append(l.Packages, PackageLayer{Package: "requests", Cooldown: days(1)})
 	if _, err := Merge(l); !errors.Is(err, errDuplicate) {
 		t.Errorf("Merge with Requests and requests: error %v, want %v", err, errDuplicate)
+	}
+}
+
+// A deny entry Foo_Bar blocks the crate foo-bar, and two package levels for one crate are a duplicate.
+func TestCargoNames(t *testing.T) {
+	l, in := baseCase()
+	l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeCargo, VersionKey: version.SemVerKey,
+		Deny: []Entry{{Package: "Foo_Bar", Reason: "incident"}}}
+	p, err := Merge(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Policy = p
+	in.Version = published("foo-bar", "1.0.0", "2018-09-09T00:00:00Z")
+	if d := Decide(in); d.Code != CodeDenyList {
+		t.Errorf("Decide for foo-bar = %+v, want deny-list", d)
+	}
+	in.Version.Package = "foo_bar"
+	if d := Decide(in); d.Action == ActionServe {
+		t.Errorf("Decide for the name foo_bar = %+v, want a block", d)
+	}
+	l.Packages = []PackageLayer{{Package: "foo-bar", Cooldown: days(7)}, {Package: "foo_bar", Cooldown: days(1)}}
+	if _, err := Merge(l); !errors.Is(err, errDuplicate) {
+		t.Errorf("Merge with foo-bar and foo_bar: error %v, want %v", err, errDuplicate)
 	}
 }
 
