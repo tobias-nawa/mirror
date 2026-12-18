@@ -51,7 +51,8 @@ func TestMavenWithPolicyRules(t *testing.T) {
 		}
 	}
 	for _, path := range []string{"g/a/1.0-SNAPSHOT/a-1.0-SNAPSHOT.jar", "g/a/1.0-20240101.123456-1/a.jar",
-		"g/a/1.0~1/a-1.0~1.jar"} {
+		"g/a/1.0~1/a-1.0~1.jar", "com/acme/internal-lib/1.0-SNAPSHOT/maven-metadata.xml",
+		"com/acme/internal-lib/1.0/maven-metadata.xml"} {
 		if _, err := a.Parse("GET", path, ""); err == nil {
 			t.Errorf("Parse(%q) accepted the path", path)
 		}
@@ -63,7 +64,7 @@ func TestMavenWithPolicyRules(t *testing.T) {
 func TestMavenDenyEntryMeetsEverySpelling(t *testing.T) {
 	a := newMaven(t)
 	l := policy.Layers{Global: policy.DefaultGlobal(), Type: policy.TypeLayer{Kind: policy.TypeWithCooldown,
-		Normalize: policy.NormalizeMaven, VersionKey: version.MavenKey,
+		Normalize: policy.NormalizeMaven, DenyKey: version.MavenKey, ExactKey: version.MavenExact,
 		Deny: []policy.Entry{{Package: "org.example:lib", Version: "2.0", Reason: "incident"}}}}
 	p, err := policy.Merge(l)
 	if err != nil {
@@ -84,6 +85,37 @@ func TestMavenDenyEntryMeetsEverySpelling(t *testing.T) {
 		}
 		d := decideMaven(p, now, req.Package, req.Version, now.Add(-30*24*time.Hour))
 		if d.Code != tt.want {
+			t.Errorf("Decide(%s) = %+v, want %s", tt.version, d, tt.want)
+		}
+	}
+}
+
+// TestMavenAllowEntryMeetsOneSpelling decides young versions the adapter reads from requests against an allow
+// entry for 1.0: the entry lifts the cooldown of the files under 1.0/ only, because 1.0.0 and 1-ga are separate
+// versions with their own files in the repository.
+func TestMavenAllowEntryMeetsOneSpelling(t *testing.T) {
+	a := newMaven(t)
+	l := policy.Layers{Global: policy.DefaultGlobal(), Type: policy.TypeLayer{Kind: policy.TypeWithCooldown,
+		Normalize: policy.NormalizeMaven, DenyKey: version.MavenKey, ExactKey: version.MavenExact,
+		Allow: []policy.Entry{{Package: "org.example:lib", Version: "1.0", Reason: "vetted"}}}}
+	p, err := policy.Merge(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		version string
+		want    policy.Code
+	}{
+		{"1.0", policy.CodeAllowList}, {"1.0.0", policy.CodeCooldownActive}, {"1-ga", policy.CodeCooldownActive},
+		{"1.0.0.RELEASE", policy.CodeCooldownActive}, {"1.0.FINAL", policy.CodeCooldownActive},
+	}
+	for _, tt := range tests {
+		req, err := a.Parse("GET", "org/example/lib/"+tt.version+"/lib-"+tt.version+".jar", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := decideMaven(p, now, req.Package, req.Version, now.Add(-time.Hour)); d.Code != tt.want {
 			t.Errorf("Decide(%s) = %+v, want %s", tt.version, d, tt.want)
 		}
 	}
@@ -132,7 +164,7 @@ func TestMavenListWithCooldown(t *testing.T) {
 			"org/example/lib/1.10/lib-1.10.pom": old, "org/example/lib/2.0/lib-2.0.pom": young},
 	}
 	p, err := policy.Merge(policy.Layers{Global: policy.DefaultGlobal(), Type: policy.TypeLayer{
-		Kind: policy.TypeWithCooldown, Normalize: policy.NormalizeMaven, VersionKey: version.MavenKey}})
+		Kind: policy.TypeWithCooldown, Normalize: policy.NormalizeMaven, DenyKey: version.MavenKey, ExactKey: version.MavenExact}})
 	if err != nil {
 		t.Fatal(err)
 	}

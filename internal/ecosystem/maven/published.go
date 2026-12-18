@@ -67,6 +67,8 @@ func modTime(ctx context.Context, f ecosystem.Fetcher, source string) (time.Time
 // newest maxTimedVersions versions only, timeWorkers at a time. A version without a POM gets no time. Any other
 // failed request fails the whole list: a version left out on a passing error would change which version a build
 // resolves.
+//
+// TODO(#40): the core caches these times, so a version list does not ask the upstream up to 4096 times per request.
 func (a *Adapter) publishTimes(ctx context.Context, f ecosystem.Fetcher, t target,
 	versions []string) (map[string]time.Time, error) {
 	order := slices.Clone(versions)

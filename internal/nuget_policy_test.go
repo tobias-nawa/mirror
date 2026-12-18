@@ -60,7 +60,7 @@ func TestNuGetWithPolicyRules(t *testing.T) {
 func TestNuGetDenyEntryMeetsEveryPath(t *testing.T) {
 	a := newNuGet(t)
 	l := policy.Layers{Global: policy.DefaultGlobal(), Type: policy.TypeLayer{Kind: policy.TypeWithCooldown,
-		Normalize: policy.NormalizeNuGet, VersionKey: version.NuGetKey,
+		Normalize: policy.NormalizeNuGet, DenyKey: version.NuGetKey, ExactKey: version.NuGetKey,
 		Deny: []policy.Entry{{Package: "Acme.Billing", Version: "1.0-Beta+build.7", Reason: "incident"}}}}
 	p, err := policy.Merge(l)
 	if err != nil {

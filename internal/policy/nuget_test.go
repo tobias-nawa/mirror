@@ -48,7 +48,7 @@ func TestNuGetDenyEntryMeetsEverySpelling(t *testing.T) {
 	}
 	for _, tt := range tests {
 		l, in := baseCase()
-		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeNuGet, VersionKey: version.NuGetKey,
+		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeNuGet, DenyKey: version.NuGetKey, ExactKey: version.NuGetKey,
 			Deny: []Entry{{Package: tt.entry, Version: tt.entryVersion, Reason: "incident"}}}
 		p, err := Merge(l)
 		if err != nil {

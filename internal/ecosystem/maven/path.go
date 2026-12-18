@@ -99,28 +99,13 @@ func (a *Adapter) Parse(method, path, accept string) (ecosystem.Request, error) 
 
 // parsePath splits and checks a path, and returns the Maven name after the name rule with it.
 func (a *Adapter) parsePath(path string) (target, string, error) {
-	if len(path) > maxPathLen {
-		return target{}, "", notFound("the path is longer than %d bytes", maxPathLen)
+	t, err := splitPath(path)
+	if err != nil {
+		return target{}, "", err
 	}
-	segs := strings.Split(path, "/")
-	n := len(segs)
-	base, sum := cutSum(segs[n-1])
-	var t target
-	switch {
-	case base == metadataName && n >= 3:
-		t = target{ep: epMetadata, group: strings.Join(segs[:n-2], "/"), artifact: segs[n-2], sum: sum}
-		if sum != "" {
-			t.ep = epMetadataSum
-		}
-	case base != metadataName && n >= 4:
-		t = target{ep: epFile, group: strings.Join(segs[:n-3], "/"), artifact: segs[n-3], version: segs[n-2],
-			file: base, sum: sum}
-		if sum != "" {
-			t.ep = epFileSum
-		}
-	default:
-		return target{}, "", notFound("the path is neither <group>/<artifactId>/maven-metadata.xml nor " +
-			"<group>/<artifactId>/<version>/<file>")
+	if t.ep != epFile && t.ep != epFileSum && versionDir(t.artifact) {
+		return target{}, "", notFound("mirror serves no metadata of a version directory, such as the one of a " +
+			"SNAPSHOT version")
 	}
 	if !groupPath(t.group) || !artifactID(t.artifact) {
 		return target{}, "", notFound("the path holds no valid groupId and artifactId")
@@ -135,6 +120,43 @@ func (a *Adapter) parsePath(path string) (target, string, error) {
 		return target{}, "", notFound("the name %s is refused by the name rule of the policy", t.name())
 	}
 	return t, pkg, nil
+}
+
+// splitPath splits a path into the parts of a metadata or a file request, unchecked.
+func splitPath(path string) (target, error) {
+	if len(path) > maxPathLen {
+		return target{}, notFound("the path is longer than %d bytes", maxPathLen)
+	}
+	segs := strings.Split(path, "/")
+	n := len(segs)
+	base, sum := cutSum(segs[n-1])
+	switch {
+	case base == metadataName && n >= 3:
+		t := target{ep: epMetadata, group: strings.Join(segs[:n-2], "/"), artifact: segs[n-2], sum: sum}
+		if sum != "" {
+			t.ep = epMetadataSum
+		}
+		return t, nil
+	case base != metadataName && n >= 4:
+		t := target{ep: epFile, group: strings.Join(segs[:n-3], "/"), artifact: segs[n-3], version: segs[n-2],
+			file: base, sum: sum}
+		if sum != "" {
+			t.ep = epFileSum
+		}
+		return t, nil
+	}
+	return target{}, notFound("the path is neither <group>/<artifactId>/maven-metadata.xml nor " +
+		"<group>/<artifactId>/<version>/<file>")
+}
+
+// versionDir reports a metadata parent segment that is a version directory: a SNAPSHOT version, or a segment
+// that starts with a digit and is a valid version. Read as an artifactId, it would turn
+// com/acme/lib/1.0-SNAPSHOT/maven-metadata.xml into the name com.acme.lib:1.0-SNAPSHOT, which no private
+// namespace com.acme:* meets, and the path would go upstream. Maven reads version metadata only for SNAPSHOT
+// versions, which mirror does not serve. The cost: the version list of an artifactId that starts with a digit is
+// not served either; its files are.
+func versionDir(seg string) bool {
+	return isSnapshot(seg) || seg != "" && '0' <= seg[0] && seg[0] <= '9' && versionChars(seg)
 }
 
 // cutSum removes the extension of a checksum file from a file name and returns the algorithm.

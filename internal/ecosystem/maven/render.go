@@ -162,6 +162,8 @@ func servedPlugins(in []plugin) []plugin {
 // renderFileSum writes the digest of the checksum file of a file, as the upstream states it, in lower-case hex. It
 // returns ErrHidden when the version or the file is hidden, or the file has no hash: mirror serves no checksum of a
 // file it does not serve.
+//
+// TODO(#40): the core serves a digest computed from the verified bytes of the file in place of this upstream value.
 func renderFileSum(t target, pkg string, md ecosystem.Metadata, hidden map[string]bool) ([]byte, error) {
 	if len(md.Versions) != 1 {
 		return nil, errors.New("maven: the metadata of a file names one version")

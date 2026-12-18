@@ -112,7 +112,34 @@ func TestMavenKey(t *testing.T) {
 	}
 }
 
-// FuzzMavenKey checks that a key is not empty and in lower case, that the order is antisymmetric, and that two
+// TestMavenKeyIsWiderThanEqual shows that one deny key covers versions Maven orders apart, so the key is safe for
+// deny entries only.
+func TestMavenKeyIsWiderThanEqual(t *testing.T) {
+	for _, tt := range []struct{ a, b string }{{"2-2", "2ga2"}, {"2-2", "2final2"}, {"1", "final1"}} {
+		ka, _ := MavenKey(tt.a)
+		kb, _ := MavenKey(tt.b)
+		if ka != kb || MavenCompare(tt.a, tt.b) == 0 {
+			t.Errorf("%q and %q: keys %q and %q, compare %d", tt.a, tt.b, ka, kb, MavenCompare(tt.a, tt.b))
+		}
+	}
+}
+
+// TestMavenExact keeps every spelling apart: a repository path holds the version as written.
+func TestMavenExact(t *testing.T) {
+	for _, v := range []string{"1.0", "1.0.0", "1-ga", "1.0.0.RELEASE", "1.0-RC1", "1.0-rc1", "2ga2", "final1", "0"} {
+		if got, err := MavenExact(v); err != nil || got != v {
+			t.Errorf("MavenExact(%q) = %q, %v, want %q", v, got, err, v)
+		}
+	}
+	for _, bad := range []string{"", "1/0", "1.0-SNAPSHOT", "1.0-20240101.123456-1", strings.Repeat("1", maxMavenLen+1)} {
+		if got, err := MavenExact(bad); !errors.Is(err, ErrMaven) {
+			t.Errorf("MavenExact(%q) = %q, %v, want %v", bad, got, err, ErrMaven)
+		}
+	}
+}
+
+// FuzzMavenKey checks that a key is not empty and in lower case, that MavenExact takes what MavenKey takes and
+// keeps it as written, that the order is antisymmetric, and that two
 // versions that compare equal have one key, so a deny entry meets every spelling Maven calls equal. A key is not
 // always its own key: ComparableVersion reads ".a." as "0.a" and "0.a" as "a", two versions that differ.
 func FuzzMavenKey(f *testing.F) {
@@ -129,6 +156,9 @@ func FuzzMavenKey(f *testing.F) {
 		}
 		if ka == "" || strings.ToLower(ka) != ka {
 			t.Fatalf("MavenKey(%q) = %q", a, ka)
+		}
+		if ea, err := MavenExact(a); err != nil || ea != a {
+			t.Fatalf("MavenExact(%q) = %q, %v", a, ea, err)
 		}
 		kb, err := MavenKey(b)
 		if err == nil && MavenCompare(a, b) == 0 && ka != kb {

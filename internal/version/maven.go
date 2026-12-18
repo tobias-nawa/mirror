@@ -20,10 +20,13 @@ const maxMavenLen = 256
 // "<base>-<yyyyMMdd.HHmmss>-<build number>".
 var mavenTimestamp = regexp.MustCompile(`^.*-[0-9]{8}\.[0-9]{6}-[0-9]+$`)
 
-// MavenKey returns the key of a Maven version: the canonical form that ComparableVersion of Maven 3.9 computes
+// MavenKey returns the deny key of a Maven version: the canonical form that ComparableVersion of Maven 3.9 computes
 // (https://maven.apache.org/pom.html#version-order-specification). Two versions Maven calls equal have one key:
-// "1", "1.0", "1.0.0", "1-ga", and "1.FINAL" are "1", "1.0-RC1" is "1-rc-1", and "1a1" is "1-alpha-1". The key is
-// lower case and never empty.
+// "1", "1.0", "1.0.0", "1-ga", and "1.FINAL" are "1", "1.0-RC1" is "1-rc-1", and "1a1" is "1-alpha-1". One key does
+// not mean Maven calls the versions equal: "2-2", "2ga2", and "2final2" all have the key "2-2", and Maven orders
+// them apart. Nor does one key mean one version: a repository path holds the version as written, so "1.0" and
+// "1.0.0" are two versions with two sets of files. The key is lower case and never empty. The policy matches deny
+// entries by it, because a deny entry that meets more spellings blocks more; every other entry uses MavenExact.
 //
 // It refuses a string that is empty, longer than 256 bytes, or holds a byte other than an ASCII letter, a digit,
 // ".", "-", "_", or "+", so no space, slash, or non-ASCII digit reaches a repository path or the ordering. It also
@@ -39,6 +42,16 @@ func MavenKey(v string) (string, error) {
 	// The canonical form of "0", "0.0", and "ga" is empty, and an empty version in a policy entry names every
 	// version. No other version has the key "0": a 0 at the end is dropped, and one before a "." stays.
 	return "0", nil
+}
+
+// MavenExact returns the exact key of a Maven version: the version as written, after the checks of MavenKey. A
+// repository path holds the version as written and Maven resolves it by that string, so an allow entry, an
+// exemption, or a release for "1.0" names the files under 1.0/ only, never the separately published "1.0.0".
+func MavenExact(v string) (string, error) {
+	if _, err := MavenKey(v); err != nil {
+		return "", err
+	}
+	return v, nil
 }
 
 // IsMavenSnapshot reports a SNAPSHOT version as Maven finds one (ArtifactUtils.isSnapshot in maven-artifact): it

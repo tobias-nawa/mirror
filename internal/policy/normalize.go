@@ -151,17 +151,18 @@ func (p *Policy) isNormalized(name string) bool {
 	return err == nil && out == name
 }
 
-// normalizeLayers returns a copy of the layers with every name normalized and every version turned into its key.
+// normalizeLayers returns a copy of the layers with every name normalized and every version turned into its key:
+// the deny key in a deny entry, the exact key everywhere else.
 func normalizeLayers(l Layers) (Layers, error) {
-	norm, key := l.Type.Normalize, l.Type.VersionKey
+	norm, denyKey, exactKey := l.Type.Normalize, l.Type.DenyKey, l.Type.ExactKey
 	if norm == nil {
 		return l, errNoNormalizer
 	}
-	if key == nil {
+	if denyKey == nil || exactKey == nil {
 		return l, errNoVersionKey
 	}
 	var errs []error
-	entries := func(in []Entry) []Entry {
+	entries := func(in []Entry, key VersionKey) []Entry {
 		out := make([]Entry, len(in))
 		for i, e := range in {
 			out[i] = e
@@ -175,7 +176,7 @@ func normalizeLayers(l Layers) (Layers, error) {
 		for i, g := range in {
 			out[i] = g
 			out[i].Package, errs = collect(errs, norm, g.Package)
-			out[i].Version, errs = collectVersion(errs, key, g.Version)
+			out[i].Version, errs = collectVersion(errs, exactKey, g.Version)
 		}
 		return out
 	}
@@ -186,8 +187,8 @@ func normalizeLayers(l Layers) (Layers, error) {
 		}
 		return out
 	}
-	l.Type.Deny, l.Type.Allow = entries(l.Type.Deny), entries(l.Type.Allow)
-	l.Mirror.Deny, l.Mirror.Allow = entries(l.Mirror.Deny), entries(l.Mirror.Allow)
+	l.Type.Deny, l.Type.Allow = entries(l.Type.Deny, denyKey), entries(l.Type.Allow, exactKey)
+	l.Mirror.Deny, l.Mirror.Allow = entries(l.Mirror.Deny, denyKey), entries(l.Mirror.Allow, exactKey)
 	l.Mirror.Exemptions, l.Mirror.MalwareReleases = grants(l.Mirror.Exemptions), grants(l.Mirror.MalwareReleases)
 	l.Type.PrivateNamespaces = names(l.Type.PrivateNamespaces)
 	l.Mirror.ServePrivateNamespaces = names(l.Mirror.ServePrivateNamespaces)

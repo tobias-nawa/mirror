@@ -102,6 +102,11 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 - A deny entry for a version without a `+` also blocks every variant of it with a `+`: the local versions of PyPI
   (`1.0` blocks `1.0+ubuntu.1`) and `+incompatible` of Go (`v2.0.0` blocks `v2.0.0+incompatible`). Blocking more
   is the safe side. An allow entry, an exemption, and a release name only the exact version.
+- Maven resolves a version by the string in its repository path, so `1.0`, `1.0.0`, and `1-ga` are separate
+  versions with their own files, although Maven orders them alike. A deny entry matches every spelling with the same
+  canonical form of Maven's version order, which also joins a few versions Maven orders apart, such as `2-2` and
+  `2ga2`: blocking more is the safe side. An allow entry, an exemption, and a release name the version exactly as
+  written.
 - A version without a publish time is released only by an allow entry or an exemption. When that exemption expires,
   the version is blocked again.
 - By default a request for an exemption is approved by another user than the one who made it. With

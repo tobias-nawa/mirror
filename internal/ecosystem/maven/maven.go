@@ -16,6 +16,10 @@
 // Every other path is refused without asking the upstream: SNAPSHOT versions and their metadata, the metadata of a
 // version or a group, and every request but GET and HEAD.
 //
+// Two jobs belong to the core. It caches the publish times this adapter reads, because one version list can cost
+// up to 4096 HEAD requests upstream. And it serves the checksum file of a file computed from the verified bytes it
+// serves, not the upstream value this adapter renders.
+//
 // A source that this adapter gives to a Fetcher is the request path of the document, relative to the upstream URL:
 // the layout is the same on both sides.
 package maven

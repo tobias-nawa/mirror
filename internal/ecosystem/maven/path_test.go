@@ -75,6 +75,9 @@ func TestParseRefuses(t *testing.T) {
 		"com/google/guava/../maven-metadata.xml", "com/google/guava/guava/maven-metadata.xml.asc",
 		"com/google/guava/guava/maven-metadata-central.xml", "com/google/guava/guava/archetype-catalog.xml",
 		"com/google/guava/guava/1.0-SNAPSHOT/maven-metadata.xml.sha1x",
+		"com/acme/internal-lib/1.0-SNAPSHOT/maven-metadata.xml", guavaDir + "1.0-SNAPSHOT/maven-metadata.xml.sha1",
+		guavaDir + "1.0-snapshot/maven-metadata.xml", guavaDir + "1.0-20240101.123456-1/maven-metadata.xml",
+		guavaDir + "33.4.0-jre/maven-metadata.xml", guavaDir + "1/maven-metadata.xml.md5",
 		guavaDir + "33.4.0-jre/guava-33.4.0-jre", guavaDir + "33.4.0-jre/guava-33.4.0-jre.",
 		guavaDir + "33.4.0-jre/guava-33.4.0-jre-.jar", guavaDir + "33.4.0-jre/guava-33.4.0-jre-sources",
 		guavaDir + "33.4.0-jre/guava-33.4.0-android.jar", guavaDir + "33.4.0-jre/guava-33.4.0.jar",
@@ -107,6 +110,8 @@ func TestParseMessages(t *testing.T) {
 		{guavaDir + "1.0-SNAPSHOT/guava-1.0-SNAPSHOT.jar", "mirror does not serve SNAPSHOT versions such as 1.0-SNAPSHOT"},
 		{guavaDir + "33.4.0-jre/x.jar", "the file name is not guava-33.4.0-jre[-<classifier>].<extension>"},
 		{"com/x\x1b/guava/maven-metadata.xml", "the path holds no valid groupId and artifactId"},
+		{guavaDir + "1.0-SNAPSHOT/maven-metadata.xml",
+			"mirror serves no metadata of a version directory, such as the one of a SNAPSHOT version"},
 	}
 	for _, tt := range tests {
 		_, err := a.Parse("GET", tt.path, "")
