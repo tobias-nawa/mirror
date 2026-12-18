@@ -60,11 +60,12 @@ concept document uses the terms defined here.
 Steps 5 and 8 are the same decision, made twice on purpose: a client that already knows a file URL, for example from
 a lockfile, skips step 1.
 
-The three ports are three separate servers in one program ([decision 0015](../decisions/0015-three-ports.md)). On
-the user port a developer sees why a version is blocked, asks for an exemption, and manages their own tokens. Nothing
-that changes settings is reachable on the repository port or the user port. Every port binds to loopback by default
-and uses TLS, with a certificate from a certificate authority that mirror creates itself, unless the operator chose
-another mode for the port ([decision 0019](../decisions/0019-tls-on-by-default.md)).
+The three ports are three separate servers in one program ([decision 0015](../decisions/0015-three-ports.md)), by
+default on 6477, 6478, and 7377 ([decision 0022](../decisions/0022-port-numbers.md)). On the user port a developer
+sees why a version is blocked, asks for an exemption, and manages their own tokens. Nothing that changes settings is
+reachable on the repository port or the user port. Every port binds to loopback by default and uses TLS, with a
+certificate from a certificate authority that mirror creates itself, unless the operator chose another mode for the
+port ([decision 0019](../decisions/0019-tls-on-by-default.md)).
 
 ## Terms
 
@@ -124,7 +125,7 @@ another mode for the port ([decision 0019](../decisions/0019-tls-on-by-default.m
 | Attacker | Example | Controls |
 |---|---|---|
 | Publishes a malicious version to a public registry | stolen maintainer account, typosquat, a package made to be malicious | cooldown, malware feed, private namespaces, exemptions only for exact versions |
-| Changes a file that was already published, or sits between mirror and the upstream | compromised registry or CDN, moved tag | hash check against the metadata, hash records, HTTPS only |
+| Changes a file that was already published, or sits between mirror and the upstream | compromised registry or CDN, moved tag | hash check against the metadata, hash records, HTTPS to every upstream on a public address |
 | Sends hostile responses to mirror itself | redirect to an internal address, oversized file, crafted file name, archive bomb | SSRF-safe client, size and time limits, file names never built from upstream input, archives never extracted to disk or run, and read only in memory with limits |
 | Can reach the repository port without a token | another machine in the network | login required by default, no admin routes on that port, rate limits, TLS by default |
 | Holds a stolen client token | leaked pipeline secret | tokens are read only, can be revoked, and every use is in the audit log |
@@ -136,7 +137,8 @@ another mode for the port ([decision 0019](../decisions/0019-tls-on-by-default.m
 ### Trust boundaries
 
 1. Upstream to mirror. Hostile. Nothing from an upstream is trusted before it is verified.
-2. Client to repository port. Authenticated, read only.
+2. Client to repository port. Authenticated by default, read only. An admin can allow pulls without a token for a
+   mirror ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)).
 3. User to user port. Authenticated, role based. A user changes only what is their own.
 4. Admin to admin port. Authenticated, role based, loopback by default.
 5. mirror to its disk. Protected by file permissions of the operating system and by encryption of the database.
