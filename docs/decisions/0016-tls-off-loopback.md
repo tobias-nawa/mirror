@@ -3,8 +3,9 @@
 ## Context
 
 Tokens, passwords, and session cookies cross the network on every port. Clients already expect HTTPS: the `go` command
-sends credentials only over HTTPS ([Go modules reference](https://go.dev/ref/mod#private-module-proxy-auth)), and a
-browser sends a cookie with the `Secure` attribute only over HTTPS or to `localhost`
+applies credentials from `GOAUTH`, including a netrc file, only to HTTPS requests
+([Go modules reference](https://go.dev/ref/mod#private-module-proxy-auth)), and a browser sends a cookie with the
+`Secure` attribute only over HTTPS or to `localhost`
 ([MDN, Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)).
 
 Alternatives considered:
