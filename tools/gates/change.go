@@ -13,7 +13,7 @@ import (
 const (
 	commitTypes  = "feat fix perf docs test refactor build ci chore revert"
 	commitScopes = "policy store blob upstream feed auth audit api web config cli ecosystem installer agents tools " +
-		"scripts docs ci release deps"
+		"scripts docs ci release deps archive certs server service i18n cluster tui metrics"
 	changeTypes = "bugfix protocol security dependency none"
 )
 
