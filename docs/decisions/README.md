@@ -29,7 +29,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0001](0001-go-static-binary-few-dependencies.md) | Go, one static binary, few dependencies | accepted |
 | [0002](0002-server-rendered-web-ui.md) | Server-rendered web UI with Go templates and htmx | accepted |
 | [0003](0003-sqlite-encrypted-store.md) | SQLite in pure Go with an encrypted database file | accepted |
-| [0004](0004-two-ports.md) | Two separate ports for packages and administration | accepted |
+| [0004](0004-two-ports.md) | Two separate ports for packages and administration | superseded by 0015 |
 | [0005](0005-default-cooldown.md) | Default cooldown of 3 days | accepted |
 | [0006](0006-gates-in-go.md) | Gates are written in Go | accepted |
 | [0007](0007-config-file-equal-to-web-ui.md) | The config file is an equal to the web UI | accepted |
@@ -40,13 +40,16 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0012](0012-release-order-and-signing.md) | Releases after local operation, signed offline | accepted |
 | [0013](0013-pinned-development-tools.md) | Development tools run from pinned Go modules | accepted |
 | [0014](0014-mit-license.md) | MIT license, not a copyleft license | accepted |
+| [0015](0015-three-ports.md) | Three ports for packages, users, and administration | accepted |
+| [0016](0016-tls-off-loopback.md) | A port off loopback needs TLS | accepted |
+| [0017](0017-operators-set-their-policy.md) | Strict defaults, and the operator sets the policy | accepted |
 
 ## Open decisions
 
 These have no record yet. Each gets an issue with the label `decision-needed` and a record when decided.
 
 - Config file format (TOML or JSON).
-- Port numbers for the repository port and the admin port.
+- Port numbers for the repository port, the user port, and the admin port.
 - OIDC library.
 - Encryption of cached package files (candidate: only files from upstreams with credentials).
 - Hugging Face models as a package type.
