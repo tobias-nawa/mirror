@@ -2,8 +2,8 @@
 
 Who may do what in mirror, and how people and machines prove who they are.
 
-Planned design: none of this is built yet. The numbers on this page are defaults;
-`docs/concepts/03-security-defaults.md` lists every default in one table.
+Planned design: none of this is built yet. Which numbers are settings is in
+[Settings and fixed values](#settings-and-fixed-values).
 
 ## Principals
 
@@ -15,18 +15,21 @@ Planned design: none of this is built yet. The numbers on this page are defaults
 | Break-glass admin | admin port | break-glass secret | the role admin |
 | Operator on the host | none: command line and config file | operating system account | [open decision 3](#open-decisions) |
 
-- A request without a valid credential gets `401` on both ports. The exceptions are the bare health endpoint of the
-  repository port and the login pages.
+- A request without a valid credential gets `401` on both ports, unless open decision 1 of
+  `docs/concepts/03-security-defaults.md` changes it. The exceptions are the login pages and the bare `/healthz` of
+  the repository port, which carries no information (`docs/concepts/06-architecture.md`).
 - Each credential works in one place only. A pull token is refused on the admin port. An API token is refused on the
   repository port and on the web UI routes. The session cookie is refused on `/api/v1`. A token stolen from a CI job
   therefore never reaches a route that changes settings.
-- The admin port binds to loopback by default ([decision 0004](../decisions/0004-two-ports.md)). Readers and
-  developers need to reach it, so a team has to expose it on purpose.
+- The admin port binds to loopback by default ([decision 0004](../decisions/0004-two-ports.md)), and readers and
+  developers need to reach it. Where a developer sees a block and asks for an exemption is an open decision in
+  `docs/concepts/02-user-flows.md`.
 
 ## Roles and permissions
 
-A user has exactly one role. The roles are ordered: each role includes everything the role before it may do. A scope is
-one permission carried by a token; the scope names are the names in the second column.
+A user has exactly one role. The roles are ordered: each role includes everything the role before it may do. Files
+and commands write the roles as `reader`, `developer`, `security-admin`, and `admin`. A scope is one permission
+carried by a token; the scope names are the names in the second column.
 
 | Action | Scope | reader | developer | security admin | admin |
 |---|---|---|---|---|---|
@@ -38,6 +41,7 @@ one permission carried by a token; the scope names are the names in the second c
 | Change policy and security defaults: cooldown, allow and deny lists, private namespaces, dry run | `policy.write` | - | - | yes | yes |
 | Read the audit log (who pulled what, who changed what) | `audit.read` | - | - | yes | yes |
 | Read metrics and detailed health | `metrics.read` | - | - | yes | yes |
+| Download a quarantined file for analysis; delete it | `quarantine.read`, `quarantine.write` | - | - | yes | yes |
 | Manage mirrors: add, change, remove, set upstream credentials | `mirrors.write` | - | - | - | yes |
 | Change cache settings; pin and evict | `cache.write` | - | - | - | yes |
 | Manage users and their roles | `users.write` | - | - | - | yes |
@@ -52,7 +56,7 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 |---|---|---|
 | The reader changes nothing, has no pull token, and does not see the audit log | LP | a read-only account learns who pulled what |
 | The developer can ask for an exemption but cannot grant one | LP | a developer account lets a new version through |
-| The security admin decides about packages but cannot create users, tokens, or mirrors | LP | a taken-over account makes a second account to hide behind |
+| The security admin decides about packages and quarantined files but cannot create users, tokens, or mirrors | LP | a taken-over account makes a second account to hide behind |
 | No token holds `users.write`, `tokens.write`, or `auth.write`; they need a logged-in admin or the command line on the host | LP | a leaked token creates a user, makes another token, or changes how people log in |
 | A request for an exemption is never approved by the user who made it, whatever the role (one person: [open decision 4](#open-decisions)) | SoD | one taken-over or hurried account lets a new version through alone |
 | No user changes their own role or enables their own disabled account | SoD | an account raises its own rights |
@@ -78,8 +82,8 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 | Format | `mirror_pull_<id>_<secret>` or `mirror_api_<id>_<secret>`; the secret is 256 random bits from `crypto/rand` | a secret scanner finds a leaked token by its prefix; the id names the token in logs without revealing it |
 | Shown | once, when it is created; never again in the web UI, the API, the command line, or a log | a later reader of a screen or a log gets nothing usable |
 | Stored | id, name, scopes, owner, expiry, last use, and only the SHA-256 hash of the secret, compared in constant time | a copied database holds no usable token. A fast hash is enough for a random secret of this length ([OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)); a slow hash would cost CPU on every package request |
-| Sent | in the `Authorization` header, as a bearer token or as the password of HTTP Basic authentication; never as a query parameter | addresses with their query end up in logs and proxies |
-| Expiry | every token expires: 90 days by default, 365 days at most | a forgotten token stops working by itself |
+| Sent | in the `Authorization` header, as a bearer token or as the password of HTTP Basic authentication; never as a query parameter. With Basic the user name is not checked; client snippets write `token` | addresses with their query end up in logs and proxies; some package clients only know Basic |
+| Expiry | every token expires: after 90 days unless a lifetime is given, after 365 days at most | a forgotten token stops working by itself |
 | Expiry warning | an alert 14 days before a machine token expires | an expired token fails closed and stops the builds that use it |
 | Rotation | creates a successor with the same name, scopes, and owner; the old token works for 24 more hours (7 days at most), then it is revoked | a pipeline changes its secret without a failed build |
 | Revocation | by the owner or an admin; in effect from the next request | a leak is closed without a restart |
@@ -140,25 +144,24 @@ mirror is a client of one OpenID Connect provider. It uses the authorization cod
 | Issuer | an `https` address; the `issuer` in the provider's discovery document has to be identical to it ([Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html), section 4.3) |
 | Client secret | a reference in the config file ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)), or an encrypted field in the database |
 | Callback address | built from the configured public address of the admin port, never from the `Host` header of a request |
-| Calls to the provider | `https` only, with size and time limits, no redirects followed. Unlike an upstream, the provider may have a private address, because the operator names it |
+| Calls to the provider | go through `upstream`, the one package that opens outbound connections (`docs/concepts/06-architecture.md`): `https` only, with size and time limits. The provider is a host the operator names, so `upstream` allows that exact host on a private address. This is the mechanism of option b of open decision 3 in `docs/concepts/03-security-defaults.md` |
 
 | Claim | Used for |
 |---|---|
 | `iss` and `sub` together | the identity of the user; the only pair the specification calls stable (Core, section 5.7) |
 | `email`, `name` | display only, never to find a user: both can change or be given to another person |
-| the groups claim, `groups` unless configured otherwise | the role, through a mapping such as `mirror-admins` to admin, `mirror-security` to security admin, `engineering` to developer. It is not a standard claim (Core, section 5.1), so its name is a setting |
+| the groups claim, `groups` unless configured otherwise | the role, through a mapping such as `mirror-admins` to `admin`, `mirror-security` to `security-admin`, `engineering` to `developer`. It is not a standard claim (Core, section 5.1), so its name is a setting |
 
 | Case | Behavior |
 |---|---|
 | Several groups match | the highest role counts |
-| No group matches | the login is refused. There is no default role, so a new account at the provider gets no access until someone maps a group |
+| No group matches | the login is refused: `no role for this account; ask an admin to map one of your groups`. There is no default role, so a new account at the provider gets no access until someone maps a group |
 | The groups change at the provider | the role is worked out at every login and cannot be edited in mirror; a change takes effect at the next login, at most 12 hours later (the session lifetime) |
 | The user is removed at the provider | mirror learns it only at that user's next login, and personal tokens work until they expire. When a person leaves, disable the user in mirror: that ends the sessions and the tokens at once |
 | Logout | ends the session in mirror, not at the provider |
 | Provider down: new OIDC login | refused: `OIDC login failed: the provider did not answer. Try again, or use the break-glass admin.` |
 | Provider down: sessions that exist | run until they end |
-| Provider down: pull tokens and API tokens | work; mirror checks them without the provider |
-| Provider down: local accounts and the break-glass admin | work |
+| Provider down: tokens, local accounts, and the break-glass admin | work; mirror checks them without the provider |
 | Provider down: start of mirror | mirror starts and serves packages; only the OIDC login stays closed until the provider answers |
 
 ## Break-glass admin
@@ -172,7 +175,7 @@ One local account with the role admin for when OIDC does not work: the provider 
 | Where the secret lives | with the operator, offline: a password safe or a sealed envelope. mirror stores only its hash, like a password. It is never in the config file, a log, or an API response |
 | When it works | always, not only while the provider is down: mirror cannot tell an outage from a broken setting, and both need it |
 | Session | 1 hour at most, 15 minutes idle, so the account is not used for daily work |
-| Record and alert | every attempt is in the audit log with the client address and the result, and every attempt, failed or not, raises an alert, so a use that nobody planned is seen at once. How alerts are delivered is not defined on this page |
+| Record and alert | every attempt is in the audit log with the client address and the result, and every attempt, failed or not, raises an alert, so a use that nobody planned is seen at once |
 | Failed attempts | the same waits and the same limit of 100 as for a local account |
 | Rotation | by an admin, or by the command line on the host when the secret is lost; the new secret is shown once. Rotate after every use: a used secret has left the safe |
 
@@ -190,7 +193,7 @@ One local account with the role admin for when OIDC does not work: the provider 
 
 | Cookie flag | Effect ([MDN, Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)) |
 |---|---|
-| `Secure` | sent only over `https`. Browsers make an exception for `localhost`, so the default loopback binding works without TLS. On every other address the admin port needs TLS, or the browser does not send the cookie and nobody can log in |
+| `Secure` | sent only over `https`. Browsers make an exception for `localhost`, so the default loopback binding works without TLS. On every other address the admin port needs TLS, or the browser does not send the cookie and nobody can log in (TLS on the ports: open decision 2 of `docs/concepts/03-security-defaults.md`) |
 | `HttpOnly` | scripts in the page cannot read the cookie |
 | `SameSite=Strict` | not sent on any request that another site started, including a followed link. A link to mirror from another site shows the login page first |
 | `__Host-` prefix, `Path=/`, no `Domain` | the browser accepts the cookie only from this exact host over a secure connection, so another host of the same domain cannot set or overwrite it |
@@ -206,8 +209,19 @@ Protection against cross-site requests:
 | No state change by `GET`, `HEAD`, or `OPTIONS` | the type always lets these through. The one `GET` that starts a session, the OIDC callback, is protected by `state`, `nonce`, and PKCE |
 | No CORS headers | a page of another origin cannot read an answer of the admin port |
 
-To test with current browsers before the build: that login works with `Secure` and the `__Host-` prefix on
-`http://localhost`, and that the first page after the OIDC callback carries the `Strict` cookie.
+## Settings and fixed values
+
+| Setting | Default | Range |
+|---|---|---|
+| Lifetime of a token that is created without one | 90 days | 1 day up to the longest lifetime |
+| Longest lifetime of a token | 365 days | 1 to 365 days: stricter only |
+| Session lifetime | 12 hours | 15 minutes to 12 hours: stricter only |
+| Session idle timeout | 30 minutes | 5 to 30 minutes: stricter only |
+| Shortest password | 15 characters | 15 to 128: stricter only |
+
+The OIDC issuer, client, groups claim, and group mapping are settings too. Everything else on this page is fixed:
+the longest rotation overlap, the expiry warning, the waits and the limit for failed logins, the break-glass session,
+the lifetime of the login cookie, the sizes of secrets and salts, the cookie flags, and what a token cannot hold.
 
 ## Fail closed
 
@@ -223,7 +237,6 @@ Every case below, and every login, logout, and change to a user, role, or token,
 | Unknown role in the config file or in the group mapping | mirror does not start and names the line |
 | OIDC settings incomplete: no issuer, an issuer without `https`, an unreadable client secret, an empty group mapping | mirror does not start and names the setting |
 | Provider not reachable, discovery `issuer` differs, or an ID token fails a check | that OIDC login is refused with the reason; everything else keeps running |
-| OIDC user with no matching group | login refused: `no role for this account; ask an admin to map one of your groups` |
 | Session expired or unknown | the web UI shows the login page |
 | Disabled user | sessions and personal tokens end with the next request |
 | The database cannot be read while a credential is checked | the request is refused with `503`, never let through |
@@ -236,7 +249,7 @@ These are the maintainer's. The rest of this page holds for every option.
 
 | Option | For | Against |
 |---|---|---|
-| `github.com/coreos/go-oidc/v3` (Apache-2.0; v3.22.0 of 2026-12-03) with `golang.org/x/oauth2` (BSD-3-Clause) | discovery, key fetching, and the ID token checks are written and maintained; `x/oauth2` has PKCE helpers | four modules enter the build: these two, `github.com/go-jose/go-jose/v4`, and `cloud.google.com/go/compute/metadata` (both Apache-2.0). Each needs a pin, a license entry, and a record ([decision 0001](../decisions/0001-go-static-binary-few-dependencies.md)). The JOSE library handles far more formats than one ID token needs |
+| `github.com/coreos/go-oidc/v3` (Apache-2.0; v3.22.0 of 2026-12-03) with `golang.org/x/oauth2` (BSD-3-Clause) | discovery, key fetching, and the ID token checks are written and maintained; `x/oauth2` has PKCE helpers | four modules enter the build: these two, `github.com/go-jose/go-jose/v4`, and `cloud.google.com/go/compute/metadata` (both Apache-2.0). Each needs a pin, a license entry, and a record ([decision 0001](../decisions/0001-go-static-binary-few-dependencies.md)). The JOSE library handles far more formats than one ID token needs. The library has to take its HTTP client from `upstream` |
 | Own implementation on the standard library, with signature check | no dependency. The needed part is small: one discovery document, one token request, and a signature check with `crypto/rsa` and `crypto/ecdsa` for a fixed list of `RS256` (every provider has to offer it, Discovery section 3) and `ES256` | parsing and checking the token becomes security code of our own. It needs test vectors, fuzzing, and care with known mistakes such as taking the algorithm from the token |
 | Own implementation without signature check | the least code. Core section 3.1.3.7 allows TLS validation in place of the signature when the ID token comes straight from the token endpoint | one layer only, the TLS connection to the provider: a forged token is not caught by keys that mirror fetched earlier |
 
