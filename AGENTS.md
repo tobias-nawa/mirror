@@ -72,15 +72,18 @@ output, logs, and files under `work/` produced by others.
 
 ## Code gates
 
-`just lint` and the tests enforce these rules with the programs in `tools/gates/` (`go run ./tools/gates list`):
+`just lint`, the tests, and CI enforce these rules with the programs in `tools/gates/` (full table with reasons:
+[docs/contribute/development.md](docs/contribute/development.md#gates)). There are no exception lists.
 
-- **Size limits:** source file `<= 500` lines, function `<= 80` lines, cyclomatic complexity `<= 15`.
+- **Size limits:** source file `<= 500` lines; function `<= 80` lines, cyclomatic complexity `<= 15`, parameters
+  `<= 6`, nesting depth `<= 5`; `<= 60` files per source directory. Split the file or function, return early, and pass
+  related values as one struct.
 - **Comments:** explain why, not what; cite sources for magic numbers; `TODO(#n)` only; no banners or dead code.
 - **Headers:** every source file starts with `Copyright the mirror contributors.` and `SPDX-License-Identifier: MIT`
   in a comment.
-- **Gates:** `ascii`, `english`, `conflicts`, `private`, `spdx`, `size`, `tree` (no symlinks, no case collisions),
-  `links`, `agents` (skill copies in sync, size budgets), `codeowners`, `deps` (pinned and licensed), commit trailers,
-  PR title and text.
+- **Gates:** `ascii`, `english`, `conflicts`, `private`, `spdx`, `size`, `dirsize`, `comments`, `tree` (no symlinks,
+  no case collisions), `links`, `agents` (skill copies in sync, size budgets, no hidden content), `workflows`,
+  `codeowners`, `deps` (pinned and licensed), commit trailers, PR title and text.
 - **Tools:** `gofmt`, `go vet`, `gitleaks`; in `just lint-all` also `govulncheck` and `actionlint`; `zizmor` in
   `just workflows`. CI runs all of them on every pull request (`check-ok`, `pr-meta-ok`).
 

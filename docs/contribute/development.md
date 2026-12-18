@@ -46,7 +46,29 @@ Everything a recipe writes goes to `work/`, which git ignores. Put your own scra
 ## Gates
 
 A gate is a small Go program in `tools/gates/` that checks one rule of `AGENTS.md`. `just lint` runs them all, and so
-does `just test`, through a test that runs every gate on the repository.
+does `just test`, through a test that runs every gate on the repository. There are no exception lists. When a gate is
+wrong, fix the gate in its own pull request.
+
+| Gate | Rule | Why |
+|---|---|---|
+| `size` | source file at most 500 lines | a reader, human or agent, takes in a file of that size in one pass; past it, wiring mistakes slip through |
+| `size` | function at most 80 lines, cyclomatic complexity 15, 6 parameters, nesting depth 5 | a short, flat function is checked in one go; many related values belong in one struct |
+| `dirsize` | at most 60 files directly in a directory under `cmd/`, `internal/`, `tools/`, `scripts/`, `api/` | a directory that is listed and read at once; split by role, never by number |
+| `comments` | `TODO(#n)` is the only task marker; no banner comments; no commented-out code | a marker without an issue is never done; git keeps old code |
+| `spdx` | copyright and license header in every source file | every file says under which license it is |
+| `ascii` | printable ASCII, tabs, and LF only | no em dashes or curly quotes, no invisible characters that hide text from a reviewer, no CRLF |
+| `english` | no German text | repository content is US English |
+| `conflicts` | no merge conflict markers | a marker that was committed breaks the file |
+| `private` | no home paths, private IP addresses, email addresses, or session ids | the repository is public |
+| `tree` | no symlinks, no paths that differ only in case | Windows and macOS check them out wrongly |
+| `links` | relative Markdown links and anchors resolve | a dead link is found before the reader finds it |
+| `agents` | skill copies equal their source; pointer files hold only `@AGENTS.md`; byte budgets; no HTML comments or hidden elements in files agents read | every agent reads the same rules, and no rule is hidden from the reviewer |
+| `workflows` | no `statuses: write`, no self-hosted runners, no `github.event.*` in `run:`, no language model that reads outsider text, no `pull_request_target` with the head of the pull request | the patterns `zizmor` does not reject |
+| `codeowners` | agent, CI, and tool files are owned by the maintainer alone | a later folder owner cannot take over the files that steer agents and checks |
+| `deps` | Go modules, tools, pip packages, actions, and images are pinned and listed with their license | [licenses](licenses.md) |
+
+A function over a limit is split, returns early, or takes a struct. "Explain why, not what" and "cite the source of a
+number" cannot be checked by a program; they are review items ([style](style.md)).
 
 | Command | What it does |
 |---|---|
@@ -57,8 +79,8 @@ does `just test`, through a test that runs every gate on the repository.
 | `go run ./tools/gates issue-form <file>` | compares an issue text with the issue forms |
 | `go run ./tools/gates tool <name> [args]` | runs a tool pinned in `tools/pins.txt` |
 
-There are no exception lists. When a gate is wrong, fix the gate in its own pull request. The third-party tools are
-built from pinned Go modules ([licenses](licenses.md)); nothing is installed.
+The third-party tools are built from pinned Go modules or installed from a wheel pinned by hash
+([licenses](licenses.md)); nothing is installed by hand.
 
 ## Continuous integration
 
