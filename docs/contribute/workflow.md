@@ -92,8 +92,9 @@ How several agent sessions share this work: [coordination](../maintain/coordinat
 
 ## Current state
 
-The repository is in the planning phase. Part of the process above is still followed by convention.
+The repository is in the planning phase; the process above is enforced.
 
 - The gates run on your machine: `just ready`, and on every commit after `just hooks`.
 - Continuous integration checks every pull request: the jobs `check-ok` and `pr-meta-ok` must be green.
-- Branch protection on `main` is not set up yet (issue #8).
+- A ruleset protects `main`: changes arrive only through a pull request with green checks
+  ([GitHub settings](github.md)).
