@@ -103,6 +103,11 @@ wizard asks for the setup code: a random value that mirror writes at the first s
 user can read. Without it, another account on the same host could reach the loopback port first and make itself
 admin. The code works once. Without the admin web UI, the command line creates the first admin, a local account.
 
+The wizard and every login run over TLS by default, with a certificate from the CA that mirror creates at the first
+start ([decision 0019](../decisions/0019-tls-on-by-default.md)). The browser does not know that CA and warns once. The
+admin compares the fingerprint of the CA certificate in that warning with the one mirror shows at the start, then
+trusts the CA certificate. Otherwise someone on the network path could show a login page of their own.
+
 ## Local accounts
 
 Password rules. NIST means [SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html), sections 3.1.1.2 and 3.2.2.
@@ -185,7 +190,7 @@ other port ([RFC 6265](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5),
 | Session id | 256 random bits from `crypto/rand`; the database stores only its SHA-256 hash | a copied database holds no usable session (OWASP session management asks for at least 128 bits) |
 | Bound to its port | the stored session records the port whose login created it, and each port accepts only its own sessions, under whatever cookie name the id arrives | a session of the user port is never an admin session, also for a user who is an admin |
 | Login on the admin port | always a login of its own, for security admins and admins only; a session of the user port does not count | a stolen session or password of the user port gives no way to change settings |
-| Cookie | `__Host-mirror_user` on the user port and `__Host-mirror_admin` on the admin port, each with `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`, no `Max-Age`. A port reads only its own name. A port in plain HTTP mode differs, see below | with one name, a login on one port would overwrite the session of the other port on the same host |
+| Cookie | `__Host-mirror_user` on the user port and `__Host-mirror_admin` on the admin port, each with `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`, no `Max-Age`. A port reads only its own name. Only a port in plain HTTP mode differs, see below | with one name, a login on one port would overwrite the session of the other port on the same host |
 | Lifetime | 12 hours after login, whatever the activity; 30 minutes without a request from the user | a stolen cookie has an end, and an unattended browser logs itself out ([NIST](https://pages.nist.gov/800-63-4/sp800-63b.html), section 2: 12 hours at the highest assurance level, at most 1 hour idle; OWASP: 15 to 30 minutes idle) |
 | New id | at every login | an id planted before the login is worthless afterward (session fixation) |
 | Logout | a `POST`; deletes the session on the server and clears the cookie of that port. A session at the OIDC provider stays | the cookie is dead even if someone copied it |
@@ -193,7 +198,7 @@ other port ([RFC 6265](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5),
 
 | Cookie flag | Effect ([MDN, Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)) |
 |---|---|
-| `Secure` | sent only over `https`, with an exception for `localhost`, so a port on loopback needs no TLS for it |
+| `Secure` | sent only over `https`. Every port uses TLS by default, loopback included ([decision 0019](../decisions/0019-tls-on-by-default.md)), so this is the cookie on every address and in every TLS mode but plain HTTP, also behind a reverse proxy that ends TLS |
 | `HttpOnly` | scripts in the page cannot read the cookie |
 | `SameSite=Strict` | not sent on any request that another site started, including a followed link: a link to mirror from another site shows the login page first. Two ports of one host are the same site ([MDN, Site](https://developer.mozilla.org/en-US/docs/Glossary/Site)), so this flag does nothing between the user port and the admin port |
 | `__Host-` prefix, `Path=/`, no `Domain` | the browser accepts the cookie only from this exact host over a secure connection, so another host of the same domain cannot set or overwrite it. The prefix does not name a port |
@@ -211,16 +216,26 @@ Protection against requests from another origin; the port is part of the origin,
 
 ### A web UI on a port in plain HTTP mode
 
-A port off loopback speaks plain HTTP only when the operator turned that on in writing (decision 0018). A browser
-does not send a `Secure` cookie there, so on such a port the cookie is `mirror_user` or `mirror_admin`, without
-`Secure` and without the `__Host-` prefix. Every other rule of this section stays. What is lost in this mode:
+A port speaks plain HTTP only when the operator set that mode for it in writing
+([decision 0019](../decisions/0019-tls-on-by-default.md)). A browser does not send a `Secure` cookie there, so on
+such a port, and only there, the cookie is `mirror_user` or `mirror_admin`, without `Secure` and without the
+`__Host-` prefix. Every other rule of this section stays. What is lost in this mode:
 
 | Lost | Consequence |
 |---|---|
 | Secrecy on the network | passwords, the break-glass secret, session cookies, and API tokens cross the network in clear text. Whoever reads the traffic logs in, or uses a session until it ends |
 | Integrity on the network | whoever can change the traffic can change every page and request and set a cookie of that name. mirror cannot make up for this or for the row above |
 | The `__Host-` guarantee | another host of the same domain can set or overwrite the cookie ([RFC 6265](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.6), section 8.6). The new id at every login still keeps a planted id from becoming a session |
-| `Sec-Fetch-Site` | browsers send it only to an address they treat as secure, such as `https` or `localhost` ([Fetch Metadata](https://www.w3.org/TR/fetch-metadata/), section 3). The check falls back to `Origin` against `Host`, which still tells the two ports apart, and the stricter rule above rejects a request with a cookie and no `Origin` |
+| `Sec-Fetch-Site` | browsers send it only to an address they treat as secure, such as one with `https` ([Fetch Metadata](https://www.w3.org/TR/fetch-metadata/), section 3). The check falls back to `Origin` against `Host`, which still tells the two ports apart, and the stricter rule above rejects a request with a cookie and no `Origin` |
+
+## Secrets and who can read them
+
+| Secret | Kept as | Who can read it |
+|---|---|---|
+| Password, break-glass secret, token secret, session id | only a hash in the database, as the sections above say | nobody; a lost one is replaced, not read |
+| OIDC client secret | a reference in the config file, or an encrypted field in the database | the service user; no role and no API returns it |
+| Setup code | a file only the service user can read, until the first admin exists | the operator |
+| Key of the CA of mirror | a file only the service user can read, kept like the database key and outside the storage folder | the operator. No role, web UI, API, or command returns it: whoever holds it can issue a certificate that every client of this installation trusts. Limiting the CA to the names of this installation is not decided (decision 0019) |
 
 ## Settings and fixed values
 
@@ -306,7 +321,7 @@ The six flows of `docs/concepts/02-user-flows.md`. Every step has a principal th
 
 | Flow | Step | Port | Who may |
 |---|---|---|---|
-| 1. First start and setup | read the setup code on the host | none | the operator (operating system account) |
+| 1. First start and setup | read the setup code and the fingerprint of the CA certificate on the host | none | the operator (operating system account) |
 | | create the first admin | admin | whoever holds the setup code; without the admin web UI the operator on the command line |
 | | check and change the security defaults | admin | security admin, admin |
 | 2. Add an upstream as a mirror | add the mirror, set upstream credentials | admin | admin |
