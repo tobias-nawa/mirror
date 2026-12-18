@@ -3,8 +3,18 @@
 [AGENTS.md](AGENTS.md) is the full contract for humans and coding agents. Open the repository in your coding agent if
 you use one; you answer for every line you submit.
 
-**Status: planning.** There is no code yet. Right now the work is concept documents, screen mockups, and the repository
+**Status: planning.** The binary only prints its version. Right now the work is concept documents, screen mockups, and the repository
 setup. The open issues show what is planned and in which order.
+
+## Quick start
+
+```sh
+git clone https://github.com/<you>/mirror && cd mirror      # your fork
+just ready                      # formatting, go vet, tests
+just run version                # build and run
+```
+
+Requirements and all commands: [docs/contribute/development.md](docs/contribute/development.md).
 
 ## Before you open a pull request
 

@@ -4,9 +4,9 @@ Instructions for every contributor, human or agent. Read this file completely be
 `GEMINI.md` import it (`@AGENTS.md`); every other agent reads it directly. If prose here conflicts with live code or
 automated gates, the code and gates win; update this file in a follow-up.
 
-**Status: planning.** There is no Go code yet. Concepts and screens come first (`docs/concepts/`, `docs/screens/`),
-then code. Gates and `just` recipes named below are being built in the milestone `phase-0-foundation`. Until a gate
-exists, follow its rule by hand.
+**Status: planning.** The binary only prints its version. Concepts and screens come first (`docs/concepts/`,
+`docs/screens/`), then code. The gates named below are being built in the milestone `phase-0-foundation`. Until a
+gate exists, follow its rule by hand.
 
 ## What this is
 
@@ -84,8 +84,17 @@ Planned limits, enforced by gates in `tools/gates/` (written in Go), `just lint`
 
 ## Build and test
 
-Planned `just` recipes, same names as in the maintainer's other projects: `build`, `run`, `fmt`, `lint`, `lint-all`,
-`test`, `ready` (lint and test, before every PR), `fuzz`, `coverage`. Run `just` to list what exists today.
+```sh
+just build        # work/bin/mirror, with the Go version that go.mod pins
+just run version  # build, then run with arguments
+just fmt          # gofmt
+just lint         # formatting and go vet (lint-all: every supported platform)
+just test         # go test
+just ready        # lint and test: before every pull request
+just              # list all recipes (build-all, fuzz, coverage)
+```
+
+Setup and details: [docs/contribute/development.md](docs/contribute/development.md).
 
 ## Contributing
 
@@ -109,7 +118,8 @@ Planned `just` recipes, same names as in the maintainer's other projects: `build
 | `docs/maintain/` | maintainer runbooks; [coordination.md](docs/maintain/coordination.md) for multi-agent work |
 | `tools/agent_files/` | source of the agent skills; copies live in `.agents/skills/`, `.claude/skills/`, `.github/skills/` |
 | `tools/gates/` | gate programs in Go (planned) |
-| `cmd/mirror/`, `internal/` | the binary and its packages (planned) |
+| `cmd/mirror/` | the command line and `main` |
+| `internal/` | the packages of the server (planned) |
 | `api/openapi.yaml` | schema of the admin API (planned) |
 | `work/` | scratch, builds, local toolchains; ignored by git |
 

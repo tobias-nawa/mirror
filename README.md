@@ -2,7 +2,7 @@
 
 A security-first mirror for software dependencies. Self-hosted, written in Go, MIT licensed.
 
-**Status: planning.** There is no code and no release yet. Do not use it.
+**Status: planning.** The binary only prints its version, and there is no release yet. Do not use it.
 
 ## What it will do
 
