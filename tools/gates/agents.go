@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -58,7 +59,40 @@ func gateAgents(r *repo) []finding {
 			}
 		}
 	}
-	return append(out, r.checkInstructionFiles()...)
+	out = append(out, r.checkInstructionFiles()...)
+	return append(out, r.hiddenContent()...)
+}
+
+// hiddenRE finds text a reviewer does not see in the rendered page but an agent reads: HTML comments, Markdown
+// reference comments, elements that hide their text, and Unicode escapes that a parser turns into characters.
+var hiddenRE = regexp.MustCompile(`(?i)<!--|^\[//\]:|<[^>]*\shidden\b|display\s*:\s*none|font-size\s*:\s*0|\\u[0-9a-f]{4}`)
+
+// agentFacing names the files agents load as instructions. The skill copies equal their source, which is checked.
+func agentFacing(p string) bool {
+	switch path.Base(p) {
+	case "AGENTS.md", "CLAUDE.md", "GEMINI.md", ".aider.conf.yml":
+		return true
+	}
+	return path.Dir(p) == skillSource
+}
+
+// hiddenContent refuses hidden text in agent-facing files. An agent reads these with the authority of its own
+// instructions, so text that renders as nothing is an attack until shown otherwise. Invisible characters are refused
+// in every file by the gate ascii.
+func (r *repo) hiddenContent() []finding {
+	var out []finding
+	for _, p := range r.files {
+		if !agentFacing(p) {
+			continue
+		}
+		data, _ := r.read(p)
+		for i, line := range strings.Split(string(data), "\n") {
+			if hiddenRE.MatchString(line) {
+				out = append(out, finding{p, i + 1, "hidden content in a file that agents read as instructions"})
+			}
+		}
+	}
+	return out
 }
 
 func (r *repo) checkSkill(name string) []finding {

@@ -11,6 +11,7 @@
 //	go run ./tools/gates commit-msg <file>    one commit message (git hook)
 //	go run ./tools/gates commits <range>      every commit message of a range such as origin/main..HEAD
 //	go run ./tools/gates issue-form <file>    compare an issue text with the issue forms
+//	go run ./tools/gates coverage <profile> [base]  coverage floor, and changed lines against a base ref
 //	go run ./tools/gates tool <name> [args]   run a tool pinned in tools/pins.txt
 package main
 
@@ -35,10 +36,13 @@ var repoGates = []gate{
 	{"conflicts", "no merge conflict markers", gateConflicts},
 	{"private", "no home paths, private IP addresses, email addresses, or session ids", gatePrivate},
 	{"spdx", "copyright and license header in every source file", gateSPDX},
-	{"size", "file length 500, function length 80, cyclomatic complexity 15", gateSize},
+	{"size", "file 500 lines; function 80 lines, complexity 15, 6 parameters, nesting depth 5", gateSize},
+	{"dirsize", "at most 60 files in a source directory", gateDirSize},
+	{"comments", "TODO(#n) only, no banner comments, no commented-out code", gateComments},
 	{"tree", "no symlinks, no paths that differ only in case", gateTree},
 	{"links", "relative Markdown links and anchors resolve", gateLinks},
-	{"agents", "skill copies in sync, pointer files, size budgets", gateAgents},
+	{"agents", "skill copies in sync, pointer files, size budgets, no hidden content", gateAgents},
+	{"workflows", "no status writes, self-hosted runners, event data in run, or language models", gateWorkflows},
 	{"codeowners", "agent, CI, and tool files stay with the maintainer", gateCodeowners},
 	{"deps", "dependencies pinned and listed with their license", gateDeps},
 }
@@ -47,7 +51,7 @@ const (
 	exitOK      = 0
 	exitFail    = 1
 	exitUsage   = 2
-	usageErrMsg = "usage: gates all | list | <gate> | agents-sync | pr-title | pr-text | commit-msg | commits | issue-form | tool"
+	usageErrMsg = "usage: gates all | list | <gate> | agents-sync | pr-title | pr-text | commit-msg | commits | issue-form | coverage | tool"
 )
 
 func main() {
@@ -137,6 +141,8 @@ func repoCommand(r *repo, args []string, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 		return report(stderr, "commits", checkCommits(r.root, args[1]))
+	case "coverage":
+		return coverageCommand(r, args[1:], stdout, stderr)
 	case "issue-form":
 		if len(args) != 2 {
 			fmt.Fprintln(stderr, "usage: gates issue-form <file>")

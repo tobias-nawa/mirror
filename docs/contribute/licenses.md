@@ -25,10 +25,11 @@ These run on a developer machine and in CI. They are not part of the binary.
 | `github.com/rhysd/actionlint/cmd/actionlint` | `tools/pins.txt` | MIT | checks workflow files |
 | `golang.org/x/vuln/cmd/govulncheck` | `tools/pins.txt` | BSD-3-Clause | finds known vulnerabilities in Go code |
 | `zizmor` | `tools/requirements.txt` | MIT | audits the workflow files |
+| `shellcheck-py` | `tools/requirements.txt` | MIT | checks shell scripts; the wrapper is MIT, ShellCheck itself is GPL-3.0 and runs as a separate program |
 
 The go command builds each tool from its module at the pinned version and checks the module and its own dependencies
-against the Go checksum database. `zizmor` is not a Go tool; pip installs its wheel and refuses a file whose hash is
-not in `tools/requirements.txt`. `just`, `git`, `bash`, and `python3` come from the developer's system and are not
+against the Go checksum database. `zizmor` and ShellCheck are not Go tools; pip installs their wheels and refuses a file whose
+hash is not in `tools/requirements.txt`. `just`, `git`, `bash`, and `python3` come from the developer's system and are not
 pinned.
 
 ## Workflow actions

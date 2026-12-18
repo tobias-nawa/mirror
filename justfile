@@ -63,9 +63,9 @@ lint:
     {{gates}} commits {{base}}..HEAD
     {{gates}} tool gitleaks git --pre-commit --staged --redact --no-banner
 
-# lint, plus go vet for every supported platform, secrets in the whole history, known vulnerabilities, workflows
+# lint, plus go vet for every platform, secrets in the whole history, vulnerabilities, workflows, shell scripts
 [group('check')]
-lint-all: lint
+lint-all: lint && workflows shellcheck
     for p in {{platforms}}; do \
       echo "vet $p"; GOOS=${p%/*} GOARCH=${p#*/} go vet ./...; \
     done
@@ -78,12 +78,21 @@ lint-all: lint
 agents:
     {{gates}} agents-sync
 
-# Audit the workflow files with zizmor, as CI does (needs python3; installs the hash-pinned wheel into work/zizmor)
+# Tools that are not written in Go, from the hash-pinned wheels in tools/requirements.txt (needs python3)
+[private]
+pytools:
+    test -d work/pytools || python3 -m venv work/pytools
+    work/pytools/bin/pip install --quiet --disable-pip-version-check --require-hashes --no-deps --only-binary :all: -r tools/requirements.txt
+
+# Audit the workflow files with zizmor, as CI does (needs python3)
 [group('check')]
-workflows:
-    test -d work/zizmor || python3 -m venv work/zizmor
-    work/zizmor/bin/pip install --quiet --disable-pip-version-check --require-hashes --no-deps --only-binary :all: -r tools/requirements.txt
-    work/zizmor/bin/zizmor --no-progress --pedantic --strict-collection --offline .
+workflows: pytools
+    work/pytools/bin/zizmor --no-progress --pedantic --strict-collection --offline .
+
+# Check the shell scripts and git hooks with ShellCheck, as CI does (needs python3)
+[group('check')]
+shellcheck: pytools
+    git ls-files -z -- '*.sh' '*.bash' '.githooks/*' | xargs -0 work/pytools/bin/shellcheck
 
 # Run `just lint` before every commit and check every commit message (sets core.hooksPath for this clone)
 [group('check')]
@@ -100,9 +109,14 @@ commit-msg file:
 test:
     go test -count=1 ./...
 
-# lint and test: run this before every pull request
+# Run the tests with the race detector (needs a C compiler; the binary itself is still built without cgo)
 [group('check')]
-ready: lint test
+test-race:
+    CGO_ENABLED=1 go test -race -count=1 ./...
+
+# lint, tests, and coverage of your changes: run this before every pull request
+[group('check')]
+ready: lint (coverage base)
 
 # Run every fuzz target for a number of seconds each: just fuzz 60
 [group('check')]
@@ -116,9 +130,9 @@ fuzz seconds="30":
     done; \
     if [ "$found" = 0 ]; then echo "no fuzz targets yet"; fi
 
-# Statement coverage of the tests, total in the last line
+# Run the tests and check coverage: the floor, and with a base ref 80% of the changed lines (just coverage origin/main)
 [group('check')]
-coverage:
+coverage ref="":
     mkdir -p work
     go test -count=1 -coverprofile=work/coverage.out ./...
-    go tool cover -func=work/coverage.out | tail -n 1
+    {{gates}} coverage work/coverage.out {{ref}}

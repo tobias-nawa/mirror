@@ -5,7 +5,7 @@ The [project README](../README.md) comes first. The rules for contributors and a
 
 | Audience | Folder | Pages |
 |---|---|---|
-| Contributors | [contribute/](contribute/) | [development](contribute/development.md), [workflow](contribute/workflow.md), [style](contribute/style.md), [licenses](contribute/licenses.md), [GitHub settings](contribute/github.md) |
+| Contributors | [contribute/](contribute/) | [development](contribute/development.md), [workflow](contribute/workflow.md), [style](contribute/style.md), [testing](contribute/testing.md), [licenses](contribute/licenses.md), [GitHub settings](contribute/github.md) |
 | Maintainers | [maintain/](maintain/) | [coordination](maintain/coordination.md) |
 | Everyone | [concepts/](concepts/) | [overview, terms, and threat model](concepts/01-overview.md) |
 | Everyone | [decisions/](decisions/) | [index of decision records](decisions/README.md) |
