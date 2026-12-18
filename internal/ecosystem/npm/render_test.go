@@ -118,7 +118,8 @@ func TestRenderAbbreviated(t *testing.T) {
 	doc := pkgDoc(t, "p", map[string]string{"latest": "1.0.0"}, nil,
 		ver{v: "1.0.0", time: tOld, extra: map[string]any{"scripts": map[string]any{"install": "node-gyp rebuild"},
 			"dependencies": map[string]any{"a": "^1.0.0"}, "readme": "long", "os": []string{"linux"}}},
-		ver{v: "0.9.0", time: tOld, extra: map[string]any{"hasInstallScript": false}},
+		ver{v: "0.9.0", time: tOld, extra: map[string]any{"hasInstallScript": false,
+			"bundleDependencies": []string{"a"}, "dependencies": map[string]any{"a": "github:u/a"}}},
 	)
 	out, err := renderDoc(t, doc, "p", corgi, nil)
 	if err != nil {

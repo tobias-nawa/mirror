@@ -18,7 +18,8 @@ const maxPathLen = 2*maxNameLen + maxVersionLen + 16
 // checkName checks a package name with the rules that validate-npm-package-name 7.0.2 applies to old packages
 // (lib/index.js, validForOldPackages): not empty, no leading ".", "-", or "_", not "node_modules" or "favicon.ico",
 // and only the characters that encodeURIComponent leaves as they are, except the one "/" of a scoped name, whose
-// scope and name are not empty and whose name does not start with ".". Capital letters stay: older packages have
+// scope and name are not empty and do not start with ".". validate-npm-package-name allows a scope such as ".."
+// for old packages; mirror refuses it, so no name holds a path element "." or "..". Capital letters stay: older packages have
 // them, and the registry keeps such a name apart from its lower-case form.
 func checkName(name string) bool {
 	if name == "" || len(name) > maxNameLen {
@@ -33,7 +34,8 @@ func checkName(name string) bool {
 	}
 	if rest, ok := strings.CutPrefix(name, "@"); ok {
 		scope, pkg, found := strings.Cut(rest, "/")
-		return found && scope != "" && pkg != "" && pkg[0] != '.' && uriSafe(scope) && uriSafe(pkg)
+		return found && scope != "" && pkg != "" && scope[0] != '.' && pkg[0] != '.' && uriSafe(scope) &&
+			uriSafe(pkg)
 	}
 	return uriSafe(name)
 }

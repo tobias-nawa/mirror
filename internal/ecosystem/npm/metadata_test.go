@@ -131,12 +131,64 @@ func TestInstallScript(t *testing.T) {
 		{`"HasInstallScript":true`, false},
 		{`"gypfile":true`, true},
 		{`"gypfile":false`, false},
+		{`"bundleDependencies":["evil"],"dependencies":{"evil":"1.0.0"}`, true},
+		{`"bundledDependencies":["evil"]`, true},
+		{`"bundleDependencies":true`, true},
+		{`"bundleDependencies":false`, false},
+		{`"_hasShrinkwrap":true`, true},
+		{`"_hasShrinkwrap":false`, false},
+		{`"dependencies":{"x":"github:attacker/x"}`, true},
+		{`"optionalDependencies":{"x":"git+https://attacker.example/x.git"}`, true},
+		{`"peerDependencies":{"x":"https://attacker.example/x.tgz"}`, true},
+		{`"dependencies":{"x":"^1.2.3","y":"latest","z":"npm:@s/z@~2"}`, false},
+		{`"devDependencies":{"x":"github:attacker/x"}`, false},
 	}
 	for _, tt := range tests {
 		raw := `{"name":"p","version":"1.0.0","dist":{"tarball":"https://r.example/p.tgz"},` + tt.extra + `}`
 		v, ok := readVersion([]byte(raw), "p", "1.0.0")
 		if !ok || v.InstallScript != tt.want {
 			t.Errorf("%s: ok %v, flag %v, want %v", tt.extra, ok, v.InstallScript, tt.want)
+		}
+	}
+}
+
+func TestExternalSources(t *testing.T) {
+	tests := []struct {
+		extra string
+		want  bool
+	}{
+		{`"dependencies":{"a":"^1.0.0","b":"1.x || >=2.5.0 <3","c":"latest","d":"","e":"*","f":"1.0.0 - 2.0.0"}`,
+			false},
+		{`"dependencies":null`, false},
+		{`"dependencies":{"a":"npm:b@^1"}`, false},
+		{`"dependencies":{"a":"NPM:@s/b"}`, false},
+		{`"dependencies":{"a":"github:u/r"}`, true},
+		{`"dependencies":{"a":"u/r"}`, true},
+		{`"dependencies":{"a":"git+ssh://git@host:u/r.git"}`, true},
+		{`"dependencies":{"a":"https://h.example/a.tgz"}`, true},
+		{`"dependencies":{"a":"file:../a"}`, true},
+		{`"dependencies":{"a":"./a"}`, true},
+		{`"dependencies":{"a":".a"}`, true},
+		{`"dependencies":{"a":"a.tgz"}`, true},
+		{`"dependencies":{"a":"a.TAR.GZ"}`, true},
+		{`"dependencies":{"a":"a.tar"}`, true},
+		{`"dependencies":{"a":"c:\\a"}`, true},
+		{`"dependencies":{"a":"npm:b@github:u/r"}`, true},
+		{`"dependencies":{"a":"npm:b@npm:c@1"}`, true},
+		{`"dependencies":{"a":"npm:../b"}`, true},
+		{`"dependencies":{"a":"npm:"}`, true},
+		{`"dependencies":{"a":1}`, true},
+		{`"dependencies":["a"]`, true},
+		{`"optionalDependencies":"x"`, true},
+		{`"_hasShrinkwrap":true`, true},
+		{`"devDependencies":{"a":"github:u/r"}`, false},
+	}
+	for _, tt := range tests {
+		raw := `{"name":"p","version":"1.0.0","dist":{"tarball":"https://r.example/p.tgz"},` + tt.extra + `}`
+		v, ok := readVersion([]byte(raw), "p", "1.0.0")
+		if !ok || v.ExternalSources != tt.want || tt.want && !v.InstallScript {
+			t.Errorf("%s: ok %v, external %v, flag %v, want %v", tt.extra, ok, v.ExternalSources, v.InstallScript,
+				tt.want)
 		}
 	}
 }

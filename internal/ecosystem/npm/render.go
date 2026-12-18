@@ -38,9 +38,8 @@ var abbreviatedFields = map[string]bool{
 
 // shown is a version that the answer may list: decided, not hidden, and with a hash.
 type shown struct {
-	sv            semver
-	path, hash    string
-	installScript bool
+	sv         semver
+	path, hash string
 }
 
 // Render writes the package document in the form of req. It lists only the versions of md that are not hidden and
@@ -92,7 +91,7 @@ func shownVersions(md ecosystem.Metadata, name string, hidden map[string]bool) m
 		}
 		for _, h := range v.Files[0].Hashes {
 			if h.Algorithm == HashSHA512 && len(h.Value) == 2*sha512Size {
-				out[v.Version] = shown{sv: sv, path: path, hash: h.Value, installScript: v.InstallScript}
+				out[v.Version] = shown{sv: sv, path: path, hash: h.Value}
 			}
 		}
 	}
@@ -184,7 +183,8 @@ func (r *renderer) versions(dec *json.Decoder) error {
 }
 
 // version rewrites one version object: dist.tarball points to mirror and dist.integrity is the checked hash. The
-// abbreviated form keeps its fields only and states hasInstallScript from the flag that mirror computed.
+// abbreviated form keeps its fields only and states hasInstallScript when the version has lifecycle scripts, as
+// the registry does; the wider flag of the policy is not written there.
 func (r *renderer) version(raw json.RawMessage, s shown) ([]byte, error) {
 	m, ok := object(raw)
 	dist, distOK := object(m["dist"])
@@ -201,12 +201,13 @@ func (r *renderer) version(raw json.RawMessage, s shown) ([]byte, error) {
 		return nil, err
 	}
 	if r.form == FormAbbreviated {
+		scripts := lifecycleScripts(m)
 		for k := range m {
 			if !abbreviatedFields[k] {
 				delete(m, k)
 			}
 		}
-		if s.installScript {
+		if scripts {
 			m["hasInstallScript"] = json.RawMessage("true")
 		}
 	}

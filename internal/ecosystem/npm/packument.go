@@ -212,18 +212,28 @@ func readVersion(raw json.RawMessage, name, key string) (ecosystem.Version, bool
 		}
 	}
 	return ecosystem.Version{
-		Package:       name,
-		Version:       key,
-		Files:         []ecosystem.File{file},
-		InstallScript: installScript(m),
+		Package:         name,
+		Version:         key,
+		Files:           []ecosystem.File{file},
+		InstallScript:   installScript(m),
+		ExternalSources: externalSources(m),
 	}, true
 }
 
-// installScript reports the install script flag: npm runs the preinstall, install, and postinstall scripts of a
-// package from the registry, and takes hasInstallScript as the same flag (@npmcli/arborist 9.7.0, lib/node.js,
-// hasInstallScript). The values count as in JavaScript: an empty string is false. gypfile true marks a package
-// that npm builds with node-gyp at install (lib/arborist/rebuild.js).
+// installScript reports the install script flag: the version runs code at install that the policy should see.
+// That is a lifecycle script, a bundled dependency, or code that npm fetches without mirror (externalSources).
+// npm builds every bundled package, which runs its install scripts, and mirror never sees the metadata of a
+// bundled package (@npmcli/arborist 9.7.0, lib/arborist/rebuild.js, rebuildBundle).
 func installScript(m map[string]json.RawMessage) bool {
+	return lifecycleScripts(m) || truthy(m["bundleDependencies"]) || truthy(m["bundledDependencies"]) ||
+		externalSources(m)
+}
+
+// lifecycleScripts reports the scripts of the version itself: npm runs the preinstall, install, and postinstall
+// scripts of a package from the registry, and takes hasInstallScript as the same flag (@npmcli/arborist 9.7.0,
+// lib/node.js, hasInstallScript). The values count as in JavaScript: an empty string is false. gypfile true marks
+// a package that npm builds with node-gyp at install (lib/arborist/rebuild.js).
+func lifecycleScripts(m map[string]json.RawMessage) bool {
 	if truthy(m["hasInstallScript"]) || truthy(m["gypfile"]) {
 		return true
 	}

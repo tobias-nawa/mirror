@@ -167,3 +167,29 @@ func allowedTop(k, form string) bool {
 	}
 	return fullMembers[k] && form == FormFull
 }
+
+// FuzzRegistrySpec feeds dependency specs to registrySpec. An accepted spec outside an alias holds no character
+// that npm-package-arg reads as a folder, a file, git, or a URL.
+func FuzzRegistrySpec(f *testing.F) {
+	for _, s := range []string{"^1.2.3", "latest", "npm:@s/b@~2", "github:u/r", "u/r", "file:.", "a.tgz", ".x",
+		"npm:b@npm:c"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, spec string) {
+		if !registrySpec(spec) {
+			return
+		}
+		rest, alias := cutPrefixFold(spec, "npm:")
+		if alias {
+			if strings.ContainsAny(rest[min(len(rest), 1):], ":\\") {
+				t.Fatalf("accepted alias %q", spec)
+			}
+			return
+		}
+		l := strings.ToLower(strings.TrimSpace(spec))
+		if strings.ContainsAny(spec, ":/\\") || strings.HasPrefix(l, ".") || strings.HasSuffix(l, ".tgz") ||
+			strings.HasSuffix(l, ".tar") {
+			t.Fatalf("accepted %q", spec)
+		}
+	})
+}
