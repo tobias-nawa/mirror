@@ -17,6 +17,10 @@ bin := "work/bin/mirror" + exe
 version := env("MIRROR_VERSION", "dev")
 commit := `git rev-parse --short=12 HEAD 2>/dev/null || echo unknown`
 ldflags := "-X main.version=" + version + " -X main.commit=" + commit
+# The gates of tools/gates: every rule of AGENTS.md that a program can check.
+gates := "go run ./tools/gates"
+# Branch whose commits `just lint` compares yours against (origin/main, else main).
+base := `git rev-parse --verify -q origin/main >/dev/null && echo origin/main || echo main`
 # Platforms that `just build-all` and `just lint-all` cover.
 platforms := "linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64"
 
@@ -49,19 +53,40 @@ run *args: build
 fmt:
     gofmt -w $(git ls-files -co --exclude-standard '*.go')
 
-# Fast checks: formatting and go vet
+# Fast checks: formatting, go vet, the gates, your commit messages, and secrets in staged changes
 [group('check')]
 lint:
     @unformatted=$(gofmt -l $(git ls-files -co --exclude-standard '*.go')); \
       if [ -n "$unformatted" ]; then echo "not formatted (run: just fmt):"; echo "$unformatted"; exit 1; fi
     go vet ./...
+    {{gates}} all
+    {{gates}} commits {{base}}..HEAD
+    {{gates}} tool gitleaks git --pre-commit --staged --redact --no-banner
 
-# lint, plus go vet for every supported platform
+# lint, plus go vet for every supported platform, secrets in the whole history, known vulnerabilities, workflows
 [group('check')]
 lint-all: lint
     for p in {{platforms}}; do \
       echo "vet $p"; GOOS=${p%/*} GOARCH=${p#*/} go vet ./...; \
     done
+    {{gates}} tool gitleaks git --redact --no-banner
+    {{gates}} tool govulncheck ./...
+    if ls .github/workflows/*.y*ml >/dev/null 2>&1; then {{gates}} tool actionlint; fi
+
+# Write the skill copies from tools/agent_files/ into the three agent folders
+[group('check')]
+agents:
+    {{gates}} agents-sync
+
+# Run `just lint` before every commit and check every commit message (sets core.hooksPath for this clone)
+[group('check')]
+hooks:
+    git config core.hooksPath .githooks
+
+# Called by .githooks/commit-msg
+[private]
+commit-msg file:
+    @{{gates}} commit-msg {{file}}
 
 # Run the tests
 [group('check')]

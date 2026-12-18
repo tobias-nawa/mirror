@@ -1,0 +1,6 @@
+#!/bin/sh
+# Copyright the mirror contributors.
+# SPDX-License-Identifier: MIT
+#
+# Enabled by `just hooks`. Runs the fast checks before a commit is made.
+exec just lint

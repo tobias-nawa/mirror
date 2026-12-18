@@ -77,7 +77,7 @@ The squash merge keeps this text, so write it as the permanent record of the cha
 
 ## Before you push
 
-Run `just ready` (formatting, `go vet`, and tests) and fix what it reports. Never weaken a test or a gate to make it
+Run `just ready` (formatting, `go vet`, gates, and tests) and fix what it reports. Never weaken a test or a gate to make it
 pass. Update the docs the change affects in the same pull request. Scratch files stay in `work/tmp/`.
 
 ## Merge
@@ -92,12 +92,8 @@ How several agent sessions share this work: [coordination](../maintain/coordinat
 
 ## Current state
 
-The repository is in the planning phase. Some of the process above is enforced by hand until the work in the
-milestone `phase-0-foundation` lands.
+The repository is in the planning phase. Part of the process above is still followed by convention.
 
-- Continuous integration checks are not set up yet (issue #6). Today `just ready` on your machine is the only
-  check, so run it every time.
-- Branch protection on `main` is not set up yet (issue #8). The squash-merge and review rules above are followed by
-  convention until then.
-- The gates named in `AGENTS.md` (file size, link checks, commit trailers, and others) are planned (issue #5). Follow their rules
-  by hand.
+- The gates run on your machine: `just ready`, and on every commit after `just hooks`.
+- Continuous integration is not set up yet (issue #6), so nothing checks a pull request on GitHub.
+- Branch protection on `main` is not set up yet (issue #8).

@@ -1,0 +1,205 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+// Command gates checks the rules of AGENTS.md that a program can check. It uses only the standard library.
+//
+//	go run ./tools/gates all                  every repository gate
+//	go run ./tools/gates <gate>               one gate; `list` prints the names
+//	go run ./tools/gates agents-sync          write the skill copies
+//	go run ./tools/gates pr-title [title]     title from the argument or $PR_TITLE
+//	go run ./tools/gates pr-text [file]       text from the file or $PR_BODY, title from $PR_TITLE
+//	go run ./tools/gates commit-msg <file>    one commit message (git hook)
+//	go run ./tools/gates commits <range>      every commit message of a range such as origin/main..HEAD
+//	go run ./tools/gates tool <name> [args]   run a tool pinned in tools/pins.txt
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+type gate struct {
+	name string
+	doc  string
+	run  func(*repo) []finding
+}
+
+var repoGates = []gate{
+	{"ascii", "printable ASCII and LF only: no em dashes, hidden characters, or CRLF", gateASCII},
+	{"english", "no German text", gateEnglish},
+	{"conflicts", "no merge conflict markers", gateConflicts},
+	{"private", "no home paths, private IP addresses, email addresses, or session ids", gatePrivate},
+	{"spdx", "copyright and license header in every source file", gateSPDX},
+	{"size", "file length 500, function length 80, cyclomatic complexity 15", gateSize},
+	{"tree", "no symlinks, no paths that differ only in case", gateTree},
+	{"links", "relative Markdown links and anchors resolve", gateLinks},
+	{"agents", "skill copies in sync, pointer files, size budgets", gateAgents},
+	{"codeowners", "agent, CI, and tool files stay with the maintainer", gateCodeowners},
+	{"deps", "dependencies pinned and listed with their license", gateDeps},
+}
+
+const (
+	exitOK      = 0
+	exitFail    = 1
+	exitUsage   = 2
+	usageErrMsg = "usage: gates all | list | <gate> | agents-sync | pr-title | pr-text | commit-msg | commits | tool"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, usageErrMsg)
+		return exitUsage
+	}
+	if args[0] == "list" {
+		for _, g := range repoGates {
+			fmt.Fprintf(stdout, "%-11s %s\n", g.name, g.doc)
+		}
+		return exitOK
+	}
+	if problems, handled := inputCheck(args); handled {
+		return report(stderr, args[0], problems)
+	}
+	root, err := git(".", "rev-parse", "--show-toplevel")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitFail
+	}
+	r, err := loadRepo(strings.TrimSpace(root))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitFail
+	}
+	return repoCommand(r, args, stdout, stderr)
+}
+
+// inputCheck handles the commands that check a text instead of the repository.
+func inputCheck(args []string) (problems []string, handled bool) {
+	arg := ""
+	if len(args) > 1 {
+		arg = args[1]
+	}
+	switch args[0] {
+	case "pr-title":
+		if arg == "" {
+			arg = os.Getenv("PR_TITLE")
+		}
+		return checkTitle(arg), true
+	case "pr-text":
+		body := os.Getenv("PR_BODY")
+		if arg != "" {
+			data, err := os.ReadFile(arg)
+			if err != nil {
+				return []string{err.Error()}, true
+			}
+			body = string(data)
+		}
+		return checkBody(os.Getenv("PR_TITLE"), body), true
+	case "commit-msg":
+		data, err := os.ReadFile(arg)
+		if err != nil {
+			return []string{err.Error()}, true
+		}
+		return checkCommitMessage(string(data)), true
+	}
+	return nil, false
+}
+
+func report(stderr io.Writer, name string, problems []string) int {
+	for _, p := range problems {
+		fmt.Fprintf(stderr, "[%s] %s\n", name, p)
+	}
+	if len(problems) > 0 {
+		return exitFail
+	}
+	return exitOK
+}
+
+func repoCommand(r *repo, args []string, stdout, stderr io.Writer) int {
+	switch args[0] {
+	case "agents-sync":
+		if err := syncAgents(r); err != nil {
+			fmt.Fprintln(stderr, err)
+			return exitFail
+		}
+		return exitOK
+	case "commits":
+		if len(args) != 2 {
+			fmt.Fprintln(stderr, "usage: gates commits <range>")
+			return exitUsage
+		}
+		return report(stderr, "commits", checkCommits(r.root, args[1]))
+	case "tool":
+		if len(args) < 2 {
+			fmt.Fprintln(stderr, "usage: gates tool <name> [args]")
+			return exitUsage
+		}
+		return toolExit(runTool(r, args[1], args[2:]), stderr)
+	}
+	return runGates(r, args[0], stdout, stderr)
+}
+
+func toolExit(err error, stderr io.Writer) int {
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return exitOK
+	case errors.As(err, &exit):
+		return exit.ExitCode()
+	}
+	fmt.Fprintln(stderr, err)
+	return exitFail
+}
+
+// checkCommits validates every commit message of a range.
+func checkCommits(root, rng string) []string {
+	out, err := git(root, "log", "--format=%h%x01%B%x00", rng)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	var problems []string
+	for _, entry := range strings.Split(out, "\x00") {
+		hash, msg, ok := strings.Cut(strings.TrimSpace(entry), "\x01")
+		if !ok {
+			continue
+		}
+		for _, p := range checkCommitMessage(msg) {
+			problems = append(problems, hash+": "+p)
+		}
+	}
+	return problems
+}
+
+// runGates runs one gate, or all of them, and prints the findings as path:line: [gate] message.
+func runGates(r *repo, name string, stdout, stderr io.Writer) int {
+	total, matched := 0, false
+	for _, g := range repoGates {
+		if name != "all" && name != g.name {
+			continue
+		}
+		matched = true
+		for _, f := range g.run(r) {
+			total++
+			fmt.Fprintf(stderr, "%s [%s]\n", f, g.name)
+		}
+	}
+	if !matched {
+		fmt.Fprintf(stderr, "unknown gate %q\n%s\n", name, usageErrMsg)
+		return exitUsage
+	}
+	if total > 0 {
+		fmt.Fprintf(stderr, "%d finding(s)\n", total)
+		return exitFail
+	}
+	if name == "all" {
+		fmt.Fprintf(stdout, "gates: %d passed\n", len(repoGates))
+	}
+	return exitOK
+}

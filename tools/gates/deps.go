@@ -1,0 +1,154 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+)
+
+const (
+	pinsFile     = "tools/pins.txt"
+	licensesFile = "docs/contribute/licenses.md"
+)
+
+var (
+	usesRE    = regexp.MustCompile(`^\s*(?:-\s*)?uses:\s*([^\s#]+)\s*(#.*)?$`)
+	imageRE   = regexp.MustCompile(`^\s*(?:image|container):\s*([^\s#]+)`)
+	shaPinRE  = regexp.MustCompile(`^([\w.-]+/[\w.-]+)(?:/[\w./-]+)?@[0-9a-f]{40}$`)
+	semverRE  = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+	versionRE = regexp.MustCompile(`#\s*v\d`)
+)
+
+// pin is one line of tools/pins.txt: a tool that `go run` builds from a module at an exact version. The go command
+// checks the module against the checksum database.
+type pin struct {
+	name, module, version string
+	line                  int
+}
+
+func parsePins(text string) ([]pin, []finding) {
+	var pins []pin
+	var bad []finding
+	for i, line := range strings.Split(text, "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		module, version, ok := strings.Cut(fields[len(fields)-1], "@")
+		if len(fields) != 2 || !ok || !semverRE.MatchString(version) {
+			bad = append(bad, finding{pinsFile, i + 1, "the form is: name module@vX.Y.Z"})
+			continue
+		}
+		pins = append(pins, pin{fields[0], module, version, i + 1})
+	}
+	return pins, bad
+}
+
+// gateDeps requires that every dependency is pinned and listed with its license: Go modules, tools, workflow
+// actions, and container images.
+func gateDeps(r *repo) []finding {
+	licenses, err := r.read(licensesFile)
+	if err != nil {
+		return []finding{{licensesFile, 0, "missing"}}
+	}
+	listed := func(name string) bool { return strings.Contains(string(licenses), "`"+name+"`") }
+	var out []finding
+	if data, err := r.read(pinsFile); err == nil {
+		pins, bad := parsePins(string(data))
+		out = append(out, bad...)
+		for _, p := range pins {
+			if !listed(p.module) {
+				out = append(out, finding{pinsFile, p.line, p.module + " is not listed in " + licensesFile})
+			}
+		}
+	}
+	if data, err := r.read("go.mod"); err == nil {
+		for line, module := range goModRequires(string(data)) {
+			if !listed(module) {
+				out = append(out, finding{"go.mod", line, module + " is not listed in " + licensesFile})
+			}
+		}
+	}
+	for _, p := range r.files {
+		if strings.HasPrefix(p, ".github/") && hasExt(p, ".yml", ".yaml") {
+			data, _ := r.read(p)
+			out = append(out, workflowFindings(p, string(data), listed)...)
+		}
+	}
+	return out
+}
+
+// goModRequires returns the required module paths of a go.mod file by line number, indirect ones included: a
+// transitive dependency is code in the binary like any other.
+func goModRequires(text string) map[int]string {
+	out := map[int]string{}
+	inBlock := false
+	for i, line := range strings.Split(text, "\n") {
+		line, _, _ = strings.Cut(line, "//")
+		fields := strings.Fields(line)
+		switch {
+		case len(fields) == 2 && fields[0] == "require" && fields[1] == "(":
+			inBlock = true
+		case len(fields) == 1 && fields[0] == ")":
+			inBlock = false
+		case inBlock && len(fields) == 2:
+			out[i+1] = fields[0]
+		case len(fields) == 3 && fields[0] == "require":
+			out[i+1] = fields[1]
+		}
+	}
+	return out
+}
+
+// workflowFindings checks that actions are pinned by a full commit SHA with the version as a comment, and that
+// container images are pinned by digest. A tag can be moved to other code; a SHA cannot.
+func workflowFindings(p, text string, listed func(string) bool) []finding {
+	var out []finding
+	for i, line := range strings.Split(text, "\n") {
+		if m := usesRE.FindStringSubmatch(line); m != nil && !strings.HasPrefix(m[1], "./") {
+			ref := strings.Trim(m[1], `"'`)
+			pinned := shaPinRE.FindStringSubmatch(ref)
+			switch {
+			case strings.HasPrefix(ref, "docker://"):
+				if !strings.Contains(ref, "@sha256:") {
+					out = append(out, finding{p, i + 1, "container image is not pinned by @sha256 digest"})
+				}
+			case pinned == nil:
+				out = append(out, finding{p, i + 1, "action is not pinned by a full commit SHA"})
+			case !versionRE.MatchString(m[2]):
+				out = append(out, finding{p, i + 1, "add the version as a comment after the SHA: # v1.2.3"})
+			case !listed(pinned[1]):
+				out = append(out, finding{p, i + 1, pinned[1] + " is not listed in " + licensesFile})
+			}
+		}
+		if m := imageRE.FindStringSubmatch(line); m != nil && !strings.Contains(m[1], "@sha256:") {
+			out = append(out, finding{p, i + 1, "container image is not pinned by @sha256 digest"})
+		}
+	}
+	return out
+}
+
+// runTool runs a pinned tool with `go run module@version`, so no tool is installed by hand at a floating version.
+func runTool(r *repo, name string, args []string) error {
+	data, err := r.read(pinsFile)
+	if err != nil {
+		return err
+	}
+	pins, _ := parsePins(string(data))
+	for _, p := range pins {
+		if p.name != name {
+			continue
+		}
+		cmd := exec.Command("go", append([]string{"run", p.module + "@" + p.version}, args...)...)
+		cmd.Dir = r.root
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return cmd.Run()
+	}
+	return fmt.Errorf("tool %q is not in %s", name, pinsFile)
+}

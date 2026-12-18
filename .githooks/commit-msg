@@ -1,0 +1,6 @@
+#!/bin/sh
+# Copyright the mirror contributors.
+# SPDX-License-Identifier: MIT
+#
+# Enabled by `just hooks`. Checks the trailer rules of AGENTS.md on the commit message.
+exec just commit-msg "$1"
