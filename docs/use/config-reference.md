@@ -10,6 +10,7 @@ the admin web UI work together, and what happens on an error, is in
 ```sh
 mirror config init --output /etc/mirror/mirror.toml    # write the default file at the end of this page
 mirror config check --config /etc/mirror/mirror.toml   # check it, start nothing
+mirror config reload --check --config /etc/mirror/mirror.toml  # ask the running mirror whether it can reload it
 mirror config reload --config /etc/mirror/mirror.toml  # apply a changed file to the running mirror
 ```
 
@@ -139,7 +140,16 @@ The CA of mirror, used by every port in the mode `"mirror-ca"`
 | `log.level`, `log.format` | reload | |
 | `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]` | live | |
 
-What a reload checks and what a broken file does is in [configuration](../concepts/07-configuration.md#reload).
+`mirror config reload --check` asks the running mirror whether it can reload the file, and changes nothing.
+
+| Exit code of `mirror config reload --check` | Meaning |
+|---|---|
+| 0 | the file is valid, and a reload would apply it |
+| 1 | the file is not valid, or no mirror runs with this file |
+| 3 | the file is valid, and a key of the class restart has another value: restart mirror to apply it |
+
+`mirror config reload` itself ends with the same codes. What a reload checks and what a broken file does is in
+[configuration](../concepts/07-configuration.md#reload).
 
 ## Logging
 

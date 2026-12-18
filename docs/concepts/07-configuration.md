@@ -17,6 +17,7 @@ mirror user add alice --role admin             # create the first user
 mirror token create --kind pull --name ci-runner-1   # print a pull token for a pipeline, once
 mirror serve                                   # start
 mirror config ca                               # print the path and the fingerprint of the CA certificate
+mirror config reload --check                   # ask whether the running mirror can reload the file
 mirror config reload                           # apply a changed file to the running mirror
 ```
 
@@ -165,10 +166,14 @@ SHA-256 fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 |---|---|
 | A check fails, in step 1 or 2 | Nothing changes and the running settings stay in force. The findings name line, column, and reason. Exit code 1. |
 | A new listener cannot be opened, for example because the port is in use | Nothing changes, and the old listeners stay open. Exit code 1. |
-| A key that needs a restart has another value | The reload is refused as a whole and names the key. After a reload, the running settings always equal the file. |
+| A key that needs a restart has another value | The reload is refused as a whole and names the key. Exit code 3. After a reload, the running settings always equal the file. |
 | No mirror runs with this file | Exit code 1. |
 | The file is unchanged | `reloaded <path>: no change`, exit code 0. |
 
+- `mirror config reload --check` answers whether the running mirror can reload the file. It runs steps 1 and 2 and
+  stops: nothing is put in force, no listener is opened, and no audit log entry is written. The exit code is 0 if a
+  reload would work, 1 for a finding, and 3 if the file is valid and a key that needs a restart has another value. A
+  port that is in use shows only at the reload itself.
 - An `env:` reference is read from the environment of the running process, which a reload cannot change. A new value
   of the variable needs a restart; a `file:` reference is read again at every reload.
 - There is no signal for a reload: a signal cannot return the findings to the caller, and Windows has none. A service
@@ -236,12 +241,14 @@ of that document.
 | 0 | done |
 | 1 | the config is invalid, or the command could not do what was asked; stderr has the reason |
 | 2 | wrong usage: unknown command or flag, or a missing argument (the code the Go [`flag`](https://pkg.go.dev/flag#ErrorHandling) package uses) |
+| 3 | `mirror config reload` only, with and without `--check`: the file is valid, and a key that needs a restart has another value. Nothing changed; restart mirror to apply the file. |
 
 | Command | Does | Prints | Never prints |
 |---|---|---|---|
 | `mirror config init [--output <path>]` | Writes the commented default file with mode 0600. Without `--output` it writes to stdout. Exit 1 if the path exists; it never overwrites. | the path it wrote | a secret or a value of this machine; the file is the same everywhere |
 | `mirror config check [--skip-secrets]` | Runs every check of the start, including reading the secret references. Opens no port and no database, and contacts no upstream. `--skip-secrets` checks only the form of the references, for a machine that does not hold the secrets. | `ok: <path>, version 1, <n> mirrors`, or the findings; expired exemptions as warnings, which keep exit code 0 | a secret, also not in a finding |
 | `mirror config reload` | Applies a changed file to the running mirror, as [Reload](#reload) says. | `reloaded <path>: <n> keys changed`, then one line per key | a secret, also not as an old or new value |
+| `mirror config reload --check` | Asks the running mirror whether it can reload the file, and changes nothing. Exit 0: a reload would work. Exit 1: a finding, or no mirror runs with this file. Exit 3: the file is valid, and a restart is needed. | `can reload <path>: <n> keys would change`, then one line per key; or `restart needed`, then one line per key that needs it | a secret, also not as an old or new value |
 | `mirror config ca` | Prints where the CA certificate is. Exit 1 if no CA exists yet. | the path of the CA certificate and its SHA-256 fingerprint | the CA key or its content |
 | `mirror config show` | Prints the effective value of every setting from the file, the database, and the defaults. | one line per key: its path, its value, and `default`, `file`, or `database`; the output is a list, not a config file | a secret: it prints the reference, or `(set in the database)`; no user, token, or key file content |
 | `mirror token create --kind pull --name <name> [--mirror <name>]... [--expires <duration>]` | Creates a machine pull token for all mirrors, or for the named ones. It expires after `auth.token_expiry` unless `--expires` says otherwise. | the token on stdout and nothing else there; its ID and expiry on stderr | the token a second time: no command, log, or API shows it again |
@@ -269,7 +276,7 @@ a parser of mirror's own with no dependency. The rule is in [The format of the f
 |---|---|---|---|
 | The database holds a value and the file starts to set the same key | keep the database value unused, or delete it at start or reload with an audit log entry | a kept value comes back when the key leaves the file, possibly weaker than the default; a deleted value is lost when the key was added by mistake | delete it, so that removing a key from the file always leads to the default |
 | Commands for what is no setting, without the admin web UI and the admin API: read the audit log, the blocked versions, and the cache use; acknowledge an alert; evict a blob; delete a quarantined file; end a session | the admin API only, or commands that are not in the list above | with `web_ui` and `api` off in `[admin]` nobody can see who pulled a version; a deny entry needs no command, the file and a reload put it in force | add the commands in a separate issue, the audit log first |
-| How `mirror config reload` reaches the running mirror | through the database, like the other commands (open decision 3 of `docs/concepts/05-roles-and-auth.md`); a call to the admin API; a local socket or named pipe | the database needs no open port and no token and works the same on Linux, macOS, and Windows; the admin API fails with `api = false`; a socket is one more local interface to protect | through the database |
+| How `mirror config reload` reaches the running mirror | through the database, like the other commands (open decision 3 of `docs/concepts/05-roles-and-auth.md`); through the admin port, as a request to the admin API; a local socket or named pipe | the database works the same on Linux, macOS, and Windows, and needs no open port and no token; the admin port works the same on the three, needs a credential for the command, and fails with `admin.api = false`; a socket does not work the same: its file is protected by a file mode on Linux and macOS and by an access control list on Windows, and a named pipe exists only on Windows. A signal and a search for the process differ per system, so they are not options. | through the database |
 | A setting or list entry in the database, with the admin web UI and the admin API off | a start setting that makes mirror ignore every setting in the database (users and tokens stay), or a command that removes one | without either, an exemption or a mirror that was once added in the UI stays in force and only `mirror config show` reveals it | the start setting: the file is then the whole truth |
 | Name constraints on the CA certificate | none, or limit the CA to the names of `tls.names` | without them a stolen CA key signs a certificate for any name that a client of this mirror then trusts; whether the package clients and browsers enforce them is not tested | test with the real clients, then decide |
 | Port numbers | any three free ports | `repository.port`, `user.port`, and `admin.port` have no default until the decision; on Linux a port below 1024 needs an extra right to bind ([ip(7)](https://man7.org/linux/man-pages/man7/ip.7.html)) | three fixed ports above 1023 |
