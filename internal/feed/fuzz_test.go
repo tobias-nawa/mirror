@@ -101,7 +101,7 @@ func FuzzVersionKey(f *testing.F) {
 			if !ok {
 				continue
 			}
-			if again, ok := versionKey(typ, key); !ok || again != key {
+			if again, ok := typeKey(typ, key); !ok || again != key {
 				t.Fatalf("%s: key of %q is %q, its key is %q (%v)", typ, v, key, again, ok)
 			}
 		}

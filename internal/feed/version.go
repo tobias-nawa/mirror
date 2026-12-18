@@ -16,6 +16,12 @@ func versionKey(typ, v string) (string, bool) {
 	if len(v) > maxVersionLen {
 		return "", false
 	}
+	return typeKey(typ, v)
+}
+
+// typeKey is versionKey without the length limit. A key can be a few bytes longer than its version, because NuGet
+// adds missing zero parts.
+func typeKey(typ, v string) (string, bool) {
 	switch typ {
 	case "go":
 		// A Go version is "v" and a semantic version (https://go.dev/ref/mod#versions); OSV writes it without "v".
