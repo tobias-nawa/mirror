@@ -10,7 +10,7 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 
 | # | Check | Input | Result | Lifted by |
 |---|---|---|---|---|
-| 0 | Policy | the stored policy of the mirror | it cannot be read, or a later check cannot finish: block `policy-unavailable` | nothing |
+| 0 | Confirmation and policy | the confirmation this node holds and its age; the stored policy of the mirror | the node holds no confirmation that is fresh: the request gets the error `no-quorum`. The policy cannot be read, or a later check cannot finish: block `policy-unavailable` | nothing |
 | 1 | Private namespace | package name; the private namespaces of the package type (`types.<type>.private_namespaces`); the mirror named for the namespace, if any | the name matches and this mirror is not the one named for the namespace: block `private-namespace`, and mirror sends no request to the upstream. On the named mirror the check passes | nothing |
 | 2 | Deny list | package name, version; the deny entries (`policy.deny`) of the package type and of the mirror | an entry matches: block `deny-list` | nothing |
 | 3 | Malware feed | package name, version; the feed entries; the time of the last feed read | the version is listed: block `malware`, and its cached files go to quarantine. A release of this exact version that is in force on the mirror makes the check pass. Not listed, and the feed data is missing or older than the maximum feed age (`feed.max_age`): block `feed-unavailable` | a release of the exact version |
@@ -21,6 +21,11 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 | 8 | Publish time | the publish time in the upstream metadata | there is none: block `publish-time-missing` | allow entry, exemption, dry run |
 | 9 | Cooldown | publish time; the effective cooldown (`policy.cooldown`); the current time | the age is below the cooldown: block `cooldown-active`. Otherwise: serve `ok` | allow entry, exemption, dry run |
 
+- A node decides a package request only while it holds a confirmation that is at most 5 seconds old by default
+  ([decision 0037](../decisions/0037-a-node-serves-only-with-a-fresh-confirmation.md)). Without one it
+  decides nothing: every package request, also for a version list, gets the error `no-quorum`. A single node confirms
+  itself, so the check always passes there. The cluster is the matter of
+  [#110](https://github.com/tobias-nawa/mirror/issues/110).
 - A private namespace is blocked on every mirror by default. `policy.serve_private_namespaces` on one mirror names
   the namespaces that this mirror serves from an internal upstream, and every other mirror of the package type keeps
   blocking them ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). On the named mirror,
@@ -39,12 +44,16 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 - Checks 6 to 9 are the age checks. They run only when the effective cooldown for the package is greater than 0. OCI
   images and Linux distribution packages have no cooldown
   ([decision 0005](../decisions/0005-default-cooldown.md)), so their walk ends after check 4 with serve `ok`.
-- The age is the current time minus the publish time, on the server clock in UTC, counted in seconds. One day is
+- The age is the current time minus the publish time, on the clock of the node that answers, in UTC, counted in
+  seconds. One day is
   24 hours. A version is served from the second its age equals the cooldown. A publish time in the future gives a
   negative age and is blocked the same way.
 - The decision is computed for every request from the current inputs, so a changed entry or setting applies to the
   next request. It is made for a version list and again for a file request, because a client with a lockfile asks for
   the file without asking for the list.
+- Nothing that decides a request is kept without the applied index it was built from
+  (`docs/concepts/06-architecture.md`). A prepared policy or a filtered version list is built again when the index
+  moved. An expiry time is compared with the current time when it is read; no timer changes a decision.
 - Check 4 compares hashes whenever the upstream metadata is read. Before a file is served, its bytes are compared with
   the hash in the upstream metadata and with the hash record. Bytes that match the upstream metadata and differ from
   the hash record are a `hash-mismatch`. Bytes that differ from the upstream metadata are the error
@@ -108,6 +117,7 @@ level that has a value gives the effective value. Entries are not looked up this
 | Private namespace (`types.<type>.private_namespaces`) | no | yes | one mirror can serve it (`policy.serve_private_namespaces`) | name or name prefix | adds only; holds for every mirror of the package type except the named one |
 | Release of a reported version (`[[malware_releases]]`) | `policy.allow_malware_release`, off | no | a release belongs to one mirror | one exact version | never a whole package |
 | Maximum feed age (`feed.max_age`) | yes | no | no | no | value in `docs/concepts/03-security-defaults.md` |
+| Confirmation age | 5 seconds | no | no | no | one value for the whole cluster, down to 0 (decision 0037) |
 | Check 0, the hash check, the order of checks, the publish time check while the cooldown is above 0 | fixed | fixed | fixed | fixed | no setting on any level |
 
 Entries and private namespaces have no global level, because a name belongs to one package type. A change that makes
@@ -134,8 +144,9 @@ can set a dry run without an end, with the value `"never"` and a reason (decisio
 
 A mirror in dry run never serves a version or file that is blocked by the private namespace check, on the deny list,
 in the malware feed without a release, without a hash in the upstream metadata, in conflict with its hash record, or
-stopped by the install script block, and it serves nothing while the feed data or the policy is unavailable. The deny
-list stays a block because an admin uses it to stop one known package during an incident.
+stopped by the install script block, and it serves nothing while the feed data or the policy is unavailable or the
+node holds no fresh confirmation. The deny list stays a block because an admin uses it to stop one known package
+during an incident.
 
 ## What the client sees
 
@@ -194,6 +205,7 @@ The codes are stable. The audit log, both web UIs, the client error, the user AP
 | `exemption` | serve | 7 | the exemption expires or is removed |
 | `malware-release` | serve | 3, then every later check | the release expires or is removed, `policy.allow_malware_release` is turned off, or a later check blocks |
 | `dry-run` | serve | 8, 9 | dry run is turned off or its end time passes; the audit entry also carries the code of the block that did not apply |
+| `no-quorum` | no decision: every package request gets the error | 0 | the node holds a fresh confirmation again |
 | `policy-unavailable` | block | 0 | the policy can be read again |
 | `private-namespace` | block | 1 | the namespace is removed from the package type, or this mirror is named for it |
 | `deny-list` | block | 2 | the entry is removed |
