@@ -44,9 +44,11 @@ type Entry struct {
 	Type      string // package type of mirror, see PackageType
 	Ecosystem string // the OSV ecosystem as the record writes it
 	Name      string
-	Versions  []string // exact versions as the record writes them
+	Versions  []string // versions as the record writes them
 	Ranges    []Range
 	Modified  time.Time
+	// Err is set when the affected element of this package did not parse; see Affected.Err.
+	Err error
 }
 
 // Malware returns the entries of a malware report: one per affected package whose ecosystem has a package type of
@@ -68,7 +70,7 @@ func (r *Record) Malware(now time.Time) []Entry {
 		}
 		out = append(out, Entry{
 			ID: r.ID, Type: t, Ecosystem: a.Ecosystem, Name: a.Name,
-			Versions: a.Versions, Ranges: a.Ranges, Modified: r.Modified,
+			Versions: a.Versions, Ranges: a.Ranges, Modified: r.Modified, Err: a.Err,
 		})
 	}
 	return out
@@ -78,29 +80,40 @@ func (r *Record) Malware(now time.Time) []Entry {
 type Status uint8
 
 const (
-	// NotReported means the entry does not list the version and every range was evaluated without a match.
+	// NotReported means no listed version equals the version and every range was evaluated without a match.
 	NotReported Status = iota + 1
-	// Reported means the entry lists the version, or a range contains it.
+	// Reported means a listed version equals the version, or a range contains it.
 	Reported
-	// NotEvaluated means no list or range matched, and at least one range could not be evaluated for the version.
-	// The policy treats it as Reported: an unknown answer is a block.
+	// NotEvaluated means nothing reported the version, and the entry could not rule it out: a version or a range
+	// could not be evaluated, or the element of the entry did not parse. The policy treats it as Reported: an
+	// unknown answer is a block.
 	NotEvaluated
 )
 
-// Check answers whether version is reported by e. The version is compared byte for byte with the listed versions.
+// Check answers whether version is reported by e. The caller passes the version as the client of the package type
+// asked for it, without normalizing it: "v1.2.3" for Go, "1.0" for NuGet or PyPI.
+//
+// A listed version reports the version when the bytes are equal, or when both parse and their keys under the rules
+// of the package type are equal (versionKey): Go without the leading "v", SemVer without build metadata, the
+// normalized NuGet and PEP 440 forms, Maven numbers without trailing zeros. When either does not parse, the entry
+// cannot rule out the version and the answer is at least NotEvaluated.
+//
 // A range that starts at "0" and has no end reports every version, whatever its type. Other SEMVER ranges are
-// evaluated by SemVer 2.0.0 precedence when every version in them parses. ECOSYSTEM ranges, GIT ranges, and SEMVER
-// ranges with a version that does not parse give NotEvaluated, because their order is the ecosystem's own and this
-// package does not implement it. An entry without versions and ranges reports nothing it could check, so it also
-// gives NotEvaluated.
+// evaluated by SemVer 2.0.0 precedence when every version in them parses; for Go the leading "v" is dropped first.
+// ECOSYSTEM ranges, GIT ranges, and SEMVER ranges with a version that does not parse give NotEvaluated, because their
+// order is the ecosystem's own and this package does not implement it. An entry without versions and ranges, and an
+// entry whose element did not parse, give NotEvaluated for every version.
 func (e *Entry) Check(version string) Status {
-	if slices.Contains(e.Versions, version) {
-		return Reported
-	}
-	if len(e.Versions) == 0 && len(e.Ranges) == 0 {
+	if e.Err != nil || len(e.Versions) == 0 && len(e.Ranges) == 0 {
 		return NotEvaluated
 	}
-	status := NotReported
+	status := e.checkList(version)
+	if status == Reported {
+		return Reported
+	}
+	if e.Type == "go" {
+		version = strings.TrimPrefix(version, "v")
+	}
 	for _, rg := range e.Ranges {
 		if rg.coversAll() {
 			return Reported
@@ -114,6 +127,25 @@ func (e *Entry) Check(version string) Status {
 		case err != nil:
 			status = NotEvaluated
 		case affected:
+			return Reported
+		}
+	}
+	return status
+}
+
+// checkList compares version with the listed versions.
+func (e *Entry) checkList(version string) Status {
+	if slices.Contains(e.Versions, version) {
+		return Reported
+	}
+	asked, okAsked := versionKey(e.Type, version)
+	status := NotReported
+	for _, listed := range e.Versions {
+		key, ok := versionKey(e.Type, listed)
+		switch {
+		case !ok || !okAsked:
+			status = NotEvaluated
+		case key == asked:
 			return Reported
 		}
 	}

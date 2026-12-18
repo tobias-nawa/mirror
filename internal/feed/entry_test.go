@@ -4,6 +4,7 @@
 package feed
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -92,7 +93,9 @@ func TestCheck(t *testing.T) {
 	}{
 		{"listed version", []string{`"versions":["5.6.1"]`}, "5.6.1", Reported},
 		{"other version", []string{`"versions":["5.6.1"]`}, "5.6.2", NotReported},
-		{"listed versions compare byte for byte", []string{`"versions":["1.0.0"]`}, "v1.0.0", NotReported},
+		{"npm version that does not parse", []string{`"versions":["1.0.0"]`}, "v1.0.0", NotEvaluated},
+		{"listed version that does not parse", []string{`"versions":["1.0"]`}, "2.0.0", NotEvaluated},
+		{"listed version that does not parse, equal bytes", []string{`"versions":["1.0"]`}, "1.0", Reported},
 		{"no versions and no ranges", nil, "1.0.0", NotEvaluated},
 		{"SEMVER from 0", []string{ranges("SEMVER", "introduced:0")}, "anything", Reported},
 		{"ECOSYSTEM from 0", []string{ranges("ECOSYSTEM", "introduced:0")}, "1.0.post1", Reported},
@@ -144,5 +147,72 @@ func TestCheck(t *testing.T) {
 				t.Errorf("Check(%q) = %d, want %d", tt.version, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestCheckVersionKeys(t *testing.T) {
+	tests := []struct {
+		ecosystem, listed, asked string
+		want                     Status
+	}{
+		{"Go", "1.2.3", "v1.2.3", Reported},
+		{"Go", "2.0.0+incompatible", "v2.0.0+incompatible", Reported},
+		{"Go", "1.2.3", "v1.2.4", NotReported},
+		{"Go", "1.2.3", "v1.2", NotEvaluated},
+		{"npm", "1.0.0", "1.0.0+foo", Reported},
+		{"npm", "1.0.0-beta", "1.0.0-Beta", NotReported},
+		{"crates.io", "1.0.0", "1.0.0+foo", Reported},
+		{"crates.io", "1.0.0+a", "1.0.0+b", Reported},
+		{"NuGet", "1.0.0-Beta", "1.0.0-beta", Reported},
+		{"NuGet", "1.0.0", "1.0", Reported},
+		{"NuGet", "1.0.0", "1", Reported},
+		{"NuGet", "1.0.0", "1.0.0.0", Reported},
+		{"NuGet", "1.0.0.1", "1.0.0", NotReported},
+		{"NuGet", "1.01.1", "1.1.1", Reported},
+		{"NuGet", "1.0.7", "1.0.7+r3456", Reported},
+		{"NuGet", "1.0.0-rc.1", "1.0.0-rc.01", NotEvaluated},
+		{"NuGet", "1.0.0", "1.0.0.0.0", NotEvaluated},
+		{"PyPI", "1.0", "1.0.0", Reported},
+		{"PyPI", "1.0", "v1.0", Reported},
+		{"PyPI", "1.0a1", "1.0.0-ALPHA.1", Reported},
+		{"PyPI", "1.0rc0", "1.0c", Reported},
+		{"PyPI", "1.0.post0", "1.0-r", Reported},
+		{"PyPI", "1.0.post2", "1.0-2", Reported},
+		{"PyPI", "1.0.dev0", "1.0-dev", Reported},
+		{"PyPI", "1.0", "0!1.0", Reported},
+		{"PyPI", "1.0", "1!1.0", NotReported},
+		{"PyPI", "1.0+abc.1", "1.0+ABC-01", Reported},
+		{"PyPI", "1.0", "1.0+abc", NotReported},
+		{"PyPI", "1.0", "1.0.1", NotReported},
+		{"PyPI", "01.0", " 1 ", Reported},
+		{"PyPI", "1.0", "1.0-foo", NotEvaluated},
+		{"Maven", "1.0.0", "1", Reported},
+		{"Maven", "1.01", "1.1.0", Reported},
+		{"Maven", "1.0", "1.0.1", NotReported},
+		{"Maven", "1.0-final", "1.0", NotEvaluated},
+		{"npm", "1.0.0", "1.0.0-" + strings.Repeat("a", maxVersionLen), NotEvaluated},
+	}
+	for _, tt := range tests {
+		r, err := ParseRecord(rec(affected(tt.ecosystem, "p", `"versions":["`+tt.listed+`"]`)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := r.Malware(time.Now())[0]
+		if got := e.Check(tt.asked); got != tt.want {
+			t.Errorf("%s listed %q, Check(%q) = %d, want %d", tt.ecosystem, tt.listed, tt.asked, got, tt.want)
+		}
+	}
+}
+
+func TestCheckGoRange(t *testing.T) {
+	r, err := ParseRecord(rec(affected("Go", "example.com/m", ranges("SEMVER", "introduced:1.0.0", "fixed:2.0.0"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := r.Malware(time.Now())[0]
+	for version, want := range map[string]Status{"v1.5.0": Reported, "v2.0.0": NotReported, "1.5.0": Reported} {
+		if got := e.Check(version); got != want {
+			t.Errorf("Check(%q) = %d, want %d", version, got, want)
+		}
 	}
 }

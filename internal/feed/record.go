@@ -10,7 +10,6 @@
 package feed
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -55,17 +54,26 @@ type Record struct {
 
 // Affected is one element of the affected list. Ecosystem and Name are empty when the element has no package,
 // which the schema allows for an element with GIT ranges only.
+//
+// Err is set when the element names a package but another part of it does not parse. Versions and Ranges are then
+// empty, and every entry for the package answers NotEvaluated: the package stays blocked until a person reads the
+// record. Err names the record id and the element index.
 type Affected struct {
 	Ecosystem string
 	Name      string
 	Versions  []string
 	Ranges    []Range
+	Err       error
 }
 
 // ParseRecord reads one OSV record of at most MaxRecordSize bytes. It refuses invalid JSON and UTF-8, duplicate keys,
 // nesting deeper than 32 levels, a wrong type for a field it reads, a list over its limit, an id outside the
-// character set of the schema, a time that is not RFC 3339 in UTC, a range without an introduced event, and a schema
-// version with a major number other than 1.
+// character set of the schema, a time that is not RFC 3339 in UTC, a schema version with a major number other than
+// 1, and an affected element that is not an object or whose package does not parse. Any other error inside an
+// affected element with a valid package sets Affected.Err and keeps the record.
+//
+// A refused record may report a package nobody can name. The caller must count a refused record whose id it knows
+// to start with "MAL-" as a failed feed read, so that the policy blocks with feed-unavailable, and never skip it.
 //
 // Fields the record has and the feed does not know are allowed: the schema lets a reader of version 1.x skip fields
 // added in a later minor version (https://ossf.github.io/osv-schema/#schema_version-field).
@@ -103,14 +111,33 @@ func (r *Record) parse(data []byte) error {
 	if r.Aliases, err = parseAliases(root); err != nil {
 		return err
 	}
+	return r.parseAffectedList(root)
+}
+
+// parseAffectedList reads the affected elements. An element that is not an object, or whose package does not parse,
+// refuses the record: it may name a package that the report then misses. An element with a valid package and any
+// other error keeps the package with Err set. An element without a package that does not parse is dropped, because
+// it names no package that mirror serves.
+func (r *Record) parseAffectedList(root object) error {
 	items, err := root.list("affected", "record", maxAffected)
 	if err != nil {
 		return err
 	}
 	for i, raw := range items {
-		a, err := parseAffected(raw, fmt.Sprintf("affected[%d]", i))
+		field := fmt.Sprintf("affected[%d]", i)
+		o, err := decodeObject(raw, field)
 		if err != nil {
 			return err
+		}
+		var a Affected
+		if err := a.parsePackage(o, field); err != nil {
+			return err
+		}
+		if err := a.parseVersions(o, field); err != nil {
+			if a.Name == "" {
+				continue
+			}
+			a = Affected{Ecosystem: a.Ecosystem, Name: a.Name, Err: fmt.Errorf("feed: record %s: %w", r.ID, err)}
 		}
 		r.Affected = append(r.Affected, a)
 	}
@@ -211,30 +238,24 @@ func parseAliases(root object) ([]string, error) {
 	return aliases, nil
 }
 
-func parseAffected(raw json.RawMessage, field string) (Affected, error) {
-	var a Affected
-	o, err := decodeObject(raw, field)
-	if err != nil {
-		return a, err
-	}
-	if err := a.parsePackage(o, field); err != nil {
-		return a, err
-	}
+// parseVersions reads the versions and ranges of an affected element.
+func (a *Affected) parseVersions(o object, field string) error {
+	var err error
 	if a.Versions, err = o.strings("versions", field, maxVersions, maxVersionLen); err != nil {
-		return a, err
+		return err
 	}
 	ranges, err := o.list("ranges", field, maxRanges)
 	if err != nil {
-		return a, err
+		return err
 	}
 	for i, raw := range ranges {
 		rg, err := parseRange(raw, fmt.Sprintf("%s.ranges[%d]", field, i))
 		if err != nil {
-			return a, err
+			return err
 		}
 		a.Ranges = append(a.Ranges, rg)
 	}
-	return a, nil
+	return nil
 }
 
 // parsePackage reads the package object. The schema requires both ecosystem and name when the object is there

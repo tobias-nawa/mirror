@@ -88,3 +88,22 @@ func FuzzCompareSemver(f *testing.F) {
 		}
 	})
 }
+
+// FuzzVersionKey checks that the key of a version is a fixed point: a key read again gives itself. Otherwise a
+// listed version and its normalized spelling could get different keys.
+func FuzzVersionKey(f *testing.F) {
+	for _, v := range []string{"v1.2.3+incompatible", "1.0.0-Beta+x", "1.01.0.0-rc.1", "0!1.0-ALPHA-1.post2-dev+L-01", "1.0.0"} {
+		f.Add(v)
+	}
+	f.Fuzz(func(t *testing.T, v string) {
+		for _, typ := range []string{"go", "npm", "cargo", "nuget", "pypi", "maven"} {
+			key, ok := versionKey(typ, v)
+			if !ok {
+				continue
+			}
+			if again, ok := versionKey(typ, key); !ok || again != key {
+				t.Fatalf("%s: key of %q is %q, its key is %q (%v)", typ, v, key, again, ok)
+			}
+		}
+	})
+}

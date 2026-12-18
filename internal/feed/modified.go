@@ -35,7 +35,7 @@ type ModifiedID struct {
 // at the first older line. It returns an error for a line that is newer than the line before it: past such a line,
 // stopping early could skip a changed record. An equal time is kept, because two records can change in the same
 // second, and reading one twice does no harm. The list has at least one and at most 2,097,152 lines of at most 256
-// bytes, and no empty line except at the end.
+// bytes, and no empty line; the last line may end in a line break.
 func ReadModifiedIDs(r io.Reader, since time.Time) ([]ModifiedID, error) {
 	sc := bufio.NewScanner(r)
 	// The scanner takes the larger of the capacity and the maximum as its limit. The buffer has room for the line

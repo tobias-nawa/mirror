@@ -4,6 +4,7 @@
 package feed
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
@@ -150,6 +151,13 @@ func TestParseRecordRefusesAffected(t *testing.T) {
 		{"name with a lone surrogate", rec(`"affected":[{"package":{"ecosystem":"npm","name":"a\udc00"}}]`), "U+FFFD"},
 		{"name too long", rec(affected("npm", strings.Repeat("a", maxNameLen+1))), "longer than"},
 		{"empty ecosystem", rec(affected("", "a")), "ecosystem is empty"},
+	})
+}
+
+// TestParseRecordKeepsBrokenElement checks that an element with a valid package and any other error keeps the
+// package, with Err set and Check answering NotEvaluated, and that the other elements of the record stay.
+func TestParseRecordKeepsBrokenElement(t *testing.T) {
+	tests := []refusal{
 		{"versions is a string", rec(affected("npm", "a", `"versions":"1.0.0"`)), "versions is not an array"},
 		{"version is a number", rec(affected("npm", "a", `"versions":[1]`)), "versions[0] is not a string"},
 		{"version is null", rec(affected("npm", "a", `"versions":[null]`)), "versions[0] is not a string"},
@@ -177,7 +185,43 @@ func TestParseRecordRefusesAffected(t *testing.T) {
 		{"event version is a number", rec(affected("npm", "a", `"ranges":[{"type":"SEMVER","events":[{"introduced":0}]}]`)), "introduced is not a string"},
 		{"event version is empty", rec(affected("npm", "a", ranges("SEMVER", "introduced:"))), "introduced is empty"},
 		{"event is a string", rec(affected("npm", "a", `"ranges":[{"type":"SEMVER","events":["introduced"]}]`)), "events[0] is not an object"},
-	})
+	}
+	good := `{"package":{"ecosystem":"npm","name":"evil"},"versions":["1.0.0"]}`
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Each test record ends with its one affected element; add a valid one after it.
+			end := bytes.LastIndex(tt.data, []byte("}]}"))
+			data := append(tt.data[:end:end], []byte("},"+good+"]}")...)
+			r, err := ParseRecord(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			es := r.Malware(time.Now())
+			if len(es) != 2 || es[1].Name != "evil" || es[1].Err != nil || es[1].Check("1.0.0") != Reported {
+				t.Fatalf("entries %+v", es)
+			}
+			e := es[0]
+			if e.Err == nil || !strings.HasPrefix(e.Err.Error(), "feed: record MAL-2025-1: affected[0]") ||
+				!strings.Contains(e.Err.Error(), tt.want) {
+				t.Fatalf("error %v, want it to contain %q", e.Err, tt.want)
+			}
+			if e.Name != "a" || len(e.Versions) != 0 || len(e.Ranges) != 0 || e.Check("1.0.0") != NotEvaluated {
+				t.Errorf("broken entry %+v", e)
+			}
+		})
+	}
+}
+
+func TestParseRecordDropsBrokenElementWithoutPackage(t *testing.T) {
+	data := rec(`"affected":[{"ranges":[{"type":"GIT","events":[{"introduced":"0"}]}]},` +
+		`{"package":{"ecosystem":"npm","name":"evil"},"versions":["1.0.0"]}]`)
+	r, err := ParseRecord(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Affected) != 1 || r.Affected[0].Name != "evil" || r.Affected[0].Err != nil {
+		t.Errorf("affected = %+v", r.Affected)
+	}
 }
 
 // refusal is a record that ParseRecord must refuse, and a part of the error it must give.
