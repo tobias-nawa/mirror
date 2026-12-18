@@ -161,4 +161,5 @@ This document states the default values only.
 | Roles, tokens, login, sessions, passwords, and who may add an exemption | `docs/concepts/05-roles-and-auth.md` |
 | Cache settings and their values, cleanup, quarantine, the background check, and encryption of cached files | `docs/concepts/09-storage-and-cache.md` |
 | The upstream client and the bare endpoints `/livez` and `/readyz` | `docs/concepts/06-architecture.md` |
+| Alerts, the status endpoint, and the metrics | `docs/concepts/12-alerts-and-metrics.md` |
 | Names of the config keys | `docs/use/config-reference.md` |

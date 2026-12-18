@@ -335,8 +335,8 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
   command. Issue [#111](https://github.com/tobias-nawa/mirror/issues/111) holds the details.
 - Alerts at night: mirror sends nothing itself. A monitoring system reads the status endpoint on the admin port
   and the metrics port, which is off by default
-  ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)). Issue
-  [#109](https://github.com/tobias-nawa/mirror/issues/109) lists the alerts.
+  ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)).
+  [Alerts and metrics](12-alerts-and-metrics.md) lists the alerts.
 - Adding a node is a matter of issue [#110](https://github.com/tobias-nawa/mirror/issues/110).
 
 ## Flows, screens, and commands

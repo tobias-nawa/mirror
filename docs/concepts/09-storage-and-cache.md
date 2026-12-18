@@ -11,7 +11,7 @@ the allowed range stops the start, and a reload with such a value changes nothin
 the value, and `mirror config check` reports the same. The syntax, the units, and the final spelling of the names are
 in `docs/concepts/07-configuration.md` and `docs/use/config-reference.md`. How a default that protects is changed is
 in `docs/concepts/03-security-defaults.md`. The error codes on this page are defined in
-`docs/concepts/04-policy-model.md`.
+`docs/concepts/04-policy-model.md`, and the alerts in `docs/concepts/12-alerts-and-metrics.md`.
 
 | Setting | What it does | Levels | Default | Allowed values | At the limit |
 |---|---|---|---|---|---|
