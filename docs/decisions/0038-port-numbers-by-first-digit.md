@@ -14,7 +14,7 @@ A number has to be above 1023, below the range that operating systems use for ou
 [IANA registry](https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml), not
 on the list of ports that browsers refuse ([Fetch standard](https://fetch.spec.whatwg.org/#port-blocking)), not in
 the range 9100 to 9999 that monitoring exporters use by convention
-([Prometheus default port allocations](https://github.com/prometheus/prometheus/wiki/Default-port-allocations)), and
+([list of default exporter ports](https://github.com/prometheus/prometheus/wiki/Default-port-allocations)), and
 free of number codes of extremist groups on the ADL list and in the
 [bpb glossary of number codes](https://www.bpb.de/themen/rechtsextremismus/dossier-rechtsextremismus/500822/zahlencodes/).
 
