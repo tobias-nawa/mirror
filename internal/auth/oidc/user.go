@@ -99,9 +99,10 @@ func NewUserInfoRequest(ctx context.Context, p *Provider, accessToken Secret) (*
 	return req, nil
 }
 
-// ReadUserInfo reads the groups from a UserInfo answer for u, whose ID token had none, and adds them to u. The answer counts only when its sub
-// equals u.Subject (Core 5.3.2); otherwise it could carry the groups of another user. Only a JSON answer is read:
-// a signed or encrypted answer (application/jwt) is refused. The caller closes the body.
+// ReadUserInfo reads the groups from a UserInfo answer for u, whose ID token had none, and adds them to u. The
+// answer counts only when its sub equals u.Subject (Core 5.3.2); otherwise it could carry the groups of another
+// user. Only a JSON answer is read: a signed or encrypted answer (application/jwt) is refused. The caller closes the
+// body.
 func ReadUserInfo(resp *http.Response, cfg Config, u *User) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("oidc: the UserInfo endpoint answered with status %d", resp.StatusCode)

@@ -29,16 +29,13 @@ func TestVerifyAlgorithms(t *testing.T) {
 	}{
 		{"RS256", "RS256", "rsa", k.rsa, testConfig(), ""},
 		{"ES256", "ES256", "p256", k.p256, testConfig(), ""},
-		{"ES384 allowed", "ES384", "p384", k.p384, allAlgorithms(), ""},
-		{"EdDSA allowed", "EdDSA", "ed", k.ed, allAlgorithms(), ""},
-		{"Ed25519 allowed", "Ed25519", "ed", k.ed, allAlgorithms(), ""},
-		{"ES384 not on the default list", "ES384", "p384", k.p384, testConfig(), "not one of"},
-		{"EdDSA not on the default list", "EdDSA", "ed", k.ed, testConfig(), "not one of"},
-		{"RS512 unknown", "RS512", "rsa", k.rsa, allAlgorithms(), "not one of"},
-		{"PS256 unknown", "PS256", "rsa", k.rsa, allAlgorithms(), "not one of"},
+		{"ES384 (decision 0023)", "ES384", "p384", k.p384, testConfig(), "not one of"},
+		{"EdDSA (decision 0023)", "EdDSA", "ed", k.ed, testConfig(), "not one of"},
+		{"Ed25519 (decision 0023)", "Ed25519", "ed", k.ed, testConfig(), "not one of"},
+		{"RS512 unknown", "RS512", "rsa", k.rsa, testConfig(), "not one of"},
+		{"PS256 unknown", "PS256", "rsa", k.rsa, testConfig(), "not one of"},
 		{"ES256 header with the RSA key", "ES256", "rsa", k.p256, testConfig(), "not a key for ES256"},
 		{"RS256 header with the EC key", "RS256", "p256", k.rsa, testConfig(), "not a key for RS256"},
-		{"ES384 header with the P-256 key", "ES384", "p256", k.p384, allAlgorithms(), "not a key for ES384"},
 		{"signed by another RSA key", "RS256", "rsa", k.rsa2, testConfig(), "signature does not match"},
 		{"unknown kid", "RS256", "other", k.rsa, testConfig(), "no key with the kid"},
 		{"no kid with several keys", "RS256", "", k.rsa, testConfig(), "names no kid"},
@@ -95,6 +92,17 @@ func TestVerifySingleKeyWithoutKid(t *testing.T) {
 	wantErr(t, err, "")
 }
 
+// TestVerifyNarrowConfig checks that a config with only RS256 refuses an ES256 token.
+func TestVerifyNarrowConfig(t *testing.T) {
+	cfg := testConfig()
+	cfg.Algorithms = []string{"RS256"}
+	v := testVerifier(t, cfg)
+	_, err := v.Verify(NewSecret(signed(t, "ES256", "p256", keysOnce().p256, validClaims(), nil)), testNonce, Secret{})
+	wantErr(t, err, "not one of [RS256]")
+	_, err = v.Verify(NewSecret(signed(t, "RS256", "rsa", keysOnce().rsa, validClaims(), nil)), testNonce, Secret{})
+	wantErr(t, err, "")
+}
+
 func TestVerifyAlgorithmNotOfferedByProvider(t *testing.T) {
 	cfg := testConfig()
 	p := testProviderFor(t, cfg, func(d map[string]any) {
@@ -147,10 +155,8 @@ func TestVerifyHS256WithPublicKey(t *testing.T) {
 			mac := hmac.New(hf, secret)
 			mac.Write([]byte(input))
 			tok := input + "." + b64(mac.Sum(nil))
-			for _, cfg := range []Config{testConfig(), allAlgorithms()} {
-				_, err := testVerifier(t, cfg).Verify(NewSecret(tok), testNonce, Secret{})
-				wantErr(t, err, "not one of")
-			}
+			_, err := testVerifier(t, testConfig()).Verify(NewSecret(tok), testNonce, Secret{})
+			wantErr(t, err, "not one of")
 		}
 	}
 }
@@ -267,13 +273,12 @@ func TestVerifyAtHash(t *testing.T) {
 		want           string
 	}{
 		{"RS256 match", "RS256", "rsa", k.rsa, atHash(crypto.SHA256, "access-token-1"), access, ""},
-		{"ES384 match", "ES384", "p384", k.p384, atHash(crypto.SHA384, "access-token-1"), access, ""},
-		{"ES384 with a SHA-256 hash", "ES384", "p384", k.p384, atHash(crypto.SHA256, "access-token-1"), access, "does not match"},
+		{"ES256 match", "ES256", "p256", k.p256, atHash(crypto.SHA256, "access-token-1"), access, ""},
+		{"ES256 with a SHA-384 hash", "ES256", "p256", k.p256, atHash(crypto.SHA384, "access-token-1"), access, "does not match"},
 		{"other token", "RS256", "rsa", k.rsa, atHash(crypto.SHA256, "access-token-2"), access, "does not match"},
 		{"no access token", "RS256", "rsa", k.rsa, atHash(crypto.SHA256, "access-token-1"), Secret{}, "no access token"},
-		{"EdDSA", "EdDSA", "ed", k.ed, atHash(crypto.SHA512, "access-token-1"), access, "not defined"},
 	}
-	v := testVerifier(t, allAlgorithms())
+	v := testVerifier(t, testConfig())
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c := validClaims()
@@ -330,6 +335,11 @@ func TestNewVerifier(t *testing.T) {
 	bad.ClientID = ""
 	if _, err := NewVerifier(bad, p, set, fixedClock); err == nil {
 		t.Fatal("bad config accepted")
+	}
+	narrow := cfg
+	narrow.Algorithms = []string{"RS256"}
+	if _, err := NewVerifier(narrow, p, set, fixedClock); err == nil {
+		t.Fatal("provider parsed with a wider algorithm list accepted")
 	}
 	other := cfg
 	other.Issuer = "https://other.example.com/"

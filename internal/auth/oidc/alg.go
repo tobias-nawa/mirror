@@ -6,10 +6,8 @@ package oidc
 import (
 	"crypto"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/sha512"
 	"errors"
 	"math/big"
 	"slices"
@@ -22,27 +20,23 @@ type keyKind int
 const (
 	kindRSA keyKind = iota + 1
 	kindP256
-	kindP384
-	kindEd25519
 )
 
-// algorithm is one JWS algorithm this package can verify (RFC 7518 section 3, RFC 8037 section 3.1, RFC 9864
-// section 4.1). hash is the hash of at_hash (Core 3.1.3.6); zero means at_hash is not defined for the algorithm.
+// p256Size is the length of one P-256 coordinate and of R and of S (RFC 7518 sections 3.4 and 6.2.1.2).
+const p256Size = 32
+
+// algorithm is one JWS algorithm this package can verify (RFC 7518 section 3). hash is the hash of at_hash
+// (Core 3.1.3.6).
 type algorithm struct {
 	kind keyKind
 	hash crypto.Hash
 }
 
-// algorithms lists every algorithm with verification code. No MAC algorithm is here: HS256 with a public key as the
-// secret is the substitution attack of RFC 8725 section 2.1. EdDSA and Ed25519 are the deprecated and the fully
-// specified name of the same algorithm (RFC 9864 section 4.1.2). Core 3.1.3.6 defines at_hash through the hash of
-// alg, which EdDSA does not name, so a token with at_hash and either name is refused.
+// algorithms is the fixed list of decision 0023: RS256 and ES256. Another algorithm needs a decision first. No MAC
+// algorithm is here: HS256 with a public key as the secret is the substitution attack of RFC 8725 section 2.1.
 var algorithms = map[string]algorithm{
-	"RS256":   {kind: kindRSA, hash: crypto.SHA256},
-	"ES256":   {kind: kindP256, hash: crypto.SHA256},
-	"ES384":   {kind: kindP384, hash: crypto.SHA384},
-	"EdDSA":   {kind: kindEd25519},
-	"Ed25519": {kind: kindEd25519},
+	"RS256": {kind: kindRSA, hash: crypto.SHA256},
+	"ES256": {kind: kindP256, hash: crypto.SHA256},
 }
 
 func supportedAlgorithms() []string {
@@ -54,34 +48,19 @@ func supportedAlgorithms() []string {
 	return names
 }
 
-// ecSize is the length of one coordinate and of R and of S for the curve (RFC 7518 sections 3.4 and 6.2.1.2).
-func ecSize(k keyKind) int {
-	if k == kindP384 {
-		return 48
-	}
-	return 32
-}
-
 // verifySignature checks sig over input with pub. The kind of pub was fixed when the key was parsed, and the caller
 // checked that it matches alg; the type switch checks it again.
 func verifySignature(alg algorithm, pub crypto.PublicKey, input, sig []byte) error {
 	ok := false
+	sum := sha256.Sum256(input)
 	switch alg.kind {
 	case kindRSA:
-		k, isRSA := pub.(*rsa.PublicKey)
-		if isRSA {
-			sum := sha256.Sum256(input)
+		if k, isRSA := pub.(*rsa.PublicKey); isRSA {
 			ok = rsa.VerifyPKCS1v15(k, crypto.SHA256, sum[:], sig) == nil
 		}
-	case kindP256, kindP384:
-		k, isEC := pub.(*ecdsa.PublicKey)
-		if isEC {
-			ok = verifyECDSA(k, alg.kind, input, sig)
-		}
-	case kindEd25519:
-		k, isEd := pub.(ed25519.PublicKey)
-		if isEd && len(sig) == ed25519.SignatureSize {
-			ok = ed25519.Verify(k, input, sig)
+	case kindP256:
+		if k, isEC := pub.(*ecdsa.PublicKey); isEC {
+			ok = verifyES256(k, sum[:], sig)
 		}
 	}
 	if !ok {
@@ -90,19 +69,13 @@ func verifySignature(alg algorithm, pub crypto.PublicKey, input, sig []byte) err
 	return nil
 }
 
-// verifyECDSA checks a JWS ECDSA signature, which is R and S of fixed length one after the other, not ASN.1
+// verifyES256 checks a JWS ECDSA signature, which is R and S of fixed length one after the other, not ASN.1
 // (RFC 7518 section 3.4).
-func verifyECDSA(k *ecdsa.PublicKey, kind keyKind, input, sig []byte) bool {
-	size := ecSize(kind)
-	if len(sig) != 2*size || k.Params().BitSize != 8*size {
+func verifyES256(k *ecdsa.PublicKey, digest, sig []byte) bool {
+	if len(sig) != 2*p256Size || k.Params().BitSize != 8*p256Size {
 		return false
 	}
-	r := new(big.Int).SetBytes(sig[:size])
-	s := new(big.Int).SetBytes(sig[size:])
-	if kind == kindP384 {
-		sum := sha512.Sum384(input)
-		return ecdsa.Verify(k, sum[:], r, s)
-	}
-	sum := sha256.Sum256(input)
-	return ecdsa.Verify(k, sum[:], r, s)
+	r := new(big.Int).SetBytes(sig[:p256Size])
+	s := new(big.Int).SetBytes(sig[p256Size:])
+	return ecdsa.Verify(k, digest, r, s)
 }

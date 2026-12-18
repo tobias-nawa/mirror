@@ -36,7 +36,8 @@ func TestParseDiscovery(t *testing.T) {
 		{"response types missing", func(d map[string]any) { delete(d, "response_types_supported") }, "response_types_supported is missing"},
 		{"response types a string", func(d map[string]any) { d["response_types_supported"] = "code" }, "not a list"},
 		{"PKCE plain only", func(d map[string]any) { d["code_challenge_methods_supported"] = []string{"plain"} }, "does not contain S256"},
-		{"PKCE list missing", func(d map[string]any) { delete(d, "code_challenge_methods_supported") }, ""},
+		{"PKCE list missing", func(d map[string]any) { delete(d, "code_challenge_methods_supported") }, "code_challenge_methods_supported is missing; mirror needs a provider that offers PKCE with S256"},
+		{"PKCE list empty", func(d map[string]any) { d["code_challenge_methods_supported"] = []string{} }, "does not contain S256"},
 		{"grant types without code", func(d map[string]any) { d["grant_types_supported"] = []string{"implicit"} }, "does not contain authorization_code"},
 		{"grant types with code", func(d map[string]any) { d["grant_types_supported"] = []string{"authorization_code"} }, ""},
 		{"algorithms missing", func(d map[string]any) { delete(d, "id_token_signing_alg_values_supported") }, "id_token_signing_alg_values_supported is missing"},
@@ -108,6 +109,10 @@ func TestConfigValidate(t *testing.T) {
 		{"unknown algorithm", func(c *Config) { c.Algorithms = []string{"HS256"} }, "not supported"},
 		{"algorithm none", func(c *Config) { c.Algorithms = []string{"none"} }, "not supported"},
 		{"algorithm twice", func(c *Config) { c.Algorithms = []string{"RS256", "RS256"} }, "twice"},
+		{"ES384 (decision 0023)", func(c *Config) { c.Algorithms = []string{"ES384"} }, "not supported"},
+		{"EdDSA (decision 0023)", func(c *Config) { c.Algorithms = []string{"RS256", "EdDSA"} }, "not supported"},
+		{"Ed25519 (decision 0023)", func(c *Config) { c.Algorithms = []string{"Ed25519"} }, "not supported"},
+		{"only RS256", func(c *Config) { c.Algorithms = []string{"RS256"} }, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

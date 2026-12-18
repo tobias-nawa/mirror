@@ -77,13 +77,6 @@ func testConfig() Config {
 	}
 }
 
-// allAlgorithms is a config that allows every supported algorithm.
-func allAlgorithms() Config {
-	c := testConfig()
-	c.Algorithms = []string{"RS256", "ES256", "ES384", "EdDSA", "Ed25519"}
-	return c
-}
-
 func discoveryMap() map[string]any {
 	return map[string]any{
 		"issuer":                                         testIssuer,
@@ -150,7 +143,7 @@ func edJWK(kid string, pub ed25519.PublicKey) map[string]any {
 	return map[string]any{"kty": "OKP", "kid": kid, "crv": "Ed25519", "x": b64(pub)}
 }
 
-// standardJWKS holds one key of every supported kind.
+// standardJWKS holds a key of each supported kind, and a P-384 and an Ed25519 key, which are ignored.
 func standardJWKS() []map[string]any {
 	k := keysOnce()
 	return []map[string]any{

@@ -25,12 +25,13 @@ type Config struct {
 	Scopes []string
 	// GroupsClaim is oidc.role_claim, the name of the claim that lists the groups of a user.
 	GroupsClaim string
-	// Algorithms is the allow list of signature algorithms of the ID token. Empty means DefaultAlgorithms.
+	// Algorithms narrows the signature algorithms of the ID token to a part of DefaultAlgorithms. Empty means all of
+	// DefaultAlgorithms.
 	Algorithms []string
 }
 
 // DefaultAlgorithms returns the fixed list of decision 0023: RS256, which every provider has to offer (OpenID
-// Connect Discovery 1.0, section 3), and ES256. Another supported algorithm is used only when the caller names it.
+// Connect Discovery 1.0, section 3), and ES256. Config.Algorithms can only narrow it.
 func DefaultAlgorithms() []string { return []string{"RS256", "ES256"} }
 
 func (c Config) validate() error {

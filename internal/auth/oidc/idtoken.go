@@ -42,12 +42,22 @@ func NewVerifier(cfg Config, p *Provider, keys *KeySet, now func() time.Time) (*
 	if p.issuer != cfg.Issuer {
 		return nil, errors.New("oidc: the provider is not the one of the config")
 	}
+	// The provider's list came from the config it was parsed with. A narrower config must not be widened by it.
+	allowed := cfg.algorithms()
+	for _, a := range p.algorithms {
+		if !slices.Contains(allowed, a) {
+			return nil, fmt.Errorf("oidc: the provider allows %s and the config does not; parse it with this config", a)
+		}
+	}
 	return &Verifier{cfg: cfg, provider: p, keys: keys, now: now}, nil
 }
 
 // Verify checks an ID token from the token response of this login and returns its user. It checks the JWS header
 // and the signature, then the claims of Core 3.1.3.7: iss, aud, azp, exp, iat, nbf, nonce, and at_hash
 // (Core 3.1.3.8) when present. nonce is the one of the login; accessToken is the one of the same token response.
+//
+// One set of claims can have several valid token strings: an ECDSA signature (r, s) is also valid as (r, n-s), and
+// the RFCs do not require one form. A replay check must therefore use iss, sub, and nonce, never the token string.
 func (v *Verifier) Verify(idToken, nonce, accessToken Secret) (*User, error) {
 	if nonce.IsZero() {
 		return nil, errors.New("oidc: the login has no nonce")
@@ -186,9 +196,6 @@ func checkAtHash(c object, alg algorithm, accessToken Secret) error {
 	got, ok, err := c.str("at_hash")
 	if err != nil || !ok {
 		return err
-	}
-	if alg.hash == 0 {
-		return errors.New("at_hash is not defined for the algorithm of the token")
 	}
 	if accessToken.IsZero() {
 		return errors.New("at_hash is present and there is no access token to compare")

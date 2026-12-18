@@ -204,9 +204,12 @@ func (p *Provider) readCapabilities(doc object, cfg Config) error {
 	if err := needs(doc, "response_types_supported", "code", true); err != nil {
 		return err
 	}
-	// A provider that lists its PKCE methods must list S256 (RFC 7636 section 4.2). A missing list passes: mirror
-	// sends the S256 challenge anyway, and the nonce still ties the ID token to this login.
-	if err := needs(doc, "code_challenge_methods_supported", "S256", false); err != nil {
+	// RFC 8414 section 2: a provider that leaves the list out does not support PKCE, and mirror sends every login
+	// with an S256 challenge (RFC 7636 section 4.2).
+	if _, ok := doc["code_challenge_methods_supported"]; !ok {
+		return errors.New("code_challenge_methods_supported is missing; mirror needs a provider that offers PKCE with S256")
+	}
+	if err := needs(doc, "code_challenge_methods_supported", "S256", true); err != nil {
 		return err
 	}
 	// Discovery 1.0 section 3: a missing list means "authorization_code" and "implicit".

@@ -6,7 +6,6 @@ package oidc
 import (
 	"crypto"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rsa"
 	"encoding/json"
@@ -35,8 +34,8 @@ const (
 // may fetch the key set again, at a rate it limits, and check the token once more.
 var ErrUnknownKey = errors.New("oidc: the key set holds no key with the kid of the ID token")
 
-// privateMembers are the JWK members of private and symmetric keys (RFC 7518 sections 6.3.2, 6.2.2, 6.4, and
-// RFC 8037 section 2). Discovery 1.0 section 3: the key set "MUST NOT contain private or symmetric key values".
+// privateMembers are the JWK members of private and symmetric keys (RFC 7518 sections 6.2.2, 6.3.2, and 6.4).
+// Discovery 1.0 section 3: the key set "MUST NOT contain private or symmetric key values".
 var privateMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
 
 // KeySet is the parsed key set of a provider: the keys that can check a signature, by kid.
@@ -141,10 +140,8 @@ func parseKey(obj object) (*publicKey, string) {
 		key, reason = parseRSA(obj)
 	case "EC":
 		key, reason = parseEC(obj)
-	case "OKP":
-		key, reason = parseOKP(obj)
 	default:
-		return nil, "its key type is not RSA, EC, or OKP"
+		return nil, "its key type is not RSA or EC"
 	}
 	if key == nil {
 		return nil, reason
@@ -224,22 +221,15 @@ func parseRSA(obj object) (*publicKey, string) {
 	return &publicKey{kind: kindRSA, pub: &rsa.PublicKey{N: modulus, E: int(exp)}}, ""
 }
 
-// parseEC reads a P-256 or P-384 point. x and y have the full length of a coordinate (RFC 7518 section 6.2.1.2),
-// and the point must lie on the curve.
+// parseEC reads a P-256 point. x and y have the full length of a coordinate (RFC 7518 section 6.2.1.2), and the
+// point must lie on the curve.
 func parseEC(obj object) (*publicKey, string) {
 	crv, _, err := obj.str("crv")
 	if err != nil {
 		return nil, err.Error()
 	}
-	var kind keyKind
-	var curve elliptic.Curve
-	switch crv {
-	case "P-256":
-		kind, curve = kindP256, elliptic.P256()
-	case "P-384":
-		kind, curve = kindP384, elliptic.P384()
-	default:
-		return nil, "its curve is not P-256 or P-384"
+	if crv != "P-256" {
+		return nil, "its curve is not P-256"
 	}
 	x, reason := b64Member(obj, "x")
 	if x == nil {
@@ -249,35 +239,15 @@ func parseEC(obj object) (*publicKey, string) {
 	if y == nil {
 		return nil, reason
 	}
-	size := ecSize(kind)
-	if len(x) != size || len(y) != size {
+	if len(x) != p256Size || len(y) != p256Size {
 		return nil, "x or y does not have the length of the curve"
 	}
 	point := append(append([]byte{4}, x...), y...)
-	pub, err := ecdsa.ParseUncompressedPublicKey(curve, point)
+	pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point)
 	if err != nil {
 		return nil, "the point is not on the curve"
 	}
-	return &publicKey{kind: kind, pub: pub}, ""
-}
-
-// parseOKP reads an Ed25519 key (RFC 8037 section 2).
-func parseOKP(obj object) (*publicKey, string) {
-	crv, _, err := obj.str("crv")
-	if err != nil {
-		return nil, err.Error()
-	}
-	if crv != "Ed25519" {
-		return nil, "its curve is not Ed25519"
-	}
-	x, reason := b64Member(obj, "x")
-	if x == nil {
-		return nil, reason
-	}
-	if len(x) != ed25519.PublicKeySize {
-		return nil, "x does not have the length of an Ed25519 key"
-	}
-	return &publicKey{kind: kindEd25519, pub: ed25519.PublicKey(x)}, ""
+	return &publicKey{kind: kindP256, pub: pub}, ""
 }
 
 // lookup returns the key for a token header. Without a kid, Core 10.1 allows only a key set with one key.
