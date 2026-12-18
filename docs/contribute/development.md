@@ -61,7 +61,7 @@ wrong, fix the gate in its own pull request.
 | `ascii` | printable ASCII, tabs, and LF only | no em dashes or curly quotes, no invisible characters that hide text from a reviewer, no CRLF |
 | `english` | no German text | repository content is US English |
 | `conflicts` | no merge conflict markers | a marker that was committed breaks the file |
-| `private` | no home paths, private IP addresses, email addresses, or session ids | the repository is public |
+| `private` | no home paths, private IP addresses, email addresses, session ids, or words from your [private word list](#private-words) | the repository is public |
 | `tree` | no symlinks, no paths that differ only in case; under `docs/` only the folders `concepts`, `screens`, `decisions`, `contribute`, `maintain`, `use` | Windows and macOS check symlinks and case out wrongly; the repository holds code and documentation, so research notes and plans get no folder |
 | `prose` | Markdown without marketing words, filler phrases, UK spellings, or a space before `%` | the part of the [writing style](style.md) a program can find; it holds for every author and every coding agent |
 | `links` | relative Markdown links and anchors resolve | a dead link is found before the reader finds it |
@@ -85,6 +85,20 @@ number" cannot be checked by a program; they are review items ([style](style.md)
 
 The third-party tools are built from pinned Go modules or installed from a wheel pinned by hash
 ([licenses](licenses.md)); nothing is installed by hand.
+
+## Private words
+
+The gate `private` also looks for names that only you know. Put them in `.private-words` in the root of your main
+checkout, one per line: host names of your own network, your own user names, and code names of your projects. Git
+ignores the file, and every linked worktree of the clone reads the same file.
+
+- A word has at least 3 characters; a shorter one fails the gate.
+- Blank lines and lines that start with `#` are skipped.
+- A word also matches inside a longer word, and case does not matter.
+- The gate checks every file it reads and your commit messages (`just lint` and the commit hook).
+- A finding names the file and line, or the commit, and the line of the list. The gate never prints a word.
+
+Without the file the gate checks only its patterns, as in CI.
 
 ## Continuous integration
 
