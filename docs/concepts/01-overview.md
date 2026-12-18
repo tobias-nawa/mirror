@@ -52,14 +52,18 @@ concept document uses the terms defined here.
         |<----------------------------|                           |
                                       +---------------------------+
 
-  admin (browser or command line) --> | admin port: web UI and admin API, loopback by default |
+  developer (browser or script) ----> | user port: user web UI and user API    |
+  admin (browser, script, or the  --> | admin port: admin web UI and admin API |
+  command line)
 ```
 
 Steps 5 and 8 are the same decision, made twice on purpose: a client that already knows a file URL, for example from
 a lockfile, skips step 1.
 
-The two ports are two separate servers in one program ([decision 0004](../decisions/0004-two-ports.md)). Nothing that
-changes settings is reachable on the repository port.
+The three ports are three separate servers in one program ([decision 0015](../decisions/0015-three-ports.md)). On
+the user port a developer sees why a version is blocked, asks for an exemption, and manages their own tokens. Nothing
+that changes settings is reachable on the repository port or the user port. Every port binds to loopback by default,
+and a port on another address needs TLS ([decision 0016](../decisions/0016-tls-off-loopback.md)).
 
 ## Terms
 
@@ -78,11 +82,11 @@ changes settings is reachable on the repository port.
 | policy | The rules that decide whether a version is served: cooldown, allow and deny lists, exemptions, and feed results. Policies inherit: global, then package type, then mirror, then package. |
 | cooldown | The time a version must have been public before mirror serves it. |
 | decision | The result of the policy for one version: serve or block, always with a reason. |
-| reason code | The stable short name of a reason, such as `cooldown-active`. The client error, the web UI, the admin API, and the audit log use the same code. |
+| reason code | The stable short name of a reason, such as `cooldown-active`. The client error, the web UIs, the APIs, and the audit log use the same code. |
 | block | A version or file is not served. The client gets an error that names the reason. |
 | exemption | A recorded exception that lets one exact version through before its cooldown ends, or although the upstream gives no publish time. It has an owner, a reason, and an expiry date, and lifts no other check. |
 | deny entry | An entry in a deny list: a package, a name prefix, or one exact version that is never served. It has a reason. |
-| allow entry | An entry in an allow list that lets a version through before its cooldown ends, without an expiry date. It has a reason and lifts no other check. |
+| allow entry | An entry in an allow list: a package or one exact version that is let through before its cooldown ends, without an expiry date. It has a reason and lifts no other check. |
 | feed | An outside list of known malicious packages that mirror checks versions against. |
 | quarantine | The state of a file that is blocked for a security reason but kept for analysis. A quarantined file is never served. |
 | private namespace | A name or name prefix declared as internal. mirror never asks an upstream for it. |
@@ -91,8 +95,8 @@ changes settings is reachable on the repository port.
 | hash record | The hash mirror stored for a file the first time it saw it. It outlives the cached copy. A later file with the same name and version must match it. |
 | pin | An admin's instruction to keep a version in the cache; cleanup never removes it. |
 | eviction | Removing a blob from the cache to stay within the cache limits. The hash record stays. |
-| token | A secret that identifies a machine or a pipeline to the repository port, or a script to the admin API. |
-| user | A person who logs in to the web UI or the admin API. |
+| token | A secret that identifies a machine or a pipeline to the repository port, or a script to the user API or the admin API. |
+| user | A person who logs in to the user web UI or the admin web UI. |
 | role | A set of permissions given to a user or a token. |
 | operator | The person who runs mirror on its host: installs it, writes the config file, and uses the command line. |
 | setup code | A one-time secret that mirror writes to a file on the host at the first start. The setup wizard asks for it before it creates the first admin. |
@@ -100,7 +104,8 @@ changes settings is reachable on the repository port.
 | alert | An audit log entry that mirror shows to admins until one of them acknowledges it. Other delivery channels are not defined yet. |
 | dry run | A policy mode that records what would be blocked and blocks nothing. |
 | repository port | The server that package clients use. Read only. |
-| admin port | The server for the web UI and the admin API. |
+| user port | The server for the user web UI and the user API: what a reader or a developer may do. Nothing on it changes settings. |
+| admin port | The server for the admin web UI and the admin API. Only here can settings, users, and policy be changed. |
 
 "Pin" is used only for the cache. The remembered hash is always a "hash record", never a "pin".
 
@@ -120,19 +125,21 @@ changes settings is reachable on the repository port.
 | Publishes a malicious version to a public registry | stolen maintainer account, typosquat, a package made to be malicious | cooldown, malware feed, private namespaces, exemptions only for exact versions |
 | Changes a file that was already published, or sits between mirror and the upstream | compromised registry or CDN, moved tag | hash check against the metadata, hash records, HTTPS only |
 | Sends hostile responses to mirror itself | redirect to an internal address, oversized file, crafted file name, archive bomb | SSRF-safe client, size and time limits, file names never built from upstream input, archives never unpacked or run |
-| Can reach the repository port without a token | another machine in the network | login required by default, no admin routes on that port, rate limits |
+| Can reach the repository port without a token | another machine in the network | login required by default, no admin routes on that port, rate limits, TLS off loopback |
 | Holds a stolen client token | leaked pipeline secret | tokens are read only, can be revoked, and every use is in the audit log |
+| Can reach the user port | a developer account that was taken over, cross-site request from a browser | login, roles, cross-origin protection, no route that changes settings |
 | Can reach the admin port | cross-site request from a browser, exposed port | loopback by default, login, roles, cross-origin protection |
 | Has another account on the same host | shared server | files readable only by the service user, encrypted database, secrets stored as references |
-| A well-meaning admin makes a mistake | broken config, exemption that is too wide | refuse to start on a broken config, exemptions expire, dry run, audit log |
+| A well-meaning admin makes a mistake | broken config, allow entry that is too wide | refuse to start on a broken config, exemptions expire, a reason for every allow entry, dry run, audit log |
 
 ### Trust boundaries
 
 1. Upstream to mirror. Hostile. Nothing from an upstream is trusted before it is verified.
 2. Client to repository port. Authenticated, read only.
-3. Admin to admin port. Authenticated, role based, loopback by default.
-4. mirror to its disk. Protected by file permissions of the operating system and by encryption of the database.
-5. Config file to mirror. Trusted. Whoever can write the config file controls mirror.
+3. User to user port. Authenticated, role based. A user changes only what is their own.
+4. Admin to admin port. Authenticated, role based, loopback by default.
+5. mirror to its disk. Protected by file permissions of the operating system and by encryption of the database.
+6. Config file to mirror. Trusted. Whoever can write the config file controls mirror.
 
 ### What mirror relies on
 
