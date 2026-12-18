@@ -14,17 +14,30 @@ Planned design: none of this is built yet. Which numbers are settings is in
 | Security admin or admin in the admin web UI | admin port | session cookie of the admin port, after a login on that port | the user's role |
 | Script on the user API or the admin API | user port, admin port | API token | the token's scopes |
 | Break-glass admin | admin port | break-glass secret | the role admin |
-| Operator on the host | none: command line and config file | operating system account | [open decision 3](#open-decisions) |
+| Monitoring system | metrics port, off by default | API token | the scope `metrics.read` |
+| Operator on the host | none: the command line and the terminal UI, through the local socket | operating system account that may open the folder of the socket | the folder rights; see below |
 
 - The user port offers what a reader or a developer may do; the admin port offers everything, including that
   ([decision 0015](../decisions/0015-three-ports.md)). The admin port refuses the login of a reader or a developer.
 - A request without a valid credential gets `401` on every port. The exceptions are the login pages, the bare
-  `/healthz`, and a mirror with `mirrors.<name>.pull_without_token`; the audit log then names the address in place
-  of a token ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). The user port and the admin
-  port have no such setting.
-- Each credential works in one place only. A pull token is refused on the user port and the admin port. An API token
-  is refused on the repository port and on web UI routes. A session cookie is refused on API routes and on the other
-  port. A token stolen from a CI job therefore never reaches a route that changes settings.
+  `/livez` and `/readyz` of the repository port and the user port
+  ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)), and a mirror with
+  `mirrors.<name>.pull_without_token`; the audit log then names the address in place of a token
+  ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). The user port and the admin port have
+  no such setting.
+- Each credential works in one place only. A pull token is refused on every port but the repository port. An API
+  token is refused on the repository port and on web UI routes, and on the metrics port without `metrics.read`. A
+  session cookie is refused on API routes, on the metrics port, and on the other port. A token stolen from a CI job
+  therefore never reaches a route that changes settings.
+- An operator of the host acts through the local socket
+  ([decision 0034](../decisions/0034-local-socket-for-commands.md)). The socket carries the same calls as the admin
+  API, and also what no token can do: users, tokens, login settings, the first admin. No role is checked: whoever
+  may open the folder of the socket, the service user and the members of one named group, is trusted like the host.
+  The audit log entry names the operating system user where the system reports it. Operation on the host is defined
+  with issue #111.
+- A single node is a cluster of one. With several nodes, "from the next request" and "at once" on this page hold on
+  each node once it applied the change. That bound, and the counts that are state of one node (last use of a token,
+  idle time of a session, failed logins), are defined with cluster mode (issue #110).
 
 ## Roles and permissions
 
@@ -44,7 +57,8 @@ a route. A security admin or admin who logs in on the user port gets only what t
 | Release one exact version that the feed reports as malware, with an owner, a reason, and an expiry date; only with `policy.allow_malware_release`, and each release raises an alert. The file is fetched again and never comes out of quarantine (`docs/concepts/09-storage-and-cache.md`) | `packages.release` | admin | - | - | yes | yes |
 | Change policy and security defaults: cooldown, allow and deny lists, private namespaces, dry run | `policy.write` | admin | - | - | yes | yes |
 | Read the audit log (who pulled what, who changed what) | `audit.read` | admin | - | - | yes | yes |
-| Read metrics and detailed health | `metrics.read` | admin | - | - | yes | yes |
+| Read detailed health and the status endpoint with the active alerts | `status.read` | admin | - | - | yes | yes |
+| Read metrics, with a token only ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | `metrics.read` | metrics | - | - | yes | yes |
 | Download a quarantined file for analysis; delete it | `quarantine.read`, `quarantine.write` | admin | - | - | yes | yes |
 | Manage mirrors: add, change, remove, set upstream credentials | `mirrors.write` | admin | - | - | - | yes |
 | Change cache settings; pin and evict | `cache.write` | admin | - | - | - | yes |
@@ -73,7 +87,7 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 | Personal pull token | repository port | `pull`, for all mirrors or for named mirrors | a user | that user (developer or higher) |
 | Machine pull token | repository port | `pull`, for all mirrors or for named mirrors | nobody; it has a name such as `ci-runner-1` | an admin, or the command line |
 | Personal API token | user API, admin API | a subset of what the owner's role may do | a user | that user; with any scope other than `packages.read` and `exemptions.request`, on the admin port only |
-| Machine API token | user API, admin API | any scopes except `exemptions.approve` and `packages.release` | nobody; it has a name such as `siem-export` | an admin, or the command line |
+| Machine API token | user API, admin API, metrics port | any scopes except `exemptions.approve` and `packages.release` | nobody; it has a name such as `siem-export` | an admin, or the command line |
 
 - A personal token never does more than its owner may do at that moment, and stops working when the owner is disabled.
 - The scopes decide what an API token does, on both APIs. The user API has routes only for `packages.read` and
@@ -86,7 +100,7 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 |---|---|---|
 | Format | `mirror_pull_<id>_<secret>` or `mirror_api_<id>_<secret>`; the secret is 256 random bits from `crypto/rand` | a secret scanner finds a leaked token by its prefix; the id names the token in logs without revealing it |
 | Shown | once, when it is created; never again in a web UI, an API, the command line, or a log | a later reader of a screen or a log gets nothing usable |
-| Stored | id, name, scopes, owner, expiry, last use, and only the SHA-256 hash of the secret, compared in constant time | a copied database holds no usable token. A fast hash is enough for a random secret of this length ([OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)); a slow hash would cost CPU on every package request |
+| Stored | id, name, scopes, owner, expiry, and only the SHA-256 hash of the secret, compared in constant time. The last use is not part of the token record: it is state of the node that saw the request (`docs/concepts/06-architecture.md`) | a copied database holds no usable token. A fast hash is enough for a random secret of this length ([OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)); a slow hash would cost CPU on every package request |
 | Sent | in the `Authorization` header, as a bearer token or as the password of HTTP Basic authentication; never as a query parameter. With Basic the user name is not checked; client snippets write `token` | addresses with their query end up in logs and proxies; some package clients only know Basic |
 | Expiry | every token expires: after 90 days unless a lifetime is given (`auth.token_expiry`), after 365 days at most (`auth.token_max_expiry`). An alert comes 14 days before a machine token expires | a forgotten token stops working by itself; an expired token fails closed and stops the builds that use it |
 | Rotation | creates a successor with the same name, scopes, and owner; the old token works for 24 more hours (`auth.token_rotation_overlap`, 7 days at most), then it is revoked | a pipeline changes its secret without a failed build |
@@ -126,7 +140,7 @@ Password rules. NIST means [SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-
 | Forgotten password | an admin, or the command line, sets a one-time password that has to be changed at the next login; mirror sends no reset mail | a reset link is one more way in |
 | Unicode normalization | none: the UTF-8 bytes are compared. NIST recommends NFC; the Go standard library has no normalization | a password with non-ASCII characters can fail when typed on another device |
 | Hash algorithm | Argon2id with at least 19 MiB of memory, 2 iterations, and 1 thread ([decision 0024](../decisions/0024-argon2id-password-hash.md); the minimum of [OWASP password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)). The stored value names the algorithm, its values, and its salt; one random salt of 16 bytes per password (NIST: at least 32 bits) | every guess needs that memory, so guessing in parallel on a stolen database is expensive. After a change of the values, a password is hashed again at the user's next successful login |
-| Hash at rest | encrypted per field, like every secret in the database ([decision 0003](../decisions/0003-sqlite-encrypted-store.md)) | the keyed step with a separately stored key that NIST recommends: a copied database alone cannot be attacked offline |
+| Hash at rest | encrypted per field, like every secret in the database ([decision 0032](../decisions/0032-built-in-database-only.md)) | the keyed step with a separately stored key that NIST recommends: a copied database alone cannot be attacked offline |
 
 ## OIDC login
 
@@ -245,7 +259,7 @@ such a port, and only there, the cookie is `mirror_user` or `mirror_admin`, with
 | Password, break-glass secret, token secret, session id | only a hash in the database, as the sections above say | nobody; a lost one is replaced, not read |
 | OIDC client secret | a reference in the config file, or an encrypted field in the database | the service user; no role and no API returns it |
 | Setup code | a file only the service user can read, until the first admin exists | the operator |
-| Key of the CA of mirror | a file only the service user can read, kept like the database key and outside the storage folder | the operator. No role, web UI, API, or command returns it: whoever holds it can issue a certificate that every client of this installation trusts. Limiting the CA to the names of this installation is not decided (decision 0019) |
+| Key of the CA of mirror | a file only the service user can read, kept like the database key and outside the storage folder | the operator. No role, web UI, API, or command returns it: whoever holds it can issue a certificate that every client of this installation trusts. Whether the CA can be limited to the names of this installation is decided in issue #101 |
 
 ## Settings and fixed values
 
@@ -279,7 +293,7 @@ Every case below, and every login, logout, and change to a user, role, or token,
 
 ## Open decisions
 
-Decisions 1, 2, and 4 are decided; their rules are in the sections above. Decision 3 is the maintainer's.
+All four are decided; the rules are in the sections above.
 
 ### 1. OIDC: a library or our own implementation
 
@@ -291,13 +305,7 @@ Decided: [decision 0024](../decisions/0024-argon2id-password-hash.md).
 
 ### 3. How the command line on the host is authorized
 
-| Option | For | Against |
-|---|---|---|
-| The command line works on the database directly; whoever may read the database key file may run it | works when the server is down and when nobody can log in: first setup, a lost break-glass secret, headless operation. No new trust: whoever can write the config file controls mirror already | a second way to the data next to the admin API; the audit log names an operating system account, not a mirror user |
-| The command line is a client of the admin API and needs an API token | one way in; every action has a mirror principal | cannot create the first admin or repair a lockout, and tokens cannot hold `users.write`, `tokens.write`, or `auth.write` |
-
-This is decided together with the way the command line reaches a running mirror, after a test showed that a server
-that writes without pauses makes a second process wait for the database until its timeout.
+Decided: [decision 0034](../decisions/0034-local-socket-for-commands.md).
 
 ### 4. Approving one's own request in an installation with one person
 
@@ -310,7 +318,7 @@ The six flows of `docs/concepts/02-user-flows.md`. Every step has a principal th
 | Flow | Step | Port | Who may |
 |---|---|---|---|
 | 1. First start and setup | read the setup code and the fingerprint of the CA certificate on the host | none | the operator (operating system account) |
-| | create the first admin | admin | whoever holds the setup code; without the admin web UI the operator on the command line |
+| | create the first admin | admin | whoever holds the setup code; without the admin web UI the operator, through the local socket |
 | | check and change the security defaults | admin | security admin, admin |
 | 2. Add an upstream as a mirror | add the mirror, set upstream credentials | admin | admin |
 | | keep the inherited policy or change it | admin | security admin, admin |
@@ -326,4 +334,4 @@ The six flows of `docs/concepts/02-user-flows.md`. Every step has a principal th
 | | see who pulled it | admin | security admin, admin |
 | | revoke a leaked token | user or admin for one's own, admin for any other | its owner, or an admin |
 | 6. Headless operation | write the config file, check it, start or reload | none | the operator (operating system account) |
-| | create users and tokens on the command line | none | the operator, as open decision 3 says |
+| | create users and tokens on the command line | none | the operator, through the local socket |
