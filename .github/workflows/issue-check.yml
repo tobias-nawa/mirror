@@ -1,0 +1,71 @@
+# Copyright the mirror contributors.
+# SPDX-License-Identifier: MIT
+
+name: issue-check
+
+# Asks for the required sections of an issue form that are empty, or for a form when none was used: sets `needs-info`
+# and writes one comment, updates it on every edit, and removes the label again when the form is complete.
+# No model reads the text. The issue text is outsider input: it is written to a file and compared with the forms
+# (tools/gates, command issue-form), never put into a shell command, and the comment never repeats it.
+# An `issues` event runs the workflow and the forms of the default branch.
+
+on:
+  issues:
+    types: [opened, edited]
+
+# No default permissions; every job below asks for what it needs.
+permissions: {}
+
+concurrency:
+  group: issue-check-${{ github.event.issue.number }}
+  cancel-in-progress: false # the run for the latest edit reads the latest text anyway
+
+env:
+  CGO_ENABLED: "0"
+
+jobs:
+  check:
+    name: check
+    # Maintainers also write issues without a form, for example from an agreed plan. The forms are for reports from
+    # outside.
+    if: ${{ !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # check out the forms and the gate
+      issues: write # set the label and write the comment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Go toolchain that go.mod pins
+        run: echo "GOTOOLCHAIN=go$(awk '$1 == "go" {print $2}' go.mod)" >> "$GITHUB_ENV"
+      - name: Compare the issue with the forms
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          # Read the current text, not the event payload: a quick second edit must win.
+          gh issue view "$ISSUE" --repo "$REPO" --json body --jq .body > "$RUNNER_TEMP/body.md"
+          labels=$(gh issue view "$ISSUE" --repo "$REPO" --json labels --jq '.labels[].name')
+          # This check's own earlier comment, found by its fixed first words.
+          mine=$(gh api "repos/$REPO/issues/$ISSUE/comments" --paginate --jq \
+            '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("Issue form check:"))) | .id' |
+            head -n 1)
+          if go run ./tools/gates issue-form "$RUNNER_TEMP/body.md" > "$RUNNER_TEMP/comment.md"; then
+            # Complete. The label comes off only if this check set it, which its comment shows.
+            if [ -n "$mine" ] && grep -qx needs-info <<<"$labels"; then
+              gh issue edit "$ISSUE" --repo "$REPO" --remove-label needs-info
+              gh api --method PATCH "repos/$REPO/issues/comments/$mine" \
+                -f body="Issue form check: the form is complete now. Thank you." >/dev/null
+            fi
+            exit 0
+          fi
+          # No comment text means the gate itself failed; that is an error of this workflow, not of the issue.
+          test -s "$RUNNER_TEMP/comment.md"
+          grep -qx needs-info <<<"$labels" || gh issue edit "$ISSUE" --repo "$REPO" --add-label needs-info
+          if [ -n "$mine" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$mine" -F body=@"$RUNNER_TEMP/comment.md" >/dev/null
+          else
+            gh issue comment "$ISSUE" --repo "$REPO" --body-file "$RUNNER_TEMP/comment.md"
+          fi

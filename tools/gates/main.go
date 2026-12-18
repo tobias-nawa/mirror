@@ -10,6 +10,7 @@
 //	go run ./tools/gates pr-text [file]       text from the file or $PR_BODY, title from $PR_TITLE
 //	go run ./tools/gates commit-msg <file>    one commit message (git hook)
 //	go run ./tools/gates commits <range>      every commit message of a range such as origin/main..HEAD
+//	go run ./tools/gates issue-form <file>    compare an issue text with the issue forms
 //	go run ./tools/gates tool <name> [args]   run a tool pinned in tools/pins.txt
 package main
 
@@ -46,7 +47,7 @@ const (
 	exitOK      = 0
 	exitFail    = 1
 	exitUsage   = 2
-	usageErrMsg = "usage: gates all | list | <gate> | agents-sync | pr-title | pr-text | commit-msg | commits | tool"
+	usageErrMsg = "usage: gates all | list | <gate> | agents-sync | pr-title | pr-text | commit-msg | commits | issue-form | tool"
 )
 
 func main() {
@@ -136,6 +137,12 @@ func repoCommand(r *repo, args []string, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 		return report(stderr, "commits", checkCommits(r.root, args[1]))
+	case "issue-form":
+		if len(args) != 2 {
+			fmt.Fprintln(stderr, "usage: gates issue-form <file>")
+			return exitUsage
+		}
+		return issueFormCommand(r, args[1], stdout, stderr)
 	case "tool":
 		if len(args) < 2 {
 			fmt.Fprintln(stderr, "usage: gates tool <name> [args]")

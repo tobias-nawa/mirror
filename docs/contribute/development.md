@@ -54,6 +54,7 @@ does `just test`, through a test that runs every gate on the repository.
 | `go run ./tools/gates <gate>` | runs one gate |
 | `go run ./tools/gates pr-title "<title>"` | checks a pull request title |
 | `go run ./tools/gates pr-text <file>` | checks a pull request text; the title comes from `$PR_TITLE` |
+| `go run ./tools/gates issue-form <file>` | compares an issue text with the issue forms |
 | `go run ./tools/gates tool <name> [args]` | runs a tool pinned in `tools/pins.txt` |
 
 There are no exception lists. When a gate is wrong, fix the gate in its own pull request. The third-party tools are
@@ -69,7 +70,9 @@ Every pull request runs these workflows from `.github/workflows/`:
 | `pr-meta.yml` | title and text of the pull request, with the gate of the base branch. Summary job: `pr-meta-ok` |
 | `codeql.yml` | code scanning for Go and for the workflow files |
 
-`scorecard.yml` (OpenSSF Scorecard) and `labels.yml` (labels from `.github/labels.tsv`) run on `main`. Every workflow
+`scorecard.yml` (OpenSSF Scorecard) and `labels.yml` (labels from `.github/labels.tsv`) run on `main`.
+`issue-check.yml` runs on every new or edited issue from outside: it sets `needs-info` and says which required
+sections of the form are empty. Every workflow
 starts without permissions, pins its actions by commit SHA, and passes pull request data only through `env:`.
 `just lint-all` and `just workflows` run the same checks on your machine.
 
