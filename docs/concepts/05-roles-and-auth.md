@@ -34,7 +34,7 @@ Planned design: none of this is built yet. Which numbers are settings is in
   API, and also what no token can do: users, tokens, login settings, the first admin. No role is checked: whoever
   may open the folder of the socket, the service user and the members of one named group, is trusted like the host.
   The audit log entry names the operating system user where the system reports it. Operation on the host is defined
-  with issue #111.
+  in [operation on the host](11-host-operation.md).
 - A single node is a cluster of one. With several nodes, "from the next request" and "at once" on this page hold on
   each node once it applied the change. That bound, and the counts that are state of one node (last use of a token,
   idle time of a session, failed logins), are defined with cluster mode (issue #110).

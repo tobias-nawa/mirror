@@ -266,8 +266,8 @@ A command talks to the running mirror through a local socket on the same machine
 and no command needs a port or a stored token. Who may open the socket may act as an operator of the host.
 `mirror config init`, `mirror config check`, and `mirror config ca` read only files and work without a running
 mirror; every other `config`, `token`, and `user` command says so when mirror is not running. The terminal UI uses
-the same socket ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). Operation on the host is the topic
-of issue #111.
+the same socket ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). Operation on the host is defined in
+[operation on the host](11-host-operation.md).
 
 | Exit code | Meaning |
 |---|---|
