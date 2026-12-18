@@ -41,8 +41,9 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0013](0013-pinned-development-tools.md) | Development tools run from pinned Go modules | accepted |
 | [0014](0014-mit-license.md) | MIT license, not a copyleft license | accepted |
 | [0015](0015-three-ports.md) | Three ports for packages, users, and administration | accepted |
-| [0016](0016-tls-off-loopback.md) | A port off loopback needs TLS | accepted |
+| [0016](0016-tls-off-loopback.md) | A port off loopback needs TLS | superseded by 0018 |
 | [0017](0017-operators-set-their-policy.md) | Strict defaults, and the operator sets the policy | accepted |
+| [0018](0018-tls-default-off-loopback.md) | TLS off loopback is the default, and the operator can turn it off | accepted |
 
 ## Open decisions
 
