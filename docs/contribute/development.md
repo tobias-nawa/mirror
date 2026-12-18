@@ -32,14 +32,16 @@ Some Linux distributions set `GOTOOLCHAIN=local`, and then a plain `go` refuses 
 | `just run version` | builds, then runs the binary with the arguments you give |
 | `just fmt` | formats the Go sources |
 | `just lint` | formatting, `go vet`, the gates, your commit messages, and secrets in staged changes |
-| `just lint-all` | `lint`, plus `go vet` for every platform, secrets in the whole history, `govulncheck`, `actionlint` |
+| `just lint-all` | `lint`, plus `go vet` for every platform, secrets in the whole history, `govulncheck`, `actionlint`, `zizmor`, ShellCheck (needs `python3`) |
 | `just hooks` | once per clone: runs `just lint` before every commit and checks every commit message |
 | `just workflows` | audits the workflow files with `zizmor` (needs `python3`) |
+| `just shellcheck` | checks the shell scripts and git hooks with ShellCheck (needs `python3`) |
 | `just agents` | writes the skill copies after you changed a file in `tools/agent_files/` |
 | `just test` | runs the tests |
-| `just ready` | `lint` and `test`; run it before every pull request |
+| `just test-race` | runs the tests with the race detector (needs a C compiler) |
+| `just ready` | `lint`, the tests, and coverage of your changes; run it before every pull request |
 | `just fuzz 60` | runs every fuzz target for 60 seconds each |
-| `just coverage` | prints the statement coverage |
+| `just coverage origin/main` | runs the tests and checks the coverage floor and 80% of your changed lines ([testing](testing.md)) |
 
 Everything a recipe writes goes to `work/`, which git ignores. Put your own scratch files in `work/tmp/`.
 
@@ -77,6 +79,7 @@ number" cannot be checked by a program; they are review items ([style](style.md)
 | `go run ./tools/gates pr-title "<title>"` | checks a pull request title |
 | `go run ./tools/gates pr-text <file>` | checks a pull request text; the title comes from `$PR_TITLE` |
 | `go run ./tools/gates issue-form <file>` | compares an issue text with the issue forms |
+| `go run ./tools/gates coverage <profile> [base]` | checks a cover profile against the floor and, with a base ref, the changed lines |
 | `go run ./tools/gates tool <name> [args]` | runs a tool pinned in `tools/pins.txt` |
 
 The third-party tools are built from pinned Go modules or installed from a wheel pinned by hash
@@ -88,7 +91,7 @@ Every pull request runs these workflows from `.github/workflows/`:
 
 | Workflow | What it does |
 |---|---|
-| `check.yml` | gates, build, and tests on Linux, macOS, and Windows; `zizmor`; dependency review. Summary job: `check-ok` |
+| `check.yml` | gates; build and tests on Linux, macOS, and Windows, with the race detector on Linux; coverage; `zizmor` and ShellCheck; dependency review. Summary job: `check-ok` |
 | `pr-meta.yml` | title and text of the pull request, with the gate of the base branch. Summary job: `pr-meta-ok` |
 | `codeql.yml` | code scanning for Go and for the workflow files |
 

@@ -12,7 +12,7 @@ and the repository setup. The open issues show what is planned and in which orde
 ```sh
 git clone https://github.com/<you>/mirror && cd mirror      # your fork
 just hooks                      # once: run the checks on every commit
-just ready                      # formatting, go vet, gates, tests
+just ready                      # formatting, go vet, gates, tests, coverage of your changes
 just run version                # build and run
 ```
 
