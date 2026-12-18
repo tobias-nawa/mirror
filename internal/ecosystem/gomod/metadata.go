@@ -80,7 +80,7 @@ func latestMetadata(ctx context.Context, f ecosystem.Fetcher, t target) (ecosyst
 		return ecosystem.Metadata{}, upstreamErr(err, "module %s", t.module)
 	}
 	info, err := parseInfo(raw, "")
-	if err != nil {
+	if err != nil && !errors.Is(err, errPseudoTime) {
 		return ecosystem.Metadata{}, invalidErr(err, "@latest of module %s", t.module)
 	}
 	v, ok := parseVersion(info.Version)
@@ -92,19 +92,23 @@ func latestMetadata(ctx context.Context, f ecosystem.Fetcher, t target) (ecosyst
 	}}, nil
 }
 
-// versionMetadata reads the .info of one version and builds the version with its .mod and .zip.
+// versionMetadata reads the .info of one version. For a .mod or .zip request it adds both files of the version
+// with their hashes. For a .info request the version has no files, as in a list: the checksum database is asked
+// only when a file is asked for.
 func (a *Adapter) versionMetadata(ctx context.Context, f ecosystem.Fetcher, t target) (ecosystem.Metadata, error) {
 	raw, err := fetch(ctx, f, t.with(epInfo, t.version), maxInfoBytes)
 	if err != nil {
 		return ecosystem.Metadata{}, upstreamErr(err, "version %s of module %s", t.version, t.module)
 	}
 	info, err := parseInfo(raw, t.version)
-	if err != nil {
+	if err != nil && !errors.Is(err, errPseudoTime) {
 		return ecosystem.Metadata{}, invalidErr(err, ".info of module %s version %s", t.module, t.version)
 	}
-	files, err := a.files(ctx, t)
-	if err != nil {
-		return ecosystem.Metadata{}, err
+	var files []ecosystem.File
+	if t.ep == epMod || t.ep == epZip {
+		if files, err = a.files(ctx, t); err != nil {
+			return ecosystem.Metadata{}, err
+		}
 	}
 	return ecosystem.Metadata{Raw: raw, Versions: []ecosystem.Version{
 		{Package: t.module, Version: t.version, Published: info.Time, Files: files},
@@ -157,9 +161,15 @@ type info struct {
 	Time    time.Time // zero when the document has no Time
 }
 
+// errPseudoTime marks a .info whose Time differs from the time in its pseudo-version. parseInfo then returns the
+// version with a zero time, so the policy blocks it with publish-time-missing.
+var errPseudoTime = errors.New("Time differs from the timestamp of the pseudo-version")
+
 // parseInfo parses a .info document: a JSON object whose Version is the canonical version and whose optional
 // Time is in RFC 3339 format (https://go.dev/ref/mod#goproxy-protocol). When want is not empty, Version must be
-// exactly want, as the go command requires (cmd/go/internal/modfetch/proxy.go, Stat).
+// exactly want, as the go command requires (cmd/go/internal/modfetch/proxy.go, Stat). For a pseudo-version, Time
+// must be the UTC time in the version string (https://go.dev/ref/mod#pseudo-versions): an upstream that sends a
+// later time would shorten the cooldown.
 func parseInfo(data []byte, want string) (info, error) {
 	var doc struct {
 		Version *string
@@ -182,7 +192,23 @@ func parseInfo(data []byte, want string) (info, error) {
 		}
 		out.Time = t.UTC()
 	}
+	if ts, ok := pseudoTime(out.Version); ok && !out.Time.Equal(ts) {
+		return info{Version: out.Version}, errPseudoTime
+	}
 	return out, nil
+}
+
+// pseudoTime returns the time in a pseudo-version: the 14 digits yyyymmddhhmmss before the last "-", after "-" or
+// "." (https://go.dev/ref/mod#pseudo-versions).
+func pseudoTime(v string) (time.Time, bool) {
+	if !isPseudo(v) {
+		return time.Time{}, false
+	}
+	v = strings.TrimSuffix(v, incompatible)
+	v = v[:strings.LastIndexByte(v, '-')]
+	ts := v[strings.LastIndexAny(v, "-.")+1:]
+	t, err := time.Parse("20060102150405", ts)
+	return t, err == nil
 }
 
 // fetchInfos reads the .info of every version, infoWorkers at a time. A version whose .info is missing or

@@ -64,7 +64,8 @@ func (a *Adapter) files(ctx context.Context, t target) ([]ecosystem.File, error)
 // parseRecord reads the go.sum lines of a record: "<module> <version> h1:<base64>" for the zip and
 // "<module> <version>/go.mod h1:<base64>" for the go.mod file (https://go.dev/ref/mod#go-sum-files). A line with
 // another algorithm is skipped: the reference reserves h2 and later for a future hash. A line about another
-// module or version, a second value for the same file, or a value that is not a base64 SHA-256 is an error.
+// module or version, whatever its algorithm, a second value for the same file, or a value that is not a base64
+// SHA-256 is an error.
 // A missing line leaves that hash empty.
 func parseRecord(data []byte, module, version string) (zipHash, modHash string, err error) {
 	if len(data) > maxRecordBytes {
@@ -78,13 +79,6 @@ func parseRecord(data []byte, module, version string) (zipHash, modHash string, 
 		if len(fields) != 3 || fields[0] != module {
 			return "", "", errors.New("a line is not a go.sum line of this module")
 		}
-		value, ok := strings.CutPrefix(fields[2], "h1:")
-		if !ok {
-			continue
-		}
-		if !validH1(value) {
-			return "", "", errors.New("a value is not a base64 SHA-256")
-		}
 		var dst *string
 		switch fields[1] {
 		case version:
@@ -93,6 +87,13 @@ func parseRecord(data []byte, module, version string) (zipHash, modHash string, 
 			dst = &modHash
 		default:
 			return "", "", errors.New("a line names another version")
+		}
+		value, ok := strings.CutPrefix(fields[2], "h1:")
+		if !ok {
+			continue
+		}
+		if !validH1(value) {
+			return "", "", errors.New("a value is not a base64 SHA-256")
 		}
 		if *dst != "" && *dst != value {
 			return "", "", errors.New("two values for the same file")

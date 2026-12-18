@@ -208,13 +208,17 @@ func TestMetadataVersion(t *testing.T) {
 		sums   Sums
 		path   string
 		hashes bool
+		files  bool
 	}{
-		{"info without sums", nil, enc + ".info", false},
+		{"info without sums", nil, enc + ".info", false, false},
+		// A .info request has no files, so the checksum database is not asked, and a broken one does not matter.
+		{"info does not ask the checksum database", fakeSums{err: errBroken}, enc + ".info", false, false},
 		{"zip with sums", fakeSums{records: map[string]string{"github.com/BurntSushi/toml@v1.3.2": record}},
-			enc + ".zip", true},
+			enc + ".zip", true, true},
 		{"mod with sums", fakeSums{records: map[string]string{"github.com/BurntSushi/toml@v1.3.2": record}},
-			enc + ".mod", true},
-		{"no record", fakeSums{records: map[string]string{}}, enc + ".zip", false},
+			enc + ".mod", true, true},
+		{"zip without sums", nil, enc + ".zip", false, true},
+		{"no record", fakeSums{records: map[string]string{}}, enc + ".zip", false, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -225,7 +229,10 @@ func TestMetadataVersion(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := []ecosystem.Version{{Package: "github.com/BurntSushi/toml", Version: "v1.3.2",
-				Published: mustTime(t, t1), Files: files(tt.hashes)}}
+				Published: mustTime(t, t1)}}
+			if tt.files {
+				want[0].Files = files(tt.hashes)
+			}
 			if !versionsEqual(md.Versions, want) {
 				t.Fatalf("Versions =\n%+v\nwant\n%+v", md.Versions, want)
 			}
@@ -285,20 +292,24 @@ func TestMetadataVersionErrors(t *testing.T) {
 }
 
 func TestMetadataLatest(t *testing.T) {
-	const pseudo = "v0.0.0-20191109021931-daa7c04131f5"
+	const pseudo, pseudoT = "v0.0.0-20191109021931-daa7c04131f5", "2019-11-09T02:19:31Z"
 	tests := []struct {
-		name     string
-		docs     map[string]string
-		versions []string
-		code     string
+		name      string
+		docs      map[string]string
+		versions  []string
+		published string // empty for a zero time
+		code      string
 	}{
 		{name: "from list", docs: map[string]string{
 			"example.com/m/@v/list": "v1.0.0\n", "example.com/m/@v/v1.0.0.info": infoDoc("v1.0.0", t1),
-			"example.com/m/@latest": infoDoc("v9.9.9", t1)}, versions: []string{"v1.0.0"}},
+			"example.com/m/@latest": infoDoc("v9.9.9", t1)}, versions: []string{"v1.0.0"}, published: t1},
 		{name: "empty list", docs: map[string]string{
-			"example.com/m/@v/list": "", "example.com/m/@latest": infoDoc(pseudo, t1)}, versions: []string{pseudo}},
-		{name: "no list", docs: map[string]string{"example.com/m/@latest": infoDoc(pseudo, t1)},
-			versions: []string{pseudo}},
+			"example.com/m/@v/list": "", "example.com/m/@latest": infoDoc(pseudo, pseudoT)},
+			versions: []string{pseudo}, published: pseudoT},
+		{name: "no list", docs: map[string]string{"example.com/m/@latest": infoDoc(pseudo, pseudoT)},
+			versions: []string{pseudo}, published: pseudoT},
+		{name: "pseudo-version with another time", docs: map[string]string{
+			"example.com/m/@latest": infoDoc(pseudo, t1)}, versions: []string{pseudo}},
 		{name: "nothing", code: ecosystem.CodeNotFound},
 		{name: "invalid latest", docs: map[string]string{"example.com/m/@latest": "{"},
 			code: ecosystem.CodeUpstreamUnavailable},
@@ -321,17 +332,74 @@ func TestMetadataLatest(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var want time.Time
+			if tt.published != "" {
+				want = mustTime(t, tt.published)
+			}
 			var got []string
 			for _, v := range md.Versions {
 				got = append(got, v.Version)
-				if !v.Published.Equal(mustTime(t, t1)) {
-					t.Errorf("%s: Published = %v", v.Version, v.Published)
+				if !v.Published.Equal(want) {
+					t.Errorf("%s: Published = %v, want %v", v.Version, v.Published, want)
 				}
 			}
 			if !slices.Equal(got, tt.versions) {
 				t.Fatalf("versions = %v, want %v", got, tt.versions)
 			}
 		})
+	}
+}
+
+// TestMetadataPseudoTime checks that an upstream cannot shorten the cooldown of a pseudo-version with a later
+// Time: the version keeps a zero time and is blocked with publish-time-missing.
+func TestMetadataPseudoTime(t *testing.T) {
+	const (
+		pseudo = "v1.2.4-0.20191109021931-daa7c04131f5"
+		enc    = "example.com/m/@v/" + pseudo
+		right  = "2019-11-09T02:19:31Z"
+	)
+	tests := []struct {
+		name, path, time, want string
+	}{
+		{"list, right time", "example.com/m/@v/list", right, right},
+		{"list, later time", "example.com/m/@v/list", t1, ""},
+		{"zip, right time", enc + ".zip", right, right},
+		{"zip, later time", enc + ".zip", t1, ""},
+		{"info, one second later", enc + ".info", "2019-11-09T02:19:32Z", ""},
+		{"info, fraction of a second", enc + ".info", "2019-11-09T02:19:31.5Z", ""},
+		{"info, same time in another zone", enc + ".info", "2019-11-09T03:19:31+01:00", right},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeFetcher()
+			f.docs["example.com/m/@v/list"] = pseudo + "\n"
+			f.docs[enc+".info"] = infoDoc(pseudo, tt.time)
+			md, err := metadata(t, New(Options{}), f, tt.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want time.Time
+			if tt.want != "" {
+				want = mustTime(t, tt.want)
+			}
+			if len(md.Versions) != 1 || !md.Versions[0].Published.Equal(want) {
+				t.Fatalf("Versions = %+v, want one with time %v", md.Versions, want)
+			}
+		})
+	}
+}
+
+func TestParseInfoPseudoTime(t *testing.T) {
+	const v = "v2.0.0-20200722182040-012345abcdef+incompatible"
+	if _, err := parseInfo([]byte(infoDoc(v, "2020-07-22T18:20:40Z")), v); err != nil {
+		t.Fatalf("right time: %v", err)
+	}
+	in, err := parseInfo([]byte(infoDoc(v, "2026-12-18T00:00:00Z")), v)
+	if !errors.Is(err, errPseudoTime) || in.Version != v || !in.Time.IsZero() {
+		t.Fatalf("later time: %+v, %v; want the version, a zero time, and errPseudoTime", in, err)
+	}
+	if _, err := parseInfo([]byte(`{"Version":"`+v+`"}`), v); !errors.Is(err, errPseudoTime) {
+		t.Fatalf("no time: %v, want errPseudoTime", err)
 	}
 }
 

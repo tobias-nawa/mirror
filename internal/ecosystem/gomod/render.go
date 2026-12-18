@@ -34,7 +34,8 @@ func (a *Adapter) Render(w io.Writer, req ecosystem.Request, md ecosystem.Metada
 
 // renderList writes the visible versions, one per line, in the order of the metadata
 // (https://go.dev/ref/mod#goproxy-protocol). Only the version is written; an upstream field after it never
-// reaches the client. An empty list is a valid answer: the go command then asks for @latest.
+// reaches the client. An upstream list with no version gives an empty list, and the go command then asks for
+// @latest. A list whose versions are all hidden gives ErrHidden, so the client sees the block and its reason.
 func renderList(w io.Writer, md ecosystem.Metadata, hidden map[string]bool) error {
 	var b strings.Builder
 	for _, v := range md.Versions {
@@ -45,6 +46,9 @@ func renderList(w io.Writer, md ecosystem.Metadata, hidden map[string]bool) erro
 			b.WriteString(v.Version)
 			b.WriteByte('\n')
 		}
+	}
+	if b.Len() == 0 && len(md.Versions) > 0 {
+		return ecosystem.ErrHidden
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -92,7 +96,11 @@ func renderLatest(w io.Writer, t target, md ecosystem.Metadata, hidden map[strin
 	return err
 }
 
-// newestVisible returns the visible version that the go command takes for "latest".
+// newestVisible returns the visible version that the go command takes for "latest". A compatible version wins
+// over every +incompatible version, a compatible pre-release over an incompatible release: the go command ignores
+// +incompatible versions when the latest compatible version has a go.mod file (filterVersions in
+// cmd/go/internal/modload/query.go, Go 1.27.5; https://go.dev/ref/mod#incompatible-versions). The adapter does not
+// read that go.mod file, so it takes the case of a module with one.
 func newestVisible(versions []ecosystem.Version, hidden map[string]bool) (ecosystem.Version, bool) {
 	var (
 		best     ecosystem.Version
@@ -112,13 +120,18 @@ func newestVisible(versions []ecosystem.Version, hidden map[string]bool) (ecosys
 	return best, bestRank >= 0
 }
 
-// rank orders the classes of "latest": release over pre-release over pseudo-version.
+// rank orders the classes of "latest": compatible over +incompatible, then release over pre-release over
+// pseudo-version.
 func rank(sv semver, version string) int {
+	r := 2
 	switch {
 	case isPseudo(version):
-		return 0
+		r = 0
 	case len(sv.pre) > 0:
-		return 1
+		r = 1
 	}
-	return 2
+	if !sv.incompatible {
+		r += 3
+	}
+	return r
 }

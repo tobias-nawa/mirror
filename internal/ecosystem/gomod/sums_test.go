@@ -27,6 +27,8 @@ func TestParseRecord(t *testing.T) {
 		{"two values", zipLine + "\n" + m + " " + v + " h1:" + modH1 + "\n", "", "", false},
 		{"other module", "example.com/x " + v + " h1:" + zipH1 + "\n", "", "", false},
 		{"other version", m + " v1.0.1 h1:" + zipH1 + "\n", "", "", false},
+		{"other version, future algorithm", m + " v9.9.9 h2:zzz\n" + zipLine + "\n", "", "", false},
+		{"other file, future algorithm", m + " " + v + "/x.mod h2:zzz\n", "", "", false},
 		{"other file", m + " " + v + "/x.mod h1:" + zipH1 + "\n", "", "", false},
 		{"two fields", m + " h1:" + zipH1 + "\n", "", "", false},
 		{"double space", m + "  " + v + " h1:" + zipH1 + "\n", "", "", false},

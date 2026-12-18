@@ -43,8 +43,7 @@ func TestRenderList(t *testing.T) {
 		{"all visible", versions("v1.1.0", "v1.0.0"), nil, "v1.1.0\nv1.0.0\n"},
 		{"one hidden", versions("v1.1.0", "v1.0.0", "v1.2.0-pre"), map[string]bool{"v1.1.0": true},
 			"v1.0.0\nv1.2.0-pre\n"},
-		{"all hidden", versions("v1.0.0"), map[string]bool{"v1.0.0": true}, ""},
-		{"empty", ecosystem.Metadata{}, nil, ""},
+		{"empty upstream list", ecosystem.Metadata{}, nil, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -56,6 +55,14 @@ func TestRenderList(t *testing.T) {
 				t.Fatalf("Render = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestRenderListAllHidden(t *testing.T) {
+	out, err := render(t, "example.com/m/@v/list", versions("v1.0.0", "v1.1.0"),
+		map[string]bool{"v1.0.0": true, "v1.1.0": true})
+	if !errors.Is(err, ecosystem.ErrHidden) || out != "" {
+		t.Fatalf("Render = %q, %v; want nothing and ErrHidden, so the client sees the block", out, err)
 	}
 }
 
@@ -80,7 +87,13 @@ func TestRenderLatest(t *testing.T) {
 			map[string]bool{"v1.0.0": true}, "v1.1.0-rc.2"},
 		{"pre-release over pseudo-version", versions(pseudo, "v0.1.0-alpha"), nil, "v0.1.0-alpha"},
 		{"pseudo-version", versions(pseudo), nil, pseudo},
-		{"incompatible", versions("v1.5.0", "v2.0.0+incompatible"), nil, "v2.0.0+incompatible"},
+		{"compatible over incompatible", versions("v1.5.0", "v2.0.0+incompatible"), nil, "v1.5.0"},
+		{"compatible pre-release over incompatible release", versions("v1.6.0-rc.1", "v3.0.0+incompatible"), nil,
+			"v1.6.0-rc.1"},
+		{"compatible pseudo-version over incompatible release", versions(pseudo, "v3.0.0+incompatible"), nil,
+			pseudo},
+		{"incompatible when no compatible is visible", versions("v1.5.0", "v2.0.0+incompatible",
+			"v3.0.0+incompatible"), map[string]bool{"v1.5.0": true}, "v3.0.0+incompatible"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
