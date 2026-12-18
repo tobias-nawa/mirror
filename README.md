@@ -22,7 +22,12 @@ First: Go modules, PyPI, npm. After that: OCI images, Cargo, RPM, APT, Maven, Nu
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) first. Coding agents read [AGENTS.md](AGENTS.md).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. Coding agents read [AGENTS.md](AGENTS.md). All guides:
+[docs/](docs/README.md).
+
+## Security
+
+Report vulnerabilities privately: [SECURITY.md](SECURITY.md).
 
 ## License
 

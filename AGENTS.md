@@ -23,7 +23,7 @@ UI that can be turned off, and a config file with safe defaults.
 - **Research before building.** Check protocol specifications, client behavior, and existing tools first and cite them
   (skill `research-before-building`). Verify a claim in the primary source before you rely on it.
 - **Ask before architecture choices.** Propose with trade-offs, wait for the maintainer's decision, and record it in
-  `docs/decisions/` ("Decision: X, because Y"). Inside an agreed plan, act without asking.
+  [docs/decisions/](docs/decisions/README.md) ("Decision: X, because Y"). Inside an agreed plan, act without asking.
 - **Concepts before code.** A feature has a concept document and, when it has a screen, an ASCII mockup in
   `docs/screens/` before the first line of code.
 
@@ -44,8 +44,9 @@ UI that can be turned off, and a config file with safe defaults.
    the repository.
 7. **Works on Linux, macOS, and Windows.** `CGO_ENABLED=0`, no tracked symlinks, LF line endings, no shell-only paths in
    Go code.
-8. **Plain US English, no AI slop** in code, comments, identifiers, docs, issues, and commits: US spelling, no em
-   dashes, no marketing adjectives, no filler openers, no decorative bolding.
+8. **Plain US English, no AI slop** in code, comments, identifiers, docs, issues, and commits: follow
+   [docs/contribute/style.md](docs/contribute/style.md) (US spelling, ASCII only, no em dashes, no marketing
+   adjectives, no filler openers, no decorative bolding).
 9. **Workspace hygiene.** Scratch scripts and temporary files stay under `work/tmp/` inside the repo, never `/tmp`
    (often tmpfs in RAM).
 10. **All gates green** before review. No exception lists, and never weaken a test or gate to get through.
@@ -98,7 +99,9 @@ Setup and details: [docs/contribute/development.md](docs/contribute/development.
 
 ## Contributing
 
-- Work from an issue and reference `#n`. One topic per PR, using the [PR template](.github/PULL_REQUEST_TEMPLATE.md).
+- Work from an issue and reference `#n`. One topic per PR, using the
+  [PR template](.github/PULL_REQUEST_TEMPLATE.md). The steps from issue to `main`:
+  [docs/contribute/workflow.md](docs/contribute/workflow.md).
 - **PR title is the squash commit** on `main`: Conventional Commit `type(scope)!: subject (#n)`; `(#n)` is required for
   `feat`, `fix`, `perf`, and breaking changes. Types and scopes: [CONTRIBUTING.md](CONTRIBUTING.md#commits-and-pull-requests).
 - **Keep docs current:** update `README.md`, the affected concept documents, and screens in the same PR.
@@ -114,7 +117,8 @@ Setup and details: [docs/contribute/development.md](docs/contribute/development.
 | Path | Content |
 |---|---|
 | `docs/concepts/`, `docs/screens/` | concept documents and ASCII screen mockups (planned) |
-| `docs/decisions/` | decision records, one file per decision (planned) |
+| `docs/decisions/` | decision records, one file per decision; [index](docs/decisions/README.md) |
+| `docs/contribute/` | [workflow](docs/contribute/workflow.md), [style](docs/contribute/style.md), [development](docs/contribute/development.md) |
 | `docs/maintain/` | maintainer runbooks; [coordination.md](docs/maintain/coordination.md) for multi-agent work |
 | `tools/agent_files/` | source of the agent skills; copies live in `.agents/skills/`, `.claude/skills/`, `.github/skills/` |
 | `tools/gates/` | gate programs in Go (planned) |

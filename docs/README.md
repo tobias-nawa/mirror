@@ -7,6 +7,7 @@ The [project README](../README.md) comes first. The rules for contributors and a
 |---|---|---|
 | Contributors | [contribute/](contribute/) | [development](contribute/development.md), [workflow](contribute/workflow.md), [style](contribute/style.md) |
 | Maintainers | [maintain/](maintain/) | [coordination](maintain/coordination.md) |
+| Everyone | [decisions/](decisions/) | [index of decision records](decisions/README.md) |
 
 Planned folders, not there yet: `use/` for users, `concepts/` for concept documents, `screens/` for ASCII screen
-mockups, `decisions/` for decision records, and `research/` for protocol and prior-art notes.
+mockups, and `research/` for protocol and prior-art notes.
