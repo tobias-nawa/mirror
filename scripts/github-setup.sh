@@ -65,12 +65,18 @@ setting() {
             api -X "$method" "repos/$repo$write_route" >/dev/null
         fi
     fi
-    local state=false
-    if [[ $filter == 204 ]]; then
-        api --silent "repos/$repo$read_route" 2>/dev/null && state=true
-    else
-        state=$(api "repos/$repo$read_route" 2>/dev/null | jq -r "$filter" 2>/dev/null) || state=false
-    fi
+    # Right after a write GitHub can still answer with the old value, so with --apply the read is tried a few times.
+    local state=false tries=1
+    ((apply)) && tries=5
+    while ((tries-- > 0)); do
+        if [[ $filter == 204 ]]; then
+            api --silent "repos/$repo$read_route" 2>/dev/null && state=true
+        else
+            state=$(api "repos/$repo$read_route" 2>/dev/null | jq -r "$filter" 2>/dev/null) || state=false
+        fi
+        [[ $state == true ]] && break
+        ((tries > 0)) && sleep 2
+    done
     report "$state" "$name"
 }
 
