@@ -76,7 +76,7 @@ Start settings. `<port>` is `repository`, `user`, or `admin`: the repository por
 |---|---|---|---|---|
 | `<port>.addresses` | list of IP addresses | `["127.0.0.1"]` | one listener per entry; an address the host does not have stops the start | `addresses = ["192.0.2.10"]` |
 | `<port>.port` | integer | open decision | 1 to 65535; the three ports differ | open decision |
-| `<port>.tls` | string | `"off"` if every address is loopback; none otherwise | `"certificate"`, `"proxy"`, `"off"` | `tls = "certificate"` |
+| `<port>.tls` | string | `"mirror-ca"` | `"mirror-ca"`, `"certificate"`, `"proxy"`, `"off"` | `tls = "certificate"` |
 | `<port>.tls_cert_file` | path | not set | a certificate chain in PEM; required with `"certificate"`, refused otherwise | `tls_cert_file = "/etc/mirror/tls/user.crt"` |
 | `<port>.tls_key_file` | path | not set | a private key in PEM that only the service user can read; required with `"certificate"`, refused otherwise | `tls_key_file = "/etc/mirror/tls/user.key"` |
 | `<port>.trusted_proxies` | list of strings | empty | IP addresses, or prefixes such as `"192.0.2.0/28"`; required with `"proxy"`, refused otherwise | `trusted_proxies = ["192.0.2.5"]` |
@@ -84,18 +84,19 @@ Start settings. `<port>` is `repository`, `user`, or `admin`: the repository por
 | `user.web_ui`, `admin.web_ui` | boolean | `true` | `true`; `false`: the routes of that web UI are not registered | `web_ui = false` |
 | `user.api`, `admin.api` | boolean | `true` | `true`; `false`: the routes of that API are not registered | `api = false` |
 
-The TLS mode of a port (decision 0018):
+The TLS mode of a port ([decision 0019](../decisions/0019-tls-on-by-default.md)):
 
 | `tls` | Meaning | Needs |
 |---|---|---|
-| `"certificate"` | mirror ends TLS on that port | `tls_cert_file` and `tls_key_file` |
+| `"mirror-ca"` | mirror ends TLS with a server certificate that it issues from its own CA | nothing; the names come from `tls.names` |
+| `"certificate"` | mirror ends TLS with a certificate of the operator | `tls_cert_file` and `tls_key_file` |
 | `"proxy"` | a reverse proxy in front of mirror ends TLS | `trusted_proxies`. mirror accepts connections on that port only from these addresses, and takes the client address from the last entry of the `X-Forwarded-For` header, which the proxy wrote. A client cannot write its own address into the audit log. |
-| `"off"` | plain HTTP | nothing. On an address other than loopback, mirror logs a warning for that port at every start and reload, and the choice is in the audit log. |
+| `"off"` | plain HTTP | nothing. mirror logs a warning for that port at every start and reload, and the choice is in the audit log. |
 
-- A port with an address other than loopback and no `tls` key stops the start. The message names the port and the
-  three values. Nothing falls back to plain HTTP by itself.
-- With `"off"` on another address, tokens, passwords, and session cookies cross the network in clear text. The `go`
-  command sends credentials from `GOAUTH` only over HTTPS
+- A port without a `tls` key uses `"mirror-ca"`, on every address and also without a config file. Nothing falls back
+  to plain HTTP by itself.
+- With `"off"`, tokens, passwords, and session cookies cross the network in clear text. The `go` command sends
+  credentials from `GOAUTH` only over HTTPS
   ([Go modules reference](https://go.dev/ref/mod#private-module-proxy-auth)). What it means for the login of a web UI
   is in `docs/concepts/05-roles-and-auth.md`.
 - Loopback is `127.0.0.0/8` and `::1`. `"0.0.0.0"` is every IPv4 address of the host and `"::"` is every IPv6
@@ -104,6 +105,14 @@ The TLS mode of a port (decision 0018):
 - A block message links to the page of the version on the user web UI only if `user.public_url` is set. mirror never
   builds an address from the `Host` header of a request.
 - A port with `web_ui` and `api` both `false` is not opened. The repository port has no switch.
+
+The CA of mirror, used by every port in the mode `"mirror-ca"`
+([configuration](../concepts/07-configuration.md#the-ca-of-mirror)):
+
+| Key | Type | Default | Allowed values | Example |
+|---|---|---|---|---|
+| `tls.names` | list of strings | `["localhost", "127.0.0.1", "::1"]` | the host names and IP addresses under which clients reach mirror; they go into the server certificate | `names = ["mirror.example.com", "192.0.2.10"]` |
+| `tls.ca_dir` | path | `"mirror-data/ca"` | a folder outside the storage folder that only the service user can read; it holds `ca.crt` and `ca.key` | `ca_dir = "/etc/mirror/ca"` |
 
 ## How a change takes effect
 
@@ -119,6 +128,8 @@ The TLS mode of a port (decision 0018):
 | `database.path`, `database.key_file` | restart | The database is opened with its key once. A second database under running requests would split the hash records and the audit log. |
 | `<port>.addresses`, `<port>.port` | reload | mirror opens the new listener with every check of the start before it closes the old one. No check is dropped, and requests in progress finish. |
 | `<port>.tls`, `<port>.tls_cert_file`, `<port>.tls_key_file`, `<port>.trusted_proxies` | reload | A renewed certificate must not need a restart. New connections get the new settings. |
+| `tls.names` | reload | mirror issues a new server certificate from the same CA. Clients keep the CA certificate. |
+| `tls.ca_dir` | restart | The CA is loaded once, at start. Another CA cuts off every client that trusts the old one, so it is never replaced under a running mirror. |
 | `public_url`, `web_ui`, `api` | reload | The routes of a port are built again and replaced as a whole. |
 | `log.level`, `log.format` | reload | |
 | `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]` | live | |
@@ -424,11 +435,12 @@ version = 1
 # One listener per entry. "0.0.0.0" is every IPv4 address of the host, "::" every IPv6 address.
 # addresses = ["127.0.0.1"]
 # port: no default yet, the port numbers are an open decision
-# TLS mode. On loopback the default is "off". A port on another address has no default and needs one of:
+# TLS mode of this port:
+#   "mirror-ca": mirror ends TLS with a certificate from its own CA (see [tls])
 #   "certificate": mirror ends TLS with the two files below
 #   "proxy": a reverse proxy ends TLS; only the addresses in trusted_proxies may connect
 #   "off": plain HTTP; tokens and passwords cross the network in clear text, and mirror warns at every start
-# tls = "off"
+# tls = "mirror-ca"
 # example: tls_cert_file = "/etc/mirror/tls/repository.crt"
 # example: tls_key_file = "/etc/mirror/tls/repository.key"
 # example: trusted_proxies = ["192.0.2.5"]
@@ -437,7 +449,7 @@ version = 1
 [user]
 # addresses = ["127.0.0.1"]
 # port: no default yet, the port numbers are an open decision
-# tls = "off"
+# tls = "mirror-ca"
 # example: tls_cert_file = "/etc/mirror/tls/user.crt"
 # example: tls_key_file = "/etc/mirror/tls/user.key"
 # example: trusted_proxies = ["192.0.2.5"]
@@ -451,13 +463,20 @@ version = 1
 [admin]
 # addresses = ["127.0.0.1"]
 # port: no default yet, the port numbers are an open decision
-# tls = "off"
+# tls = "mirror-ca"
 # example: tls_cert_file = "/etc/mirror/tls/admin.crt"
 # example: tls_key_file = "/etc/mirror/tls/admin.key"
 # example: trusted_proxies = ["192.0.2.5"]
 # example: public_url = "https://mirror-admin.example.com"
 # web_ui = true
 # api = true
+
+# The CA of mirror. It signs the server certificate of every port in the mode "mirror-ca".
+# Give clients the file ca.crt from this folder ("mirror config ca" prints its path and fingerprint). Never ca.key.
+[tls]
+# The names and addresses under which clients reach mirror. They go into the server certificate.
+# names = ["localhost", "127.0.0.1", "::1"]
+# ca_dir = "mirror-data/ca"
 
 [log]
 # level = "info"

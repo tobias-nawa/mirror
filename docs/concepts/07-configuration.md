@@ -15,6 +15,7 @@ mirror config check                            # check the file, start nothing
 mirror user add alice --role admin             # create the first user
 mirror token create --kind pull --name ci-runner-1   # print a pull token for a pipeline, once
 mirror serve                                   # start
+mirror config ca                               # print the path and the fingerprint of the CA certificate
 mirror config reload                           # apply a changed file to the running mirror
 ```
 
@@ -22,7 +23,7 @@ mirror config reload                           # apply a changed file to the run
 |---|---|
 | `web_ui = false` in `[user]` or `[admin]` | The routes of that web UI are not registered. The API of that port stays. |
 | `web_ui = false` and `api = false` in `[user]` or `[admin]` | That port is not opened ([decision 0015](../decisions/0015-three-ports.md)). The commands above still work. |
-| no config file | The three ports listen on loopback and speak plain HTTP (decision 0018). |
+| no config file | The three ports listen on loopback, with TLS from the CA of mirror ([decision 0019](../decisions/0019-tls-on-by-default.md)). |
 
 ## Where a setting lives
 
@@ -80,8 +81,8 @@ entry or the longer cooldown that the operator wrote.
 | `version` | missing; `version = 2` on a binary that reads version 1 |
 | Every key and table is known | `cooldwon = "7d"` |
 | Types and allowed values | `cooldown = 3`; `mode = "auto"` in `[cache]`; an upstream that is not an `https` URL |
-| Keys fit together | a mirror without `upstream`; a cooldown on an OCI mirror; a TLS certificate without its private key; a shorter cooldown without `reason` |
-| A port off loopback has a TLS mode (decision 0018) | `addresses = ["192.0.2.10"]` in `[user]` without `tls` |
+| Keys fit together | a mirror without `upstream`; a cooldown on an OCI mirror; `tls = "certificate"` without the two files; a shorter cooldown without `reason` |
+| The CA is complete | the folder of `tls.ca_dir` holds the CA certificate without the CA key |
 | Secret references | a plain value where a reference is required; an unset environment variable |
 
 Each finding is one line: the file, the line, what is wrong, and what to do.
@@ -89,16 +90,33 @@ Each finding is one line: the file, the line, what is wrong, and what to do.
 ```text
 mirror.toml:1: unsupported config version 2. This mirror reads version 1. Use a file with version = 1.
 mirror.toml:14: unknown key `cooldwon` in [policy]. Fix the key and start again.
-mirror.toml:9: the user port listens on 192.0.2.10 and has no TLS mode. Set tls to "certificate", "proxy", or "off".
+mirror.toml:9: user.tls is "certificate" and tls_cert_file is not set. Set both files, or remove the tls line.
 mirror.toml:27: mirrors.docker-hub.policy.cooldown: the package type oci has no cooldown. Remove the key.
 mirror.toml:33: oidc.client_secret must be a reference (file: or env:). Move the value to a file and name the file.
 ```
 
 The last message does not repeat the value: a pasted password must not reach the terminal or the log.
 
-Nothing falls back to plain HTTP by itself. A port with `tls = "off"` on an address other than loopback is the
-operator's written choice: mirror starts, logs a warning for that port at every start and reload, and the choice is
-in the audit log. Tokens, passwords, and session cookies then cross the network in clear text.
+Every port uses TLS without any setting, with a certificate from the CA of mirror
+([decision 0019](../decisions/0019-tls-on-by-default.md)). Plain HTTP is never a fallback: a port with `tls = "off"`
+is the operator's written choice. mirror logs a warning for that port at every start and reload, and the choice is in
+the audit log. Tokens, passwords, and session cookies then cross the network in clear text.
+
+## The CA of mirror
+
+| Question | Answer |
+|---|---|
+| When is it created | `mirror serve` creates the CA certificate and the CA key at the first start, when the folder of `tls.ca_dir` holds neither. One file without the other stops the start. |
+| What do clients get | one file, the CA certificate. `mirror config ca` prints its path and fingerprint. The CA key never leaves the host. |
+| What does the start print | at every start the path and the SHA-256 fingerprint of the CA certificate, so the first connection can be checked; at the first start also that the CA was created |
+| Which names does the server certificate carry | those of `tls.names`. A client that uses another name gets a certificate error. |
+| How is the server certificate renewed | mirror issues it from the CA and renews it by itself. Clients keep the same CA certificate. |
+
+```text
+created the certificate authority of this mirror in mirror-data/ca
+CA certificate: mirror-data/ca/ca.crt
+SHA-256 fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+```
 
 ## Reload
 
@@ -165,6 +183,8 @@ client_secret = "env:MIRROR_OIDC_CLIENT_SECRET"
   database, the log, an API response, or the output of a command.
 - The database key and TLS private keys are files named by path (`database.key_file`, `tls_key_file`), under the same
   permission rule.
+- The CA key is a file in the folder of `tls.ca_dir`, outside the storage folder and under the same permission rule.
+  A client that trusts the CA trusts every certificate that this key signs. No command, log, or API returns it.
 - `mirror serve` creates the key file with mode 0600 at the first start, when neither the database nor the key file
   exists. The installer may create it earlier. A database without its key file stops the start: a new key could not
   read it.
@@ -191,6 +211,7 @@ of that document.
 | `mirror config init [--output <path>]` | Writes the commented default file with mode 0600. Without `--output` it writes to stdout. Exit 1 if the path exists; it never overwrites. | the path it wrote | a secret or a value of this machine; the file is the same everywhere |
 | `mirror config check [--skip-secrets]` | Runs every check of the start, including reading the secret references. Opens no port and no database, and contacts no upstream. `--skip-secrets` checks only the form of the references, for a machine that does not hold the secrets. | `ok: <path>, version 1, <n> mirrors`, or the findings; expired exemptions as warnings, which keep exit code 0 | a secret, also not in a finding |
 | `mirror config reload` | Applies a changed file to the running mirror, as [Reload](#reload) says. | `reloaded <path>: <n> keys changed`, then one line per key | a secret, also not as an old or new value |
+| `mirror config ca` | Prints where the CA certificate is. Exit 1 if no CA exists yet. | the path of the CA certificate and its SHA-256 fingerprint | the CA key or its content |
 | `mirror config show` | Prints the effective value of every setting from the file, the database, and the defaults. | one line per key: `<key> = <value>  # default`, `# file`, or `# database` | a secret: it prints the reference, or `(set in the database)`; no user, token, or key file content |
 | `mirror token create --kind pull --name <name> [--mirror <name>]... [--expires <duration>]` | Creates a machine pull token for all mirrors, or for the named ones. It expires after `auth.token_expiry` unless `--expires` says otherwise. | the token on stdout and nothing else there; its ID and expiry on stderr | the token a second time: no command, log, or API shows it again |
 | `mirror token create --kind api --name <name> --scope <scope>... [--expires <duration>]` | Creates a machine API token with the named scopes. Exit 1 for a scope that no token may hold. | as above | as above |
@@ -244,6 +265,7 @@ file must add no dependency. The key names and types in the reference hold for e
 | Commands for what is no setting, without the admin web UI and the admin API: read the audit log, the blocked versions, and the cache use; acknowledge an alert; evict a blob; delete a quarantined file; end a session | the admin API only, or commands that are not in the list above | with `web_ui` and `api` off in `[admin]` nobody can see who pulled a version; a deny entry needs no command, the file and a reload put it in force | add the commands in a separate issue, the audit log first |
 | How `mirror config reload` reaches the running mirror | through the database, like the other commands (open decision 3 of `docs/concepts/05-roles-and-auth.md`); a call to the admin API; a local socket or named pipe | the database needs no open port and no token and works the same on Linux, macOS, and Windows; the admin API fails with `api = false`; a socket is one more local interface to protect | through the database |
 | A setting or list entry in the database, with the admin web UI and the admin API off | a start setting that makes mirror ignore every setting in the database (users and tokens stay), or a command that removes one | without either, an exemption or a mirror that was once added in the UI stays in force and only `mirror config show` reveals it | the start setting: the file is then the whole truth |
+| Name constraints on the CA certificate | none, or limit the CA to the names of `tls.names` | without them a stolen CA key signs a certificate for any name that a client of this mirror then trusts; whether the package clients and browsers enforce them is not tested | test with the real clients, then decide |
 | Port numbers | any three free ports | `repository.port`, `user.port`, and `admin.port` have no default until the decision; on Linux a port below 1024 needs an extra right to bind ([ip(7)](https://man7.org/linux/man-pages/man7/ip.7.html)) | three fixed ports above 1023 |
 | OIDC library; encryption of cached files | open decision 1 of `docs/concepts/05-roles-and-auth.md`; the open decision of `docs/concepts/09-storage-and-cache.md` | the `[oidc]` keys hold for either OIDC option; cache encryption has no key in version 1 | none here |
 
@@ -255,6 +277,8 @@ admin web UI also offers what the user web UI offers. A screen may add an action
 | Action | Web UI | Config key or command |
 |---|---|---|
 | Create the first admin in the setup wizard | admin | `mirror user add <name> --role admin` |
+| Choose the TLS mode of each port and the names in the server certificate, in the setup wizard | admin | `<port>.tls`, `tls.names` |
+| Get the CA certificate and its fingerprint for a client | user | `mirror config ca` |
 | Add, change, or remove a mirror | admin | `[mirrors.<name>]` with `type`, `upstream`, `upstream_auth`, `upstream_user`, `upstream_secret` |
 | Set the cooldown globally, for a package type, a mirror, or a package | admin | `policy.cooldown` at that level, with `policy.reason` when it gets shorter |
 | Turn the dry run of a policy on or off | admin | `policy.dry_run` at that level |
