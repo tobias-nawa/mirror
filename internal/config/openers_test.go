@@ -168,6 +168,18 @@ func TestRepositoryPublicURL(t *testing.T) {
 		{"fragment", "[repository]\npublic_url = \"https://packages.example.com/#a\"", "a query, or a fragment."},
 		{"user", "[repository]\npublic_url = \"https://u@a\"", "must not hold a user"},
 		{"empty", "[repository]\npublic_url = \"\"", "m.toml:3:14: repository.public_url must be a URL such as"},
+		{"unspecified IPv4", "[repository]\npublic_url = \"https://0.0.0.0:6477\"",
+			"m.toml:3:14: repository.public_url has an IP address that is no server: unspecified, broadcast, or " +
+				"multicast."},
+		{"unspecified IPv6", "[repository]\npublic_url = \"https://[::]:6477\"", "m.toml:3:14: repository.public_url has an IP"},
+		{"broadcast", "[repository]\npublic_url = \"https://255.255.255.255\"", "has an IP address that is no server"},
+		{"IPv6 multicast", "[repository]\npublic_url = \"https://[ff02::1]\"", "has an IP address that is no server"},
+		{"IPv4 multicast", "[repository]\npublic_url = \"https://224.0.0.1\"", "has an IP address that is no server"},
+		{"dot dot segment", "[repository]\npublic_url = \"https://h/a/../b\"",
+			`m.toml:3:14: repository.public_url has a "." or ".." segment in its path.`},
+		{"encoded dot dot", "[repository]\npublic_url = \"https://h/%2e%2e\"", `has a "." or ".." segment`},
+		{"dot segment", "[repository]\npublic_url = \"https://h/./b\"", `has a "." or ".." segment`},
+		{"user port", "[user]\npublic_url = \"https://0.0.0.0\"", "m.toml:3:14: user.public_url has an IP address"},
 		{"not a string", "[repository]\npublic_url = 1", "public_url is an integer and must be a string."},
 	})
 	tests := []struct {
@@ -176,6 +188,8 @@ func TestRepositoryPublicURL(t *testing.T) {
 		{"default", "", "https://localhost:6477"},
 		{"set", "[repository]\npublic_url = \"https://packages.example.com/mirror\"\n",
 			"https://packages.example.com/mirror"},
+		{"dots inside a segment", "[repository]\npublic_url = \"https://192.0.2.10/a..b/...\"\n",
+			"https://192.0.2.10/a..b/..."},
 		{"http without TLS", "[repository]\ntls = \"off\"\npublic_url = \"http://packages.example.com:8080\"\n",
 			"http://packages.example.com:8080"},
 		{"first name and port", "[repository]\nport = 8443\n[tls]\nnames = [\"mirror.example.com\", \"a\"]\n",

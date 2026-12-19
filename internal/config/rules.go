@@ -5,6 +5,8 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -86,6 +88,9 @@ func (l *loader) publicURLRule(name string, tls TLSMode, publicURL, client strin
 		return
 	}
 	u, msg := parseURL(publicURL)
+	if msg == "" {
+		msg = serverAddress(u)
+	}
 	switch {
 	case msg != "":
 		l.at(key+" "+msg, key)
@@ -95,6 +100,23 @@ func (l *loader) publicURLRule(name string, tls TLSMode, publicURL, client strin
 	case u.Scheme == "https" && tls == TLSOff:
 		l.at(fmt.Sprintf(`%s is an https URL and %s.tls is "off". Write http, or turn TLS on.`, key, name), key)
 	}
+}
+
+// serverAddress returns the message for a public address that no client can reach a server at: an unspecified,
+// broadcast, or multicast IP address, or a path with a "." or ".." segment, which a client resolves away
+// (RFC 3986, section 5.2.4), so the links built from it would point elsewhere.
+func serverAddress(u *url.URL) string {
+	if a, err := netip.ParseAddr(u.Hostname()); err == nil &&
+		(a.IsUnspecified() || a.IsMulticast() || a == netip.AddrFrom4([4]byte{255, 255, 255, 255})) {
+		return "has an IP address that is no server: unspecified, broadcast, or multicast. Write the address " +
+			"or the name clients connect to."
+	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg == "." || seg == ".." {
+			return `has a "." or ".." segment in its path. Write the path without them.`
+		}
+	}
+	return ""
 }
 
 // pathRules checks that the database, its key, and the CA are outside the storage folder: the storage folder holds
