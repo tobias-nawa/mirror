@@ -4,6 +4,7 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/archive"
+	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
@@ -143,6 +145,17 @@ func TestLogErr(t *testing.T) {
 	}
 	if logErr(nil) != "" || logErr(errors.New("plain")) != "plain" {
 		t.Error("logErr of nil or a plain error")
+	}
+	if got := logErr(errors.New("a\r\nforged line")); got != "aforged line" {
+		t.Errorf("logErr kept a line break: %q", got)
+	}
+	for err, want := range map[error]string{
+		context.DeadlineExceeded: "time limit", context.Canceled: "canceled",
+		fmt.Errorf("read: %w", auth.ErrUnavailable): "database unavailable", errors.New("x\ny"): "unknown",
+	} {
+		if got := authFailure(err); got != want {
+			t.Errorf("authFailure(%v) = %q, want %q", err, got, want)
+		}
 	}
 }
 
