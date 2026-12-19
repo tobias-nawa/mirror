@@ -6,7 +6,9 @@
 // policy decides (docs/concepts/06-architecture.md).
 //
 // The export serves one JSON file per record and a modified_id.csv list per ecosystem, so the feed reads no archive.
-// Fetching and storing are not part of this package yet: it parses records and list lines that a caller passes in.
+// An update reads the list of each package type and fetches the MAL records whose time in the list differs from the
+// stored one: the first update fetches every MAL record, a later one only the changed records. The ids in the list
+// select the MAL records before any is fetched; the export has no download of MAL records only.
 package feed
 
 import (
