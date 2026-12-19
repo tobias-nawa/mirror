@@ -68,6 +68,6 @@ func TestServiceWithNPM(t *testing.T) {
 		if strings.Contains(body, `"1.1.0"`) {
 			t.Errorf("the document lists the version with an external source")
 		}
-		e.wantExternalBlock(w.file("demo", "1.1.0"))
+		e.want(w.file("demo", "1.1.0"), http.StatusForbidden, "external-source")
 	})
 }

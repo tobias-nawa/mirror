@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"syscall"
 
 	"github.com/tobias-nawa/mirror/internal/archive"
 	"github.com/tobias-nawa/mirror/internal/audit"
@@ -92,10 +91,11 @@ func (r *request) download(ctx context.Context, vf *versionFacts, ff *fileFacts)
 	return outcome{digest: d}
 }
 
-// algorithms returns the hashes to compute: every stated one, or for a first download the one its record keeps.
+// algorithms returns the hashes to compute: every stated one the core knows, or for a first download the one its
+// record keeps.
 func (r *request) algorithms(vf *versionFacts, ff *fileFacts) ([]string, bool) {
 	var algs []string
-	for _, h := range ff.f.Hashes {
+	for _, h := range knownHashes(ff.f.Hashes) {
 		algs = append(algs, h.Algorithm)
 	}
 	if len(algs) > 0 || !r.firstDownload(vf.v.Package) {
@@ -115,7 +115,7 @@ func (r *request) fillFailure(ctx context.Context, err error) outcome {
 	case errors.Is(err, blob.ErrTooLarge), errors.As(err, &tooLarge):
 		return fail(ecosystem.CodeSizeLimit, fmt.Sprintf("the file is larger than the size limit of %d bytes",
 			r.m.maxArtifact))
-	case errors.Is(err, syscall.ENOSPC):
+	case diskFull(err):
 		return fail(codeStorageFull, msgStorage)
 	case ctx.Err() != nil:
 		return fail(ecosystem.CodeUpstreamUnavailable, "the download did not end in time; retry later")
@@ -145,7 +145,7 @@ func (r *request) verify(ctx context.Context, vf *versionFacts, ff *fileFacts, v
 	if err != nil {
 		return store.HashRecord{}, archiveFailure(err)
 	}
-	for _, h := range ff.f.Hashes {
+	for _, h := range knownHashes(ff.f.Hashes) {
 		if !sameValue(h.Algorithm, h.Value, got[h.Algorithm]) {
 			return store.HashRecord{}, fail(codeDownloadMismatch, "the downloaded file differs from the hash the "+
 				"upstream states, so mirror discarded it; retry later")

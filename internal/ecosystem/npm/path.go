@@ -110,10 +110,10 @@ func source(name string) string {
 	return strings.Replace(name, "/", "%2f", 1)
 }
 
-// Accept header values (https://github.com/npm/registry/blob/main/docs/responses/package-metadata.md).
+// Accept header values: the media types of the two forms.
 const (
-	mediaAbbreviated = "application/vnd.npm.install-v1+json"
-	mediaFull        = "application/json"
+	mediaAbbreviated = FormAbbreviated
+	mediaFull        = FormFull
 )
 
 // formOf returns the form a client asks for. npm sends "application/vnd.npm.install-v1+json; q=1.0,

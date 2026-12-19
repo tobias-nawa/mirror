@@ -43,8 +43,10 @@ func (r *request) blocked(ctx context.Context, s subject, d policy.Decision, not
 		r.c.logger.Warn("alert: a file differs from its hash record", "alert", string(d.Code), "mirror", r.m.name,
 			"package", s.pkg, "version", s.version, "file", s.file)
 	}
-	e := r.event(audit.PackageBlock, s, string(d.Code), append(notes,
-		audit.Note{Name: "check", Value: strconv.Itoa(d.Check)}))
+	if d.Code != codeFileHostRefused {
+		notes = append(notes, audit.Note{Name: "check", Value: strconv.Itoa(d.Check)})
+	}
+	e := r.event(audit.PackageBlock, s, string(d.Code), notes)
 	e.WouldBlock = string(d.WouldBlock)
 	if err := r.writeAudit(ctx, e); err != nil {
 		r.c.logger.Error("the audit log entry of a block cannot be written", "mirror", r.m.name, "error", err)
@@ -108,6 +110,9 @@ func reason(s subject, d policy.Decision, now time.Time) string {
 	case policy.CodeInstallScript:
 		return "the version runs an install script, and this mirror blocks install scripts. Use another " +
 			"version, or ask an admin."
+	case codeFileHostRefused:
+		return "the upstream metadata names file " + s.file + " on a host that is neither the upstream nor a " +
+			"file host of this mirror, so mirror does not fetch it. Tell the operator."
 	case policy.CodeExternalSource:
 		return "a dependency of this version comes from outside the registry, past the checks of mirror. Use " +
 			"another version, or ask an admin."

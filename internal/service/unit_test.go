@@ -32,8 +32,8 @@ func TestTokenOutcomes(t *testing.T) {
 		{"no token", "/pypi/main/root", "", http.StatusUnauthorized, ""},
 		{"unknown token", "/pypi/main/root", "unknown", http.StatusUnauthorized, ""},
 		{"other mirror", "/pypi/main/root", denyToken, http.StatusForbidden, ""},
-		{"check fails", "/pypi/main/root", failToken, http.StatusForbidden, codePolicyUnavailable},
-		{"no token id", "/pypi/main/root", "noid", http.StatusForbidden, codePolicyUnavailable},
+		{"check fails", "/pypi/main/root", failToken, http.StatusForbidden, codeAuthUnavailable},
+		{"no token id", "/pypi/main/root", "noid", http.StatusForbidden, codeAuthUnavailable},
 		{"valid", "/pypi/main/root", goodToken, http.StatusOK, ""},
 		{"anonymous mirror", "/pypi/open/root", "", http.StatusOK, ""},
 		{"token on anonymous mirror", "/pypi/open/root", goodToken, http.StatusForbidden, ""},
@@ -48,7 +48,7 @@ func TestTokenOutcomes(t *testing.T) {
 	}
 	e.auth.mayFail = true
 	status, body := e.do(http.MethodGet, "/pypi/main/root", goodToken)
-	wantStatus(t, status, body, http.StatusForbidden, codePolicyUnavailable)
+	wantStatus(t, status, body, http.StatusForbidden, codeAuthUnavailable)
 }
 
 func TestAnonymousPullNamesAddress(t *testing.T) {
@@ -327,14 +327,5 @@ func TestReason(t *testing.T) {
 		if got := span(d); got != want {
 			t.Errorf("span(%v) = %q, want %q", d, got, want)
 		}
-	}
-}
-
-func TestContentType(t *testing.T) {
-	if got := contentType(ecosystem.Request{Form: "full"}); got != "" {
-		t.Errorf("contentType = %q", got)
-	}
-	if got := contentType(ecosystem.Request{Form: "text/html"}); got != "text/html" {
-		t.Errorf("contentType = %q", got)
 	}
 }

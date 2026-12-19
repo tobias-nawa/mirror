@@ -44,6 +44,21 @@ func recordAlg(alg string) string {
 
 func isHex(alg string) bool { return alg == algSHA256 || alg == algSHA512 || alg == algSHA1 }
 
+// knownAlg reports whether the core can compute alg. A hash of another algorithm cannot verify the file, so it
+// counts as no hash: check 4 blocks a file with no known hash with hash-missing, in the version list too.
+func knownAlg(alg string) bool { return isHex(alg) || alg == algH1 || alg == algH1Mod }
+
+// knownHashes returns the stated hashes the core can compute.
+func knownHashes(hashes []ecosystem.Hash) []ecosystem.Hash {
+	var out []ecosystem.Hash
+	for _, h := range hashes {
+		if knownAlg(h.Algorithm) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 // sameValue compares two values of one algorithm: a hex digest in any case, a base64 value exactly.
 func sameValue(alg, a, b string) bool {
 	if isHex(alg) {
@@ -70,9 +85,9 @@ func differsFromRecord(f ecosystem.File, rec store.HashRecord) bool {
 	return false
 }
 
-// typeHash returns the hash the record keeps next to the sha256: the first stated hash that is not a sha256.
+// typeHash returns the hash the record keeps next to the sha256: the first known stated hash that is not a sha256.
 func typeHash(hashes []ecosystem.Hash) (alg, value string) {
-	for _, h := range hashes {
+	for _, h := range knownHashes(hashes) {
 		if h.Algorithm != algSHA256 {
 			return recordAlg(h.Algorithm), h.Value
 		}

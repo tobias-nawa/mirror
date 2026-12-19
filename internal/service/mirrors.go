@@ -48,7 +48,9 @@ type mirror struct {
 	credentials bool
 	// private are the private namespaces of the package type. This mirror is named for every one that a request
 	// passes check 1 with.
-	private     []string
+	private []string
+	// fileHosts is upstream_file_hosts.
+	fileHosts   []string
 	maxArtifact int64
 	// base is the URL of this mirror on the repository port, which Render puts into file URLs.
 	base string
@@ -103,6 +105,7 @@ func buildMirror(s *config.Settings, name string, mc *config.Mirror, doer Doer) 
 		anonymous:   mc.PullWithoutToken,
 		credentials: mc.UpstreamAuth != "" && mc.UpstreamAuth != "none",
 		private:     normalizeNamespaces(ts.PrivateNamespaces, rules.normalize),
+		fileHosts:   mc.UpstreamFileHosts,
 		maxArtifact: int64(maxArtifactSize(s, mc, ts)),
 	}, nil
 }

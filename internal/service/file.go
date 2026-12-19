@@ -40,6 +40,9 @@ func (r *request) file(ctx context.Context) ecosystem.Answer {
 	if d.Quarantine {
 		r.quarantine(ctx, ff.record)
 	}
+	if d.Action == policy.ActionServe && !r.fileHostAllowed(ff.f.Source) {
+		d.Decision = hostRefused()
+	}
 	if d.Action != policy.ActionServe {
 		return r.blocked(ctx, d.subject, d.Decision)
 	}

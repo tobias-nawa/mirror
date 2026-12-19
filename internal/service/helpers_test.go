@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -44,7 +45,11 @@ const (
 type fakeAdapter struct {
 	typ      string
 	rewrites bool
+	hosts    map[string][]string
 }
+
+// FileHosts returns the file hosts the test declares for an upstream host.
+func (a *fakeAdapter) FileHosts(host string) []string { return a.hosts[host] }
 
 func (a *fakeAdapter) Type() string   { return a.typ }
 func (a *fakeAdapter) Rewrites() bool { return a.rewrites }
@@ -229,6 +234,20 @@ func (u *upstreamServer) serve(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(d.body)
 }
 
+// anyHost returns a client that sends a request for any host to the fake upstream, as if every host the tests name
+// were served there.
+func (u *upstreamServer) anyHost() Doer {
+	target, err := url.Parse(u.URL)
+	if err != nil {
+		panic(err)
+	}
+	c := u.Client()
+	return doerFunc(func(r *http.Request) (*http.Response, error) {
+		r.URL.Scheme, r.URL.Host = target.Scheme, target.Host
+		return c.Do(r)
+	})
+}
+
 func (u *upstreamServer) set(path string, d upDoc) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -291,7 +310,7 @@ func newEnv(t *testing.T, typ string, configure func(*config.Settings)) *env {
 	}
 	doers := map[string]Doer{}
 	for name := range s.Mirrors {
-		doers[name] = e.up.Client()
+		doers[name] = e.up.anyHost()
 	}
 	e.core, err = New(Options{Settings: s, Store: e.st, Blobs: e.blobs, Audit: log, Auth: e.auth, Feed: e.feed,
 		Upstreams: doers, Now: func() time.Time { return testNow }, Logger: slog.New(slog.DiscardHandler)})
@@ -378,7 +397,9 @@ func send(t *testing.T, c *Core, a ecosystem.Adapter, p ecosystem.Pull, token st
 // upFile is one package file of the fake upstream.
 type upFile struct {
 	name, content string
-	published     time.Time
+	// host, when set, is the host of the https URL the metadata names for the file.
+	host      string
+	published time.Time
 	// hashes names the algorithms the metadata states: "sha256", "sha512", "sha1", or "none". Empty is sha512.
 	hashes []string
 }
@@ -399,7 +420,11 @@ func (e *env) publish(pkg string, versions ...ver) {
 		ev := ecosystem.Version{Package: pkg, Version: v.v, Published: v.published, ExternalSources: v.external}
 		for _, f := range v.files {
 			src := "/files/" + pkg + "/" + f.name
-			ef := ecosystem.File{Path: "file/" + pkg + "@" + v.v + "/" + f.name, Source: e.up.URL + src,
+			at := e.up.URL
+			if f.host != "" {
+				at = "https://" + f.host
+			}
+			ef := ecosystem.File{Path: "file/" + pkg + "@" + v.v + "/" + f.name, Source: at + src,
 				Published: f.published, Hashes: stated(f)}
 			ev.Files = append(ev.Files, ef)
 			e.up.set(src, upDoc{body: []byte(f.content)})

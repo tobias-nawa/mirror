@@ -43,6 +43,15 @@ type Adapter interface {
 	Refuse(req Request, code, message string) Reply
 }
 
+// FileHoster is an Adapter whose known public upstream serves its files from other hosts than its metadata. The
+// core fetches a file that the metadata names only from the host of the upstream, from these hosts, and from the
+// hosts the mirror lists in upstream_file_hosts (decision 0045).
+type FileHoster interface {
+	// FileHosts returns the hosts, in lower case, from which the public upstream on host serves its files over
+	// https. It returns nil for any other upstream. Each host has a source in the adapter.
+	FileHosts(host string) []string
+}
+
 // Kind says whether a request asks for metadata or for a package file.
 type Kind int
 

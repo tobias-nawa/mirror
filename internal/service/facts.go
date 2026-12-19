@@ -112,7 +112,7 @@ func (r *request) hashState(vf *versionFacts, ff *fileFacts) policy.HashState {
 		return policy.HashMismatch
 	case ff == nil:
 		return policy.HashFirstSeen
-	case len(ff.f.Hashes) == 0 && !r.firstDownload(vf.v.Package):
+	case len(knownHashes(ff.f.Hashes)) == 0 && !r.firstDownload(vf.v.Package):
 		return policy.HashMissing
 	case ff.record != nil:
 		return policy.HashMatch
@@ -154,8 +154,9 @@ func (vf *versionFacts) subject(ff *fileFacts) subject {
 	return s
 }
 
-// decideAll decides every version and file of a metadata answer. It returns what Render hides, by version and by
-// file path, and every block. A version whose files are all blocked is hidden as a whole.
+// decideAll decides every version and file of a metadata answer: the checks of the policy that need no bytes of
+// a file, and the host of each file. It returns what Render hides, by version and by file path, and every block.
+// A version whose files are all blocked is hidden as a whole.
 func (r *request) decideAll(facts []versionFacts) (map[string]bool, []decision) {
 	hidden := make(map[string]bool)
 	var blocks []decision
@@ -172,6 +173,9 @@ func (r *request) decideAll(facts []versionFacts) (map[string]bool, []decision) 
 		for j := range vf.files {
 			ff := &vf.files[j]
 			d := r.decide(vf, ff)
+			if d.Action == policy.ActionServe && !r.fileHostAllowed(ff.f.Source) {
+				d = hostRefused()
+			}
 			if d.Action == policy.ActionServe {
 				served = true
 				continue

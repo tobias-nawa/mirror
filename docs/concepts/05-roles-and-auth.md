@@ -294,7 +294,7 @@ Every case below, and every login, logout, and change to a user, role, or token,
 | Case | What mirror does |
 |---|---|
 | No credential, or an unknown token | `401`; the answer does not say whether a token with that id exists |
-| Expired or revoked token, with the right secret | `401`: `token ci-runner-1 expired on 2026-12-01; create a new one` |
+| Expired or revoked token, with the right secret | `401`: `token ci-runner-1 expired on 2026-12-01; create a new one`. On the repository port the answer is the one of an unknown token. |
 | Token or user without the needed scope or role | `403` |
 | Token with a scope this version does not know | the whole token is refused, not cut down to the scopes that are known |
 | User whose stored role is unknown | no permissions; the login is refused and names the role |
@@ -304,7 +304,13 @@ Every case below, and every login, logout, and change to a user, role, or token,
 | Session expired, unknown, or created on the other port | the login page of that port |
 | Reader or developer logs in on the admin port | refused after the password or the OIDC login was checked: `this account has no admin role; use the user web UI` |
 | Disabled user | sessions end and personal tokens are revoked at once; enabling the user restores neither |
-| The database cannot be read while a credential is checked | the request is refused with `503`, never let through |
+| The database cannot be read while a credential is checked | the request is refused with `503`, never let through; on the repository port with the code `auth-unavailable` |
+
+On the repository port, every `401` has the problem type `unauthenticated`, a `Bearer` and a `Basic` challenge
+(`WWW-Authenticate: Bearer realm="mirror"` and `Basic realm="mirror"`), and one fixed text: a missing, malformed,
+unknown, wrong, expired, and revoked pull token, and an API token, get the same answer. A package client prints the
+body to people who may share a CI log, and the expiry date of a token named in it helps nobody there; the admin and
+the token owner see it in the web UI.
 
 ## Open decisions
 

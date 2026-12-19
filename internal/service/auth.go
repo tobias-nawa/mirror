@@ -84,10 +84,10 @@ func (c *Core) identify(ctx context.Context, req ecosystem.Pull, m *mirror) (cal
 		return caller{}, ecosystem.Answer{Outcome: ecosystem.OutcomeUnauthenticated}, false
 	case err != nil:
 		c.logger.Error("the token check failed", "error", err)
-		return caller{}, refuse(ecosystem.Request{}, codePolicyUnavailable, msgAuthUnavailable), false
+		return caller{}, refuse(ecosystem.Request{}, codeAuthUnavailable, msgAuthUnavailable), false
 	case who.TokenID == "":
 		c.logger.Error("the token check returned a caller without a token id")
-		return caller{}, refuse(ecosystem.Request{}, codePolicyUnavailable, msgAuthUnavailable), false
+		return caller{}, refuse(ecosystem.Request{}, codeAuthUnavailable, msgAuthUnavailable), false
 	}
 	return caller{actor: audit.Token(who.TokenID), addr: addr, token: &who}, ecosystem.Answer{}, true
 }
@@ -106,5 +106,5 @@ func (c *Core) permit(ctx context.Context, who caller, m *mirror) (ecosystem.Ans
 		return ecosystem.Answer{Outcome: ecosystem.OutcomeDenied}, false
 	}
 	c.logger.Error("the permission check failed", "mirror", m.name, "error", err)
-	return refuse(ecosystem.Request{}, codePolicyUnavailable, msgAuthUnavailable), false
+	return refuse(ecosystem.Request{}, codeAuthUnavailable, msgAuthUnavailable), false
 }

@@ -200,6 +200,9 @@ func TestHashMissing(t *testing.T) {
 		status, body := e.get("file/demo@1.0/"+f, goodToken)
 		wantStatus(t, status, body, http.StatusForbidden, codeHashMissing)
 	}
+	// Check 4 runs on the list too: a file without a hash the core can compute is left out.
+	status, body := e.get("meta/demo", goodToken)
+	wantStatus(t, status, body, http.StatusForbidden, codeHashMissing)
 	if e.up.count("/files/demo/none.tar.gz")+e.up.count("/files/demo/md5.tar.gz") != 0 {
 		t.Error("a file without a usable hash was fetched")
 	}

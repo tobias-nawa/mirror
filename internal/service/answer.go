@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/policy"
@@ -21,6 +20,8 @@ const (
 	codeBlobDamaged       = "blob-damaged"
 	codeStorageFull       = "storage-full"
 	codeAuditUnavailable  = "audit-unavailable"
+	codeAuthUnavailable   = "auth-unavailable"
+	codeFileHostRefused   = "file-host-refused"
 	codePolicyUnavailable = string(policy.CodePolicyUnavailable)
 	codeHashMismatch      = string(policy.CodeHashMismatch)
 	codeHashMissing       = string(policy.CodeHashMissing)
@@ -63,11 +64,6 @@ func serveBytes(body []byte, req ecosystem.Request) ecosystem.Answer {
 		ContentType: contentType(req), Length: int64(len(body))}
 }
 
-// contentType is the media type the adapter names in Form. A Form that is no media type, such as the name of a
-// variant, gives the default of the repository port.
-func contentType(req ecosystem.Request) string {
-	if strings.Contains(req.Form, "/") {
-		return req.Form
-	}
-	return ""
-}
+// contentType is the media type the adapter names in Form (ecosystem.Request). Empty gives the default of the
+// repository port.
+func contentType(req ecosystem.Request) string { return req.Form }

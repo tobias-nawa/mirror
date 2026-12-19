@@ -112,6 +112,21 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 	return u
 }
 
+// anyHost returns a client that sends a request for any host to the fake upstream, as if it were every upstream and
+// file host a test names.
+func (u *fakeUpstream) anyHost() service.Doer {
+	c, host := u.Client(), strings.TrimPrefix(u.URL, "http://")
+	return doerFunc(func(r *http.Request) (*http.Response, error) {
+		r.URL.Scheme, r.URL.Host = "http", host
+		return c.Do(r)
+	})
+}
+
+// doerFunc is a service.Doer of a function.
+type doerFunc func(*http.Request) (*http.Response, error)
+
+func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
 func (u *fakeUpstream) set(path string, body []byte, modTime time.Time) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -204,7 +219,7 @@ func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings))
 	e.token = tk.Secret.Reveal()
 	core, err := service.New(service.Options{Settings: s, Store: st, Blobs: bs, Audit: log,
 		Auth: service.NewTokens(accounts),
-		Feed: e2eFeed{}, Upstreams: map[string]service.Doer{"main": e.up.Client()},
+		Feed: e2eFeed{}, Upstreams: map[string]service.Doer{"main": e.up.anyHost()},
 		Now: func() time.Time { return e2eNow }, Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
@@ -241,16 +256,6 @@ func (e *e2e) want(path string, status int, text string) string {
 		e.t.Fatalf("GET %s = %d %q, want %d with %q", path, got, body, status, text)
 	}
 	return body
-}
-
-// wantExternalBlock checks a block external-source. Its status comes from the adapter, and the npm and Cargo
-// adapters have no row for that code yet (statusOf in their refuse.go), so they answer 500.
-func (e *e2e) wantExternalBlock(path string) {
-	e.t.Helper()
-	status, body := e.get(path)
-	if status < 400 || status == http.StatusNotFound || !strings.Contains(body, "external-source") {
-		e.t.Errorf("GET %s = %d %q, want a block external-source", path, status, body)
-	}
 }
 
 // auditHas reports whether the audit log has an entry of kind with code for pkg.
