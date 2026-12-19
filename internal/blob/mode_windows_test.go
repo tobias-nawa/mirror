@@ -155,3 +155,40 @@ func TestBlobOpenACLRefused(t *testing.T) {
 		t.Fatalf("Open of a blob that Users may read: %v; want ErrPermissions", err)
 	}
 }
+
+// TestShardOpenACLRefused lets Users read a shard folder, but not the files in it. A read of a blob in it must be
+// refused at the folder.
+func TestShardOpenACLRefused(t *testing.T) {
+	s, dir := newStore(t)
+	d := mustWrite(t, s, []byte("shard"))
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	user := userSID(t)
+	setDACL(t, filepath.Dir(diskPath(dir, AreaBlobs, d)),
+		"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;"+user+")(A;;FR;;;BU)")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if _, err := readAll(t, s, d); !errors.Is(err, ErrPermissions) {
+		t.Fatalf("Open of a blob in a shard that Users may read: %v; want ErrPermissions", err)
+	}
+}
+
+// TestStorageFolderWithoutInheritance gives the storage folder private entries that only folders inherit. A file
+// created in it would get the default access list of the process, so Open must refuse it. The folders below keep
+// their entries, so the cleanup of the test can remove them.
+func TestStorageFolderWithoutInheritance(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "storage")
+	openClose(t, dir)
+	setDACL(t, dir, "D:P(A;CI;FA;;;SY)(A;CI;FA;;;BA)(A;CI;FA;;;"+userSID(t)+")")
+	s, err := Open(dir)
+	if !errors.Is(err, ErrPermissions) {
+		if s != nil {
+			_ = s.Close()
+		}
+		t.Fatalf("Open of a storage folder without inheritance: %v, want ErrPermissions", err)
+	}
+}

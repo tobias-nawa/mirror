@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/tobias-nawa/mirror/internal/fileperm"
 )
@@ -52,6 +53,8 @@ type Store struct {
 	// One root per folder of the layout, opened by Open once the folders are checked.
 	tmp, blobs, quar *os.Root
 	locks            digestLocks
+	// shards holds a shardKey for each shard folder whose rights passed the check, so a folder is checked once.
+	shards sync.Map
 }
 
 // Open checks and prepares the storage folder at dir, an absolute path. It creates the folder, private, if its parent
@@ -78,7 +81,7 @@ func Open(dir string) (*Store, error) {
 
 // prepare runs the start checks of Open in order. The lock comes first, so two processes never prepare one folder.
 func (s *Store) prepare(dir string) error {
-	if err := checkMode(s.root, "."); err != nil {
+	if err := checkMode(s.root, ".", "."); err != nil {
 		return err
 	}
 	marker, err := lockMarker(s.root, dir)
@@ -179,7 +182,7 @@ func (s *Store) makeDirs() error {
 		if !fi.IsDir() {
 			return fmt.Errorf("%w: %s is not a folder (%s)", ErrLayout, d, fi.Mode().Type())
 		}
-		if err := checkMode(s.root, d); err != nil {
+		if err := checkMode(s.root, d, d); err != nil {
 			return err
 		}
 	}

@@ -10,15 +10,20 @@ import (
 	"github.com/tobias-nawa/mirror/internal/fileperm"
 )
 
-// checkMode opens an entry of the root and checks its rights on the open handle. The callers pass only folders, which
-// they checked with Lstat, so the open does not wait on a FIFO.
-func checkMode(root *os.Root, name string) error {
+// checkMode opens a folder of the root and checks its rights on the open handle, including on Windows that new files
+// in it inherit only private entries. The callers checked with Lstat that name is a folder, so the open does not wait
+// on a FIFO.
+// label names the folder in errors.
+func checkMode(root *os.Root, name, label string) error {
 	f, err := root.Open(name)
 	if err != nil {
-		return fmt.Errorf("check %s: %w", name, err)
+		return fmt.Errorf("check %s: %w", label, err)
 	}
 	defer func() { _ = f.Close() }()
-	return checkHandle(name, f)
+	if err := fileperm.CheckDir(f); err != nil {
+		return fmt.Errorf("check %s: %w: %w", label, ErrPermissions, err)
+	}
+	return nil
 }
 
 // checkHandle refuses an open file or folder that another account can read or change, or that belongs to another

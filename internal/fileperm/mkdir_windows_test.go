@@ -136,3 +136,81 @@ func TestMkdirDanglingLink(t *testing.T) {
 		t.Errorf("Mkdir made the target of the link: %v", err)
 	}
 }
+
+// TestCheckDirInheritance refuses a folder whose entries new files do not inherit: such a file would get the default
+// access list of the process token, which no check reads.
+func TestCheckDirInheritance(t *testing.T) {
+	user := userSID(t)
+	cases := []struct {
+		name, flags string
+		ok          bool
+	}{
+		{"files and folders inherit", "OICI", true},
+		{"no inheritance", "", false},
+		{"files only", "OI", false},
+		{"folders only", "CI", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "data")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			f := c.flags
+			setDACL(t, dir, "D:P(A;"+f+";FA;;;SY)(A;"+f+";FA;;;BA)(A;"+f+";FA;;;"+user+")")
+			d, err := os.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			if err := Check(d); err != nil {
+				t.Errorf("Check: %v", err)
+			}
+			err = CheckDir(d)
+			switch {
+			case c.ok && err != nil:
+				t.Errorf("CheckDir: %v", err)
+			case !c.ok && (!errors.Is(err, ErrNotPrivate) || !strings.Contains(err.Error(), "do not inherit")):
+				t.Errorf("CheckDir: %v, want a refusal of the inheritance", err)
+			}
+		})
+	}
+}
+
+func TestLongPath(t *testing.T) {
+	long := `C:\` + strings.Repeat(`a\`, 130) + "b"
+	share := `\\server\share\` + strings.Repeat(`a\`, 130) + "b"
+	cases := []struct{ in, want string }{
+		{`C:\data`, `C:\data`},
+		{long, `\\?\` + long},
+		{share, `\\?\UNC\server\share\` + strings.Repeat(`a\`, 130) + "b"},
+		{`\\?\` + long, `\\?\` + long},
+		{`\\.\pipe\mirror`, `\\.\pipe\mirror`},
+	}
+	for _, c := range cases {
+		if got := longPath(c.in); got != c.want {
+			t.Errorf("longPath(%.40q...) = %.60q..., want %.60q...", c.in, got, c.want)
+		}
+	}
+}
+
+// TestLongPaths creates a folder tree, a folder, and a file whose paths are longer than MAX_PATH (260).
+func TestLongPaths(t *testing.T) {
+	base := t.TempDir()
+	deep := base
+	for len(deep) < 300 {
+		deep = filepath.Join(deep, strings.Repeat("d", 40))
+	}
+	if err := MkdirAll(deep); err != nil {
+		t.Fatalf("MkdirAll of a path of %d characters: %v", len(deep), err)
+	}
+	// GetNamedSecurityInfo in wantPrivate takes the path as it is, so it gets the prefix too.
+	wantPrivate(t, longPath(deep))
+	one := filepath.Join(deep, "one")
+	if err := Mkdir(one); err != nil {
+		t.Fatalf("Mkdir of a path of %d characters: %v", len(one), err)
+	}
+	wantPrivate(t, longPath(one))
+	mustCreate(t, filepath.Join(one, "key"))
+	wantPrivate(t, longPath(filepath.Join(one, "key")))
+}

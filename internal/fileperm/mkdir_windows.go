@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -30,7 +31,7 @@ func Mkdir(path string) error {
 	if err != nil {
 		return err
 	}
-	name, err := windows.UTF16PtrFromString(path)
+	name, err := windows.UTF16PtrFromString(longPath(path))
 	if err != nil {
 		return &fs.PathError{Op: "mkdir", Path: path, Err: err}
 	}
@@ -64,4 +65,27 @@ func MkdirAll(path string) error {
 		}
 	}
 	return err
+}
+
+// maxShortPath is the length from which a path gets the prefix \\?\. CreateDirectoryW refuses a path that leaves
+// no room for an 8.3 file name, MAX_PATH (260) minus 12, and os.Mkdir uses the prefix from 248 characters on
+// (fixLongPath in src/os/path_windows.go of Go 1.27).
+const maxShortPath = 248
+
+// longPath gives a long path the prefix \\?\, or \\?\UNC\ for a share, as os.Mkdir and os.OpenFile do, so that a
+// folder or a file deep in a tree can be created
+// (https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation). The prefix needs a full
+// path, so the path is made absolute first. A path with a prefix and a device path stay as they are.
+func longPath(path string) string {
+	if strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\??\`) || strings.HasPrefix(path, `\\.\`) {
+		return path
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil || len(abs) < maxShortPath {
+		return path
+	}
+	if rest, ok := strings.CutPrefix(abs, `\\`); ok {
+		return `\\?\UNC\` + rest
+	}
+	return `\\?\` + abs
 }

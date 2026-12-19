@@ -30,3 +30,8 @@ func Mkdir(path string) error {
 func MkdirAll(path string) error {
 	return os.MkdirAll(path, 0o700)
 }
+
+// CheckDir refuses every folder, as Check does.
+func CheckDir(f *os.File) error {
+	return Check(f)
+}

@@ -212,7 +212,7 @@ func (s *Store) Close() error {
 
 // privateDir creates the folder of the database file at path when it is missing, and checks its rights on an open
 // handle: mode 0700 on Linux and macOS, and on Windows an access list for the user mirror runs as, SYSTEM, and
-// Administrators.
+// Administrators that new files in the folder inherit.
 func privateDir(path string) error {
 	name := filepath.Base(path)
 	dir := filepath.Dir(path)
@@ -224,7 +224,7 @@ func privateDir(path string) error {
 		return fmt.Errorf("open the folder of database file %s: %w", name, pathless(err))
 	}
 	defer func() { _ = d.Close() }()
-	if err := fileperm.Check(d); err != nil {
+	if err := fileperm.CheckDir(d); err != nil {
 		return fmt.Errorf("folder of database file %s: %w", name, err)
 	}
 	return nil

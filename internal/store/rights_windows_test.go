@@ -26,19 +26,7 @@ func TestKeyFileOpenToEveryone(t *testing.T) {
 	}
 	dir := tempDir(t)
 	keyFile := writeKey(t, dir, "database.key")
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + user.User.Sid.String() + ")(A;;FR;;;WD)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dacl, _, err := sd.DACL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = windows.SetNamedSecurityInfo(keyFile, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	setDACL(t, keyFile, "D:P(A;;FA;;;"+user.User.Sid.String()+")(A;;FR;;;WD)")
 	db := filepath.Join(dir, "mirror.db")
 	_, err = Open(db, keyFile, testOptions)
 	if !errors.Is(err, ErrFileRights) || !strings.Contains(err.Error(), "key file database.key") {
@@ -64,20 +52,8 @@ func TestDataFolderPrivate(t *testing.T) {
 	if err := os.Mkdir(shared, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" +
-		user.User.Sid.String() + ")(A;OICI;FR;;;BU)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dacl, _, err := sd.DACL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = windows.SetNamedSecurityInfo(shared, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	setDACL(t, shared, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;"+
+		user.User.Sid.String()+")(A;OICI;FR;;;BU)")
 	keyFile := writeKey(t, tempDir(t), "database.key")
 	data := filepath.Join(shared, "mirror-data")
 	db := filepath.Join(data, "mirror.db")
@@ -119,20 +95,8 @@ func TestDataFolderOpenToUsers(t *testing.T) {
 	if err := os.Mkdir(data, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" +
-		user.User.Sid.String() + ")(A;OICI;FR;;;BU)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dacl, _, err := sd.DACL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = windows.SetNamedSecurityInfo(data, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	setDACL(t, data, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;"+
+		user.User.Sid.String()+")(A;OICI;FR;;;BU)")
 	db := filepath.Join(data, "mirror.db")
 	_, err = Open(db, keyFile, testOptions)
 	if !errors.Is(err, ErrFileRights) || !strings.Contains(err.Error(), "folder of database file mirror.db") {
@@ -140,5 +104,43 @@ func TestDataFolderOpenToUsers(t *testing.T) {
 	}
 	if _, err := os.Stat(db); !os.IsNotExist(err) {
 		t.Errorf("a database file was created: %v", err)
+	}
+}
+
+// TestDataFolderWithoutInheritance gives the folder of the database private entries that new files do not inherit.
+// A journal file would get the default access list of the process, so Open must refuse the folder.
+func TestDataFolderWithoutInheritance(t *testing.T) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := tempDir(t)
+	keyFile := writeKey(t, base, "database.key")
+	data := filepath.Join(base, "data")
+	if err := os.Mkdir(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setDACL(t, data, "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;"+user.User.Sid.String()+")")
+	_, err = Open(filepath.Join(data, "mirror.db"), keyFile, testOptions)
+	if !errors.Is(err, ErrFileRights) || !strings.Contains(err.Error(), "do not inherit") {
+		t.Fatalf("Open in a folder without inheritance: %v, want ErrFileRights", err)
+	}
+}
+
+// setDACL gives path the protected access list of the SDDL text.
+func setDACL(t *testing.T, path, sddl string) {
+	t.Helper()
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
 }

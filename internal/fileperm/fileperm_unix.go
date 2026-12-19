@@ -59,3 +59,9 @@ func Mkdir(path string) error {
 func MkdirAll(path string) error {
 	return os.MkdirAll(path, 0o700)
 }
+
+// CheckDir runs Check on an open folder. Linux and macOS give a new file the mode that its creator asks for, not
+// rights from the folder, so the check of the folder mode is enough.
+func CheckDir(f *os.File) error {
+	return Check(f)
+}

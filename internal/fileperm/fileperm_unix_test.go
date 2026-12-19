@@ -137,7 +137,7 @@ func checkDir(t *testing.T, path string) error {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	return Check(f)
+	return CheckDir(f)
 }
 
 func TestMkdir(t *testing.T) {
