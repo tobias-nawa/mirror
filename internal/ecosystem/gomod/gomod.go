@@ -21,14 +21,18 @@ import (
 const Type = "go"
 
 // Hash algorithms that this adapter puts into ecosystem.File.Hashes. Both values are the base64 text after "h1:"
-// in a go.sum line (https://go.dev/ref/mod#go-sum-files).
+// in a go.sum line (https://go.dev/ref/mod#go-sum-files), the form that internal/archive returns. The adapter
+// imports only internal/ecosystem (docs/concepts/06-architecture.md, "Layer rules"), so the core computes them.
 const (
 	// HashZip is dirhash Hash1 over the files inside the module zip: for each entry, sorted by name, the line
 	// "<hex sha256 of the content>  <entry name>\n"; the value is the sha256 of all lines
-	// (https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#Hash1).
+	// (https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#Hash1). The core computes it with archive.GoZipHash and
+	// the Package and Version of the ecosystem.Version that holds the file, which also checks that every name in
+	// the zip starts with "<module>@<version>/".
 	HashZip = "h1"
 	// HashMod is dirhash Hash1 over one file named "go.mod" with the bytes of the .mod file: the sha256 of the
-	// line "<hex sha256 of the file>  go.mod\n". The core needs only the sha256 it computes anyway.
+	// line "<hex sha256 of the file>  go.mod\n". The core computes it with archive.GoModHash from the sha256 it
+	// computes anyway.
 	HashMod = "h1-go.mod"
 )
 
