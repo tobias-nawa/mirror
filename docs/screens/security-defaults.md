@@ -175,7 +175,7 @@ Opened   0
 | Element | Shows | Value from | Action |
 |---|---|---|---|
 | Opened | the settings of [settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default), `off` or each place where one is on: mirror or level, time, owner, and reason | the effective settings; the reason and the owner from `<key>_reason` and `<key>_owner` of that key at that place, also for a value from the file; the time from the audit log entry of the change | `[ Mirror ]` opens `mirror-detail`, where per-mirror keys change |
-| External sources | the mirrors that serve a version whose metadata names a dependency fetched outside mirror, which is blocked by default with `external-source` | the setting of that mirror | changes on `mirror-detail` |
+| External sources | the mirrors that serve a version whose metadata names a dependency fetched outside mirror, which is blocked by default with `external-source` | `mirrors.<name>.policy.external_sources` with `external_sources_reason` and `external_sources_owner` (planned) | changes on `mirror-detail` |
 | Malware release | `policy.allow_malware_release` | the settings | `updateSettings`, scope `policy.write`, with reason and owner; writes the audit log |
 | Own approval | `policy.approve_own_request` | the settings | `updateSettings`, scope `policy.write`, with reason and owner; writes the audit log |
 | Policy rows | the global value of `policy.cooldown`, `policy.dry_run` with `policy.dry_run_until`, `types.npm.policy.install_scripts`, `feed.max_age`, `cache.stale_if_down`, and the mark of their source | `listSettings`: value and source | `updateSettings`, scope `policy.write`; writes the audit log with old and new value and the reason |
