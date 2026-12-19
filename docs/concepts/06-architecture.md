@@ -15,6 +15,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | Package | Owns | Must not |
 |---|---|---|
 | `fileperm` | the check that a private file, such as a key file, the database file, or a secret file, is open to the user mirror runs as only: the file mode and the owner on Linux and macOS, the owner and the access control list on Windows ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)); creating such a file | take a path for the check: it checks an open file, so the file cannot be swapped between the check and the read |
+| `safetext` | the rules for text that the audit log takes: length, UTF-8, no token, no control or format character | depend on another package: the config check and the audit log apply the same rules through it |
 | `config` | reading and checking the config file, the built-in defaults | read the database, open a connection, print the value of a secret |
 | `store` | the database: schema, every query, encryption of secret fields; the migration files inside the binary, the table of applied migrations, and the backup before a migration ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)) | offer a way to change or delete an audit entry |
 | `blob` | the storage folder (`storage.dir`): files named by the sha256 of their content, temporary file, hash, rename, check before every read, eviction, quarantine | take a file name or a path from a caller |
@@ -66,7 +67,8 @@ row. Every row names only rows above it, so the table has no cycle.
 | Package | May import | Attack or failure the row prevents |
 |---|---|---|
 | `fileperm` | nothing | two checks of file rights that disagree: the config check passes a key file that the start refuses, or the other way round |
-| `config` | `fileperm` | |
+| `safetext` | nothing | two text checks that disagree: the config check passes a reason that the audit log refuses at the start |
+| `config` | `fileperm`, `safetext` | |
 | `store` | `fileperm` | |
 | `blob` | `fileperm` | |
 | `upstream` | nothing | |
@@ -77,7 +79,7 @@ row. Every row names only rows above it, so the table has no cycle.
 | `ecosystem/<type>` | `ecosystem` | code that parses hostile input gets a path to the network, the disk, the database, or the policy |
 | `ecosystem/distro` | `ecosystem` | the same |
 | `ecosystem/distro/<format>` | `ecosystem`, `ecosystem/distro` | the same |
-| `audit` | `store` | |
+| `audit` | `store`, `safetext` | |
 | `command` | `store`, `audit` | a change that is written without the applied index or without its audit log entry; an apply that leaves two nodes with different state |
 | `cluster` | `store`, `command` | a message from another node that reaches an operation, the policy, an upstream, or a blob: a node hands over commands and nothing else |
 | `feed` | `fileperm`, `store`, `upstream`, `version` | a feed update that is pointed at an internal address |
