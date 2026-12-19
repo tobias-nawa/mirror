@@ -11,15 +11,19 @@ shown once.
 | Width | 100 columns at most |
 | Rules | [tokens](../concepts/05-roles-and-auth.md#tokens), [login and tokens](../use/config-reference.md#login-and-tokens) |
 
-The frame around the page is the shared layout of the web UIs, issue
-[#19](https://github.com/tobias-nawa/mirror/issues/19). A `!` marks something that is wrong. The current time is
+The frame around the page is the [layout](README.md#layout) of the web UIs.
+A `!` marks something that is wrong. The current time is
 2026-12-18 12:00 UTC. A token value in this document is a placeholder of `X`; a real value has 256 random bits.
 
 ## User web UI: own tokens
 
 ```text
-mirror   Tokens                                                                     carol  developer
+mirror                                                                          carol  developer v
+Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
+
+Tokens
+
 My tokens   3                                                                    [Create token...]
 Name          Kind   Scope                  Created      Expires      Last used          State
 laptop        pull   all mirrors            2026-11-03   2027-02-01   2026-12-18 11:52   active
@@ -27,7 +31,6 @@ laptop        pull   all mirrors            2026-11-03   2027-02-01   2026-12-18
 build-box     pull   npm-main, go-main      2026-12-10   2027-03-10   never              active
                                                                                 [Rotate] [Revoke]
 exemptions    api    exemptions.request     2026-09-01   2026-11-30   2026-11-28 17:40   expired
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Create a token
@@ -36,22 +39,29 @@ On the user web UI the scopes of an API token are `packages.read` and `exemption
 security admin or an admin can choose any scope of the own role, except those no token holds.
 
 ```text
-mirror   Tokens > Create                                                            carol  developer
+mirror                                                                          carol  developer v
+Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
+
+Tokens > Create
+
 Name       [build-box_____]
 Kind       (x) pull   ( ) api
 Mirrors    ( ) all   (x) named   [x] npm-main   [x] go-main   [ ] pypi-html
 Expires    [90___] days   at most 365
 
 [Create]   [Cancel]
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Token value, shown once
 
 ```text
-mirror   Tokens > build-box                                                         carol  developer
+mirror                                                                          carol  developer v
+Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
+
+Tokens > build-box
+
 Token      mirror_pull_k7q2m9_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX                [Copy]
            shown once
 Id         k7q2m9
@@ -59,7 +69,6 @@ Scope      pull   npm-main, go-main
 Expires    2027-03-10 12:00 UTC
 
 [Done]   Client setup
-----------------------------------------------------------------------------------------------------
 ```
 
 After `Done`, or when the page is left, the value is gone. The list shows the id and the name, never the value.
@@ -81,8 +90,12 @@ laptop        pull   all mirrors            2026-11-03   2027-02-01   2026-12-18
 raises the alert `token-expiring`.
 
 ```text
-mirror admin   Tokens                                                                   bob  admin
+mirror admin                                                                          bob  admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Users  Security
 ----------------------------------------------------------------------------------------------------
+
+Tokens
+
 My tokens   1                                                                    [Create token...]
 Name          Kind   Scope                  Created      Expires      Last used          State
 bob-laptop    pull   all mirrors            2026-11-02   2027-01-31   2026-12-18 08:10   active
@@ -100,7 +113,6 @@ laptop        carol   pull   all mirrors        2026-11-03   2027-02-01   2026-1
                                                                                          [Revoke]
 build-box     carol   pull   npm-main, go-main  2026-12-10   2027-03-10   never            active
                                                                                          [Revoke]
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Empty

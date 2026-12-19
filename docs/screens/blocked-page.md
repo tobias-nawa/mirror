@@ -11,8 +11,8 @@ in a client error opens.
 | Width | 100 columns at most |
 | Rules | [order of checks and reason codes](../concepts/04-policy-model.md#reason-codes), [what the client sees](../concepts/04-policy-model.md#what-the-client-sees) |
 
-The frame around the page is the shared layout of the web UIs, issue
-[#19](https://github.com/tobias-nawa/mirror/issues/19). A `!` marks something that is wrong.
+The frame around the page is the [layout](README.md#layout) of the web UIs.
+A `!` marks something that is wrong.
 The page has no action of an admin: blocking, allow entries, and releases are on `package-detail` of the admin web UI
 (issue [#20](https://github.com/tobias-nawa/mirror/issues/20)).
 
@@ -25,8 +25,12 @@ The current time is 2026-12-18 12:00 UTC; the versions are the ones of the
 ## Cooldown, developer
 
 ```text
-mirror   npm-main > next 16.5.2                                                     carol  developer
+mirror                                                                          carol  developer v
+Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
+
+npm-main > next 16.5.2
+
 ! blocked: too new, 2 of 3 days                                                   cooldown-active
 
 Mirror        npm-main   npm
@@ -36,7 +40,6 @@ Served from   2026-12-18 18:55 UTC   in 6 hours
 Lifted by     exemption, allow entry
 
 [Ask for an exemption...]
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Cooldown, request open
@@ -56,22 +59,29 @@ Request       open   carol   2026-12-18 11:20 UTC                               
 The same page without the request. A reader cannot ask for an exemption.
 
 ```text
-mirror   npm-main > next 16.5.2                                                      dave  reader
+mirror                                                                              dave  reader v
+Mirrors  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
+
+npm-main > next 16.5.2
+
 ! blocked: too new, 2 of 3 days                                                   cooldown-active
 
 Mirror        npm-main   npm
 Published     2026-12-15 18:55 UTC
 Cooldown      3 days
 Served from   2026-12-18 18:55 UTC   in 6 hours
-----------------------------------------------------------------------------------------------------
 ```
 
 ## No publish time
 
 ```text
-mirror   pypi-html > requests 2.34.2                                                carol  developer
+mirror                                                                          carol  developer v
+Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
+
+pypi-html > requests 2.34.2
+
 ! blocked: no publish time                                                   publish-time-missing
 
 Mirror        pypi-html   PyPI
@@ -81,7 +91,6 @@ Served from   never
 Lifted by     exemption, allow entry
 
 [Ask for an exemption...]
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Deny entry
@@ -89,29 +98,35 @@ Lifted by     exemption, allow entry
 The reason is the text an admin wrote for the deny entry. No exemption is offered.
 
 ```text
-mirror   npm-main > event-stream 3.3.6                                              carol  developer
+mirror                                                                          carol  developer v
+Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
+
+npm-main > event-stream 3.3.6
+
 ! blocked: deny list                                                                    deny-list
 
 Mirror        npm-main   npm
 Reason        "GHSA-mh6f-8j2x-4483"
 Since         2026-11-02 09:14 UTC
 Lifted by     removal of the entry
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Reported as malware
 
 ```text
-mirror   npm-main > chalk 5.6.1                                                     carol  developer
+mirror                                                                          carol  developer v
+Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
+
+npm-main > chalk 5.6.1
+
 ! blocked: reported as malware                                                            malware
 
 Mirror        npm-main   npm
 Feed entry    MAL-2025-46969
 Reported      2025-09-08 17:02 UTC
 Lifted by     withdrawal by the feed
-----------------------------------------------------------------------------------------------------
 ```
 
 The other codes look the same: a status line with the code and the reason sentence, the facts that decided, and
@@ -123,14 +138,17 @@ read, and `private-namespace` the namespace.
 The block ended, or an exemption is in force. The page shows the current decision.
 
 ```text
-mirror   npm-main > next 16.5.2                                                     carol  developer
+mirror                                                                          carol  developer v
+Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
+
+npm-main > next 16.5.2
+
 served: exemption                                                                        exemption
 
 Mirror        npm-main   npm
 Exemption     until 2026-12-18 18:55 UTC   owner carol   approved by alice
 Published     2026-12-15 18:55 UTC
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Errors

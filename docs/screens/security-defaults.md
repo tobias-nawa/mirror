@@ -11,8 +11,8 @@ opened, with its reason and the person who opened it.
 | Width | 100 columns at most |
 | Rules | [security defaults](../concepts/03-security-defaults.md#defaults), [which value wins](../concepts/07-configuration.md#which-value-wins), [settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default) |
 
-The frame around the page is the shared layout of the web UIs, issue
-[#19](https://github.com/tobias-nawa/mirror/issues/19). A `!` marks something that is wrong.
+The frame around the page is the [layout](README.md#layout) of the web UIs.
+A `!` marks something that is wrong.
 
 Where a value comes from, as [configuration](../concepts/07-configuration.md#which-value-wins) defines it:
 
@@ -28,8 +28,12 @@ The file `mirror.toml` sets the global cooldown to 7 days. An admin turned on pu
 `npm-docs` and named an internal upstream for `npm-internal`.
 
 ```text
-mirror admin   Security defaults                                           alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
 ----------------------------------------------------------------------------------------------------
+
+Security defaults
+
 Opened   3
   Pulls without a token      npm-docs       2026-12-01 10:12 UTC   bob    [Mirror]
                              "public docs build on the lab network"
@@ -70,7 +74,6 @@ Ports                                    file mirror.toml, restart or reload
 Fixed   login required, hash check before every serve, changed hash blocks, no publish time
         blocks, malware blocks, HTTPS to public upstreams, settings on the admin port only,
         database encrypted, audit log append only
-----------------------------------------------------------------------------------------------------
 ```
 
 `Stale metadata if down` is a cache setting; it is changed on `storage`. An admin sees `[Change]` on every row of
@@ -81,8 +84,12 @@ Fixed   login required, hash check before every serve, changed hash blocks, no p
 `Change` opens the row. A value that relaxes the policy needs a reason.
 
 ```text
-mirror admin   Security defaults > Dry run                                 alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
 ----------------------------------------------------------------------------------------------------
+
+Security defaults > Dry run
+
 Dry run          (x) on   ( ) off
 Level            global
 Until            [2026-12-31 00:00] UTC    [ ] never
@@ -90,7 +97,6 @@ Reason           [see what the new cooldown would block before builds fail______
 Serves           versions that cooldown-active or publish-time-missing would block
 
 [Save]   [Cancel]
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Open a strict default
@@ -99,15 +105,18 @@ The six settings of [decision 0029](../decisions/0029-settings-that-open-a-stric
 follows when the setting is on.
 
 ```text
-mirror admin   Security defaults > Own approval                            alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
 ----------------------------------------------------------------------------------------------------
+
+Security defaults > Own approval
+
 Own approval     (x) on   ( ) off          policy.approve_own_request
 Who              security admin, admin
 Alert            own-approval, per approval
 Reason           [one security admin in this team___________________________________]
 
 [Save]   [Cancel]
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Fixed by the config file
@@ -115,8 +124,12 @@ Reason           [one security admin in this team_______________________________
 `database.ignore_settings = true` makes the file the whole truth. No row has `Change`.
 
 ```text
-mirror admin   Security defaults                                           alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
 ----------------------------------------------------------------------------------------------------
+
+Security defaults
+
 Read only   database.ignore_settings   file mirror.toml:9
 
 Opened   0
@@ -124,7 +137,6 @@ Policy
   Cooldown                   7 days      file mirror.toml:14
   Dry run                    off         default
   ...
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Nothing opened

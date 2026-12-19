@@ -11,15 +11,19 @@ and lets an admin pin, evict, and change limits.
 | Width | 100 columns at most |
 | Rules | [storage and cache](../concepts/09-storage-and-cache.md), [cache keys](../use/config-reference.md#cache), [pins](../use/config-reference.md#pins) |
 
-The frame around the page is the shared layout of the web UIs, issue
-[#19](https://github.com/tobias-nawa/mirror/issues/19). A `!` marks something that is wrong.
+The frame around the page is the [layout](README.md#layout) of the web UIs.
+A `!` marks something that is wrong.
 Blobs, sizes, and the scrub are state of one node; the page shows the node that answers. Sizes use powers of 1000.
 
 ## Normal
 
 ```text
-mirror admin   Storage                                                                  bob  admin
+mirror admin                                                                          bob  admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Users  Security
 ----------------------------------------------------------------------------------------------------
+
+Storage
+
 Node            node-1
 Volume          500 GB   free 212 GB (42%)   keep free 10%
 Cache           31.2 GB of 50 GB   48,210 blobs   pinned 1.2 GB
@@ -51,7 +55,6 @@ Pins   3                                                                        
   npm-main   typescript            7.1.2      web UI                                    [Remove]
 
 Evict   Mirror [npm-main   v]   Package [______________]   Version [________]   [Find blobs]
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Evict a blob
@@ -67,14 +70,17 @@ sha256 c7d0...  2.4 MB    2026-12-01 10:40   2026-12-18 09:31   npm-main left-pa
 ## Add a pin
 
 ```text
-mirror admin   Storage > Add pin                                                        bob  admin
+mirror admin                                                                          bob  admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Users  Security
 ----------------------------------------------------------------------------------------------------
+
+Storage > Add pin
+
 Mirror     [npm-main     v]
 Package    [react______________]
 Version    [_________]   empty: every cached version
 
 [Pin]   [Cancel]
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Empty

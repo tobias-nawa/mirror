@@ -11,8 +11,8 @@ revoke one.
 | Width | 100 columns at most |
 | Rules | [entries and exemptions](../concepts/04-policy-model.md#entries-and-exemptions), [roles and permissions](../concepts/05-roles-and-auth.md#roles-and-permissions) |
 
-The frame around the page is the shared layout of the web UIs, issue
-[#19](https://github.com/tobias-nawa/mirror/issues/19). A `!` marks something that is wrong.
+The frame around the page is the [layout](README.md#layout) of the web UIs.
+A `!` marks something that is wrong.
 The current time is 2026-12-18 12:00 UTC. `next` 16.5.2 was published 2026-12-15 18:55:01 UTC, and its cooldown on
 `npm-main` ends 2026-12-18 18:55:01 UTC ([policy model, examples](../concepts/04-policy-model.md#examples)).
 
@@ -21,8 +21,12 @@ The current time is 2026-12-18 12:00 UTC. `next` 16.5.2 was published 2026-12-15
 The developer `carol` asked for `next` 16.5.2 from `blocked-page`.
 
 ```text
-mirror   Exemptions                                                                 carol  developer
+mirror                                                                          carol  developer v
+Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
+
+Exemptions
+
 My requests   3                                                                 [Ask for one...]
 
 Asked             Mirror     Package   Version  Code                  State     Until
@@ -33,7 +37,6 @@ Asked             Mirror     Package   Version  Code                  State     
 2026-12-10 14:30  npm-main   undici    8.14.1   cooldown-active       rejected
                   "hotfix for the upload page"                        by alice
                    rejected: "wait for the cooldown, no security fix in this version"
-----------------------------------------------------------------------------------------------------
 ```
 
 ## User web UI: ask for an exemption
@@ -41,8 +44,12 @@ Asked             Mirror     Package   Version  Code                  State     
 `Ask for one...` opens the form empty. From `blocked-page` it opens with mirror, package, and version filled in.
 
 ```text
-mirror   Exemptions > Ask                                                           carol  developer
+mirror                                                                          carol  developer v
+Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
+
+Exemptions > Ask
+
 Mirror     [npm-main     v]
 Package    [next_______________]
 Version    [16.5.2_____]
@@ -50,16 +57,18 @@ Block      cooldown-active   too new: 2 of 3 days   ends 2026-12-18 18:55 UTC
 Reason     [needed for the release of 2026-12-19__________________________________]
 
 [Ask]   [Cancel]
-----------------------------------------------------------------------------------------------------
 ```
 
 ## User web UI: empty
 
 ```text
-mirror   Exemptions                                                                 carol  developer
+mirror                                                                          carol  developer v
+Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
+
+Exemptions
+
 My requests   0                                                                 [Ask for one...]
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Admin web UI: requests and exemptions
@@ -67,8 +76,12 @@ My requests   0                                                                 
 Open requests come first. `pypi-html` `urllib3` 2.8.1 is an `[[exemptions]]` entry in the config file.
 
 ```text
-mirror admin   Exemptions                                                  alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
 ----------------------------------------------------------------------------------------------------
+
+Exemptions
+
 Open requests   2                                                              [Add exemption...]
 Asked              By      Mirror      Package    Version  Code
 2026-12-18 11:20   carol   npm-main    next       16.5.2   cooldown-active            [Decide...]
@@ -82,7 +95,6 @@ pypi-html  requests  2.34.2   erin   2026-12-31 00:00 UTC             web UI  [S
 pypi-html  urllib3   2.8.1    alice  2026-12-19 00:00 UTC  12 h left  file mirror.toml
 
 Closed, last 30 days   4                                                                 [Show]
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Admin web UI: decide
@@ -90,8 +102,12 @@ Closed, last 30 days   4                                                        
 `Decide...` opens the request. The expiry is filled in with the end of the cooldown.
 
 ```text
-mirror admin   Exemptions > npm-main next 16.5.2                           alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
 ----------------------------------------------------------------------------------------------------
+
+Exemptions > npm-main next 16.5.2
+
 Asked by     carol   2026-12-18 11:20 UTC
 Reason       "needed for the release of 2026-12-19"
 Block        cooldown-active   too new: 2 of 3 days
@@ -102,7 +118,6 @@ Files        1   hashes on package-detail
 
 Expires      [2026-12-18 18:55] UTC                                                       [Approve]
 Reject       [__________________________________________________________]                  [Reject]
-----------------------------------------------------------------------------------------------------
 ```
 
 A request for a version without a publish time (`publish-time-missing`) has no cooldown end, so `Expires` starts
@@ -130,8 +145,12 @@ Expires      [2026-12-18 21:40] UTC   alert own-approval                        
 An admin grants an exemption without a request. The owner is the person who answers for it.
 
 ```text
-mirror admin   Exemptions > Add                                            alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
 ----------------------------------------------------------------------------------------------------
+
+Exemptions > Add
+
 Mirror     [npm-main     v]
 Package    [next_______________]
 Version    [16.5.2_____]
@@ -140,7 +159,6 @@ Reason     [needed for the release of 2026-12-19________________________________
 Expires    [2026-12-18 18:55] UTC
 
 [Add]   [Cancel]
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Errors
