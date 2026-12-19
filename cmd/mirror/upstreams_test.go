@@ -24,7 +24,7 @@ func TestUpstreamClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ads, err := newAdapters()
+	ads, err := newAdapters(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
