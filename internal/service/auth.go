@@ -1,0 +1,109 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package service
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+
+	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/ecosystem"
+	"github.com/tobias-nawa/mirror/internal/repoapi"
+)
+
+// The errors an Authenticator returns. Any other error means the check could not run, and the request is refused.
+var (
+	// ErrUnauthenticated means the token is not valid: unknown, wrong, expired, or revoked.
+	ErrUnauthenticated = errors.New("the token is not valid")
+	// ErrForbidden means the token is valid and may not pull from the mirror.
+	ErrForbidden = errors.New("the token may not pull from this mirror")
+)
+
+// Authenticator checks the tokens of the repository port. The core calls it on every request, also on a mirror
+// that serves pulls without a token when the client sent one.
+//
+// TODO(#27): internal/auth implements it.
+type Authenticator interface {
+	// Authenticate checks a token as the client sent it: as a bearer token, as the password of Basic
+	// authentication, or bare. It returns ErrUnauthenticated for a token that is not valid.
+	Authenticate(ctx context.Context, token string) (Caller, error)
+	// MayPull reports whether the caller may pull from the mirror. It returns ErrForbidden when it may not.
+	MayPull(ctx context.Context, who Caller, mirror string) error
+}
+
+// Caller is a token that passed Authenticate.
+type Caller struct {
+	// TokenID is the id of the token, never the token: the audit log names the actor as token:<id>.
+	TokenID string
+}
+
+// caller is who sent a request, as the audit log names it.
+type caller struct {
+	actor audit.Actor
+	addr  netip.Addr
+	// token is the checked token; the zero value for a pull without a token.
+	token *Caller
+}
+
+type addrKey struct{}
+
+// WithClientAddress returns ctx with the address of the client, as internal/server took it from the connection or
+// from a trusted proxy. The audit log names a pull without a token by this address, so such a pull is refused
+// without one.
+func WithClientAddress(ctx context.Context, addr netip.Addr) context.Context {
+	return context.WithValue(ctx, addrKey{}, addr.Unmap())
+}
+
+func clientAddress(ctx context.Context) netip.Addr {
+	addr, _ := ctx.Value(addrKey{}).(netip.Addr)
+	return addr
+}
+
+// Messages of the token check. They name no token.
+const (
+	msgAuthUnavailable = "mirror cannot check the pull token now; retry later, or tell the operator"
+)
+
+// identify checks the token before anything else (step 1 of "One package request"). A request without a token
+// passes only on a mirror that serves pulls without a token, and only when the core knows the address of the
+// client, which the audit log names in place of a token.
+func (c *Core) identify(ctx context.Context, req repoapi.Request, m *mirror) (caller, repoapi.Answer, bool) {
+	addr := clientAddress(ctx)
+	if req.Token.Empty() {
+		if m == nil || !m.anonymous || !addr.IsValid() {
+			return caller{}, repoapi.Answer{Outcome: repoapi.OutcomeUnauthenticated}, false
+		}
+		return caller{actor: audit.Client(addr), addr: addr}, repoapi.Answer{}, true
+	}
+	who, err := c.auth.Authenticate(ctx, req.Token.Reveal())
+	switch {
+	case errors.Is(err, ErrUnauthenticated):
+		return caller{}, repoapi.Answer{Outcome: repoapi.OutcomeUnauthenticated}, false
+	case err != nil:
+		c.logger.Error("the token check failed", "error", err)
+		return caller{}, refuse(ecosystem.Request{}, codePolicyUnavailable, msgAuthUnavailable), false
+	case who.TokenID == "":
+		c.logger.Error("the token check returned a caller without a token id")
+		return caller{}, refuse(ecosystem.Request{}, codePolicyUnavailable, msgAuthUnavailable), false
+	}
+	return caller{actor: audit.Token(who.TokenID), addr: addr, token: &who}, repoapi.Answer{}, true
+}
+
+// permit checks that the token may pull from m (step 2). A pull without a token passed identify only on a mirror
+// that serves such pulls.
+func (c *Core) permit(ctx context.Context, who caller, m *mirror) (repoapi.Answer, bool) {
+	if who.token == nil {
+		return repoapi.Answer{}, true
+	}
+	err := c.auth.MayPull(ctx, *who.token, m.name)
+	switch {
+	case err == nil:
+		return repoapi.Answer{}, true
+	case errors.Is(err, ErrForbidden):
+		return repoapi.Answer{Outcome: repoapi.OutcomeDenied}, false
+	}
+	c.logger.Error("the permission check failed", "mirror", m.name, "error", err)
+	return refuse(ecosystem.Request{}, codePolicyUnavailable, msgAuthUnavailable), false
+}
