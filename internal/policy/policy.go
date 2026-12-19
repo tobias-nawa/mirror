@@ -158,7 +158,8 @@ const (
 
 // Version holds the facts of one version, or of one file where the package type gives the publish time per file.
 // Package is the normalized name: a name that the normalizer of the package type would change or refuse blocks.
-// Versions are compared byte for byte.
+// Version is compared by its keys (see TypeLayer.DenyKey and TypeLayer.ExactKey): a version a rule of the package
+// type refuses blocks.
 type Version struct {
 	Package string
 	Version string

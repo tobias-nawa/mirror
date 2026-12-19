@@ -72,7 +72,15 @@ type TypeLayer struct {
 	Kind TypeKind
 	// Normalize is the name rule of the package type. Merge applies it to every name in the layers and refuses the
 	// policy when it refuses a name; Decide refuses a name it would change. Nil makes Merge fail.
-	Normalize         Normalizer
+	Normalize Normalizer
+	// DenyKey and ExactKey are the version rules of the package type. Merge turns every version in a deny entry
+	// into its deny key and every version in an allow entry, an exemption, and a release into its exact key, and
+	// refuses the policy when a rule refuses a version; Decide keys the requested version both ways and compares
+	// each entry in its own form. A deny key may join spellings that are separate versions upstream, because a deny
+	// entry that meets more blocks more; an exact key must name the one version the client resolves. Nil makes
+	// Merge fail.
+	DenyKey           VersionKey
+	ExactKey          VersionKey
 	Cooldown          *time.Duration
 	DryRun            *DryRun
 	InstallScripts    InstallScripts
@@ -127,6 +135,8 @@ type Policy struct {
 	allowMalwareRelease bool
 	feedMaxAge          time.Duration
 	normalize           Normalizer
+	denyKey             VersionKey
+	exactKey            VersionKey
 }
 
 // The defaults of the global level, from docs/concepts/03-security-defaults.md: the cooldown of decision 0005 and the
@@ -172,6 +182,8 @@ func Merge(l Layers) (*Policy, error) {
 		allowMalwareRelease: l.Global.AllowMalwareRelease,
 		feedMaxAge:          l.Global.FeedMaxAge,
 		normalize:           l.Type.Normalize,
+		denyKey:             l.Type.DenyKey,
+		exactKey:            l.Type.ExactKey,
 	}
 	if l.Type.Kind != TypeWithoutCooldown {
 		p.cooldown = *first(l.Mirror.Cooldown, l.Type.Cooldown, l.Global.Cooldown)

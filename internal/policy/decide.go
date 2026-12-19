@@ -11,7 +11,8 @@ import (
 // Decide walks checks 0 to 9 of the policy model for one version and returns the result of the first check that
 // gives one. It runs the checks of DecideName first, so a name is decided the same way with or without the facts
 // of the upstream. Names are compared in their normalized form only: the caller passes the package name normalized
-// by the rule of the package type, and a name that rule would change or refuse blocks. Every input it cannot use
+// by the rule of the package type, and a name that rule would change or refuse blocks. Versions are compared by
+// their keys (see TypeLayer.DenyKey and TypeLayer.ExactKey); a version a rule of the package type refuses blocks. Every input it cannot use
 // blocks with the reason of its check.
 func Decide(in Input) Decision {
 	name := NameInput{Now: in.Now, Confirmation: in.Confirmation, Policy: in.Policy, Package: in.Version.Package}
@@ -23,7 +24,16 @@ func Decide(in Input) Decision {
 	if v.Version == "" || v.Hash == HashUnknown || v.Hash > HashFirstSeen {
 		return block(CodePolicyUnavailable, 0)
 	}
-	w := walk{in: in, p: in.Policy}
+	denyKey, err := in.Policy.denyKey(v.Version)
+	if err != nil || denyKey == "" {
+		return block(CodePolicyUnavailable, 0)
+	}
+	exactKey, err := in.Policy.exactKey(v.Version)
+	if err != nil || exactKey == "" {
+		return block(CodePolicyUnavailable, 0)
+	}
+	in.Version.Version = exactKey
+	w := walk{in: in, p: in.Policy, denyKey: denyKey}
 	if d, done := w.beforeAge(); done {
 		return d
 	}
@@ -56,10 +66,12 @@ func DecideName(in NameInput) (Decision, bool) {
 	return Decision{}, false
 }
 
-// walk holds the state of one walk through checks 2 to 9.
+// walk holds the state of one walk through checks 2 to 9. in.Version.Version is the exact key of the version, and
+// denyKey its deny key.
 type walk struct {
 	in       Input
 	p        *Policy
+	denyKey  string
 	released bool
 }
 
@@ -75,7 +87,7 @@ func serve(code Code, check int) Decision {
 // run.
 func (w *walk) beforeAge() (Decision, bool) {
 	v := w.in.Version
-	if w.p.denied(v.Package, v.Version) {
+	if w.p.denied(v.Package, w.denyKey) {
 		return block(CodeDenyList, 2), true
 	}
 	if d, done := w.feed(); done {
@@ -184,15 +196,17 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// matchEntry reports whether an entry names the version: the package or a prefix with every version, or the
-// package with one exact version. An empty version matches only the entries for every version.
+// matchEntry reports whether an allow entry names the version: the package with every version, or the package
+// with one exact version key. An empty version matches only the entries for every version.
 func matchEntry(e Entry, pkg, version string) bool {
 	return matchName(e.Package, pkg) && (e.Version == "" || e.Version == version)
 }
 
+// denied reports whether a deny entry names the version, with the variants of matchDenyVersion. An empty version
+// matches only the entries for every version.
 func (p *Policy) denied(pkg, version string) bool {
 	for _, e := range p.deny {
-		if matchEntry(e, pkg, version) {
+		if matchName(e.Package, pkg) && (e.Version == "" || version != "" && matchDenyVersion(e.Version, version)) {
 			return true
 		}
 	}
