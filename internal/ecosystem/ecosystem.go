@@ -75,6 +75,11 @@ type Request struct {
 	// core sets it after Parse; Parse leaves it false. An adapter whose client must be told to send a token reads
 	// it. The core checks the token on every request either way.
 	AnonymousPull bool
+	// Private is true when the package is private to this installation: its name is in a private namespace this
+	// mirror serves, or the mirror reaches its upstream with credentials. The core sets it after Parse; Parse leaves
+	// it false. An adapter sends nothing about a private package to a public service, such as the Go checksum
+	// database (decision 0042).
+	Private bool
 }
 
 // Metadata is what an adapter read from the upstream for one request.

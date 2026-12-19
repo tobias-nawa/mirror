@@ -31,7 +31,7 @@ func (noFeed) Lookup(context.Context, string, string, string) (policy.Feed, erro
 func (r *request) lookupFeed(ctx context.Context, pkg, version string) policy.Feed {
 	f, err := r.c.feed.Lookup(ctx, r.m.typ, pkg, version)
 	if err != nil {
-		r.c.logger.Warn("the feed lookup failed", "mirror", r.m.name, "error", err)
+		r.c.logger.Warn("the feed lookup failed", "mirror", r.m.name, "error", logErr(err))
 		return policy.Feed{}
 	}
 	return f

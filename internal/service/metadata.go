@@ -25,7 +25,7 @@ func (r *request) fetchMetadata(ctx context.Context) (ecosystem.Metadata, ecosys
 	defer cancel()
 	md, err := r.a.Metadata(mctx, r.fetcher(), r.req)
 	if err != nil {
-		r.c.logger.Info("the metadata cannot be read", "mirror", r.m.name, "package", r.req.Package, "error", err)
+		r.c.logger.Info("the metadata cannot be read", "mirror", r.m.name, "package", r.req.Package, "error", logErr(err))
 		return ecosystem.Metadata{}, refuseError(r.req, err, ecosystem.CodeUpstreamUnavailable), false
 	}
 	return md, ecosystem.Answer{}, true
@@ -40,8 +40,7 @@ func (r *request) metadata(ctx context.Context) ecosystem.Answer {
 	}
 	facts, err := r.gather(ctx, md.Versions)
 	if err != nil {
-		r.c.logger.Error("the facts of a decision cannot be read", "mirror", r.m.name, "error", err)
-		return refuse(r.req, codePolicyUnavailable, msgFacts)
+		return r.factsFailed(err)
 	}
 	hidden, blocks := r.decideAll(facts)
 	if !r.a.Rewrites() {
@@ -55,7 +54,7 @@ func (r *request) metadata(ctx context.Context) ecosystem.Answer {
 		return r.blockNewest(ctx, blocks)
 	case err != nil:
 		r.c.logger.Error("the metadata cannot be rendered", "mirror", r.m.name, "package", r.req.Package,
-			"error", err)
+			"error", logErr(err))
 		return refuseError(r.req, err, ecosystem.CodeUpstreamUnavailable)
 	}
 	return serveBytes(buf.Bytes(), r.req)

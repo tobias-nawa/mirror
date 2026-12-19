@@ -35,9 +35,22 @@ type versionFacts struct {
 	files    []fileFacts
 }
 
-// gather reads the facts of every version: it pins the publish times, reads the hash records, and asks the feed.
-// An error means a fact cannot be read, and the request is refused with policy-unavailable.
+// errTooManyFacts is a document whose facts take more database reads than Limits.MaxFactReads.
+var errTooManyFacts = errors.New("the metadata names more versions and files than one request reads")
+
+// gather reads the facts of every version: it pins the publish times, reads the hash records, and asks the feed,
+// within the metadata time limit. An error means a fact cannot be read; factsFailed answers it.
 func (r *request) gather(ctx context.Context, versions []ecosystem.Version) ([]versionFacts, error) {
+	reads := 0
+	for _, v := range versions {
+		// A publish time and a feed entry per version, and a publish time and a hash record per file.
+		reads += 2 + 2*len(v.Files)
+	}
+	if reads > r.c.lim.MaxFactReads {
+		return nil, errTooManyFacts
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.c.lim.MetadataTimeout)
+	defer cancel()
 	facts := make([]versionFacts, len(versions))
 	var pins []*pin
 	for i, v := range versions {
@@ -64,6 +77,17 @@ func (r *request) gather(ctx context.Context, versions []ecosystem.Version) ([]v
 		return nil, err
 	}
 	return facts, nil
+}
+
+// factsFailed answers a request whose facts cannot be read: size-limit for a document over the read limit, and
+// policy-unavailable for any other error, so nothing is served without its facts.
+func (r *request) factsFailed(err error) ecosystem.Answer {
+	if errors.Is(err, errTooManyFacts) {
+		return refuse(r.req, ecosystem.CodeSizeLimit, "the upstream metadata names more versions and files than "+
+			"mirror checks in one request")
+	}
+	r.c.logger.Error("the facts of a decision cannot be read", "mirror", r.m.name, "error", logErr(err))
+	return refuse(r.req, codePolicyUnavailable, msgFacts)
 }
 
 // record returns the hash record of key, or nil when the file was never downloaded.

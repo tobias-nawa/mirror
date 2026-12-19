@@ -12,32 +12,43 @@ import (
 )
 
 // flights runs one download per file at a time: a request for a file that is being downloaded waits for that
-// download (step 1 of the write path in docs/concepts/09-storage-and-cache.md).
+// download (step 1 of the write path in docs/concepts/09-storage-and-cache.md). At most MaxDownloads run at once,
+// and a download whose every waiting request went away stops after the grace time.
 type flights struct {
-	mu sync.Mutex
-	m  map[string]*flight
+	mu    sync.Mutex
+	m     map[string]*flight
+	slots chan struct{}
+	limit time.Duration
+	grace time.Duration
 }
 
 type flight struct {
-	done chan struct{}
-	out  outcome
+	done    chan struct{}
+	out     outcome
+	waiters int
+	cancel  context.CancelFunc
+}
+
+func newFlights(lim Limits) *flights {
+	return &flights{m: make(map[string]*flight), slots: make(chan struct{}, lim.MaxDownloads),
+		limit: lim.FileTimeout, grace: lim.DownloadGrace}
 }
 
 // do runs fn once for key and returns its outcome to every caller that asks while it runs. fn runs in a goroutine
 // of its own with its own time limit, so a client that goes away does not stop the download for the others; a
 // caller whose context ends stops waiting.
-func (fs *flights) do(ctx context.Context, key string, limit time.Duration,
-	fn func(context.Context) outcome) outcome {
+func (fs *flights) do(ctx context.Context, key string, fn func(context.Context) outcome) outcome {
 	fs.mu.Lock()
 	f, running := fs.m[key]
 	if !running {
-		f = &flight{done: make(chan struct{})}
+		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fs.limit)
+		f = &flight{done: make(chan struct{}), cancel: cancel}
 		fs.m[key] = f
+		go fs.run(fctx, key, f, fn)
 	}
+	f.waiters++
 	fs.mu.Unlock()
-	if !running {
-		go fs.run(context.WithoutCancel(ctx), key, limit, f, fn)
-	}
+	defer fs.leave(f)
 	select {
 	case <-f.done:
 		return f.out
@@ -46,10 +57,30 @@ func (fs *flights) do(ctx context.Context, key string, limit time.Duration,
 	}
 }
 
-func (fs *flights) run(ctx context.Context, key string, limit time.Duration, f *flight,
-	fn func(context.Context) outcome) {
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
+// leave counts a waiter out. The last one starts the grace time, after which a download nobody waits for stops.
+func (fs *flights) leave(f *flight) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	f.waiters--
+	select {
+	case <-f.done:
+		return
+	default:
+	}
+	if f.waiters > 0 {
+		return
+	}
+	time.AfterFunc(fs.grace, func() {
+		fs.mu.Lock()
+		defer fs.mu.Unlock()
+		if f.waiters == 0 {
+			f.cancel()
+		}
+	})
+}
+
+func (fs *flights) run(ctx context.Context, key string, f *flight, fn func(context.Context) outcome) {
+	defer f.cancel()
 	defer func() {
 		// A panic in a download must not end the process or leave the waiters waiting.
 		if v := recover(); v != nil {
@@ -60,5 +91,12 @@ func (fs *flights) run(ctx context.Context, key string, limit time.Duration, f *
 		fs.mu.Unlock()
 		close(f.done)
 	}()
+	select {
+	case fs.slots <- struct{}{}:
+		defer func() { <-fs.slots }()
+	case <-ctx.Done():
+		f.out = fail(ecosystem.CodeUpstreamUnavailable, "mirror runs too many downloads now; retry later")
+		return
+	}
 	f.out = fn(ctx)
 }

@@ -58,7 +58,7 @@ func (r *request) download(ctx context.Context, vf *versionFacts, ff *fileFacts)
 	}
 	hs, err := newHashers(algs)
 	if err != nil {
-		r.c.logger.Error("a hash cannot be computed", "mirror", r.m.name, "error", err)
+		r.c.logger.Error("a hash cannot be computed", "mirror", r.m.name, "error", logErr(err))
 		return outcome{fail: &failure{code: codeHashMissing, block: true}}
 	}
 	body, err := r.fetcher().Get(ctx, ff.f.Source, "")
@@ -69,7 +69,7 @@ func (r *request) download(ctx context.Context, vf *versionFacts, ff *fileFacts)
 	defer func() { _ = body.Close() }()
 	t, err := r.c.blobs.CreateTemp()
 	if err != nil {
-		r.c.logger.Error("a temp file cannot be created", "error", err)
+		r.c.logger.Error("a temp file cannot be created", "error", logErr(err))
 		return fail(codeStorageFull, msgStorage)
 	}
 	defer func() { _ = t.Discard() }()
@@ -82,7 +82,7 @@ func (r *request) download(ctx context.Context, vf *versionFacts, ff *fileFacts)
 		return out
 	}
 	if err := t.Commit(d); err != nil {
-		r.c.logger.Error("a verified file cannot be stored", "mirror", r.m.name, "error", err)
+		r.c.logger.Error("a verified file cannot be stored", "mirror", r.m.name, "error", logErr(err))
 		return fail(codeStorageFull, msgStorage)
 	}
 	if ff.record == nil {
@@ -120,7 +120,7 @@ func (r *request) fillFailure(ctx context.Context, err error) outcome {
 	case ctx.Err() != nil:
 		return fail(ecosystem.CodeUpstreamUnavailable, "the download did not end in time; retry later")
 	}
-	r.c.logger.Info("a download failed", "mirror", r.m.name, "error", err)
+	r.c.logger.Info("a download failed", "mirror", r.m.name, "error", logErr(err))
 	return fail(ecosystem.CodeUpstreamUnavailable, "the download from the upstream failed; retry later")
 }
 
@@ -216,12 +216,8 @@ func (r *request) writeRecord(ctx context.Context, rec store.HashRecord, vf *ver
 	case errors.As(err, &conflict):
 		return mismatch(conflict.Stored, rec)
 	case err != nil:
-		r.c.logger.Error("the hash record cannot be written", "mirror", r.m.name, "error", err)
+		r.c.logger.Error("the hash record cannot be written", "mirror", r.m.name, "error", logErr(err))
 		return fail(codeAuditUnavailable, msgAuditUnavailable)
 	}
-	d, err := blob.DigestFromBytes(rec.SHA256[:])
-	if err != nil {
-		return fail(codeBlobDamaged, msgBlobDamaged)
-	}
-	return outcome{digest: d}
+	return outcome{digest: recordDigest(rec)}
 }

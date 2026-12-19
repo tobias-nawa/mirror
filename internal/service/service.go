@@ -33,12 +33,31 @@ const (
 	DefaultMetadataTimeout = 2 * time.Minute
 	// DefaultFileTimeout bounds the download of one file: 1 GB at 1 MB per second takes about 17 minutes.
 	DefaultFileTimeout = 30 * time.Minute
+	// DefaultDownloadGrace is how long a download runs on after its last waiting request went away: a client that
+	// retries a broken transfer finds it still running.
+	DefaultDownloadGrace = 30 * time.Second
 )
 
-// Limits are the time and archive limits of the core. A zero field takes its default.
+// Starting values of the request limits. No source sets them.
+const (
+	// DefaultMaxDownloads bounds the downloads that run at once. Each holds an upstream connection and a temp file
+	// of up to cache.max_artifact_size, so 64 downloads of 1 GB need 64 GB of free space in tmp/; a request
+	// beyond it waits for a slot.
+	DefaultMaxDownloads = 64
+	// DefaultMaxFactReads bounds the database reads that the facts of one request take: a publish time, a hash
+	// record, and a feed entry per file. The npm adapter reads up to 100000 versions of one file each; a document
+	// that would need more reads is refused with size-limit.
+	DefaultMaxFactReads = 400000
+)
+
+// Limits are the time, request, and archive limits of the core. A zero field takes its default.
 type Limits struct {
+	// MetadataTimeout bounds the fetch of the metadata of one request, and then the reading of its facts.
 	MetadataTimeout time.Duration
 	FileTimeout     time.Duration
+	DownloadGrace   time.Duration
+	MaxDownloads    int
+	MaxFactReads    int
 	// Archive bounds the read inside a Go module zip for its h1 hash (decision 0021).
 	Archive archive.Limits
 }
@@ -76,7 +95,7 @@ type Core struct {
 	logger  *slog.Logger
 	lim     Limits
 	mirrors map[string]*mirror
-	flights flights
+	flights *flights
 	changes reportedTimes
 }
 
@@ -107,7 +126,7 @@ func New(opts Options) (*Core, error) {
 		return nil, err
 	}
 	c.mirrors = mirrors
-	c.flights.m = make(map[string]*flight)
+	c.flights = newFlights(c.lim)
 	return c, nil
 }
 
@@ -117,6 +136,15 @@ func withDefaults(l Limits) Limits {
 	}
 	if l.FileTimeout <= 0 {
 		l.FileTimeout = DefaultFileTimeout
+	}
+	if l.DownloadGrace <= 0 {
+		l.DownloadGrace = DefaultDownloadGrace
+	}
+	if l.MaxDownloads <= 0 {
+		l.MaxDownloads = DefaultMaxDownloads
+	}
+	if l.MaxFactReads <= 0 {
+		l.MaxFactReads = DefaultMaxFactReads
 	}
 	if l.Archive == (archive.Limits{}) {
 		l.Archive = archive.DefaultLimits()
@@ -154,6 +182,7 @@ func (c *Core) Serve(ctx context.Context, req ecosystem.Pull) ecosystem.Answer {
 		return refuseError(ecosystem.Request{}, err, ecosystem.CodeNotFound)
 	}
 	parsed.AnonymousPull = m.anonymous
+	parsed.Private = m.credentials || m.inPrivateNamespace(parsed.Package)
 	r := &request{c: c, m: m, a: req.Adapter, req: parsed, caller: who, now: c.now().UTC()}
 	if parsed.Package != "" {
 		d, done := policy.DecideName(policy.NameInput{Now: r.now, Confirmation: confirmation(), Policy: m.policy,
