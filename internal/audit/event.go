@@ -10,8 +10,8 @@ import (
 	"net/netip"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
+
+	"github.com/tobias-nawa/mirror/internal/safetext"
 )
 
 // ErrSecret means a field of an event holds text in the form of a token. Append writes nothing, and the error does
@@ -71,57 +71,25 @@ const (
 	maxName    = 1024
 	maxVersion = 256
 	maxCode    = 64
-	maxReason  = 4096
+	maxReason  = safetext.MaxReason
 	// MaxDetails bounds the JSON of the changes and notes of one entry.
 	MaxDetails = 16 << 10
 )
 
-// tokenPrefixes start every token of mirror (docs/concepts/05-roles-and-auth.md, "Tokens"). Text with one of them
-// is refused in any field, also in another case, so that a token pasted into a reason or a setting never lands in
-// the audit log.
-var tokenPrefixes = []string{"mirror_pull_", "mirror_api_"}
-
-// checkText refuses text that is too long, is not UTF-8, holds a token, or has a control or format character. An
-// upstream names packages and files, so an entry that a terminal or an export shows as written cannot move the
-// cursor, start a new line, hide a character, or show its text in another order.
+// checkText refuses text by the rules of safetext.Check, and names what in the error.
 func checkText(what, s string, limit int) error {
-	if len(s) > limit {
+	err := safetext.Check(s, limit)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, safetext.ErrTooLong):
 		return fmt.Errorf("%s has %d bytes; at most %d", what, len(s), limit)
-	}
-	if !utf8.ValidString(s) {
+	case errors.Is(err, safetext.ErrNotUTF8):
 		return fmt.Errorf("%s is not UTF-8", what)
-	}
-	// The token check comes first and skips the characters that the next check refuses, so a token split by a
-	// zero-width space is still named as a token.
-	if holdsToken(s) {
+	case errors.Is(err, safetext.ErrToken):
 		return fmt.Errorf("%s: %w", what, ErrSecret)
 	}
-	if strings.ContainsFunc(s, isControl) {
-		return fmt.Errorf("%s has a control character", what)
-	}
-	return nil
-}
-
-func holdsToken(s string) bool {
-	plain := strings.ToLower(strings.Map(func(r rune) rune {
-		if isControl(r) {
-			return -1
-		}
-		return r
-	}, s))
-	for _, p := range tokenPrefixes {
-		if strings.Contains(plain, p) {
-			return true
-		}
-	}
-	return false
-}
-
-// isControl reports a control character, a line or paragraph separator, or a format character: the zero-width
-// characters, the byte order mark, and the marks that change the direction of text
-// (https://www.unicode.org/reports/tr9/#Explicit_Directional_Embeddings).
-func isControl(r rune) bool {
-	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029'
+	return fmt.Errorf("%s has a control character", what)
 }
 
 // checkCode refuses a code that is not lower-case letters, digits, and hyphens.

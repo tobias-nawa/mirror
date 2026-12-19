@@ -4,9 +4,12 @@
 package config
 
 import (
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/tobias-nawa/mirror/internal/safetext"
 )
 
 // The keys that open a strict default, per table (decisions 0029, 0044, and 0045), taken from the openings of each
@@ -55,13 +58,14 @@ func isOpener(key string) bool {
 	return false
 }
 
-// opener reads the reason and the owner of key. open says whether the table opens the default with key. Without
-// both texts the finding is at the key: a default that is open must say why, and who answers for it. A text for a
-// key that opens nothing is refused, so no text in the file describes a setting that is not in force.
-func (r tbl) opener(key string, open bool, reason, owner *string) {
+// opener reads the reason and the owner of o.key into their fields. Without both texts the finding is at the key:
+// a default that is open must say why, and who answers for it. A text for a key that opens nothing is refused, so no
+// text in the file describes a setting that is not in force. The texts go into the audit log at every start, so a
+// text that the audit log refuses is refused here, at its line.
+func (r tbl) opener(o opening) {
 	missing := false
-	for i, dst := range []*string{reason, owner} {
-		k := key + pairSuffixes[i]
+	for i, dst := range []*string{o.reason, o.owner} {
+		k := o.key + pairSuffixes[i]
 		v, set := "", r.t.Has(k)
 		if set {
 			v, set = r.str(k)
@@ -70,19 +74,36 @@ func (r tbl) opener(key string, open bool, reason, owner *string) {
 			}
 		}
 		switch {
-		case open && !set:
+		case o.open && !set:
 			missing = true
-		case open && strings.TrimSpace(v) == "":
+		case o.open && strings.TrimSpace(v) == "":
 			r.fail(k, "must not be empty.")
-		case !open && set:
-			r.fail(k, "is set and %s does not open its default. Remove the key.", key)
+		case !o.open && set:
+			r.fail(k, "is set and %s does not open its default. Remove the key.", o.key)
 		default:
+			r.auditText(k, v)
 			*dst = v
 		}
 	}
 	if missing {
-		r.fail(key, "opens a strict default without %s_reason and %s_owner. Add both keys: why the default is "+
-			"open, and who answers for it.", key, key)
+		r.fail(o.key, "opens a strict default without %s_reason and %s_owner. Add both keys: why the default is "+
+			"open, and who answers for it.", o.key, o.key)
+	}
+}
+
+// auditText reports the key k when its text v is one that the audit log refuses (safetext.Check).
+func (r tbl) auditText(k, v string) {
+	const where = " The text goes into the audit log."
+	err := safetext.Check(v, safetext.MaxReason)
+	switch {
+	case err == nil:
+	case errors.Is(err, safetext.ErrTooLong):
+		r.fail(k, "has %d bytes; at most %d."+where, len(v), safetext.MaxReason)
+	case errors.Is(err, safetext.ErrToken):
+		r.fail(k, "holds text in the form of a token of mirror. Remove it."+where)
+	default:
+		r.fail(k, "has a tab, a line separator, or an invisible character that changes how text shows. Remove it."+
+			where)
 	}
 }
 

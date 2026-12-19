@@ -131,3 +131,31 @@ func TestOpenedValues(t *testing.T) {
 		t.Errorf("Opened of keys that open nothing = %+v", got)
 	}
 }
+
+// TestOpenerTextsTheAuditLogRefuses holds the reasons and owners that go into the audit log to its rules
+// (safetext.Check): a text that `mirror config check` passes must not stop the start.
+func TestOpenerTextsTheAuditLogRefuses(t *testing.T) {
+	const invisible = "has a tab, a line separator, or an invisible character that changes how text shows."
+	reason := func(v string) string {
+		return npmMirror + "pull_without_token = true\npull_without_token_reason = \"" + v + "\"\n" +
+			"pull_without_token_owner = \"bob\"\n"
+	}
+	release := func(k, v string) string {
+		return releasesOn + npmMirror + exemption("malware_releases", map[string]string{k: `"` + v + `"`})
+	}
+	runLoadCases(t, []loadCase{
+		{"tab", reason(`a\tb`), "m.toml:6:29: mirrors.m.pull_without_token_reason " + invisible},
+		{"zero-width space", reason(`a\u200Bb`), "m.toml:6:29: mirrors.m.pull_without_token_reason " + invisible},
+		{"right-to-left override", reason(`a\u202Eb`), "pull_without_token_reason " + invisible},
+		{"line separator", reason(`a\u2028b`), "pull_without_token_reason " + invisible},
+		{"token", reason("mirror_" + "pull_x"), "m.toml:6:29: mirrors.m.pull_without_token_reason holds text in " +
+			"the form of a token of mirror. Remove it. The text goes into the audit log."},
+		{"long", reason(strings.Repeat("r", 4097)), "pull_without_token_reason has 4097 bytes; at most 4096."},
+		{"owner", npmMirror + "pull_without_token = true\npull_without_token_reason = \"lab\"\n" +
+			"pull_without_token_owner = \"b\\u200Bob\"\n", "m.toml:7:28: mirrors.m.pull_without_token_owner " + invisible},
+		{"policy owner", "[policy]\napprove_own_request = true\napprove_own_request_reason = \"one admin\"\n" +
+			"approve_own_request_owner = \"Mirror_API_x\"\n", "m.toml:5:29: policy.approve_own_request_owner holds text"},
+		{"release owner", release("owner", `al\tice`), "m.toml:13:9: malware_releases.owner " + invisible},
+		{"release reason", release("reason", "mirror_"+"api_x"), "malware_releases.reason holds text in the form"},
+	})
+}

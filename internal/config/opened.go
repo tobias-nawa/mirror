@@ -25,12 +25,20 @@ type Opened struct {
 }
 
 // opening is one key of a table that can open a strict default: whether the table opens it, its value as the file
-// writes it, and its reason and owner.
+// writes it, and the fields of its reason and owner, which the loader fills. A port has no such fields.
 type opening struct {
 	key           string
 	open          bool
 	value         string
-	reason, owner string
+	reason, owner *string
+}
+
+// textOf returns the value of a reason or an owner field, or "" for a key without one.
+func textOf(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 func openingKeys(list []opening) []string {
@@ -41,48 +49,50 @@ func openingKeys(list []opening) []string {
 	return keys
 }
 
-// openings lists the keys of a [policy] table that open a strict default (decisions 0029 and 0044). A key added
-// here is asked for its reason and owner by the loader and is written to the audit log at every start.
+// openings lists the keys of a [policy] table that open a strict default (decisions 0029 and 0044). The loader asks
+// a reason and an owner for each key here, and mirror writes each one that is open to the audit log at every start.
+// Call it after the keys are read: open is taken at the call.
 func (p *Policy) openings() []opening {
 	on := func(b *bool) bool { return b != nil && *b }
 	return []opening{
-		{"dry_run_until", p.DryRunUntil != nil && p.DryRunUntil.Never, quoteString("never"), p.DryRunUntilReason,
-			p.DryRunUntilOwner},
+		{"dry_run_until", p.DryRunUntil != nil && p.DryRunUntil.Never, quoteString("never"), &p.DryRunUntilReason,
+			&p.DryRunUntilOwner},
 		{"serve_private_namespaces", len(p.ServePrivateNamespaces) > 0,
 			formatList(p.ServePrivateNamespaces, func(s string) string { return s }),
-			p.ServePrivateNamespacesReason, p.ServePrivateNamespacesOwner},
-		{"allow_malware_release", on(p.AllowMalwareRelease), "true", p.AllowMalwareReleaseReason,
-			p.AllowMalwareReleaseOwner},
-		{"approve_own_request", on(p.ApproveOwnRequest), "true", p.ApproveOwnRequestReason, p.ApproveOwnRequestOwner},
-		{"external_sources", p.ExternalSources == "allow", quoteString("allow"), p.ExternalSourcesReason,
-			p.ExternalSourcesOwner},
+			&p.ServePrivateNamespacesReason, &p.ServePrivateNamespacesOwner},
+		{"allow_malware_release", on(p.AllowMalwareRelease), "true", &p.AllowMalwareReleaseReason,
+			&p.AllowMalwareReleaseOwner},
+		{"approve_own_request", on(p.ApproveOwnRequest), "true", &p.ApproveOwnRequestReason,
+			&p.ApproveOwnRequestOwner},
+		{"external_sources", p.ExternalSources == "allow", quoteString("allow"), &p.ExternalSourcesReason,
+			&p.ExternalSourcesOwner},
 	}
 }
 
 // openings lists the keys of a [mirrors.<name>] table that open a strict default (decisions 0029 and 0045).
 func (m *Mirror) openings() []opening {
 	return []opening{
-		{"pull_without_token", m.PullWithoutToken, "true", m.PullWithoutTokenReason, m.PullWithoutTokenOwner},
+		{"pull_without_token", m.PullWithoutToken, "true", &m.PullWithoutTokenReason, &m.PullWithoutTokenOwner},
 		{"upstream_private_host", m.UpstreamPrivateHost != "", quoteString(m.UpstreamPrivateHost),
-			m.UpstreamPrivateHostReason, m.UpstreamPrivateHostOwner},
-		{"upstream_plain_http", m.UpstreamPlainHTTP, "true", m.UpstreamPlainHTTPReason, m.UpstreamPlainHTTPOwner},
+			&m.UpstreamPrivateHostReason, &m.UpstreamPrivateHostOwner},
+		{"upstream_plain_http", m.UpstreamPlainHTTP, "true", &m.UpstreamPlainHTTPReason, &m.UpstreamPlainHTTPOwner},
 		{"upstream_file_hosts", len(m.UpstreamFileHosts) > 0,
 			formatList(m.UpstreamFileHosts, func(s string) string { return s }),
-			m.UpstreamFileHostsReason, m.UpstreamFileHostsOwner},
+			&m.UpstreamFileHostsReason, &m.UpstreamFileHostsOwner},
 	}
 }
 
 // openings lists the keys of [oidc] that open a strict default (decision 0029).
 func (o *OIDC) openings() []opening {
 	return []opening{
-		{"private_host", o.PrivateHost != "", quoteString(o.PrivateHost), o.PrivateHostReason, o.PrivateHostOwner},
+		{"private_host", o.PrivateHost != "", quoteString(o.PrivateHost), &o.PrivateHostReason, &o.PrivateHostOwner},
 	}
 }
 
 // openings lists the keys of a port that open a strict default (decision 0019): plain HTTP, and a reverse proxy
 // that ends TLS and writes the client address that the audit log records.
 func (l *Listener) openings() []opening {
-	return []opening{{"tls", l.TLS == TLSOff || l.TLS == TLSProxy, quoteString(string(l.TLS)), "", ""}}
+	return []opening{{"tls", l.TLS == TLSOff || l.TLS == TLSProxy, quoteString(string(l.TLS)), nil, nil}}
 }
 
 // port is a port of mirror with its name, and whether it has a listener.
@@ -105,8 +115,8 @@ func (s *Settings) Opened() []Opened {
 	add := func(path, mirror string, list []opening) {
 		for _, o := range list {
 			if o.open {
-				out = append(out, Opened{Key: path + "." + o.key, Value: o.value, Reason: o.reason, Owner: o.owner,
-					Mirror: mirror})
+				out = append(out, Opened{Key: path + "." + o.key, Value: o.value, Reason: textOf(o.reason),
+					Owner: textOf(o.owner), Mirror: mirror})
 			}
 		}
 	}
