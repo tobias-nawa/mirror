@@ -14,8 +14,6 @@ import (
 // The tables of migration 1 get their API with the code that uses them:
 // TODO(#27): users, tokens, token_scopes, sessions, and session_last_seen, with the authentication code and the
 // per-field encryption of the password hash (decision 0032).
-// TODO(#28): the audit log, with its own migration; an agreed change and its audit log entry are then written in
-// the same transaction of WriteAgreed (docs/concepts/06-architecture.md).
 // TODO(#30): blobs, blob_uses, and pins, with the package request; deny_entries, allow_entries, exemptions, and
 // malware_releases, with the admin API.
 // TODO(#32): quarantine_marks and quarantine_files, with the malware feed.
@@ -33,16 +31,25 @@ type Agreed struct {
 // WriteAgreed runs fn in one transaction and commits it when fn returns nil. When fn returns an error, nothing fn
 // wrote stays, and WriteAgreed returns that error.
 func (s *Store) WriteAgreed(ctx context.Context, fn func(*Agreed) error) error {
+	return s.inTx(ctx, "a change of agreed state", func(tx *sql.Tx) error { return fn(&Agreed{tx: tx}) })
+}
+
+// AuditLog appends to the audit log in the transaction of a, so a change of agreed state and its audit log entry
+// commit together (decision 0027).
+func (a *Agreed) AuditLog() *AuditWriter { return &AuditWriter{tx: a.tx} }
+
+// inTx runs fn in one transaction and commits it when fn returns nil. what names the write in errors.
+func (s *Store) inTx(ctx context.Context, what string, fn func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin a change of agreed state: %w", err)
+		return fmt.Errorf("begin %s: %w", what, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := fn(&Agreed{tx: tx}); err != nil {
+	if err := fn(tx); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit a change of agreed state: %w", err)
+		return fmt.Errorf("commit %s: %w", what, err)
 	}
 	return nil
 }

@@ -95,7 +95,7 @@ func Open(path, keyFile string, opts Options) (*Store, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
-	if err := s.checkGuards(ctx); err != nil {
+	if err := s.checkGuards(ctx, ms); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return s, nil
