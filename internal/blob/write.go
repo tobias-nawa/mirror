@@ -39,7 +39,13 @@ type Temp struct {
 	closed bool
 }
 
-// CreateTemp creates an empty temp file with a random name and mode 0600. The create fails if the name exists.
+// CreateTemp creates an empty temp file with a random name and mode 0600. The create fails if the name exists. On
+// Windows the file gets the access list that it inherits from tmp/, which Open checked; os.Root takes no security
+// descriptor. CreateTemp checks the rights of the new file on its handle and removes a file that another account
+// could read, before a byte is written. Commit renames the file within the storage folder, and a rename within one
+// volume keeps the access list of the file
+// (https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw, "Remarks": only a move across
+// volumes does not move the security descriptor).
 func (s *Store) CreateTemp() (*Temp, error) {
 	var b [16]byte
 	// crypto/rand.Read never returns an error (package crypto/rand).
@@ -48,6 +54,9 @@ func (s *Store) CreateTemp() (*Temp, error) {
 	f, err := s.tmp.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, fileMode)
 	if err != nil {
 		return nil, fmt.Errorf("create temp file: %w", err)
+	}
+	if err := checkHandle("temp file", f); err != nil {
+		return nil, errors.Join(err, f.Close(), s.tmp.Remove(name))
 	}
 	return &Temp{s: s, f: f, name: name}, nil
 }

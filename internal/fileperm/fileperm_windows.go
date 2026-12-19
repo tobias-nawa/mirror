@@ -38,6 +38,18 @@ const fix = "; give rights only to the account mirror runs as, SYSTEM, and Admin
 // account full access (https://learn.microsoft.com/en-us/windows/win32/secauthz/null-dacls-and-empty-dacls). It
 // reads the owner and the list from the open handle, which needs READ_CONTROL; os.Open asks for it.
 func Check(f *os.File) error {
+	return check(f, false)
+}
+
+// CheckDir runs Check on an open folder, and also refuses an allow entry that new files and folders in it do not
+// inherit ("OI" and "CI"). A file that SQLite or os.Root creates without a security descriptor gets the inheritable
+// entries of its folder, and the default access list of the process token when the folder has none
+// (https://learn.microsoft.com/en-us/windows/win32/secauthz/dacl-for-a-new-object); that list is not checked.
+func CheckDir(f *os.File) error {
+	return check(f, true)
+}
+
+func check(f *os.File, dir bool) error {
 	trusted, err := trustedSIDs()
 	if err != nil {
 		return err
@@ -46,7 +58,7 @@ func Check(f *os.File) error {
 	if err := checkOwner(h, trusted); err != nil {
 		return err
 	}
-	return checkDACL(h, trusted)
+	return checkDACL(h, trusted, dir)
 }
 
 // trustedSIDs returns the accounts that may own and read a private file: the user of the process token, SYSTEM, and
@@ -97,7 +109,7 @@ func checkOwner(h windows.Handle, trusted []*windows.SID) error {
 // checkDACL walks the entries of the access list. The type and the rights of an entry come from the list itself;
 // its account comes from the SDDL text of the list, because reading the SID that follows an entry in memory would
 // need package unsafe. The number and the types of both must agree.
-func checkDACL(h windows.Handle, trusted []*windows.SID) error {
+func checkDACL(h windows.Handle, trusted []*windows.SID, dir bool) error {
 	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return fmt.Errorf("cannot read the access list of the file: %w", err)
@@ -121,14 +133,14 @@ func checkDACL(h windows.Handle, trusted []*windows.SID) error {
 		if err := windows.GetAce(dacl, uint32(i), &ace); err != nil {
 			return fmt.Errorf("cannot read the access list of the file: %w", err)
 		}
-		if err := checkEntry(ace, entries[i], trusted); err != nil {
+		if err := checkEntry(ace, entries[i], trusted, dir); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func checkEntry(ace *windows.ACCESS_ALLOWED_ACE, e entry, trusted []*windows.SID) error {
+func checkEntry(ace *windows.ACCESS_ALLOWED_ACE, e entry, trusted []*windows.SID, dir bool) error {
 	switch ace.Header.AceType {
 	case windows.ACCESS_DENIED_ACE_TYPE:
 		if e.typ != "D" {
@@ -150,10 +162,16 @@ func checkEntry(ace *windows.ACCESS_ALLOWED_ACE, e entry, trusted []*windows.SID
 	if err != nil {
 		return &Error{detail: "an entry of the access list names an account that Windows does not know" + fix}
 	}
-	if isTrusted(sid, trusted) {
-		return nil
+	if !isTrusted(sid, trusted) {
+		return &Error{detail: fmt.Sprintf("the access list gives %s the rights 0x%x%s", sid, uint32(ace.Mask), fix)}
 	}
-	return &Error{detail: fmt.Sprintf("the access list gives %s the rights 0x%x%s", sid, uint32(ace.Mask), fix)}
+	const inherit = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
+	if dir && ace.Header.AceFlags&inherit != inherit {
+		return &Error{detail: fmt.Sprintf("the access list gives %s rights that new files in the folder do not "+
+			"inherit; apply every entry to this folder, subfolders, and files, with inheritance from the parent off",
+			sid)}
+	}
+	return nil
 }
 
 // protectedDACL is the access list of a file that Create makes: full access for SYSTEM, Administrators, and the
@@ -166,28 +184,37 @@ const protectedDACL = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;%s)"
 // path, as os.OpenFile does for O_CREATE|O_EXCL (src/syscall/syscall_windows.go in Go 1.27), so a dangling link
 // cannot make it create a file elsewhere.
 func Create(path string) (*os.File, error) {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	sa, err := attributes(protectedDACL)
 	if err != nil {
-		return nil, fmt.Errorf("cannot read the account mirror runs as: %w", err)
+		return nil, err
 	}
-	sd, err := windows.SecurityDescriptorFromString(fmt.Sprintf(protectedDACL, user.User.Sid))
-	if err != nil {
-		return nil, fmt.Errorf("cannot build the access list of a new file: %w", err)
-	}
-	name, err := windows.UTF16PtrFromString(path)
+	name, err := windows.UTF16PtrFromString(longPath(path))
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
-	sa := windows.SecurityAttributes{
-		// The size of the structure, which the call checks. reflect reads it without package unsafe.
-		Length:             uint32(reflect.TypeFor[windows.SecurityAttributes]().Size()),
-		SecurityDescriptor: sd,
-	}
 	h, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, &sa, windows.CREATE_NEW,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, sa, windows.CREATE_NEW,
 		windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
 	return os.NewFile(uintptr(h), path), nil
+}
+
+// attributes builds the security attributes of a new file or folder from an SDDL format with one %s for the SID of
+// the account mirror runs as.
+func attributes(format string) (*windows.SecurityAttributes, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the account mirror runs as: %w", err)
+	}
+	sd, err := windows.SecurityDescriptorFromString(fmt.Sprintf(format, user.User.Sid))
+	if err != nil {
+		return nil, fmt.Errorf("cannot build the access list of a new file: %w", err)
+	}
+	return &windows.SecurityAttributes{
+		// The size of the structure, which the call checks. reflect reads it without package unsafe.
+		Length:             uint32(reflect.TypeFor[windows.SecurityAttributes]().Size()),
+		SecurityDescriptor: sd,
+	}, nil
 }
