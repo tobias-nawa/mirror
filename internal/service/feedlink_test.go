@@ -5,8 +5,11 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -120,5 +123,118 @@ func TestFeedAudit(t *testing.T) {
 	}
 	if d := string(list[2].Details); !strings.Contains(d, "PyPI:?[31m status 500 ?") {
 		t.Errorf("details of the failed update = %s", d)
+	}
+}
+
+// longIDs returns n ids of 128 bytes, the longest id the feed stores.
+func longIDs(prefix string, n int) []string {
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("%s-%0*d", prefix, 127-len(prefix), i)
+	}
+	return ids
+}
+
+func TestFeedAuditNamesEveryRemovedRecord(t *testing.T) {
+	cases := []struct {
+		name    string
+		r       feed.Result
+		entries int
+	}{
+		{"none", feed.Result{}, 1},
+		{"few", feed.Result{Removed: []string{"MAL-1", "MAL-2"}}, 1},
+		{"many", feed.Result{Removed: longIDs("MAL", 1000)}, 9},
+		{"many after a full first entry", feed.Result{Removed: longIDs("MAL", 300),
+			Unreadable: longIDs("BAD", 150), Err: errors.New(strings.Repeat("e", 5000))}, 4},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			st, _, _ := openStores(t)
+			ctx := context.Background()
+			log, err := audit.New(ctx, st, "node-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.r.Type, c.r.Ecosystem = "npm", "npm"
+			a := FeedAudit(log, func() time.Time { return testNow })
+			if err := st.WriteAgreed(ctx, func(ag *store.Agreed) error { return a.Updated(ctx, ag, c.r) }); err != nil {
+				t.Fatal(err)
+			}
+			list, err := st.AuditEntries(ctx, store.AuditFilter{}, store.AuditPage{Oldest: true, Limit: 100})
+			if err != nil || len(list) != c.entries {
+				t.Fatalf("entries = %d, %v; want %d", len(list), err, c.entries)
+			}
+			if named := removedIn(t, list); !slices.Equal(named, c.r.Removed) {
+				t.Errorf("the entries name %d removed records, want %d", len(named), len(c.r.Removed))
+			}
+		})
+	}
+}
+
+func TestFeedAuditRefusedPartUndoesTheUpdate(t *testing.T) {
+	st, _, _ := openStores(t)
+	ctx := context.Background()
+	log, err := audit.New(ctx, st, "node-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An id in the form of a token cannot enter the audit log, so the second part fails, and the first part is
+	// rolled back with it.
+	r := feed.Result{Type: "npm", Ecosystem: "npm", Removed: append(longIDs("MAL", 200), "mirror_"+"pull_x")}
+	a := FeedAudit(log, func() time.Time { return testNow })
+	err = st.WriteAgreed(ctx, func(ag *store.Agreed) error { return a.Updated(ctx, ag, r) })
+	if !errors.Is(err, audit.ErrSecret) {
+		t.Errorf("Updated = %v, want ErrSecret", err)
+	}
+	if list, err := st.AuditEntries(ctx, store.AuditFilter{}, store.AuditPage{Limit: 10}); err != nil || len(list) != 0 {
+		t.Errorf("entries = %d, %v; want none", len(list), err)
+	}
+}
+
+// removedIn checks that each entry is a part of one feed.update of npm and returns the removed ids they name.
+func removedIn(t *testing.T, list []store.AuditEntry) []string {
+	t.Helper()
+	var named []string
+	for i, e := range list {
+		var d struct{ Notes []audit.Note }
+		if err := json.Unmarshal(e.Details, &d); err != nil || e.Kind != string(audit.FeedUpdate) {
+			t.Fatalf("entry %d: %s %s, %v", i, e.Kind, e.Details, err)
+		}
+		notes := map[string]string{}
+		for _, n := range d.Notes {
+			notes[n.Name] = n.Value
+		}
+		if want := fmt.Sprintf("%d of %d", i+1, len(list)); len(list) > 1 && notes["part"] != want {
+			t.Errorf("entry %d: part %q, want %q", i, notes["part"], want)
+		}
+		if notes["type"] != "npm" || notes["ecosystem"] != "npm" {
+			t.Errorf("entry %d does not name the package type: %s", i, e.Details)
+		}
+		if ids := notes["removed_records"]; ids != "" {
+			named = append(named, strings.Split(ids, " ")...)
+		}
+	}
+	return named
+}
+
+func TestSplitIDs(t *testing.T) {
+	ids := []string{"aaaa", "bbbb", "cccc"}
+	cases := []struct {
+		first, next int
+		want        string
+	}{
+		{100, 100, "[[aaaa bbbb cccc]]"},
+		{9, 4, "[[aaaa bbbb] [cccc]]"},
+		{0, 9, "[[] [aaaa bbbb] [cccc]]"},
+		{-5, 1, "[[] [aaaa] [bbbb] [cccc]]"},
+		{8, 8, "[[aaaa] [bbbb] [cccc]]"},
+	}
+	for _, c := range cases {
+		if got := fmt.Sprint(splitIDs(ids, c.first, c.next)); got != c.want {
+			t.Errorf("splitIDs(%d, %d) = %s, want %s", c.first, c.next, got, c.want)
+		}
+	}
+	if got := fmt.Sprint(splitIDs(nil, 10, 10)); got != "[[]]" {
+		t.Errorf("splitIDs of no ids = %s", got)
 	}
 }
