@@ -184,7 +184,7 @@ func TestServeRefusesBrokenData(t *testing.T) {
 		}, "mirror.db"},
 		{"database folder is a file", func(t *testing.T, data string) {
 			writeAt(t, filepath.Join(data, "db"), "")
-		}, "database.key"},
+		}, "cannot use database.key: " + filepath.Join("{data}", "db") + " is a file, not a folder"},
 		{"CA folder is a file", func(t *testing.T, data string) {
 			writeAt(t, filepath.Join(data, "ca"), "")
 		}, "CA folder"},
@@ -197,8 +197,9 @@ func TestServeRefusesBrokenData(t *testing.T) {
 			root := t.TempDir()
 			tt.prep(t, filepath.Join(root, "data"))
 			code, stderr := serveOnce(t, testConfig(t, root, ""))
-			if code != exitFail || !strings.Contains(stderr, tt.want) {
-				t.Errorf("exit code %d, stderr:\n%s\nwant 1 and %q", code, stderr, tt.want)
+			want := strings.ReplaceAll(tt.want, "{data}", filepath.Join(root, "data"))
+			if code != exitFail || !strings.Contains(stderr, want) {
+				t.Errorf("exit code %d, stderr:\n%s\nwant 1 and %q", code, stderr, want)
 			}
 		})
 	}

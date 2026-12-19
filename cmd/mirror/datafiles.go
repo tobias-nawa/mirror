@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/fileperm"
@@ -88,20 +89,24 @@ func ensureKey(database, keyFile string) (bool, error) {
 }
 
 // exists reports whether a file or a link is at path. An error other than a missing file is returned: the start
-// does not guess. A path below a file is an error too. Linux and macOS report it as ENOTDIR, but Windows reports
-// ERROR_PATH_NOT_FOUND, which Go maps to fs.ErrNotExist, so the nearest existing parent is checked to be a folder.
+// does not guess. A path below a file is refused with the same message on every system: Linux and macOS report it
+// as ENOTDIR, while Windows reports ERROR_PATH_NOT_FOUND, which Go maps to fs.ErrNotExist.
 func exists(path string) (bool, error) {
 	_, err := os.Lstat(path)
-	switch {
-	case err == nil:
+	if err == nil {
 		return true, nil
-	case errors.Is(err, fs.ErrNotExist):
-		return false, belowFolder(filepath.Dir(path))
+	}
+	if ferr := belowFolder(filepath.Dir(path)); ferr != nil {
+		return false, fmt.Errorf("cannot use %s: %w", filepath.Base(path), ferr)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
 	}
 	return false, fmt.Errorf("cannot read %s: %w", filepath.Base(path), pathless(err))
 }
 
 // belowFolder checks that the nearest part of dir that exists is a folder, so that the missing rest can be created.
+// It names that part in full.
 func belowFolder(dir string) error {
 	for {
 		info, err := os.Stat(dir)
@@ -110,7 +115,7 @@ func belowFolder(dir string) error {
 			return nil
 		case err == nil:
 			return fmt.Errorf("%s is a file, not a folder", dir)
-		case !errors.Is(err, fs.ErrNotExist):
+		case !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
 			return fmt.Errorf("cannot read %s: %w", dir, pathless(err))
 		}
 		parent := filepath.Dir(dir)

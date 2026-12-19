@@ -187,8 +187,30 @@ func TestBelowFolder(t *testing.T) {
 		t.Errorf("missing folders below a folder: %v", err)
 	}
 	for _, p := range []string{file, filepath.Join(file, "a")} {
-		if err := belowFolder(p); err == nil || !strings.Contains(err.Error(), file) {
+		if err := belowFolder(p); err == nil || err.Error() != file+" is a file, not a folder" {
 			t.Errorf("belowFolder(%s) = %v, want an error that names %s", p, err, file)
 		}
+	}
+}
+
+// TestUnreadableFolder: a folder mirror may not search is an error, not a missing file.
+func TestUnreadableFolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder mode that the user cannot search")
+	}
+	closed := filepath.Join(t.TempDir(), "closed")
+	if err := os.Mkdir(closed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+	if _, err := exists(filepath.Join(closed, "database.key")); err == nil ||
+		!strings.Contains(err.Error(), "cannot read database.key") {
+		t.Errorf("exists in a closed folder = %v", err)
+	}
+	if err := belowFolder(filepath.Join(closed, "a", "b")); err == nil || !strings.Contains(err.Error(), "cannot read") {
+		t.Errorf("belowFolder in a closed folder = %v", err)
 	}
 }
