@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/feed"
 	"github.com/tobias-nawa/mirror/internal/service"
 )
 
@@ -27,11 +28,11 @@ var errReported = errors.New("reported")
 
 // startOptions replace parts of the start in tests. The zero value is the start of the command.
 type startOptions struct {
-	// feed answers check 3 of the policy. Nil means no feed data, so every version is blocked with
-	// feed-unavailable.
-	//
-	// TODO(#32): the feed entries in the database.
+	// feed replaces the malware feed of the database and its updater. Nil means the feed of the database.
 	feed service.Feed
+	// feedClient and feedURL replace the client and the address of the OSV export.
+	feedClient feed.Doer
+	feedURL    string
 	// upstreams replaces the upstream client of each mirror. Tests use it: their upstreams listen on loopback,
 	// which the upstream client refuses.
 	upstreams map[string]service.Doer

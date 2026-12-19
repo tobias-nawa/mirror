@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -145,15 +146,25 @@ type running struct {
 	client *http.Client
 }
 
-// startServe runs serve with path until stop.
-func startServe(t *testing.T, path string, up *fakeRegistry) *running {
+// offline is the client of an OSV export that no test reaches.
+type offline struct{}
+
+func (offline) Do(*http.Request) (*http.Response, error) {
+	return nil, errors.New("no export in this test")
+}
+
+// startServe runs serve with path until stop. edit changes the options, which have the feed notListed.
+func startServe(t *testing.T, path string, up *fakeRegistry, edit ...func(*startOptions)) *running {
 	t.Helper()
 	r := &running{t: t, stderr: &syncBuffer{}, code: make(chan int, 1)}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	started := make(chan *node, 1)
 	opts := startOptions{feed: notListed{}, upstreams: map[string]service.Doer{"npmjs": up.doer()}, anyPort: true,
-		started: func(n *node) { started <- n }}
+		started: func(n *node) { started <- n }, feedClient: offline{}}
+	for _, e := range edit {
+		e(&opts)
+	}
 	go func() { r.code <- serve(ctx, path, r.stderr, opts) }()
 	select {
 	case r.n = <-started:

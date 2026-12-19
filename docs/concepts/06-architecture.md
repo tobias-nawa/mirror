@@ -29,7 +29,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `audit` | the audit log: the event types and the one function that appends | change or remove an event, record a secret |
 | `command` | the changes to agreed state: one command per kind of change, with a kind, a version, and every input that could differ between nodes; the one apply function (see [Agreed state and node state](#agreed-state-and-node-state)) | read the clock, a random number, or a setting of the node; depend on the order of a map; skip a command of an unknown kind |
 | `cluster` | planned: the connections between the nodes of a cluster, with the listener and the dialer of the cluster port ([decision 0033](../decisions/0033-cluster-with-a-quorum-and-own-consensus-code.md)). Issue #110 defines it. A single node opens neither. | write an agreed table: it hands a command to the apply function; reach an upstream; answer a client |
-| `feed` | fetching the malware feed, and the answer to "is this version reported" | decide: it reports, `policy` decides |
+| `feed` | fetching the malware feed, and the answer to "is this version reported". It reads the `all.zip` archive of the export from a private temp file with `archive/zip`, within limits ([decision 0046](../decisions/0046-malware-feed-archive-on-disk.md)) | decide: it reports, `policy` decides; write an archive entry to disk |
 | `auth` | users, password hashes, roles, tokens, sessions, OIDC login: who is calling and what may they do | register a route, keep a password or a token readable |
 | `service` | the core: the package request; the steps every operation runs (who is calling, permission, input check, one command with its audit log entry); the background jobs (feed update, cache cleanup, check of stored files); applying a reloaded config. It alone calls `auth`. Only it and the apply function write the audit log. | render HTML or JSON, name a concrete adapter, change agreed state without a command |
 | `service/user` | the user operations: see mirrors, packages, versions, and decisions with their reasons; the client setup; one's own tokens, password, and sessions; ask for an exemption | change policy, mirrors, users, login settings, or the tokens of another user |
@@ -79,7 +79,7 @@ row. Every row names only rows above it, so the table has no cycle.
 | `audit` | `store` | |
 | `command` | `store`, `audit` | a change that is written without the applied index or without its audit log entry; an apply that leaves two nodes with different state |
 | `cluster` | `store`, `command` | a message from another node that reaches an operation, the policy, an upstream, or a blob: a node hands over commands and nothing else |
-| `feed` | `store`, `upstream`, `version` | a feed update that is pointed at an internal address |
+| `feed` | `fileperm`, `store`, `upstream`, `version` | a feed update that is pointed at an internal address |
 | `auth` | `store`, `upstream` | a login that is pointed at an internal address |
 | `repoapi` | `ecosystem` | an operation of a user or an admin, a token function, or a database call linked into the repository port |
 | `metrics` | nothing | an operation of a user or an admin linked into the metrics port: a stolen metrics token reads numbers and nothing else |
@@ -380,7 +380,7 @@ All rules in this section are proposed. They apply to `cmd/` and `internal/`, no
 | `os/exec` only in the installer package (planned, [decision 0009](../decisions/0009-installer-subcommand.md)) | 4, 7 | a crafted name or file that ends up in a command line | yes; the installer package gets its rows on this page when it is designed |
 | HTTP clients and dialers only in `internal/upstream`; the dialer of the cluster port only in `internal/cluster`, and the dialer of the local socket only in `internal/hostcall` | 4 | a second client that skips the address check and reaches `127.0.0.1` or `169.254.169.254` | no, see 1 |
 | `database/sql` only in `internal/store` | none directly: [decision 0032](../decisions/0032-built-in-database-only.md); backs 6 | a second SQL path that reads a secret field without its encryption | yes |
-| `archive/*` and `compress/*` readers only in `internal/archive` | 4; [decision 0021](../decisions/0021-archives-read-in-memory.md) | an archive entry written to disk under a name from the archive; a small file that expands until disk or memory is full | yes, in this form; see 2 |
+| `archive/*` and `compress/*` readers only in `internal/archive`, and `zip.NewReader` in `internal/feed` | 4; [decision 0021](../decisions/0021-archives-read-in-memory.md), [decision 0046](../decisions/0046-malware-feed-archive-on-disk.md) | an archive entry written to disk under a name from the archive; a small file that expands until disk or memory is full | yes, in this form; see 2 |
 | A dependency is imported only where its record allows it: the database driver in `internal/store` ([decision 0032](../decisions/0032-built-in-database-only.md)), `golang.org/x/term` in `internal/tui` ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)), `golang.org/x/crypto/argon2` in `internal/auth` ([decision 0024](../decisions/0024-argon2id-password-hash.md)), `golang.org/x/sys/windows` in files with the suffix `_windows.go` ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)) | none directly: [decision 0001](../decisions/0001-go-static-binary-few-dependencies.md) | a module that spreads through the code: every importer is one more place that an update of the module can break, and one more to read when the module is reviewed | yes |
 | No `InsecureSkipVerify` | 1, 4 | someone on the network path replaces the metadata and the hashes in it, and the hash check passes | yes, in tests too: a test server brings a client that trusts it |
 | No `text/template` for HTML | 4 | a package description from an upstream runs as script in the browser of an admin | no, see 3 |
@@ -412,7 +412,9 @@ The narrow forms:
    - `net/http` decodes a gzip response by itself when it asked for gzip
      ([`Transport.DisableCompression`](https://pkg.go.dev/net/http#Transport)), and no import shows it. `upstream`
      turns this off, so that every decompression runs in `archive` under its limits.
-   - The malware feed needs no archive: the [OSV export](https://google.github.io/osv.dev/data/) has single records.
+   - The malware feed is the one exception ([decision 0046](../decisions/0046-malware-feed-archive-on-disk.md)): it
+     reads the `all.zip` archive of the [OSV export](https://google.github.io/osv.dev/data/) with `archive/zip` on a
+     private temp file, after a check that bounds the central directory, and writes no entry to disk.
 3. Templates. A gate cannot see what is HTML. Narrow form: no `text/template` in `cmd/` and `internal/`, and no
    conversion of a value that is not a constant to `template.HTML`, `template.JS`, `template.CSS`, or `template.URL`.
 4. Apply. The gate matches `time.Now`, `time.Since`, and `time.Until`, and the imports `math/rand`, `math/rand/v2`,

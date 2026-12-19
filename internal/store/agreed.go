@@ -16,7 +16,7 @@ import (
 // TODO(#27): sessions and session_last_seen, with the login over HTTP.
 // TODO(#30): blobs, blob_uses, and pins, with the package request; deny_entries, allow_entries, exemptions, and
 // malware_releases, with the admin API.
-// TODO(#32): quarantine_marks and quarantine_files, with the malware feed.
+// TODO(#30): quarantine_files, with the package request that moves a marked file to quarantine/.
 
 // ErrNotFound means the database has no row for the key.
 var ErrNotFound = errors.New("not found")

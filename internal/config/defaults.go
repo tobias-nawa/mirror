@@ -97,7 +97,8 @@ func Defaults() *Settings {
 		},
 		// The starting value of docs/concepts/03-security-defaults.md: shorter than the cooldown, so a version that
 		// leaves the cooldown was checked against feed data that covers its first 2 days.
-		Feed:   Feed{MaxAge: 24 * time.Hour},
+		// The npm archive of the OSV export had 225 MB on 2026-12-19; the limit leaves room for its growth.
+		Feed:   Feed{MaxAge: 24 * time.Hour, MaxArchiveSize: 1 << 30, MaxChangedRecords: 5000},
 		Update: Update{Check: true},
 		origin: map[string]Pos{},
 	}

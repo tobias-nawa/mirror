@@ -214,6 +214,10 @@ version = 1
 # The malware feed. With older feed data, a version that the feed does not list is blocked.
 [feed]
 # max_age = "24h"
+# The first update of a package type downloads its whole archive, at most this large.
+# max_archive_size = "1GiB"
+# An update that finds more changed records than this downloads the archive again.
+# max_changed_records = 5000
 
 # mirror asks once a day whether a new version exists and reports it. It never installs one.
 [update]

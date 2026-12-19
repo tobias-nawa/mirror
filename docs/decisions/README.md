@@ -71,6 +71,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0043](0043-publish-time-pinned-at-first-sight.md) | The first publish time mirror sees for a version is kept for good | accepted |
 | [0044](0044-dependencies-outside-the-registry.md) | A version with a dependency from outside the registry is blocked by default | accepted |
 | [0045](0045-file-hosts-of-an-upstream.md) | mirror fetches a file only from the upstream and its known file hosts | accepted |
+| [0046](0046-malware-feed-archive-on-disk.md) | The malware feed reads its export archive from a private temp file | accepted |
 
 ## Open decisions
 

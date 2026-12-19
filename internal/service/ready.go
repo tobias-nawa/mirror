@@ -13,9 +13,7 @@ import (
 const readyTimeout = time.Second
 
 // FeedState is a Feed that also says when its data was last read. Ready needs it: a Feed without it, or none, never
-// makes the node ready, because every version would be blocked with feed-unavailable.
-//
-// TODO(#32): the feed entries in the database implement it.
+// makes the node ready, because every version would be blocked with feed-unavailable. FeedOf implements it.
 type FeedState interface {
 	// LastRead returns the time of the last successful feed read, or the zero time when the feed was never read.
 	LastRead(ctx context.Context) (time.Time, error)
