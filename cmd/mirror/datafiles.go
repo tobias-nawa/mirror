@@ -88,16 +88,37 @@ func ensureKey(database, keyFile string) (bool, error) {
 }
 
 // exists reports whether a file or a link is at path. An error other than a missing file is returned: the start
-// does not guess.
+// does not guess. A path below a file is an error too. Linux and macOS report it as ENOTDIR, but Windows reports
+// ERROR_PATH_NOT_FOUND, which Go maps to fs.ErrNotExist, so the nearest existing parent is checked to be a folder.
 func exists(path string) (bool, error) {
 	_, err := os.Lstat(path)
 	switch {
 	case err == nil:
 		return true, nil
 	case errors.Is(err, fs.ErrNotExist):
-		return false, nil
+		return false, belowFolder(filepath.Dir(path))
 	}
 	return false, fmt.Errorf("cannot read %s: %w", filepath.Base(path), pathless(err))
+}
+
+// belowFolder checks that the nearest part of dir that exists is a folder, so that the missing rest can be created.
+func belowFolder(dir string) error {
+	for {
+		info, err := os.Stat(dir)
+		switch {
+		case err == nil && info.IsDir():
+			return nil
+		case err == nil:
+			return fmt.Errorf("%s is a file, not a folder", dir)
+		case !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("cannot read %s: %w", dir, pathless(err))
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+		dir = parent
+	}
 }
 
 // ensureFolder creates dir and its missing parents, private, when dir is missing. It checks no folder that exists:

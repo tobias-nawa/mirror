@@ -178,3 +178,17 @@ func TestWritePrivateNeverReplaces(t *testing.T) {
 		t.Errorf("file holds %q, %v", data, err)
 	}
 }
+
+func TestBelowFolder(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	writeAt(t, file, "")
+	if err := belowFolder(filepath.Join(dir, "a", "b")); err != nil {
+		t.Errorf("missing folders below a folder: %v", err)
+	}
+	for _, p := range []string{file, filepath.Join(file, "a")} {
+		if err := belowFolder(p); err == nil || !strings.Contains(err.Error(), file) {
+			t.Errorf("belowFolder(%s) = %v, want an error that names %s", p, err, file)
+		}
+	}
+}
