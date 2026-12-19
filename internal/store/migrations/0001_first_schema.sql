@@ -3,13 +3,14 @@
 
 -- The first schema. A released migration never changes (decision 0030).
 --
--- Times are INTEGER microseconds since 1970-01-01 UTC. An actor column ("_by") holds the name of the user, the
--- token, or the command that acted. Agreed state is written only by the apply function, node state by the package
--- that owns it (docs/concepts/06-architecture.md); the two never share a table.
+-- Times are INTEGER microseconds since 1970-01-01 UTC. An actor column ("_by") names who acted: a user, a token, or,
+-- for a command on the host, the operating system user of the local socket as local:<user> (decision 0034). Agreed
+-- state is written only by the apply function, node state by the package that owns it
+-- (docs/concepts/06-architecture.md); the two never share a table.
 
--- Agreed state. The hash of a file the first time mirror saw it, with the first publish time of its version
--- (decision 0043). The identity is the same on every mirror: package type, package name as the adapter of the type
--- writes it, version, and file name. A record is never changed, replaced, or deleted (docs/concepts/04-policy-model.md).
+-- Agreed state. The hash of a file the first time mirror saw it. The identity is the same on every mirror and every
+-- upstream of a package type: package type, package name as the adapter of the type writes it, version, and file
+-- name. A record is never changed, replaced, or deleted (docs/concepts/04-policy-model.md).
 CREATE TABLE hash_records (
     type          TEXT    NOT NULL CHECK (type IN ('go', 'pypi', 'npm', 'oci', 'cargo', 'maven', 'nuget', 'rpm',
                                                    'apt', 'apk', 'pacman')),
@@ -18,12 +19,15 @@ CREATE TABLE hash_records (
     file          TEXT    NOT NULL CHECK (file <> ''),
     sha256        TEXT    NOT NULL CHECK (length(sha256) = 64 AND NOT sha256 GLOB '*[^0-9a-f]*'),
     size          INTEGER NOT NULL CHECK (size >= 0),
-    -- NULL: the upstream stated no publish time when the record was written.
-    published_at  INTEGER,
+    -- The hash in the form of the package type, where it has one, such as h1 of Go modules (decision 0042): the
+    -- name of the algorithm and the value as the type writes it after the name. Both NULL for a type without one.
+    type_hash_alg TEXT    CHECK (type_hash_alg <> '' AND NOT type_hash_alg GLOB '*[^a-z0-9]*'),
+    type_hash     TEXT    CHECK (type_hash <> ''),
     first_seen_at INTEGER NOT NULL,
     -- upstream: the hash came from the upstream metadata. first-download: the upstream has no hash for the file,
     -- and the first download decided it (decision 0042).
     source        TEXT    NOT NULL CHECK (source IN ('upstream', 'first-download')),
+    CHECK ((type_hash_alg IS NULL) = (type_hash IS NULL)),
     PRIMARY KEY (type, package, version, file)
 ) STRICT;
 
@@ -42,6 +46,37 @@ END;
 CREATE TRIGGER hash_records_never_deleted BEFORE DELETE ON hash_records
 BEGIN
     SELECT RAISE(ABORT, 'a hash record is never deleted');
+END;
+
+-- Agreed state. The first publish time mirror saw for a version, written when it first reads the metadata of the
+-- version, before any download, and kept for good (decision 0043). file is empty for the time of the whole version,
+-- or names the file where the package type gives a time per file, as PyPI does with upload-time.
+CREATE TABLE publish_times (
+    type          TEXT    NOT NULL CHECK (type IN ('go', 'pypi', 'npm', 'oci', 'cargo', 'maven', 'nuget', 'rpm',
+                                                   'apt', 'apk', 'pacman')),
+    package       TEXT    NOT NULL CHECK (package <> ''),
+    version       TEXT    NOT NULL CHECK (version <> ''),
+    file          TEXT    NOT NULL,
+    published_at  INTEGER NOT NULL,
+    first_seen_at INTEGER NOT NULL,
+    PRIMARY KEY (type, package, version, file)
+) STRICT;
+
+CREATE TRIGGER publish_times_never_replaced BEFORE INSERT ON publish_times
+WHEN EXISTS (SELECT 1 FROM publish_times p
+             WHERE p.type = NEW.type AND p.package = NEW.package AND p.version = NEW.version AND p.file = NEW.file)
+BEGIN
+    SELECT RAISE(ABORT, 'a publish time is never replaced');
+END;
+
+CREATE TRIGGER publish_times_never_changed BEFORE UPDATE ON publish_times
+BEGIN
+    SELECT RAISE(ABORT, 'a publish time is never changed');
+END;
+
+CREATE TRIGGER publish_times_never_deleted BEFORE DELETE ON publish_times
+BEGIN
+    SELECT RAISE(ABORT, 'a publish time is never deleted');
 END;
 
 -- Node state. One row per file under blobs/, named by its sha256 (docs/concepts/09-storage-and-cache.md).

@@ -27,12 +27,13 @@ func putHashRecord(s *Store, r HashRecord) error {
 
 func sampleRecord() HashRecord {
 	return HashRecord{
-		HashKey:   HashKey{Type: "npm", Package: "left-pad", Version: "1.3.0", File: "left-pad-1.3.0.tgz"},
-		SHA256:    sha256.Sum256([]byte("left-pad")),
-		Size:      8,
-		Published: time.Date(2018, 4, 9, 1, 0, 0, 123456789, time.UTC),
-		FirstSeen: time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC),
-		Source:    FromUpstream,
+		HashKey:     HashKey{Type: "npm", Package: "left-pad", Version: "1.3.0", File: "left-pad-1.3.0.tgz"},
+		SHA256:      sha256.Sum256([]byte("left-pad")),
+		Size:        8,
+		TypeHashAlg: "sha512",
+		TypeHash:    "integrity-value",
+		FirstSeen:   time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC),
+		Source:      FromUpstream,
 	}
 }
 
@@ -44,14 +45,8 @@ func TestHashRecordPutOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := s.HashRecord(ctx, r.HashKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := r
-	// The store keeps microseconds.
-	want.Published = r.Published.Truncate(time.Microsecond)
-	if got != want {
-		t.Errorf("read %+v, want %+v", got, want)
+	if err != nil || got != r {
+		t.Fatalf("read %+v, %v; want %+v", got, err, r)
 	}
 
 	// The same file seen again later, from another source, is no change.
@@ -62,65 +57,69 @@ func TestHashRecordPutOnce(t *testing.T) {
 		t.Errorf("a second put of the same hash: %v", err)
 	}
 
-	otherHash := r
-	otherHash.SHA256[0] ^= 1
-	otherSize := r
-	otherSize.Size++
-	otherTime := r
-	otherTime.Published = r.Published.Add(-time.Hour)
-	noTime := r
-	noTime.Published = time.Time{}
-	both := otherHash
-	both.Published = otherTime.Published
+	edit := func(f func(*HashRecord)) HashRecord {
+		c := r
+		f(&c)
+		return c
+	}
 	for _, c := range []struct {
 		name string
 		put  HashRecord
-		want error
 	}{
-		{"other hash", otherHash, ErrHashMismatch},
-		{"other size", otherSize, ErrHashMismatch},
-		{"earlier publish time", otherTime, ErrPublishTimeChanged},
-		{"no publish time", noTime, ErrPublishTimeChanged},
-		{"hash and time", both, ErrHashMismatch},
+		{"other hash", edit(func(c *HashRecord) { c.SHA256[0] ^= 1 })},
+		{"other size", edit(func(c *HashRecord) { c.Size++ })},
+		{"other type hash", edit(func(c *HashRecord) { c.TypeHash = "other" })},
+		{"other algorithm", edit(func(c *HashRecord) { c.TypeHashAlg = "sha1" })},
+		{"no type hash", edit(func(c *HashRecord) { c.TypeHashAlg, c.TypeHash = "", "" })},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			err := putHashRecord(s, c.put)
 			var conflict *HashRecordConflict
-			if !errors.Is(err, c.want) || !errors.As(err, &conflict) {
-				t.Fatalf("put: %v, want %v", err, c.want)
+			if !errors.Is(err, ErrHashMismatch) || !errors.As(err, &conflict) {
+				t.Fatalf("put: %v, want ErrHashMismatch", err)
 			}
-			if conflict.Stored != want {
+			if conflict.Stored != r {
 				t.Errorf("the error carries %+v, want the stored record", conflict.Stored)
 			}
 			if !strings.Contains(err.Error(), `"left-pad"`) {
 				t.Errorf("the error %q does not name the package", err)
 			}
-			if got, err := s.HashRecord(ctx, r.HashKey); err != nil || got != want {
+			if got, err := s.HashRecord(ctx, r.HashKey); err != nil || got != r {
 				t.Errorf("after the refused put: %+v, %v", got, err)
 			}
 		})
 	}
 }
 
-func TestHashRecordWithoutPublishTime(t *testing.T) {
+// TestGoModuleTrustOnFirstUse stores the h1 hash of the first download of a private Go module, so a later
+// download, or a go.sum line, is compared with it (decision 0042).
+func TestGoModuleTrustOnFirstUse(t *testing.T) {
 	s := newStore(t)
-	r := sampleRecord()
-	r.Published = time.Time{}
+	r := HashRecord{
+		HashKey:     HashKey{Type: "go", Package: "corp.example/lib", Version: "v1.0.0", File: "v1.0.0.zip"},
+		SHA256:      sha256.Sum256([]byte("zip")),
+		Size:        3,
+		TypeHashAlg: "h1",
+		TypeHash:    "first-download-hash=",
+		FirstSeen:   time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC),
+		Source:      FromFirstDownload,
+	}
 	if err := putHashRecord(s, r); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.HashRecord(context.Background(), r.HashKey)
-	if err != nil || !got.Published.IsZero() {
-		t.Fatalf("read %+v, %v; want no publish time", got, err)
+	later := r
+	later.TypeHash = "another-hash="
+	if err := putHashRecord(s, later); !errors.Is(err, ErrHashMismatch) {
+		t.Errorf("a second download with another h1: %v, want ErrHashMismatch", err)
 	}
-	if err := putHashRecord(s, r); err != nil {
-		t.Errorf("a second put without a time: %v", err)
+	plain := r
+	plain.HashKey.File = "v1.0.0.mod"
+	plain.TypeHashAlg, plain.TypeHash = "", ""
+	if err := putHashRecord(s, plain); err != nil {
+		t.Errorf("a record without a type hash: %v", err)
 	}
-	// The first sight decided: a time the upstream states later does not fill the gap.
-	withTime := r
-	withTime.Published = time.Date(2018, 4, 9, 0, 0, 0, 0, time.UTC)
-	if err := putHashRecord(s, withTime); !errors.Is(err, ErrPublishTimeChanged) {
-		t.Errorf("put with a time: %v, want ErrPublishTimeChanged", err)
+	if got, err := s.HashRecord(context.Background(), plain.HashKey); err != nil || got != plain {
+		t.Errorf("read %+v, %v; want %+v", got, err, plain)
 	}
 }
 
@@ -165,7 +164,9 @@ func TestHashRecordRefusesInput(t *testing.T) {
 		{"negative size", edit(func(r *HashRecord) { r.Size = -1 }), "size -1"},
 		{"no first sight", edit(func(r *HashRecord) { r.FirstSeen = time.Time{} }), "time it was first seen"},
 		{"no source", edit(func(r *HashRecord) { r.Source = "" }), "source"},
-		{"far future", edit(func(r *HashRecord) { r.Published = time.Date(300000, 1, 1, 0, 0, 0, 0, time.UTC) }),
+		{"algorithm without hash", edit(func(r *HashRecord) { r.TypeHash = "" }), "both its algorithm"},
+		{"hash without algorithm", edit(func(r *HashRecord) { r.TypeHashAlg = "" }), "both its algorithm"},
+		{"far future", edit(func(r *HashRecord) { r.FirstSeen = time.Date(300000, 1, 1, 0, 0, 0, 0, time.UTC) }),
 			"year 300000"},
 		{"unknown type", edit(func(r *HashRecord) { r.Type = "gem" }), "CHECK"},
 	}
@@ -191,12 +192,12 @@ func TestHashRecordTriggers(t *testing.T) {
 	other := strings.Repeat("0", 64)
 	for _, c := range []struct{ name, stmt, want string }{
 		{"update", "UPDATE hash_records SET sha256 = '" + other + "'", "never changed"},
-		{"update of the time", "UPDATE hash_records SET published_at = NULL", "never changed"},
+		{"update of the type hash", "UPDATE hash_records SET type_hash = NULL, type_hash_alg = NULL", "never changed"},
 		{"delete", "DELETE FROM hash_records", "never deleted"},
 		{"replace", "INSERT OR REPLACE INTO hash_records VALUES ('npm', 'left-pad', '1.3.0', 'left-pad-1.3.0.tgz', '" +
-			other + "', 1, NULL, 1, 'upstream')", "never replaced"},
+			other + "', 1, NULL, NULL, 1, 'upstream')", "never replaced"},
 		{"upsert", "INSERT INTO hash_records VALUES ('npm', 'left-pad', '1.3.0', 'left-pad-1.3.0.tgz', '" + other +
-			"', 1, NULL, 1, 'upstream') ON CONFLICT DO UPDATE SET sha256 = excluded.sha256", "never replaced"},
+			"', 1, NULL, NULL, 1, 'upstream') ON CONFLICT DO UPDATE SET sha256 = excluded.sha256", "never replaced"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := s.db.Exec(c.stmt)
@@ -206,7 +207,7 @@ func TestHashRecordTriggers(t *testing.T) {
 		})
 	}
 	got, err := s.HashRecord(context.Background(), r.HashKey)
-	if err != nil || got.SHA256 != r.SHA256 || got.Published.IsZero() {
+	if err != nil || got != r {
 		t.Errorf("the record changed: %+v, %v", got, err)
 	}
 }

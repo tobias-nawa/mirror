@@ -87,7 +87,11 @@ var (
 // fixture has one valid row for each table, in an order that the foreign keys accept.
 var fixture = []string{
 	"INSERT INTO hash_records VALUES ('npm', 'left-pad', '1.3.0', 'left-pad-1.3.0.tgz', '" + hexA +
-		"', 10, NULL, 1, 'upstream')",
+		"', 10, NULL, NULL, 1, 'upstream')",
+	"INSERT INTO hash_records VALUES ('go', 'golang.org/x/text', 'v0.14.0', 'v0.14.0.zip', '" + hexB +
+		"', 10, 'h1', 'ScX5w1R8F1d5QdvY4xwWm4/a+lQ8M0y7LTA7nGyDvZw=', 1, 'first-download')",
+	"INSERT INTO publish_times VALUES ('npm', 'left-pad', '1.3.0', '', 1523235600000000, 2)",
+	"INSERT INTO publish_times VALUES ('pypi', 'requests', '2.32.3', 'requests-2.32.3.tar.gz', 1, 2)",
 	"INSERT INTO blobs VALUES ('" + hexA + "', 10, 'present', 1)",
 	"INSERT INTO blob_uses VALUES ('npm-main', '" + hexA + "', 1, 1)",
 	"INSERT INTO pins (mirror, package, version, pinned_by, pinned_at) VALUES ('npm-main', 'left-pad', NULL, 'alice', 1)",
@@ -154,18 +158,32 @@ func TestLogoutDropsLastSeen(t *testing.T) {
 	}
 }
 
-func constraintCases() []struct{ name, stmt, want string } {
+func recordConstraintCases() []struct{ name, stmt, want string } {
 	hr := "INSERT INTO hash_records VALUES ('npm', 'p', '1', 'f', "
 	return []struct{ name, stmt, want string }{
 		{"hash record of an unknown type", "INSERT INTO hash_records VALUES ('gem', 'p', '1', 'f', '" + hexA +
-			"', 1, NULL, 1, 'upstream')", "CHECK"},
-		{"hash in upper case", hr + "'" + strings.ToUpper(hexA) + "', 1, NULL, 1, 'upstream')", "CHECK"},
-		{"short hash", hr + "'abc', 1, NULL, 1, 'upstream')", "CHECK"},
-		{"negative size", hr + "'" + hexA + "', -1, NULL, 1, 'upstream')", "CHECK"},
-		{"unknown source", hr + "'" + hexA + "', 1, NULL, 1, 'guess')", "CHECK"},
+			"', 1, NULL, NULL, 1, 'upstream')", "CHECK"},
+		{"hash in upper case", hr + "'" + strings.ToUpper(hexA) + "', 1, NULL, NULL, 1, 'upstream')", "CHECK"},
+		{"short hash", hr + "'abc', 1, NULL, NULL, 1, 'upstream')", "CHECK"},
+		{"negative size", hr + "'" + hexA + "', -1, NULL, NULL, 1, 'upstream')", "CHECK"},
+		{"unknown source", hr + "'" + hexA + "', 1, NULL, NULL, 1, 'guess')", "CHECK"},
 		{"empty package", "INSERT INTO hash_records VALUES ('npm', '', '1', 'f', '" + hexA +
-			"', 1, NULL, 1, 'upstream')", "CHECK"},
-		{"time as text", hr + "'" + hexA + "', 1, 'yesterday', 1, 'upstream')", "cannot store TEXT"},
+			"', 1, NULL, NULL, 1, 'upstream')", "CHECK"},
+		{"type hash without value", hr + "'" + hexA + "', 1, 'h1', NULL, 1, 'upstream')", "CHECK"},
+		{"type hash without algorithm", hr + "'" + hexA + "', 1, NULL, 'x', 1, 'upstream')", "CHECK"},
+		{"algorithm in upper case", hr + "'" + hexA + "', 1, 'H1', 'x', 1, 'upstream')", "CHECK"},
+		{"time as text", hr + "'" + hexA + "', 1, NULL, NULL, 'yesterday', 'upstream')", "cannot store TEXT"},
+		{"publish time without a time", "INSERT INTO publish_times VALUES ('npm', 'p', '1', '', NULL, 1)", "NOT NULL"},
+		{"publish time of an unknown type", "INSERT INTO publish_times VALUES ('gem', 'p', '1', '', 1, 1)", "CHECK"},
+		{"changed publish time", "UPDATE publish_times SET published_at = 0", "never changed"},
+		{"deleted publish time", "DELETE FROM publish_times", "never deleted"},
+		{"replaced publish time", "INSERT OR REPLACE INTO publish_times VALUES ('npm', 'left-pad', '1.3.0', '', 0, 3)",
+			"never replaced"},
+	}
+}
+
+func constraintCases() []struct{ name, stmt, want string } {
+	return append(recordConstraintCases(), []struct{ name, stmt, want string }{
 		{"use of an unknown blob", "INSERT INTO blob_uses VALUES ('npm-main', '" + hexB + "', 1, 1)", "FOREIGN KEY"},
 		{"blob in use", "DELETE FROM blobs", "FOREIGN KEY"},
 		{"second pin of a package", "INSERT INTO pins (mirror, package, pinned_by, pinned_at) " +
@@ -231,5 +249,5 @@ func constraintCases() []struct{ name, stmt, want string } {
 			"'user', 1, 100)", "FOREIGN KEY"},
 		{"longer session", "UPDATE sessions SET expires_at = 1000", "never changes"},
 		{"setting changed by nobody", "INSERT INTO settings VALUES ('cache.mode', 'on', '', '', '', 1)", "CHECK"},
-	}
+	}...)
 }

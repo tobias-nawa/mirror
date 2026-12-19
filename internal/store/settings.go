@@ -24,7 +24,8 @@ type Setting struct {
 	// for every setting and leaves that rule to the caller.
 	Reason string
 	Owner  string
-	// ChangedBy is the user or token that saved the value, and ChangedAt the time from the command.
+	// ChangedBy is the user or token that saved the value, or local:<user> for a command on the host, named by the
+	// operating system user of the local socket (decision 0034). ChangedAt is the time from the command.
 	ChangedBy string
 	ChangedAt time.Time
 }

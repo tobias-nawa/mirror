@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -25,9 +27,7 @@ func backupPath(path string, from int, at time.Time) string {
 // backup writes a copy of the database next to it, before the first pending migration (decision 0030). SQLite
 // writes the copy with VACUUM INTO through the encrypting VFS of the database, so the copy is encrypted with the
 // same key. No code opens the database file itself: closing such a handle would drop the locks of the process
-// (issue #24). Backups are never deleted by mirror.
-//
-// TODO(#103): keep a set number of backups, as decision 0030 asks, once the concept names the number.
+// (issue #24). Then only the newest keepBackups backups stay.
 func (s *Store) backup(ctx context.Context, from int) error {
 	target := backupPath(s.path, from, time.Now())
 	name := filepath.Base(target)
@@ -45,7 +45,63 @@ func (s *Store) backup(ctx context.Context, from int) error {
 		return errors.Join(fmt.Errorf("backup %s before the migration: %w; no migration ran", name, err),
 			pathless(os.Remove(target)))
 	}
+	if err := pruneBackups(s.path, keepBackups); err != nil {
+		return fmt.Errorf("remove old backups of %s: %w; no migration ran", s.name, err)
+	}
 	return nil
+}
+
+// keepBackups is how many backups of the database stay, so the way back covers the last three upgrades and the
+// disk holds three copies of the database at most.
+//
+// TODO(#103): make the number a setting.
+const keepBackups = 3
+
+// pruneBackups removes every backup of the database at path but the newest keep. It touches only files whose names
+// backupPath would write, and orders them by the time in the name.
+func pruneBackups(path string, keep int) error {
+	dir, base := filepath.Split(path)
+	entries, err := os.ReadDir(filepath.Clean(dir))
+	if err != nil {
+		return pathless(err)
+	}
+	var names []string
+	for _, e := range entries {
+		if _, ok := backupTime(base, e.Name()); ok && e.Type().IsRegular() {
+			names = append(names, e.Name())
+		}
+	}
+	if len(names) <= keep {
+		return nil
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		ta, _ := backupTime(base, a)
+		tb, _ := backupTime(base, b)
+		return ta.Compare(tb)
+	})
+	var errs []error
+	for _, n := range names[:len(names)-keep] {
+		errs = append(errs, pathless(os.Remove(filepath.Join(dir, n))))
+	}
+	return errors.Join(errs...)
+}
+
+// backupTime reads the time from the name of a backup of the database file base, as backupPath writes it.
+func backupTime(base, name string) (time.Time, bool) {
+	rest, ok := strings.CutPrefix(name, base+".schema-")
+	if !ok {
+		return time.Time{}, false
+	}
+	rest, ok = strings.CutSuffix(rest, ".backup")
+	if !ok {
+		return time.Time{}, false
+	}
+	version, stamp, ok := strings.Cut(rest, ".")
+	if !ok || version == "" || strings.Trim(version, "0123456789") != "" {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(backupTimeFormat, stamp)
+	return t, err == nil
 }
 
 func (s *Store) writeBackup(ctx context.Context, target string) error {

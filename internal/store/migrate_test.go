@@ -11,9 +11,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
 // testMigrations numbers sqls from 1, as loadMigrations would.
@@ -354,5 +356,72 @@ func TestFailedBackupLeavesNoFile(t *testing.T) {
 	}
 	if got := backups(t, dir); len(got) != 0 {
 		t.Errorf("a failed backup left %v", got)
+	}
+}
+
+func TestPruneBackups(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mirror.db")
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	var made []string
+	// Written out of order, and with schema versions that do not follow the time, so only the time can sort them.
+	for i, day := range []int{3, 1, 5, 2, 4} {
+		name := backupPath(path, 10-i, base.AddDate(0, 0, day))
+		made = append(made, filepath.Base(name))
+		if err := os.WriteFile(name, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	others := []string{"mirror.db", "mirror.db.schema-1.backup", "mirror.db.schema-x.20261201T000000.000000000Z.backup",
+		"mirror.db.schema-1.yesterday.backup", "other.db.schema-1.20261201T000000.000000000Z.backup", "notes.txt"}
+	for _, n := range others {
+		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := pruneBackups(path, 3); err != nil {
+		t.Fatal(err)
+	}
+	// The backups of days 3, 5, and 4 stay; days 1 and 2 go. No other file is touched.
+	want := append([]string{made[0], made[2], made[4]}, others...)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.Name())
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("left %v, want %v", got, want)
+	}
+	if err := pruneBackups(filepath.Join(dir, "missing", "mirror.db"), 3); err == nil {
+		t.Error("pruneBackups in a missing folder passed")
+	}
+}
+
+func TestBackupsKeepTheNewestThree(t *testing.T) {
+	s, dir := rawStore(t)
+	ctx := context.Background()
+	sqls := []string{createA}
+	if err := s.migrate(ctx, testMigrations(sqls...), testOptions); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5 {
+		sqls = append(sqls, "CREATE TABLE t"+string(rune('0'+i))+" (v INTEGER);")
+		if err := s.migrate(ctx, testMigrations(sqls...), testOptions); err != nil {
+			t.Fatal(err)
+		}
+	}
+	found := backups(t, dir)
+	if len(found) != keepBackups {
+		t.Fatalf("backups %v, want %d", found, keepBackups)
+	}
+	for _, f := range found {
+		if strings.Contains(f, ".schema-1.") || strings.Contains(f, ".schema-2.") {
+			t.Errorf("an old backup stayed: %s", filepath.Base(f))
+		}
 	}
 }

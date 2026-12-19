@@ -3,6 +3,10 @@
 
 // Package store holds mirror's state in one SQLite database file that is encrypted with a key from a separate key
 // file (decision 0032, decision 0041).
+//
+// Hash records and publish times do not depend on the upstream: one name and version of a package type has one set
+// of bytes and one publish time across every mirror of that type. A mirror whose upstream serves other bytes under
+// that name and version is blocked with hash-mismatch.
 package store
 
 import (
