@@ -94,6 +94,9 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 | Machine API token | user API, admin API, metrics port | any scopes except `exemptions.approve` and `packages.release` | nobody; it has a name such as `siem-export` | an admin, or the command line |
 
 - A personal token never does more than its owner may do at that moment, and stops working when the owner is disabled.
+  Disabling a user revokes every token of the user and ends the user's sessions; enabling the user again restores
+  none of them, so a token that leaked with the account stays dead.
+- A user whose password an admin set creates and rotates no token until the user has changed that password.
 - The scopes decide what an API token does, on both APIs. The user API has routes only for `packages.read` and
   `exemptions.request`, so any other scope does nothing there. On the admin API a token does what its scopes say and
   no more: a token with only those two scopes gets only those two things, also on the admin port.
@@ -108,7 +111,7 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 | Sent | in the `Authorization` header, as a bearer token or as the password of HTTP Basic authentication; never as a query parameter. With Basic the user name is not checked; client snippets write `token`. The repository port also accepts a header that holds the token alone, when the value has the token format above | addresses with their query end up in logs and proxies; some package clients only know Basic, and cargo sends the token as the whole header value |
 | Expiry | every token expires: after 90 days unless a lifetime is given (`auth.token_expiry`), after 365 days at most (`auth.token_max_expiry`). An alert comes 14 days before a machine token expires | a forgotten token stops working by itself; an expired token fails closed and stops the builds that use it |
 | Rotation | by the owner, or by an admin for a machine token; creates a successor with the same name, scopes, and owner; the old token works for 24 more hours (`auth.token_rotation_overlap`, 7 days at most), then it is revoked | a pipeline changes its secret without a failed build |
-| Revocation | by the owner or an admin; in effect from the next request. Expired and revoked tokens stay in the list with their id | a leak is closed without a restart, and a later use shows up in the audit log under the right name |
+| Revocation | by the owner or an admin; in effect from the next request. It also revokes the tokens before it that still work in the overlap of their rotation. Expired and revoked tokens stay in the list with their id | a leak is closed without a restart, and a later use shows up in the audit log under the right name |
 
 What a leaked token can do at most, until it is revoked or expires (every use is in the audit log with its id):
 
@@ -213,6 +216,7 @@ It logs in on the admin port only.
 | Limits | a session lasts 1 hour at most, 15 minutes idle, so the account is not used for daily work; failed attempts get the same waits and the same limit of 100 as a local account |
 | Record and alert | every attempt is in the audit log with the client address and the result, and every attempt, failed or not, raises an alert, so a use that nobody planned is seen at once |
 | Rotation | by an admin, or by the command line on the host when the secret is lost; the new secret is shown once. Rotate after every use: a used secret has left the safe |
+| Tokens | it creates no token, personal or machine: the account is for an emergency session of 1 hour at most, and a token would outlive the rotation of its secret |
 
 ## Sessions
 
@@ -299,7 +303,7 @@ Every case below, and every login, logout, and change to a user, role, or token,
 | Provider not reachable, discovery `issuer` differs, or an ID token fails a check | that OIDC login is refused with the reason; everything else keeps running |
 | Session expired, unknown, or created on the other port | the login page of that port |
 | Reader or developer logs in on the admin port | refused after the password or the OIDC login was checked: `this account has no admin role; use the user web UI` |
-| Disabled user | sessions and personal tokens end with the next request |
+| Disabled user | sessions end and personal tokens are revoked at once; enabling the user restores neither |
 | The database cannot be read while a credential is checked | the request is refused with `503`, never let through |
 
 ## Open decisions

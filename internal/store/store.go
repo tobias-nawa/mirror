@@ -11,6 +11,7 @@ package store
 
 import (
 	"context"
+	"crypto/cipher"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -58,6 +59,8 @@ const sqliteNotADB = 26
 type Store struct {
 	db  *sql.DB
 	vfs io.Closer
+	// seal encrypts secret fields (decision 0032).
+	seal cipher.AEAD
 	// path is the database file, for the backup next to it; name is its base name, for errors.
 	path, name string
 }
@@ -111,6 +114,11 @@ func open(path, keyFile string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	seal, err := newFieldSealer(key)
+	if err != nil {
+		clear(key)
+		return nil, err
+	}
 	name, vfs, err := xts.Register("", key)
 	clear(key)
 	if err != nil {
@@ -126,7 +134,7 @@ func open(path, keyFile string) (*Store, error) {
 	db.SetMaxOpenConns(maxConns)
 	db.SetMaxIdleConns(maxConns)
 	db.SetConnMaxIdleTime(connMaxIdleTime)
-	s := &Store{db: db, vfs: vfs, path: path, name: filepath.Base(path)}
+	s := &Store{db: db, vfs: vfs, seal: seal, path: path, name: filepath.Base(path)}
 	if err := s.check(s.name); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
