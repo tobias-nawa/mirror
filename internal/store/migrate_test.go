@@ -11,11 +11,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/tobias-nawa/mirror/internal/fileperm"
 )
 
 // testMigrations numbers sqls from 1, as loadMigrations would.
@@ -31,7 +34,6 @@ func testMigrations(sqls ...string) []migration {
 // rawStore opens a database without a migration, so a test can run its own.
 func rawStore(t *testing.T) (*Store, string) {
 	t.Helper()
-	skipOnWindows(t)
 	dir := t.TempDir()
 	s, err := open(filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	if err != nil {
@@ -297,12 +299,15 @@ func TestBackupBeforeMigration(t *testing.T) {
 // holds the state before the migration.
 func checkBackup(t *testing.T, path, keyFile string) {
 	t.Helper()
-	info, err := os.Stat(path)
+	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Errorf("the backup has mode %04o, want 0600", perm)
+	if err := fileperm.Check(f); err != nil {
+		t.Errorf("the backup is not private: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -331,8 +336,8 @@ func TestFailedBackupStopsMigration(t *testing.T) {
 	if err := s.migrate(ctx, testMigrations(createA), testOptions); err != nil {
 		t.Fatal(err)
 	}
-	if os.Geteuid() == 0 {
-		t.Skip("root writes into a folder without write rights")
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("Windows and root write into a folder without write rights")
 	}
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)

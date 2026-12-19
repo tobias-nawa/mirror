@@ -15,15 +15,15 @@ Adding a dependency needs an accepted issue, a pin, a row here, and a
 | `modernc.org/libc` | `go.mod`, `go.sum` | BSD-3-Clause; carries code under MIT and BSD-3-Clause | C library in Go, required by `modernc.org/sqlite` |
 | `modernc.org/mathutil` | `go.mod`, `go.sum` | BSD-3-Clause | required by `modernc.org/libc` |
 | `modernc.org/memory` | `go.mod`, `go.sum` | BSD-3-Clause | memory allocator, required by `modernc.org/libc` |
-| `golang.org/x/sys` | `go.mod`, `go.sum` | BSD-3-Clause | system calls, required by `modernc.org/sqlite` and `modernc.org/libc` |
+| `golang.org/x/sys` | `go.mod`, `go.sum` | BSD-3-Clause | access control lists on Windows ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)); system calls, required by `modernc.org/sqlite` and `modernc.org/libc` |
 | `github.com/dustin/go-humanize` | `go.mod`, `go.sum` | MIT | required by `modernc.org/libc` |
 | `github.com/remyoudompheng/bigfft` | `go.mod`, `go.sum` | BSD-3-Clause | required by `modernc.org/mathutil` |
 | `github.com/google/uuid` | `go.mod`, `go.sum` | BSD-3-Clause | required by `modernc.org/libc`, Linux and macOS only |
 | `github.com/mattn/go-isatty` | `go.mod`, `go.sum` | MIT | required by `modernc.org/libc`, macOS and Windows only |
 | `github.com/ncruces/go-strftime` | `go.mod`, `go.sum` | MIT | required by `modernc.org/libc`, macOS and Windows only |
 
-The third-party modules in the binary are the database driver and the modules it requires. `go.sum` pins each by
-hash, and the go command checks each against the Go checksum database.
+The third-party modules in the binary are the database driver, `golang.org/x/sys`, and the modules the driver
+requires. `go.sum` pins each by hash, and the go command checks each against the Go checksum database.
 
 ## Development tools
 

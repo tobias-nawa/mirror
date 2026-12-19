@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/tobias-nawa/mirror/internal/fileperm"
 )
 
 // maxSecretSize is the largest secret file. A token or a password has some hundred bytes; 64 KiB also holds a
@@ -129,13 +131,29 @@ func openFile(path string, private bool) (*os.File, string) {
 	case !info.Mode().IsRegular():
 		msg = "the path is not a regular file. Name a file."
 	case private:
-		msg = privateMode(info)
+		msg = privateMode(fileperm.Check(f))
 	}
 	if msg != "" {
 		f.Close()
 		return nil, msg
 	}
 	return f, ""
+}
+
+// privateMode turns the result of fileperm.Check into a finding. Only the user who runs mirror may hold a secret or a
+// private key (docs/concepts/07-configuration.md, Secrets).
+func privateMode(err error) string {
+	var pe *fileperm.Error
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &pe) && pe.Owner:
+		return msgOwner
+	case errors.As(err, &pe):
+		return msgOpen
+	default:
+		return msgUnchecked
+	}
 }
 
 // reason returns the cause of a file error without the path, which the finding does not repeat.

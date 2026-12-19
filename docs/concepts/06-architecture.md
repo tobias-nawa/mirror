@@ -14,6 +14,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 
 | Package | Owns | Must not |
 |---|---|---|
+| `fileperm` | the check that a private file, such as a key file, the database file, or a secret file, is open to the user mirror runs as only: the file mode and the owner on Linux and macOS, the owner and the access control list on Windows ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)); creating such a file | take a path for the check: it checks an open file, so the file cannot be swapped between the check and the read |
 | `config` | reading and checking the config file, the built-in defaults | read the database, open a connection, print the value of a secret |
 | `store` | the database: schema, every query, encryption of secret fields; the migration files inside the binary, the table of applied migrations, and the backup before a migration ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)) | offer a way to change or delete an audit entry |
 | `blob` | the storage folder (`storage.dir`): files named by the sha256 of their content, temporary file, hash, rename, check before every read, eviction, quarantine | take a file name or a path from a caller |
@@ -63,8 +64,9 @@ row. Every row names only rows above it, so the table has no cycle.
 
 | Package | May import | Attack or failure the row prevents |
 |---|---|---|
-| `config` | nothing | |
-| `store` | nothing | |
+| `fileperm` | nothing | two checks of file rights that disagree: the config check passes a key file that the start refuses, or the other way round |
+| `config` | `fileperm` | |
+| `store` | `fileperm` | |
 | `blob` | nothing | |
 | `upstream` | nothing | |
 | `archive` | nothing | an archive reader that runs on hostile input gets a path to the disk, the network, or the database. Only `service` imports it. |

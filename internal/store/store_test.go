@@ -11,11 +11,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/tobias-nawa/mirror/internal/fileperm"
 	"modernc.org/sqlite/vfs/xts"
 )
 
@@ -24,7 +24,7 @@ const marker = "plain text that must not reach the disk"
 // testOptions are the options of Open in the tests: the migrations run at start.
 var testOptions = Options{Version: "test"}
 
-// writeKey writes a new random key file with mode 0600 and returns its path.
+// writeKey writes a new random key file and returns its path.
 func writeKey(t *testing.T, dir, name string) string {
 	t.Helper()
 	key := make([]byte, xts.KeySize)
@@ -32,24 +32,28 @@ func writeKey(t *testing.T, dir, name string) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, key, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writePrivate(t, path, key)
 	return path
 }
 
-// skipOnWindows skips a test that needs Open to accept a key file: on Windows, Open refuses every key file until
-// issue #121.
-func skipOnWindows(t *testing.T) {
+// writePrivate writes a new file that only the user who runs the test can read: mode 0600, and on Windows an access
+// list for that user, SYSTEM, and Administrators, whatever the temp folder gives.
+func writePrivate(t *testing.T, path string, data []byte) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("Open refuses every key file on Windows until issue #121")
+	f, err := fileperm.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func mustOpen(t *testing.T, path, keyFile string) *Store {
 	t.Helper()
-	skipOnWindows(t)
 	s, err := Open(path, keyFile, testOptions)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -156,7 +160,6 @@ func TestWrongKey(t *testing.T) {
 }
 
 func TestForeignDatabase(t *testing.T) {
-	skipOnWindows(t)
 	dir := t.TempDir()
 	keyFile := writeKey(t, dir, "database.key")
 	path := filepath.Join(dir, "other.db")
@@ -168,6 +171,9 @@ func TestForeignDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The driver would create the file with the mode of the umask or the access list of the folder, which Open would
+	// refuse first, so the file exists before the driver writes it.
+	writePrivate(t, path, nil)
 	db, err := sql.Open("sqlite", path+"?vfs="+name)
 	if err != nil {
 		t.Fatal(err)
@@ -176,10 +182,6 @@ func TestForeignDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := errors.Join(db.Close(), vfs.Close()); err != nil {
-		t.Fatal(err)
-	}
-	// The driver creates the file with the mode of the umask, which Open would refuse first.
-	if err := os.Chmod(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -194,9 +196,7 @@ func TestRefusedKeyFile(t *testing.T) {
 	short := filepath.Join(dir, "short.key")
 	long := filepath.Join(dir, "long.key")
 	for path, size := range map[string]int{short: xts.KeySize - 1, long: xts.KeySize + 1} {
-		if err := os.WriteFile(path, make([]byte, size), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writePrivate(t, path, make([]byte, size))
 	}
 	link := filepath.Join(dir, "link.key")
 	if err := os.Symlink(writeKey(t, dir, "target.key"), link); err != nil {
@@ -205,23 +205,17 @@ func TestRefusedKeyFile(t *testing.T) {
 	}
 	cases := []struct {
 		name, keyFile, want string
-		// afterRights is true for a check that runs after the check of the rights, which refuses every file on
-		// Windows.
-		afterRights bool
 	}{
-		{"missing", filepath.Join(dir, "missing.key"), "key file missing.key: ", false},
-		{"short", short, "has 31 bytes", true},
-		{"long", long, "has 33 bytes", true},
-		{"folder", dir, "not a regular file", false},
-		{"link", link, "symbolic link", false},
+		{"missing", filepath.Join(dir, "missing.key"), "key file missing.key: "},
+		{"short", short, "has 31 bytes"},
+		{"long", long, "has 33 bytes"},
+		{"folder", dir, "not a regular file"},
+		{"link", link, "symbolic link"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			if c.keyFile == "" {
 				t.Skip("no symbolic link")
-			}
-			if c.afterRights {
-				skipOnWindows(t)
 			}
 			db := filepath.Join(t.TempDir(), "mirror.db")
 			_, err := Open(db, c.keyFile, testOptions)
@@ -246,8 +240,23 @@ func TestPathWithQuestionMark(t *testing.T) {
 	}
 }
 
+// TestDatabaseFileIsPrivate checks the database file that Open creates as Open checks an existing one: on Windows it
+// has an access list for the user, SYSTEM, and Administrators only, whatever the temp folder gives.
+func TestDatabaseFileIsPrivate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mirror.db")
+	mustClose(t, mustOpen(t, path, writeKey(t, dir, "database.key")))
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := fileperm.Check(f); err != nil {
+		t.Errorf("Check of the new database file: %v", err)
+	}
+}
+
 func TestCreateFileError(t *testing.T) {
-	skipOnWindows(t)
 	dir := t.TempDir()
 	key := writeKey(t, dir, "database.key")
 	_, err := Open(filepath.Join(dir, "missing", "mirror.db"), key, testOptions)

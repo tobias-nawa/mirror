@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tobias-nawa/mirror/internal/fileperm"
 )
 
 // backupTimeFormat names a backup by the UTC time it was written. Nanoseconds keep two attempts within one second
@@ -32,9 +34,10 @@ func backupPath(path string, from int, at time.Time) string {
 func (s *Store) backup(ctx context.Context, from int) (string, error) {
 	target := backupPath(s.path, from, time.Now())
 	name := filepath.Base(target)
-	// The file exists before SQLite writes it, so it has mode 0600 from the start. VACUUM INTO accepts an empty file
+	// The file exists before SQLite writes it, so it is private from the start: mode 0600, or on Windows an access
+	// list for the user mirror runs as, SYSTEM, and Administrators. VACUUM INTO accepts an empty file
 	// (https://www.sqlite.org/lang_vacuum.html#vacuuminto).
-	f, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := fileperm.Create(target)
 	if err != nil {
 		return "", fmt.Errorf("backup %s before the migration: %w; no migration ran", name, pathless(err))
 	}

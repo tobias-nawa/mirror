@@ -100,7 +100,6 @@ func TestSettingRefusesInput(t *testing.T) {
 
 // TestSettingsOnAClosedStore covers the errors of a database that cannot be read.
 func TestSettingsOnAClosedStore(t *testing.T) {
-	skipOnWindows(t)
 	s, _ := rawStore(t)
 	if err := s.db.Close(); err != nil {
 		t.Fatal(err)

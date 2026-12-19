@@ -35,7 +35,6 @@ func TestOpenAppliesTheSchema(t *testing.T) {
 }
 
 func TestOpenRefuses(t *testing.T) {
-	skipOnWindows(t)
 	cases := []struct {
 		name string
 		// prepare changes the database after the schema was applied; nil leaves a new, empty file.
