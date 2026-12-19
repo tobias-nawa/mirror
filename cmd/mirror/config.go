@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/fileperm"
 )
 
 // configEnv names the config file when --config is not given (docs/concepts/07-configuration.md). mirror looks in no
@@ -104,11 +105,11 @@ func configInit(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// writeNew creates path with mode 0600 and writes it with write. O_EXCL: it never overwrites a file, also not one
-// that appears between a check and the write. When the write or the close fails, it removes the file, so no half
-// written config file is left behind.
+// writeNew creates path and writes it with write: with mode 0600, and on Windows with an access list for the user,
+// SYSTEM, and Administrators only. It never overwrites a file, also not one that appears between a check and the
+// write. When the write or the close fails, it removes the file, so no half written config file is left behind.
 func writeNew(path string, write func(io.Writer) error) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := fileperm.Create(path)
 	if err != nil {
 		return err
 	}
