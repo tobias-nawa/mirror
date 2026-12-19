@@ -4,9 +4,12 @@
 package feed
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -16,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/fileperm"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -34,6 +38,9 @@ type bucket struct {
 	stamp time.Time
 	// onServe, when set, runs before every answer, with the path.
 	onServe func(path string)
+	// stale holds records that all.zip has in another state than the list, by directory and id. A nil body leaves
+	// the record out of the archive.
+	stale map[string]map[string]*bucketRecord
 }
 
 type bucketRecord struct {
@@ -67,6 +74,10 @@ func (b *bucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir, name, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	if name == "all.zip" {
+		_, _ = w.Write(b.archive(dir))
+		return
+	}
 	if name == "modified_id.csv" {
 		stamp := b.stamp.Format(http.TimeFormat)
 		if r.Header.Get("If-Modified-Since") == stamp {
@@ -83,6 +94,39 @@ func (b *bucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = w.Write([]byte(rec.body))
+}
+
+// archive builds all.zip of dir from its records and the stale states.
+func (b *bucket) archive(dir string) []byte {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	ids := slices.Sorted(maps.Keys(b.records[dir]))
+	for _, id := range ids {
+		rec := b.records[dir][id]
+		if s, ok := b.stale[dir][id]; ok {
+			if s == nil {
+				continue
+			}
+			rec = *s
+		}
+		fw, _ := zw.Create(id + ".json")
+		_, _ = fw.Write([]byte(rec.body))
+	}
+	_ = zw.Close()
+	return buf.Bytes()
+}
+
+// setStale makes all.zip of dir hold rec for id in place of the record of the list; nil leaves the record out.
+func (b *bucket) setStale(dir, id string, rec *bucketRecord) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stale == nil {
+		b.stale = map[string]map[string]*bucketRecord{}
+	}
+	if b.stale[dir] == nil {
+		b.stale[dir] = map[string]*bucketRecord{}
+	}
+	b.stale[dir][id] = rec
 }
 
 // list builds modified_id.csv of dir, newest first.
@@ -168,12 +212,19 @@ type env struct {
 	mu     sync.Mutex
 	now    time.Time
 	marks  []store.QuarantineMark
-	feed   *Feed
+	runs   []Result
+	// auditErr and markErr, when set, fail every Updated and Marked call.
+	auditErr, markErr error
+	feed              *Feed
+	tmp               string
 }
 
 func newEnv(t *testing.T, types ...string) *env {
 	t.Helper()
-	e := &env{t: t, st: newStore(t), now: testNow}
+	e := &env{t: t, st: newStore(t), now: testNow, tmp: filepath.Join(t.TempDir(), "tmp")}
+	if err := fileperm.MkdirAll(e.tmp); err != nil {
+		t.Fatal(err)
+	}
 	e.bucket, e.srv = newBucket(t)
 	e.feed = e.open(types...)
 	return e
@@ -191,7 +242,8 @@ func (e *env) open(types ...string) *Feed {
 
 func (e *env) options(types ...string) Options {
 	return Options{Store: e.st, Client: e.srv.Client(), BaseURL: e.srv.URL + "/", Types: types,
-		MaxAge: 24 * time.Hour, Marked: e.marked, Now: e.clock, Workers: 3, Logger: slog.New(slog.DiscardHandler)}
+		MaxAge: 24 * time.Hour, Audit: e, TempDir: e.tmp, Now: e.clock, Workers: 3,
+		Logger: slog.New(slog.DiscardHandler)}
 }
 
 func (e *env) clock() time.Time {
@@ -206,9 +258,31 @@ func (e *env) advance(d time.Duration) {
 	e.now = e.now.Add(d)
 }
 
-func (e *env) marked(_ context.Context, _ *store.Agreed, m store.QuarantineMark) error {
+// Updated records the result of an update, as the core writes its audit log entry.
+func (e *env) Updated(_ context.Context, r Result) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.runs = append(e.runs, r)
+	return e.auditErr
+}
+
+// lastRun returns the result of the last update.
+func (e *env) lastRun() Result {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.runs) == 0 {
+		return Result{}
+	}
+	return e.runs[len(e.runs)-1]
+}
+
+// Marked records a new quarantine mark, as the core writes its audit log entry.
+func (e *env) Marked(_ context.Context, _ *store.Agreed, m store.QuarantineMark) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.markErr != nil {
+		return e.markErr
+	}
 	e.marks = append(e.marks, m)
 	return nil
 }

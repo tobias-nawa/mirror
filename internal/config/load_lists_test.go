@@ -134,20 +134,23 @@ func TestLoadOIDCAndAuth(t *testing.T) {
 		{"unknown auth key", "[auth]\nsession = \"1h\"", "m.toml:3:1: unknown key."},
 		{"feed zero", "[feed]\nmax_age = \"0\"", `feed.max_age must be at least "1m".`},
 		{"feed unknown key", "[feed]\nage = \"1h\"", "unknown key."},
+		{"feed archive small", "[feed]\nmax_archive_size = \"10MB\"", `feed.max_archive_size must be at least "100MB".`},
+		{"feed changed zero", "[feed]\nmax_changed_records = 0", "feed.max_changed_records must be from 1 to 1000000."},
 		{"update string", "[update]\ncheck = \"no\"", "check is a string and must be a boolean."},
 	})
 	s := mustLoad(t, urls+issuer+"client_secret = \"env:MIRROR_OIDC_CLIENT_SECRET\"\n"+
 		"private_host = \"login.example.com\"\nprivate_host_reason = \"internal provider\"\n"+
 		"private_host_owner = \"bob\"\nca_file = \"/etc/ca.pem\"\nscopes = [\"openid\", \"groups\"]\n"+
 		roles+"\"mirror-security\" = \"security-admin\"\n[auth]\ntoken_expiry = \"30d\"\ntoken_max_expiry = \"30d\"\n"+
-		"local_accounts = false\npassword_min_length = 20\n[feed]\nmax_age = \"12h\"\n[update]\ncheck = false\n")
+		"local_accounts = false\npassword_min_length = 20\n[feed]\nmax_age = \"12h\"\nmax_archive_size = \"2GiB\"\nmax_changed_records = 20\n[update]\ncheck = false\n")
 	o := s.OIDC
 	if o.ClientSecret.String() != "env:MIRROR_OIDC_CLIENT_SECRET" || o.RoleMap["mirror-security"] != "security-admin" ||
 		len(o.Scopes) != 2 || o.CAFile == "" {
 		t.Errorf("oidc = %+v", o)
 	}
 	if s.Auth.TokenMaxExpiry != 30*day || s.Auth.LocalAccounts || s.Auth.PasswordMinLength != 20 ||
-		s.Feed.MaxAge != 12*time.Hour || s.Update.Check {
+		s.Feed.MaxAge != 12*time.Hour || s.Feed.MaxArchiveSize != 2<<30 || s.Feed.MaxChangedRecords != 20 ||
+		s.Update.Check {
 		t.Errorf("auth = %+v, feed = %+v", s.Auth, s.Feed)
 	}
 	// With the web UIs off, OIDC needs no public_url.

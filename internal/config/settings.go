@@ -248,6 +248,11 @@ type Auth struct {
 // Feed is the table [feed].
 type Feed struct {
 	MaxAge time.Duration `key:"max_age"`
+	// MaxArchiveSize bounds the archive of one package type that the first update downloads.
+	MaxArchiveSize Size `key:"max_archive_size"`
+	// MaxChangedRecords is the most changed records an update fetches one by one; with more, it downloads the
+	// archive of the package type again.
+	MaxChangedRecords int `key:"max_changed_records"`
 }
 
 // Update is the table [update].

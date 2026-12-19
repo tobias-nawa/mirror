@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -24,7 +25,10 @@ func TestNewRefuses(t *testing.T) {
 	}{
 		{"no store", func(o *Options) { o.Store = nil }},
 		{"no client", func(o *Options) { o.Client = nil }},
-		{"no audit function", func(o *Options) { o.Marked = nil }},
+		{"no audit log", func(o *Options) { o.Audit = nil }},
+		{"no temp folder", func(o *Options) { o.TempDir = "" }},
+		{"missing temp folder", func(o *Options) { o.TempDir = filepath.Join(o.TempDir, "missing") }},
+		{"negative archive size", func(o *Options) { o.MaxArchiveSize = -1 }},
 		{"no maximum age", func(o *Options) { o.MaxAge = 0 }},
 		{"negative interval", func(o *Options) { o.Interval = -time.Second }},
 		{"negative time limit", func(o *Options) { o.UpdateTimeout = -time.Second }},
@@ -40,15 +44,16 @@ func TestNewRefuses(t *testing.T) {
 }
 
 func TestNewDefaults(t *testing.T) {
-	st := newStore(t)
-	f, err := New(context.Background(), Options{Store: st, Client: http.DefaultClient, MaxAge: time.Hour,
-		Marked: func(context.Context, *store.Agreed, store.QuarantineMark) error { return nil }})
+	e := newEnv(t)
+	f, err := New(context.Background(), Options{Store: e.st, Client: http.DefaultClient, MaxAge: time.Hour,
+		Audit: e, TempDir: e.tmp})
 	if err != nil {
 		t.Fatal(err)
 	}
 	o := f.opts
 	if o.BaseURL != DefaultBaseURL || o.Interval != DefaultInterval || o.UpdateTimeout != DefaultUpdateTimeout ||
-		o.Workers != DefaultWorkers || o.Now == nil || o.Logger == nil {
+		o.Workers != DefaultWorkers || o.Now == nil || o.Logger == nil || o.MaxArchiveSize != DefaultMaxArchiveSize ||
+		o.MaxChanged != DefaultMaxChanged {
 		t.Errorf("defaults not applied: %+v", o)
 	}
 	// Without a type that has an OSV ecosystem, nothing is read and nothing is missing.
@@ -71,7 +76,7 @@ func TestNewReadError(t *testing.T) {
 }
 
 func TestNewClient(t *testing.T) {
-	c, err := NewClient()
+	c, err := NewClient(DefaultMaxArchiveSize)
 	if err != nil || c == nil {
 		t.Fatalf("NewClient = %v, %v", c, err)
 	}
@@ -173,13 +178,14 @@ func TestStoreErrorsDuringUpdate(t *testing.T) {
 func TestStoredEntryRoundTrip(t *testing.T) {
 	in := Entry{ID: "MAL-1", Type: "npm", Versions: []string{"1.0.0"},
 		Ranges: []Range{{Type: RangeSemver, Events: []Event{{Kind: Introduced, Version: "0"}}}}}
-	out, err := decodeEntry("npm", store.FeedMatch{ID: "MAL-1", Data: encodeEntry(in)})
-	if err != nil || out.ID != in.ID || len(out.Versions) != 1 || len(out.Ranges) != 1 || out.Err != nil {
-		t.Fatalf("round trip = %+v, %v", out, err)
+	out, unreadable, err := decodeEntry("npm", store.FeedMatch{ID: "MAL-1", Data: encodeEntry(in, false)})
+	if err != nil || unreadable || out.ID != in.ID || len(out.Versions) != 1 || len(out.Ranges) != 1 ||
+		out.Err != nil {
+		t.Fatalf("round trip = %+v, %v, %v", out, unreadable, err)
 	}
 	in.Err = errors.New("bad")
-	out, _ = decodeEntry("npm", store.FeedMatch{ID: "MAL-1", Data: encodeEntry(in)})
-	if out.Err == nil || out.Check("1.0.0") != NotEvaluated {
+	out, unreadable, _ = decodeEntry("npm", store.FeedMatch{ID: "MAL-1", Data: encodeEntry(in, true)})
+	if !unreadable || out.Err == nil || out.Check("1.0.0") != NotEvaluated {
 		t.Errorf("a failed element came back as %+v", out)
 	}
 }
@@ -204,7 +210,7 @@ func TestNameKey(t *testing.T) {
 // TestDatabaseFailsDuringUpdate closes the database while the export answers: after the list, the read of the stored
 // records fails; after a record, the write of the fetched records fails. Neither moves the read time.
 func TestDatabaseFailsDuringUpdate(t *testing.T) {
-	for _, path := range []string{"/npm/modified_id.csv", "/npm/MAL-2025-1.json"} {
+	for _, path := range []string{"/npm/modified_id.csv", "/npm/all.zip"} {
 		t.Run(path, func(t *testing.T) {
 			e := newEnv(t, "npm")
 			loadNPM(e)

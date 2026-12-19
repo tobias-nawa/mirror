@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 var (
@@ -55,9 +53,7 @@ func TestFirstLoad(t *testing.T) {
 	if a := e.lookup("npm", "chalk", "5.6.0"); !a.ReadAt.Equal(testNow) {
 		t.Errorf("ReadAt = %v, want the start of the update %v", a.ReadAt, testNow)
 	}
-	if n := e.bucket.count("/npm/GHSA-1.json"); n != 0 {
-		t.Errorf("a record that is not malware was fetched %d times", n)
-	}
+	checkFirstFetches(t, e)
 	// A type that is not read has no data; a type without an OSV ecosystem has none to miss.
 	wantStatus(t, e.lookup("pypi", "chalk", "5.6.0"), Unavailable)
 	if a := e.lookup("oci", "library/pause", "3.10"); a.Status != NotReported || !a.ReadAt.Equal(testNow) {
@@ -71,6 +67,22 @@ func TestFirstLoad(t *testing.T) {
 	wantStatus(t, e.lookup("npm", "chalk", "5.6.0"), NotReported)
 }
 
+// checkFirstFetches: the first update reads the archive and fetches no record one by one.
+func checkFirstFetches(t *testing.T, e *env) {
+	t.Helper()
+	if n := e.bucket.count("/npm/all.zip"); n != 1 {
+		t.Errorf("all.zip fetched %d times, want 1", n)
+	}
+	for _, id := range []string{"GHSA-1", "MAL-2025-1", "MAL-2025-2", "MAL-2025-3"} {
+		if n := e.bucket.count("/npm/" + id + ".json"); n != 0 {
+			t.Errorf("%s was fetched %d times", id, n)
+		}
+	}
+	if r := e.lastRun(); !r.Archive || r.Stored != 3 || r.Err != nil || r.Type != "npm" || !r.Start.Equal(testNow) {
+		t.Errorf("result of the first update: %+v", r)
+	}
+}
+
 func TestIncrementalUpdate(t *testing.T) {
 	e := newEnv(t, "npm")
 	loadNPM(e)
@@ -79,8 +91,8 @@ func TestIncrementalUpdate(t *testing.T) {
 	// An unchanged list is answered with 304, and nothing is fetched again.
 	e.advance(time.Hour)
 	e.mustUpdate()
-	if n := e.bucket.count("/npm/MAL-2025-1.json"); n != 1 {
-		t.Errorf("an unchanged record was fetched %d times", n)
+	if n := e.bucket.count("/npm/MAL-2025-1.json") + e.bucket.count("/npm/all.zip"); n != 1 {
+		t.Errorf("an unchanged list fetched %d records and archives, want only the first archive", n)
 	}
 	if a := e.lookup("npm", "chalk", "5.6.0"); !a.ReadAt.Equal(testNow.Add(time.Hour)) {
 		t.Errorf("a 304 did not move the read time: %+v", a)
@@ -92,8 +104,11 @@ func TestIncrementalUpdate(t *testing.T) {
 	e.bucket.put("npm", "MAL-2025-4", t3, "npm", "@scope/left", `"versions":["1.0.0"]`)
 	e.bucket.remove("npm", "MAL-2025-2")
 	e.mustUpdate()
-	for path, want := range map[string]int{"/npm/MAL-2025-1.json": 2, "/npm/MAL-2025-2.json": 1,
-		"/npm/MAL-2025-3.json": 1, "/npm/MAL-2025-4.json": 1} {
+	if r := e.lastRun(); r.Archive || r.Stored != 2 || r.Removed != 1 {
+		t.Errorf("result of the increment: %+v", r)
+	}
+	for path, want := range map[string]int{"/npm/MAL-2025-1.json": 1, "/npm/MAL-2025-2.json": 0,
+		"/npm/MAL-2025-3.json": 0, "/npm/MAL-2025-4.json": 1, "/npm/all.zip": 1} {
 		if n := e.bucket.count(path); n != want {
 			t.Errorf("%s fetched %d times, want %d", path, n, want)
 		}
@@ -158,12 +173,15 @@ func TestFirstLoadFails(t *testing.T) {
 	for i := range 2 * batchSize {
 		e.bucket.put("npm", fmt.Sprintf("MAL-2025-%d", i+10), t1, "npm", fmt.Sprintf("p%d", i), `"versions":["1.0.0"]`)
 	}
+	// The archive lacks one record, and its fetch fails.
+	e.bucket.setStale("npm", "MAL-2025-300", nil)
 	e.bucket.answer("/npm/MAL-2025-300.json", http.StatusServiceUnavailable, "")
 	if err := e.update(); err == nil || !strings.Contains(err.Error(), "status 503") {
 		t.Fatalf("Update = %v, want status 503", err)
 	}
-	// Without a complete read the data is unavailable, but what was stored still reports.
+	// Without a complete read the data is unavailable, but what the archive held reports.
 	wantStatus(t, e.lookup("npm", "express", "5.3.0"), Unavailable)
+	wantStatus(t, e.lookup("npm", "p0", "1.0.0"), Reported, "MAL-2025-10")
 	e.bucket.clear("/npm/MAL-2025-300.json")
 	e.mustUpdate()
 	wantStatus(t, e.lookup("npm", "p290", "1.0.0"), Reported, "MAL-2025-300")
@@ -171,6 +189,9 @@ func TestFirstLoadFails(t *testing.T) {
 	times, err := e.st.FeedRecordTimes(context.Background(), "npm")
 	if err != nil || len(times) != 2*batchSize {
 		t.Errorf("stored %d records, %v; want %d", len(times), err, 2*batchSize)
+	}
+	if n := e.bucket.count("/npm/MAL-2025-10.json"); n != 0 {
+		t.Errorf("a record of the archive was fetched %d times", n)
 	}
 }
 
@@ -224,21 +245,29 @@ func TestMarkFailureKeepsNoMark(t *testing.T) {
 	e := newEnv(t, "npm")
 	e.cache("npm", "chalk", "5.6.1", 2)
 	loadNPM(e)
-	opts := e.options("npm")
-	opts.Marked = func(context.Context, *store.Agreed, store.QuarantineMark) error { return errors.New("audit down") }
-	f, err := New(context.Background(), opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Update(context.Background()); err == nil || !strings.Contains(err.Error(), "audit down") {
-		t.Fatalf("Update = %v, want the error of the audit function", err)
+	e.markErr = errors.New("audit down")
+	if err := e.update(); err == nil || !strings.Contains(err.Error(), "audit down") {
+		t.Fatalf("Update = %v, want the error of the audit log", err)
 	}
 	if e.mark(2).Report != "" {
 		t.Error("a mark without its audit log entry was kept")
 	}
-	if a, _ := f.Lookup(context.Background(), "npm", "chalk", "5.6.0"); a.Status != Unavailable {
+	if a := e.lookup("npm", "chalk", "5.6.0"); a.Status != Unavailable {
 		t.Errorf("a failed check of the cache moved the read time: %+v", a)
 	}
+	if r := e.lastRun(); r.Err == nil {
+		t.Errorf("the audit log entry of the update has no error: %+v", r)
+	}
+}
+
+func TestUpdateAuditFailure(t *testing.T) {
+	e := newEnv(t, "npm")
+	loadNPM(e)
+	e.auditErr = errors.New("audit down")
+	if err := e.update(); err == nil || !strings.Contains(err.Error(), "audit log entry of the update") {
+		t.Fatalf("Update = %v, want the error of the audit log", err)
+	}
+	wantStatus(t, e.lookup("npm", "chalk", "5.6.0"), Unavailable)
 }
 
 func TestWithdrawnAndNotEvaluated(t *testing.T) {

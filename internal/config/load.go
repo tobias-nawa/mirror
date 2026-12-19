@@ -173,9 +173,15 @@ func (l *loader) agreedSettings(root tbl) {
 	l.loadOIDC(root)
 	l.loadAuth(root)
 	if r, ok := root.sub("feed"); ok {
-		r.keys("max_age")
+		r.keys("max_age", "max_archive_size", "max_changed_records")
 		// The smallest duration the file can write above "0".
 		r.duration("max_age", span{min: time.Minute}, &l.s.Feed.MaxAge)
+		// The smallest archive of a package type, NuGet, had 2.9 MB on 2026-12-19.
+		var archive *Size
+		if r.size("max_archive_size", 100*mB, &archive); archive != nil {
+			l.s.Feed.MaxArchiveSize = *archive
+		}
+		r.integer("max_changed_records", 1, 1000000, &l.s.Feed.MaxChangedRecords)
 	}
 	if r, ok := root.sub("update"); ok {
 		r.keys("check")

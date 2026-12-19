@@ -26,47 +26,82 @@ const maxListSize = 64 << 20
 // update of npm commit 226,000 times.
 const batchSize = 256
 
+// recordTimeout bounds the fetch of one record of at most MaxRecordSize bytes.
+const recordTimeout = time.Minute
+
 var errTooLarge = errors.New("the response is larger than its limit")
 
-// updateType reads the feed data of one package type: the list of its directory, every MAL record whose time in
-// the list differs from the stored one, and then the removal of the records the list no longer names. The read
-// time moves only when every step succeeded. Records fetched before a failure stay: each one is a newer state of
-// its record. Cached files are checked against the stored entries in every case.
+// updateType updates one package type, checks the cached files against the stored entries, and writes the audit
+// log entry. The read time moves only when all three succeeded.
 func (f *Feed) updateType(ctx context.Context, typ string) error {
-	dir := directories[typ]
-	start := f.opts.Now()
-	src, err := f.opts.Store.FeedSource(ctx, dir)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("feed: %w", err)
+	res := Result{Type: typ, Ecosystem: directories[typ], Start: f.opts.Now()}
+	modified, err := f.refresh(ctx, &res)
+	marked, markErr := f.quarantine(ctx, typ, res.Start)
+	res.Marked = marked
+	res.Err = errors.Join(err, markErr)
+	err = res.Err
+	if auditErr := f.opts.Audit.Updated(ctx, res); auditErr != nil {
+		err = errors.Join(err, fmt.Errorf("feed: the audit log entry of the update of %s: %w", res.Ecosystem, auditErr))
 	}
-	list, modified, err := f.fetchList(ctx, dir, src.ListModified)
 	if err != nil {
 		return err
 	}
-	var updateErr error
-	if list != nil {
-		updateErr = f.applyList(ctx, typ, list)
-	}
-	if err := f.quarantine(ctx, typ, start); err != nil {
-		return errors.Join(updateErr, err)
-	}
-	if updateErr != nil {
-		return updateErr
-	}
-	if err := f.opts.Store.PutFeedSource(ctx, store.FeedSource{Ecosystem: dir, ReadAt: start,
+	if err := f.opts.Store.PutFeedSource(ctx, store.FeedSource{Ecosystem: res.Ecosystem, ReadAt: res.Start,
 		ListModified: modified}); err != nil {
 		return fmt.Errorf("feed: %w", err)
 	}
-	f.setReadAt(typ, start)
+	f.setReadAt(typ, res.Start)
 	return nil
 }
 
-// applyList fetches the records of list that changed and removes the stored records that list does not name.
-func (f *Feed) applyList(ctx context.Context, typ string, list []ModifiedID) error {
-	dir := directories[typ]
+// refresh reads the list of the directory of res.Type and brings the stored records to it. The first update, and
+// an update that finds more than MaxChanged changed records, first stores the records of the archive of the
+// directory; the records the archive lacks or has in an older state are then fetched one by one, like the changed
+// records of an increment. Records stored before a failure stay: each one is a newer state of its record. It
+// returns the Last-Modified time of the list.
+func (f *Feed) refresh(ctx context.Context, res *Result) (string, error) {
+	dir := res.Ecosystem
+	src, err := f.opts.Store.FeedSource(ctx, dir)
+	first := errors.Is(err, store.ErrNotFound)
+	if err != nil && !first {
+		return "", fmt.Errorf("feed: %w", err)
+	}
+	list, modified, err := f.fetchList(ctx, dir, src.ListModified)
+	if err != nil || list == nil {
+		return modified, err
+	}
+	changed, gone, err := f.compare(ctx, dir, list)
+	if err != nil {
+		return "", err
+	}
+	if first || len(changed) > f.opts.MaxChanged {
+		res.Archive = true
+		if err := f.loadArchive(ctx, res, list); err != nil {
+			return "", err
+		}
+		if changed, gone, err = f.compare(ctx, dir, list); err != nil {
+			return "", err
+		}
+		if len(changed) > f.opts.MaxChanged {
+			return "", fmt.Errorf("feed: the archive of %s lacks %d records of its list", dir, len(changed))
+		}
+	}
+	if err := f.fetchRecords(ctx, res, changed); err != nil {
+		return "", err
+	}
+	if err := f.opts.Store.DeleteFeedRecords(ctx, dir, gone); err != nil {
+		return "", fmt.Errorf("feed: %w", err)
+	}
+	res.Removed = len(gone)
+	return modified, nil
+}
+
+// compare returns the lines of list whose time differs from the stored record, and the stored records that list
+// does not name.
+func (f *Feed) compare(ctx context.Context, dir string, list []ModifiedID) ([]ModifiedID, []string, error) {
 	stored, err := f.opts.Store.FeedRecordTimes(ctx, dir)
 	if err != nil {
-		return fmt.Errorf("feed: %w", err)
+		return nil, nil, fmt.Errorf("feed: %w", err)
 	}
 	named := make(map[string]bool, len(list))
 	var changed []ModifiedID
@@ -76,9 +111,6 @@ func (f *Feed) applyList(ctx context.Context, typ string, list []ModifiedID) err
 			changed = append(changed, m)
 		}
 	}
-	if err := f.fetchRecords(ctx, typ, changed); err != nil {
-		return err
-	}
 	var gone []string
 	for id := range stored {
 		if !named[id] {
@@ -86,10 +118,7 @@ func (f *Feed) applyList(ctx context.Context, typ string, list []ModifiedID) err
 		}
 	}
 	slices.Sort(gone)
-	if err := f.opts.Store.DeleteFeedRecords(ctx, dir, gone); err != nil {
-		return fmt.Errorf("feed: %w", err)
-	}
-	return nil
+	return changed, gone, nil
 }
 
 // fetchList reads the modified_id.csv list of dir and returns its MAL lines, one per id, and the Last-Modified time
@@ -126,9 +155,15 @@ func (f *Feed) fetchList(ctx context.Context, dir, since string) ([]ModifiedID, 
 	return list, modified, nil
 }
 
+// built is a record ready to store, and whether it did not parse.
+type built struct {
+	rec        store.FeedRecord
+	unreadable bool
+}
+
 // fetchRecords fetches the records of ids with Workers requests at once and stores them in batches. The first
 // error stops the fetch; the records fetched before it are stored.
-func (f *Feed) fetchRecords(ctx context.Context, typ string, ids []ModifiedID) error {
+func (f *Feed) fetchRecords(ctx context.Context, res *Result, ids []ModifiedID) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -138,18 +173,18 @@ func (f *Feed) fetchRecords(ctx context.Context, typ string, ids []ModifiedID) e
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	jobs := make(chan ModifiedID)
-	out := make(chan store.FeedRecord)
+	out := make(chan built)
 	var wg sync.WaitGroup
 	for range min(f.opts.Workers, len(ids)) {
 		wg.Go(func() {
 			for m := range jobs {
-				rec, err := f.fetchRecord(ctx, typ, m)
+				b, err := f.fetchRecord(ctx, res.Type, m)
 				if err != nil {
 					cancel(err)
 					return
 				}
 				select {
-				case out <- rec:
+				case out <- b:
 				case <-ctx.Done():
 					return
 				}
@@ -170,71 +205,48 @@ func (f *Feed) fetchRecords(ctx context.Context, typ string, ids []ModifiedID) e
 		wg.Wait()
 		close(out)
 	}()
-	if err := f.storeRecords(writeCtx, out); err != nil {
+	if err := f.storeRecords(writeCtx, res, out); err != nil {
 		cancel(err)
 	}
 	if err := context.Cause(ctx); err != nil {
-		return fmt.Errorf("feed: the update of %s stopped: %w", directories[typ], err)
+		return fmt.Errorf("feed: the update of %s stopped: %w", res.Ecosystem, err)
 	}
 	return nil
 }
 
 // storeRecords stores what arrives on out in batches until out is closed. After a failed write it only drains out.
-func (f *Feed) storeRecords(ctx context.Context, out <-chan store.FeedRecord) error {
-	batch := make([]store.FeedRecord, 0, batchSize)
-	var err error
-	for rec := range out {
-		if err != nil {
-			continue
-		}
-		batch = append(batch, rec)
-		if len(batch) == batchSize {
-			err = f.opts.Store.PutFeedRecords(ctx, batch)
-			batch = batch[:0]
-		}
+func (f *Feed) storeRecords(ctx context.Context, res *Result, out <-chan built) error {
+	w := f.newWriter(ctx, res)
+	for b := range out {
+		w.add(b)
 	}
-	if err == nil && len(batch) > 0 {
-		err = f.opts.Store.PutFeedRecords(ctx, batch)
-	}
-	return err
+	return w.flush()
 }
 
-// fetchRecord fetches and parses one record. A record that does not parse, that holds another id, or that is older
-// than the list says is an error: the list may name a package that the stored data then misses.
-func (f *Feed) fetchRecord(ctx context.Context, typ string, m ModifiedID) (store.FeedRecord, error) {
+// fetchRecord fetches and builds one record. It must not be older than the list says.
+func (f *Feed) fetchRecord(ctx context.Context, typ string, m ModifiedID) (built, error) {
 	dir := directories[typ]
+	ctx, cancel := context.WithTimeout(ctx, recordTimeout)
+	defer cancel()
 	resp, err := f.get(ctx, dir, m.ID+".json", "")
 	if err != nil {
-		return store.FeedRecord{}, fmt.Errorf("feed: record %s of %s: %w", m.ID, dir, err)
+		return built{}, fmt.Errorf("feed: record %s of %s: %w", m.ID, dir, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return store.FeedRecord{}, fmt.Errorf("feed: record %s of %s: the export answered with status %d", m.ID,
-			dir, resp.StatusCode)
+		return built{}, fmt.Errorf("feed: record %s of %s: the export answered with status %d", m.ID, dir,
+			resp.StatusCode)
 	}
 	data, err := io.ReadAll(&capReader{r: resp.Body, left: MaxRecordSize})
 	if err != nil {
-		return store.FeedRecord{}, fmt.Errorf("feed: record %s of %s: %w", m.ID, dir, err)
+		return built{}, fmt.Errorf("feed: record %s of %s: %w", m.ID, dir, err)
 	}
-	r, err := ParseRecord(data)
-	switch {
-	case err != nil:
-		return store.FeedRecord{}, fmt.Errorf("%w (in %s)", err, dir)
-	case r.ID != m.ID:
-		return store.FeedRecord{}, fmt.Errorf("feed: record %s of %s holds the record %s", m.ID, dir, r.ID)
-	case r.Modified.Before(m.Modified):
-		return store.FeedRecord{}, fmt.Errorf("feed: record %s of %s is older than its list says; the export is "+
-			"still being written", m.ID, dir)
+	b, err := f.build(typ, m.ID, data, m.Modified)
+	if err == nil && b.rec.Modified.Before(m.Modified) {
+		err = fmt.Errorf("feed: record %s of %s is older than its list says; the export is still being written",
+			m.ID, dir)
 	}
-	rec := store.FeedRecord{Ecosystem: dir, ID: r.ID, Modified: r.Modified, Withdrawn: r.Withdrawn}
-	// The withdrawn time is kept with the entries, so Malware is asked for every entry at the zero time.
-	for _, e := range r.Malware(time.Time{}) {
-		if e.Type == typ {
-			rec.Entries = append(rec.Entries, store.FeedEntry{Type: typ, Name: nameKey(typ, e.Name),
-				Data: encodeEntry(e)})
-		}
-	}
-	return rec, nil
+	return b, err
 }
 
 // get sends a GET request for the file name in the directory dir of the export. dir and name are checked: dir
@@ -249,50 +261,6 @@ func (f *Feed) get(ctx context.Context, dir, name, since string) (*http.Response
 		req.Header.Set("If-Modified-Since", since)
 	}
 	return f.opts.Client.Do(req)
-}
-
-// quarantine marks every cached file whose version a stored entry reports or cannot rule out, at the time at.
-func (f *Feed) quarantine(ctx context.Context, typ string, at time.Time) error {
-	cands, err := f.opts.Store.FeedCandidates(ctx, typ)
-	if err != nil {
-		return fmt.Errorf("feed: %w", err)
-	}
-	var marks []store.QuarantineMark
-	for _, c := range cands {
-		if !c.Withdrawn.IsZero() && !at.Before(c.Withdrawn) {
-			continue
-		}
-		e, err := decodeEntry(typ, c.FeedMatch)
-		if err != nil {
-			return err
-		}
-		if e.Check(c.Version) == NotReported {
-			continue
-		}
-		marks = append(marks, store.QuarantineMark{SHA256: c.SHA256, Type: typ, Package: c.Package,
-			Version: c.Version, Report: c.ID, MarkedAt: at})
-	}
-	if len(marks) == 0 {
-		return nil
-	}
-	err = f.opts.Store.WriteAgreed(ctx, func(a *store.Agreed) error {
-		for _, m := range marks {
-			added, err := a.PutQuarantineMark(ctx, m)
-			if err != nil {
-				return err
-			}
-			if added {
-				if err := f.opts.Marked(ctx, a, m); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("feed: mark the reported files of %s: %w", typ, err)
-	}
-	return nil
 }
 
 // capReader returns errTooLarge once more than left bytes were read.

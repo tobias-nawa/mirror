@@ -600,9 +600,12 @@ Agreed settings.
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
 | `feed.max_age` | duration | `"24h"` ([security defaults](../concepts/03-security-defaults.md#defaults)) | longer than `"0"`; global only | `max_age = "12h"` |
+| `feed.max_archive_size` | size | `"1GiB"` | `"100MB"` or more; global only | `max_archive_size = "2GiB"` |
+| `feed.max_changed_records` | integer | `5000` | `1` to `1000000`; global only | `max_changed_records = 20000` |
 
 With feed data older than `feed.max_age`, a version that the feed does not list is blocked
-(`docs/concepts/04-policy-model.md`).
+(`docs/concepts/04-policy-model.md`). The first update of a package type downloads the archive of all its records
+from the [OSV export](https://google.github.io/osv.dev/data/); later updates fetch the changed records one by one.
 
 ## Updates of mirror
 
@@ -884,6 +887,10 @@ version = 1
 # The malware feed. With older feed data, a version that the feed does not list is blocked.
 [feed]
 # max_age = "24h"
+# The first update of a package type downloads its whole archive, at most this large.
+# max_archive_size = "1GiB"
+# An update that finds more changed records than this downloads the archive again.
+# max_changed_records = 5000
 
 # mirror asks once a day whether a new version exists and reports it. It never installs one.
 [update]
