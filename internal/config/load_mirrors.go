@@ -112,10 +112,10 @@ func (r tbl) namespaces(v []string) []string {
 	return v
 }
 
-var mirrorKeys = []string{
+var mirrorKeys = withPairs([]string{
 	"type", "upstream", "upstream_auth", "upstream_user", "upstream_secret", "upstream_private_host",
 	"upstream_ca_file", "upstream_plain_http", "pull_without_token", "policy", "cache", "packages",
-}
+}, mirrorOpeners)
 
 func (l *loader) loadMirrors(root tbl) {
 	r, ok := root.sub("mirrors")
@@ -168,8 +168,16 @@ func (l *loader) loadMirror(name string, r tbl) {
 	r.boolean("upstream_plain_http", &m.UpstreamPlainHTTP)
 	r.boolean("pull_without_token", &m.PullWithoutToken)
 	r.upstreamRules(m)
+	r.opener("upstream_private_host", r.t.Has("upstream_private_host"), &m.UpstreamPrivateHostReason,
+		&m.UpstreamPrivateHostOwner)
+	r.opener("upstream_plain_http", m.UpstreamPlainHTTP, &m.UpstreamPlainHTTPReason, &m.UpstreamPlainHTTPOwner)
+	r.opener("pull_without_token", m.PullWithoutToken, &m.PullWithoutTokenReason, &m.PullWithoutTokenOwner)
 	if m.Type == "" {
 		return
+	}
+	if m.Type == "npm" || m.Type == "cargo" {
+		// The built-in value of decision 0044, so the settings carry the value in force.
+		m.Policy.ExternalSources = "block"
 	}
 	typeLevel := l.s.Types[m.Type].Policy.Cooldown
 	lv := level{kind: levelMirror, typ: m.Type, mirror: name, above: *firstSet(typeLevel, l.s.Policy.Cooldown)}

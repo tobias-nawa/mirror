@@ -6,6 +6,8 @@ package policy
 import (
 	"testing"
 	"time"
+
+	"github.com/tobias-nawa/mirror/internal/version"
 )
 
 // baseCase is example 1 of the policy model: next 16.5.2 on npm-main, published 2 days 17 hours ago.
@@ -122,6 +124,10 @@ var walkCases = []decideCase{
 		in.Version.InstallScript = true
 	}, want: cooldownBlock},
 	{name: "hash missing", input: func(in *Input) { in.Version.Hash = HashMissing }, want: block(CodeHashMissing, 4)},
+	{name: "hash missing comes before an external source", input: func(in *Input) {
+		in.Version.Hash = HashMissing
+		in.Version.ExternalSources = true
+	}, want: block(CodeHashMissing, 4)},
 	{name: "hash seen first", input: func(in *Input) { in.Version.Hash = HashFirstSeen }, want: cooldownBlock},
 	{name: "release expires now", layers: func(l *Layers) {
 		l.Global.AllowMalwareRelease = true
@@ -164,6 +170,73 @@ var walkCases = []decideCase{
 	{name: "feed state out of range", input: func(in *Input) { in.Feed.Status = FeedListed + 1 },
 		want: block(CodeFeedUnavailable, 3)},
 }
+
+// externalCases are the external source check of check 5 (decision 0044).
+var externalCases = []decideCase{
+	{name: "external source blocks by default", input: externalSource, want: block(CodeExternalSource, 5)},
+	{name: "no external source", want: cooldownBlock},
+	{name: "the mirror allows external sources", layers: allowExternal, input: externalSource,
+		want: cooldownBlock},
+	{name: "an exemption does not lift it", layers: exemption("next", "16.5.2", "2026-12-22T00:00:00Z"),
+		input: externalSource, want: block(CodeExternalSource, 5)},
+	{name: "an allow entry does not lift it", layers: func(l *Layers) {
+		l.Type.Allow = []Entry{{Package: "next", Reason: "r"}}
+		l.Mirror.Allow = []Entry{{Package: "next", Version: "16.5.2", Reason: "r"}}
+	}, input: externalSource, want: block(CodeExternalSource, 5)},
+	{name: "dry run does not lift it", layers: func(l *Layers) {
+		l.Mirror.DryRun = &DryRun{On: true, Never: true, Reason: "r"}
+	}, input: externalSource, want: block(CodeExternalSource, 5)},
+	{name: "a release does not lift it", layers: func(l *Layers) {
+		r := release
+		r.Expires = exampleNow.Add(time.Hour)
+		l.Global.AllowMalwareRelease = true
+		l.Mirror.MalwareReleases = []Grant{r}
+	}, input: func(in *Input) {
+		externalSource(in)
+		in.Feed.Status = FeedListed
+	}, want: block(CodeExternalSource, 5)},
+	{name: "cooldown 0 does not lift it", layers: func(l *Layers) { l.Mirror.Cooldown = new(time.Duration) },
+		input: externalSource, want: block(CodeExternalSource, 5)},
+	{name: "install script block comes first", layers: func(l *Layers) {
+		l.Mirror.InstallScripts = ScriptsBlock
+	}, input: func(in *Input) {
+		externalSource(in)
+		in.Version.InstallScript = true
+	}, want: block(CodeInstallScript, 5)},
+	{name: "allowed external source with a blocked install script", layers: func(l *Layers) {
+		allowExternal(l)
+		l.Mirror.InstallScripts = ScriptsBlock
+	}, input: func(in *Input) {
+		externalSource(in)
+		in.Version.InstallScript = true
+	}, want: block(CodeInstallScript, 5)},
+	{name: "Cargo blocks", layers: func(l *Layers) { l.Type = cargoType() }, input: externalSource,
+		want: block(CodeExternalSource, 5)},
+	{name: "Cargo mirror allows", layers: func(l *Layers) {
+		l.Type = cargoType()
+		allowExternal(l)
+	}, input: externalSource, want: cooldownBlock},
+	{name: "cooldown 0 on a Cargo mirror ends after check 5", layers: func(l *Layers) {
+		l.Type = cargoType()
+		l.Mirror.Cooldown = new(time.Duration)
+	}, want: serve(CodeOK, 5)},
+	{name: "the fact blocks on a Go mirror too", layers: func(l *Layers) { l.Type = goType() }, input: func(in *Input) {
+		externalSource(in)
+		in.Version.Version = "v16.5.2"
+	}, want: block(CodeExternalSource, 5)},
+}
+
+func externalSource(in *Input) { in.Version.ExternalSources = true }
+
+func allowExternal(l *Layers) {
+	l.Mirror.AllowExternalSources = &Opening{Reason: "our tools depend on a pinned git commit", Owner: "alice"}
+}
+
+func cargoType() TypeLayer {
+	return TypeLayer{Kind: TypeCargo, Normalize: NormalizeCargo, DenyKey: version.SemVerKey, ExactKey: version.SemVerKey}
+}
+
+func TestDecideExternalSources(t *testing.T) { runDecideCases(t, externalCases) }
 
 func TestDecideAge(t *testing.T) { runDecideCases(t, ageCases) }
 

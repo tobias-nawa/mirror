@@ -24,7 +24,8 @@ func exemption(table string, replace map[string]string) string {
 	return out
 }
 
-const releasesOn = "[policy]\nallow_malware_release = true\n"
+const releasesOn = "[policy]\nallow_malware_release = true\nallow_malware_release_reason = \"false reports\"\n" +
+	"allow_malware_release_owner = \"alice\"\n"
 
 func TestLoadLists(t *testing.T) {
 	ex := func(k, v string) string { return npmMirror + exemption("exemptions", map[string]string{k: v}) }
@@ -136,7 +137,8 @@ func TestLoadOIDCAndAuth(t *testing.T) {
 		{"update string", "[update]\ncheck = \"no\"", "check is a string and must be a boolean."},
 	})
 	s := mustLoad(t, urls+issuer+"client_secret = \"env:MIRROR_OIDC_CLIENT_SECRET\"\n"+
-		"private_host = \"login.example.com\"\nca_file = \"/etc/ca.pem\"\nscopes = [\"openid\", \"groups\"]\n"+
+		"private_host = \"login.example.com\"\nprivate_host_reason = \"internal provider\"\n"+
+		"private_host_owner = \"bob\"\nca_file = \"/etc/ca.pem\"\nscopes = [\"openid\", \"groups\"]\n"+
 		roles+"\"mirror-security\" = \"security-admin\"\n[auth]\ntoken_expiry = \"30d\"\ntoken_max_expiry = \"30d\"\n"+
 		"local_accounts = false\npassword_min_length = 20\n[feed]\nmax_age = \"12h\"\n[update]\ncheck = false\n")
 	o := s.OIDC

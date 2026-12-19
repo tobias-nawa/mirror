@@ -43,6 +43,9 @@ func (c fuzzCase) layers() Layers {
 	l := Layers{Global: DefaultGlobal()}
 	l.Global.AllowMalwareRelease = c.bit(0)
 	l.Type.Kind = TypeKind(c.bits(1, 2))
+	if c.bit(28) {
+		l.Type.Kind = TypeCargo
+	}
 	l.Type.Normalize = c.normalizer()
 	l.Type.DenyKey, l.Type.ExactKey = c.versionKey(), c.versionKey()
 	l.Type.Deny = []Entry{{Package: c.denyPkg, Version: c.denyVersion, Reason: "r"}}
@@ -70,6 +73,9 @@ func (c fuzzCase) layers() Layers {
 	if c.bit(11) {
 		l.Mirror.ServePrivateNamespaces = []string{c.denyPkg}
 	}
+	if c.bit(27) {
+		l.Mirror.AllowExternalSources = &Opening{Reason: "r", Owner: "o"}
+	}
 	return l
 }
 
@@ -88,6 +94,8 @@ func (c fuzzCase) input(p *Policy) Input {
 			PublishedKnown: !c.bit(18),
 			Hash:           HashState(c.bits(19, 3)),
 			InstallScript:  c.bit(22),
+			// Bit 26: only npm and Cargo adapters set the fact, but the policy must block it on every type.
+			ExternalSources: c.bit(26),
 		},
 	}
 }
@@ -144,6 +152,10 @@ func FuzzDecide(f *testing.F) {
 		int64(0), uint32(0))
 	f.Add("requests", "1.0.0+Local", "requests", "1.0", uint64(3<<24|0b0100), int64(400000), int64(60),
 		int64(0), uint32(0))
+	f.Add("next", "16.5.2", "x", "", uint64(1<<26|1<<24|0b0100_0000_0000_0000_0010), int64(400000), int64(3600),
+		int64(86400), uint32(0))
+	f.Add("serde", "1.0.0", "x", "", uint64(1<<28|1<<27|1<<26|1<<24|0b0100_0000_0000_0000_0000), int64(400000),
+		int64(3600), int64(86400), uint32(0))
 	f.Fuzz(func(t *testing.T, pkg, version, denyPkg, denyVersion string, flags uint64, pubSeconds, feedSeconds,
 		expSec int64, cooldownSec uint32,
 	) {
@@ -166,6 +178,9 @@ func FuzzDecide(f *testing.F) {
 		}
 		if d.Action == ActionServe {
 			checkServed(t, c, d)
+			if in.Version.ExternalSources && !c.bit(27) {
+				t.Fatalf("served a version with an external source that the mirror does not allow: %+v", d)
+			}
 		}
 		if again := Decide(in); again != d {
 			t.Fatalf("Decide is not deterministic: %+v, then %+v", d, again)

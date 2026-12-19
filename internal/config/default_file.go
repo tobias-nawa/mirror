@@ -11,6 +11,7 @@ const DefaultFile = `# mirror config file, version 1.
 # A commented line with a key shows the built-in default. Remove the "#" to set the value in this file.
 # A value set in this file is read-only in the admin web UI. A value not set here can be changed there.
 # Lines and blocks marked "example" have no default.
+# A key that opens a strict default needs its own <key>_reason and <key>_owner next to it.
 # Check a changed file with "mirror config check" and apply it with "mirror config reload".
 
 version = 1
@@ -135,7 +136,8 @@ version = 1
 # [mirrors.npmjs]
 # type = "npm"
 # upstream = "https://registry.npmjs.org/"
-# To let clients fetch from a mirror without a token, add "pull_without_token = true" to its table.
+# To let clients fetch from a mirror without a token, add "pull_without_token = true" to its table, with
+# pull_without_token_reason and pull_without_token_owner.
 # mirror then warns at every start when the mirror is served on an address that is not loopback.
 #
 # A mirror for an upstream inside the network that needs a login. The secret is a reference, never the value.
@@ -146,6 +148,8 @@ version = 1
 # type = "npm"
 # upstream = "https://npm.example.com/"
 # upstream_private_host = "npm.example.com"
+# upstream_private_host_reason = "our own registry inside the network"
+# upstream_private_host_owner = "bob"
 # upstream_ca_file = "/etc/mirror/tls/internal-ca.crt"
 # upstream_auth = "bearer"
 # upstream_secret = "file:/etc/mirror/secrets/npm-internal"
@@ -154,7 +158,8 @@ version = 1
 # example:
 # [mirrors.npm-internal.policy]
 # serve_private_namespaces = ["@example-corp/*"]
-# reason = "our own packages come from the internal registry"
+# serve_private_namespaces_reason = "our own packages come from the internal registry"
+# serve_private_namespaces_owner = "bob"
 
 # Block a package, one version, or every name with a prefix ("example-*") in a mirror or in a package type.
 # example:
@@ -208,8 +213,7 @@ version = 1
 
 # The malware feed. With older feed data, a version that the feed does not list is blocked.
 [feed]
-# max_age: the default is not set yet
-# example: max_age = "12h"
+# max_age = "24h"
 
 # mirror asks once a day whether a new version exists and reports it. It never installs one.
 [update]

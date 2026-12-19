@@ -73,8 +73,11 @@ func (l *loader) startSettings(root tbl) {
 		r.boolean("migrate_at_start", &l.s.Database.MigrateAtStart)
 	}
 	if r, ok := root.sub("repository"); ok {
-		r.keys(listenerKeys...)
-		r.listener(&l.s.Repository)
+		r.keys(append(listenerKeys, "public_url")...)
+		r.listener(&l.s.Repository.Listener)
+		if v, ok := r.str("public_url"); ok {
+			l.s.Repository.PublicURL = v
+		}
 	}
 	for _, p := range []struct {
 		key string

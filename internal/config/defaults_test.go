@@ -165,13 +165,16 @@ func withKey(key, value string) (with, without string) {
 		return oidcBase + set + roles, oidcBase + roles
 	case key == "policy.install_scripts":
 		table = "types.npm.policy"
+	case key == "policy.external_sources":
+		return npmMirror + "[mirrors.m.policy]\n" + set, npmMirror
 	}
 	return "[" + table + "]\n" + set, ""
 }
 
 func lineOf(s *Settings, key string) (Line, bool) {
 	for _, l := range s.Lines() {
-		if l.Key == key || key == "policy.install_scripts" && l.Key == "types.npm.policy.install_scripts" {
+		if l.Key == key || key == "policy.install_scripts" && l.Key == "types.npm.policy.install_scripts" ||
+			key == "policy.external_sources" && l.Key == "mirrors.m.policy.external_sources" {
 			return l, true
 		}
 	}
@@ -203,7 +206,9 @@ func TestDefaultsMatchTheReference(t *testing.T) {
 	for _, l := range Defaults().Lines() {
 		lists := map[string]bool{"version": true, "mirrors": true, "exemptions": true, "malware_releases": true,
 			"pins": true}
-		if !checked[l.Key] && !strings.HasPrefix(l.Key, "types.") && !lists[l.Key] {
+		// The reason and the owner of an opener are the rows <key>_reason and <key>_owner of the reference.
+		base := l.Key[:strings.LastIndex(l.Key, ".")+1] + pairBase(l.Key[strings.LastIndex(l.Key, ".")+1:])
+		if !checked[l.Key] && !checked[base] && !strings.HasPrefix(l.Key, "types.") && !lists[l.Key] {
 			t.Errorf("%s is not in a table of the reference", l.Key)
 		}
 	}
@@ -235,6 +240,13 @@ func checkUnset(t *testing.T, key, cell string) {
 		base = npmMirror
 	}
 	l, ok := lineOf(mustLoad(t, base), key)
+	if key == "repository.public_url" {
+		// Not set, the line shows the address derived from tls.names and repository.port.
+		if !ok || l.Value != `"https://localhost:6477"` || l.Source != "default" {
+			t.Errorf("%s: the derived default is %+v", key, l)
+		}
+		return
+	}
 	if ok && l.Value != valueNotSet && l.Value != "[]" && l.Value != valueEmpty {
 		t.Errorf("%s: the reference says %q, the default is %s", key, cell, l.Value)
 	}
