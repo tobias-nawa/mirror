@@ -1,0 +1,62 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package store
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+)
+
+// ErrSealedField means a sealed secret field does not open: it was changed, or it was copied from another row or
+// another database.
+var ErrSealedField = errors.New("the sealed field does not open")
+
+// fieldKeyInfo names the use of the key that HKDF derives from the database key, so that a key derived later for
+// another use differs from it (RFC 5869, section 3.2).
+const fieldKeyInfo = "mirror store field seal v1"
+
+// sealVersion is the first byte of a sealed field. A later change of the key or the cipher gets a new byte, so an
+// old field can still be read.
+const sealVersion = 1
+
+// newFieldSealer returns AES-256-GCM with a key derived from the database key. A secret field is sealed with it on
+// top of the encrypted file (decision 0032), so a reader of the open database, such as a query that returns more
+// than it should, gets no usable secret. Each node has its own database key, so the sealed bytes are node state; the
+// agreed value is the plain one.
+func newFieldSealer(dbKey []byte) (cipher.AEAD, error) {
+	key, err := hkdf.Key(sha256.New, dbKey, nil, fieldKeyInfo, 32)
+	if err != nil {
+		return nil, fmt.Errorf("derive the key of secret fields: %w", err)
+	}
+	defer clear(key)
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, fmt.Errorf("derive the key of secret fields: %w", err)
+	}
+	// A random nonce of 96 bits per seal; the limit of 2^32 seals per key is far above the number of secret fields
+	// that one database writes (https://pkg.go.dev/crypto/cipher#NewGCMWithRandomNonce).
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
+// sealField encrypts plain and binds it to field, the table, column, and row it is stored in, so a sealed value
+// copied into another row does not open there.
+func sealField(aead cipher.AEAD, plain []byte, field string) []byte {
+	return aead.Seal([]byte{sealVersion}, nil, plain, []byte(field))
+}
+
+// openField decrypts a value of sealField. The error names the field, never the value.
+func openField(aead cipher.AEAD, sealed []byte, field string) ([]byte, error) {
+	if len(sealed) < 1 || sealed[0] != sealVersion {
+		return nil, fmt.Errorf("%s: %w: unknown format; restore a backup", field, ErrSealedField)
+	}
+	plain, err := aead.Open(nil, nil, sealed[1:], []byte(field))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w with this database key; restore a backup", field, ErrSealedField)
+	}
+	return plain, nil
+}

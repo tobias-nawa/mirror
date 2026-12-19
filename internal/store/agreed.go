@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"crypto/cipher"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -12,8 +13,7 @@ import (
 )
 
 // The tables of migration 1 get their API with the code that uses them:
-// TODO(#27): users, tokens, token_scopes, sessions, and session_last_seen, with the authentication code and the
-// per-field encryption of the password hash (decision 0032).
+// TODO(#27): sessions and session_last_seen, with the login over HTTP.
 // TODO(#28): the audit log, with its own migration; an agreed change and its audit log entry are then written in
 // the same transaction of WriteAgreed (docs/concepts/06-architecture.md).
 // TODO(#30): blobs, blob_uses, and pins, with the package request; deny_entries, allow_entries, exemptions, and
@@ -25,9 +25,11 @@ var ErrNotFound = errors.New("not found")
 
 // Agreed writes agreed state: the tables that change only through the apply function, the same way on every node
 // (docs/concepts/06-architecture.md). It exists only inside WriteAgreed, so every write of agreed state is one
-// transaction. Its methods use no clock and no random number: every time and every actor comes from the caller.
+// transaction. Its methods use no clock: every time and every actor comes from the caller. The one random number is
+// the nonce of a sealed field, which is node state (see newFieldSealer).
 type Agreed struct {
-	tx *sql.Tx
+	tx   *sql.Tx
+	seal cipher.AEAD
 }
 
 // WriteAgreed runs fn in one transaction and commits it when fn returns nil. When fn returns an error, nothing fn
@@ -38,7 +40,7 @@ func (s *Store) WriteAgreed(ctx context.Context, fn func(*Agreed) error) error {
 		return fmt.Errorf("begin a change of agreed state: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := fn(&Agreed{tx: tx}); err != nil {
+	if err := fn(&Agreed{tx: tx, seal: s.seal}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
