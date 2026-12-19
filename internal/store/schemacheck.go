@@ -46,6 +46,15 @@ var guardTriggers = [][2]string{
 	{"audit_log_chain", "audit_log"},
 	{"audit_log_never_changed", "audit_log"},
 	{"audit_log_never_deleted", "audit_log"},
+	{"token_mirrors_fit", "token_mirrors"},
+	{"token_mirrors_at_creation", "token_mirrors"},
+	{"token_mirrors_fixed", "token_mirrors"},
+	{"token_mirrors_never_deleted", "token_mirrors"},
+	{"tokens_rotation_final", "tokens"},
+	{"tokens_not_rotated_at_creation", "tokens"},
+	{"tokens_not_break_glass", "tokens"},
+	{"users_must_change_local", "users"},
+	{"users_must_change_local_insert", "users"},
 }
 
 // checkGuards refuses a database in which a trigger of guardTriggers is missing, sits on another table, or has
