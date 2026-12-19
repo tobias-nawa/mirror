@@ -105,12 +105,10 @@ The menu under the user name:
 | Password, Sessions | links to the screens of one's own account (planned) | | |
 | Log out | | | `POST`; ends the session of this port ([sessions](../concepts/05-roles-and-auth.md#sessions)) |
 
-The admin navigation shows every entry to an admin. A security admin does not see `Storage` and `Users`. `Client
+The admin navigation shows every entry to an admin. A security admin does not see `Users` and sees `Storage` read
+only. `Client
 setup` is a link on [mirror-detail](mirror-detail.md) in the admin web UI. The user navigation shows every entry to a
 developer and higher; a reader does not see `Exemptions`.
-
-Open: who sees `storage`. This navigation hides `Storage` from a security admin, and [dashboard](dashboard.md) links to
-it for an admin only; [storage](storage.md) shows the page to a security admin read only.
 
 ## Navigation map
 

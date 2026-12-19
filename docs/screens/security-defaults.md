@@ -29,7 +29,7 @@ The file `mirror.toml` sets the global cooldown to 3 days. An admin turned on pu
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Security defaults
@@ -85,7 +85,7 @@ Fixed   login required, hash check before every serve, changed hash blocks, no p
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Security defaults > Dry run
@@ -106,7 +106,7 @@ follows when the setting is on.
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Security defaults > Own approval
@@ -125,7 +125,7 @@ Reason           [one security admin in this team_______________________________
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Security defaults

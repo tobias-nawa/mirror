@@ -21,7 +21,7 @@ The current time in every state is 2026-12-18 12:00 UTC. The feed entry for `cha
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Quarantine
@@ -43,7 +43,7 @@ version on this mirror.
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Quarantine > chalk 5.6.1
@@ -70,7 +70,7 @@ page.
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Quarantine > chalk 5.6.1 > Release
@@ -100,7 +100,7 @@ made in the admin web UI shows `[ Remove release ]` in place of the file name.
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Quarantine > chalk 5.6.1 > Delete
@@ -115,7 +115,7 @@ Confirm version   [5.6.1___]
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Quarantine

@@ -77,7 +77,7 @@ Open requests come first. `pypi-html` `urllib3` 2.8.1 is an `[[exemptions]]` ent
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Exemptions
@@ -103,7 +103,7 @@ Closed, last 30 days   4                                                        
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Exemptions > npm-main next 16.5.2
@@ -146,7 +146,7 @@ An admin grants an exemption without a request. The owner is the person who answ
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Exemptions > Add

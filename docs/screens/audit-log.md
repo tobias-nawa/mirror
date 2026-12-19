@@ -22,7 +22,7 @@ Newest first, 100 entries per page.
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Audit log
@@ -50,7 +50,7 @@ never served; the rows show which machines asked for it.
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Audit log
@@ -74,7 +74,7 @@ The time opens the entry. A change lists each key with its old and new value; a 
 
 ```text
 mirror admin                                                               alice  security-admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
 Audit log > 2026-12-18 10:31:55

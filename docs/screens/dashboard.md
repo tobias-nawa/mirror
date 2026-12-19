@@ -6,7 +6,7 @@ mirror. Planned design.
 | | |
 |---|---|
 | Web UI | admin web UI, admin port 4477 only |
-| Role | security admin and admin. Both see every line; `Add mirror` and `Storage >` are for an admin only |
+| Role | security admin and admin. Both see every line; `Add mirror` is for an admin only |
 | Flow | [1. First start and setup](../concepts/02-user-flows.md#1-first-start-and-setup), step 9; the way into flows [4](../concepts/02-user-flows.md#4-a-version-is-blocked) and [5](../concepts/02-user-flows.md#5-incident-response) |
 | Path | `/` on the admin port |
 | Width | web screen, 100 columns at most |
@@ -91,7 +91,7 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  User
 | Blocks, 24 h | count per reason code in the last 24 hours; only codes with a count | the audit log ([reason codes](../concepts/04-policy-model.md#reason-codes)) | a code is a link to `audit-log`, filtered by that code; `Audit log >` without a filter |
 | Feed | time of the last feed read, and the maximum age; `!` when the data is missing or older | `feed.max_age`; the feed | none. With old data every version is blocked with `feed-unavailable` |
 | Mirrors | count, mirrors whose upstream does not answer, mirrors in dry run | the store, `policy.dry_run` | link to [mirrors-list](mirrors-list.md); `Add mirror` opens [mirror-add](mirror-add.md), admin only |
-| Storage | size of the blobs and `cache.max_size`, free disk of the storage volume; `!` below `cache.min_free_disk` | node state; `cache.max_size`, `cache.min_free_disk` ([storage and cache](../concepts/09-storage-and-cache.md#settings)) | link to `storage`, admin only |
+| Storage | size of the blobs and `cache.max_size`, free disk of the storage volume; `!` below `cache.min_free_disk` | node state; `cache.max_size`, `cache.min_free_disk` ([storage and cache](../concepts/09-storage-and-cache.md#settings)) | link to `storage` |
 | mirror | the running version, and a newer one when the daily check found it; `update check off` when it is off | `update.check` ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | none; the operator runs `mirror update` on the host |
 | `mirror.toml` | a value that the config file sets | [which value wins](../concepts/07-configuration.md#which-value-wins) | none |
 
