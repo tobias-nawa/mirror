@@ -273,6 +273,30 @@ cooldown = "1d"
 reason = "the compiler is pinned by a lockfile and reviewed on update"
 ```
 
+### Dependencies from outside the registry
+
+Planned keys: the check ships with the npm and Cargo adapters
+([decision 0044](../decisions/0044-dependencies-outside-the-registry.md)). They are set on a mirror of the type `npm`
+or `cargo` only, in `[mirrors.<name>.policy]`; on another level or another type they stop the start.
+
+| Planned key | Type | Default | Allowed values | Example |
+|---|---|---|---|---|
+| `policy.external_sources` | string | `"block"` | `"block"`; `"allow"`: this mirror serves a version with a dependency from outside the registry | `external_sources = "allow"` |
+| `policy.external_sources_reason` | string | not set | text; required with `"allow"`, refused otherwise. It goes into the audit log | `external_sources_reason = "our tools depend on a pinned git commit"` |
+| `policy.external_sources_owner` | string | not set | the person who answers for the setting; required with `"allow"`, refused otherwise | `external_sources_owner = "alice"` |
+
+- A dependency from outside the registry is a git repository, a URL, a local path, bundled dependencies, or a
+  shrinkwrap file with other sources in npm, and a `git` or `path` dependency in Cargo. The forms are listed in
+  `docs/concepts/03-security-defaults.md`.
+- Allow entries, exemptions, and dry run do not lift the block.
+
+```toml
+[mirrors.npmjs.policy]
+external_sources = "allow"
+external_sources_reason = "our tools depend on a pinned git commit"
+external_sources_owner = "alice"
+```
+
 ### Allow and deny entries
 
 What an entry does in a decision is defined in `docs/concepts/04-policy-model.md`.
@@ -568,8 +592,9 @@ installs it with `mirror update` ([decision 0031](../decisions/0031-updates-are-
 
 ## Settings that open a strict default
 
-Each of these is off by default ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). A change
-to one of them is written to the audit log. Every one is of the class live.
+Each of these is off by default ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md),
+[decision 0044](../decisions/0044-dependencies-outside-the-registry.md)). A change to one of them is written to the
+audit log. Every one is of the class live.
 
 | Key | Scope | Opens | What follows |
 |---|---|---|---|
@@ -581,6 +606,7 @@ to one of them is written to the audit log. Every one is of the class live.
 | `policy.allow_malware_release`, `[[malware_releases]]` | the switch: the installation; an entry: one exact version on one mirror | a version that the feed reports as malware | an alert for each release; the entry needs an owner, a reason, and an end |
 | `policy.dry_run_until` with the value `"never"` | global, package type, or mirror | a dry run without an end | needs `policy.reason`; an audit log entry |
 | `policy.approve_own_request` | the installation | the approval of an own request for an exemption | an alert for each such approval |
+| `policy.external_sources` (planned) | one mirror of the type `npm` or `cargo` | versions with a dependency from outside the registry | needs `policy.external_sources_reason` and `policy.external_sources_owner`; an audit log entry. Those dependencies reach the client without the cooldown, the hash check, and the malware check |
 
 ## Rules without a key
 
