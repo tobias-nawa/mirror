@@ -21,6 +21,9 @@ import (
 
 const marker = "plain text that must not reach the disk"
 
+// testOptions are the options of Open in the tests: the migrations run at start.
+var testOptions = Options{Version: "test"}
+
 // writeKey writes a new random key file with mode 0600 and returns its path.
 func writeKey(t *testing.T, dir, name string) string {
 	t.Helper()
@@ -47,7 +50,7 @@ func skipOnWindows(t *testing.T) {
 func mustOpen(t *testing.T, path, keyFile string) *Store {
 	t.Helper()
 	skipOnWindows(t)
-	s, err := Open(path, keyFile)
+	s, err := Open(path, keyFile, testOptions)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -133,7 +136,7 @@ func TestWrongKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = Open(path, writeKey(t, dir, "other.key"))
+	_, err = Open(path, writeKey(t, dir, "other.key"), testOptions)
 	if !errors.Is(err, ErrWrongKey) {
 		t.Fatalf("Open with another key: %v, want ErrWrongKey", err)
 	}
@@ -180,7 +183,7 @@ func TestForeignDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = Open(path, keyFile)
+	_, err = Open(path, keyFile, testOptions)
 	if err == nil || !strings.Contains(err.Error(), "not a mirror database") {
 		t.Fatalf("Open of a database without mirror's application id: %v", err)
 	}
@@ -221,7 +224,7 @@ func TestRefusedKeyFile(t *testing.T) {
 				skipOnWindows(t)
 			}
 			db := filepath.Join(t.TempDir(), "mirror.db")
-			_, err := Open(db, c.keyFile)
+			_, err := Open(db, c.keyFile, testOptions)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("Open: %v, want an error with %q", err, c.want)
 			}
@@ -237,7 +240,7 @@ func TestRefusedKeyFile(t *testing.T) {
 
 func TestPathWithQuestionMark(t *testing.T) {
 	dir := t.TempDir()
-	_, err := Open(filepath.Join(dir, "a?vfs=unix"), writeKey(t, dir, "database.key"))
+	_, err := Open(filepath.Join(dir, "a?vfs=unix"), writeKey(t, dir, "database.key"), testOptions)
 	if err == nil || !strings.Contains(err.Error(), "'?'") {
 		t.Fatalf("Open: %v, want a refusal of '?'", err)
 	}
@@ -246,7 +249,8 @@ func TestPathWithQuestionMark(t *testing.T) {
 func TestCreateFileError(t *testing.T) {
 	skipOnWindows(t)
 	dir := t.TempDir()
-	_, err := Open(filepath.Join(dir, "missing", "mirror.db"), writeKey(t, dir, "database.key"))
+	key := writeKey(t, dir, "database.key")
+	_, err := Open(filepath.Join(dir, "missing", "mirror.db"), key, testOptions)
 	if !errors.Is(err, fs.ErrNotExist) || strings.Contains(err.Error(), dir) {
 		t.Fatalf("Open in a missing folder: %v", err)
 	}

@@ -36,7 +36,7 @@ func TestKeyFileRights(t *testing.T) {
 			if err := os.Chmod(keyFile, c.mode); err != nil {
 				t.Fatal(err)
 			}
-			s, err := Open(filepath.Join(dir, "mirror.db"), keyFile)
+			s, err := Open(filepath.Join(dir, "mirror.db"), keyFile, testOptions)
 			if c.ok {
 				if err != nil {
 					t.Fatalf("Open: %v", err)
@@ -74,7 +74,7 @@ func TestKeyFileFIFO(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := Open(filepath.Join(dir, "mirror.db"), fifo)
+		_, err := Open(filepath.Join(dir, "mirror.db"), fifo, testOptions)
 		done <- err
 	}()
 	select {
@@ -115,7 +115,7 @@ func TestDatabaseFileRights(t *testing.T) {
 			if err := os.Chmod(path, c.mode); err != nil {
 				t.Fatal(err)
 			}
-			s, err := Open(path, keyFile)
+			s, err := Open(path, keyFile, testOptions)
 			if c.ok {
 				if err != nil {
 					t.Fatalf("Open: %v", err)
@@ -142,7 +142,7 @@ func TestDatabaseFileLink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Open(link, keyFile)
+	_, err := Open(link, keyFile, testOptions)
 	if err == nil || !strings.Contains(err.Error(), "database file mirror.db is a symbolic link") {
 		t.Fatalf("Open: %v, want a refusal of the link", err)
 	}

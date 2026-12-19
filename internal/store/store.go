@@ -53,12 +53,46 @@ const sqliteNotADB = 26
 type Store struct {
 	db  *sql.DB
 	vfs io.Closer
+	// path is the database file, for the backup next to it; name is its base name, for errors.
+	path, name string
 }
 
-// Open opens the encrypted database at path, or creates it, with the key in keyFile. It refuses a key file that is
-// not a regular file of 32 bytes or that others can read, a database file that others can read or change, and a
-// database that the key does not open.
-func Open(path, keyFile string) (*Store, error) {
+// Options are the settings of Open.
+type Options struct {
+	// Version is the version of mirror. It is recorded with each migration that Open applies. It must not be empty.
+	Version string
+	// ManualMigration is database.migrate_at_start = false: Open then refuses a database with a pending migration
+	// and names the command that applies them. By default Open applies them after a backup (decision 0030).
+	ManualMigration bool
+}
+
+// Open opens the encrypted database at path, or creates it, with the key in keyFile, and brings its schema to the
+// version of this mirror. It refuses a key file that is not a regular file of 32 bytes or that others can read, a
+// database file that others can read or change, a database that the key does not open, a database that is newer
+// than this mirror or whose applied migrations were changed, and, with opts.ManualMigration, a database with a
+// pending migration.
+func Open(path, keyFile string, opts Options) (*Store, error) {
+	if opts.Version == "" {
+		return nil, errors.New("open the database: the version of mirror is empty")
+	}
+	ms, err := loadMigrations(migrationFiles, "migrations")
+	if err != nil {
+		return nil, err
+	}
+	s, err := open(path, keyFile)
+	if err != nil {
+		return nil, err
+	}
+	// No time limit: the backup and a migration take as long as the database is large, and a limit would stop
+	// every start of a large database.
+	if err := s.migrate(context.Background(), ms, opts); err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
+	return s, nil
+}
+
+// open opens the database and checks the key, without a migration.
+func open(path, keyFile string) (*Store, error) {
 	if strings.ContainsRune(path, '?') {
 		// The driver takes everything after the first '?' of a file name as parameters.
 		return nil, fmt.Errorf("database file %s: the name contains '?'; choose a path without it", filepath.Base(path))
@@ -82,8 +116,8 @@ func Open(path, keyFile string) (*Store, error) {
 	db.SetMaxOpenConns(maxConns)
 	db.SetMaxIdleConns(maxConns)
 	db.SetConnMaxIdleTime(connMaxIdleTime)
-	s := &Store{db: db, vfs: vfs}
-	if err := s.check(filepath.Base(path)); err != nil {
+	s := &Store{db: db, vfs: vfs, path: path, name: filepath.Base(path)}
+	if err := s.check(s.name); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return s, nil

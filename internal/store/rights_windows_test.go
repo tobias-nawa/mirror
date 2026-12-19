@@ -19,7 +19,7 @@ import (
 func TestWindowsRefusesKeyFile(t *testing.T) {
 	dir := t.TempDir()
 	db := filepath.Join(dir, "mirror.db")
-	_, err := Open(db, writeKey(t, dir, "database.key"))
+	_, err := Open(db, writeKey(t, dir, "database.key"), testOptions)
 	if !errors.Is(err, errors.ErrUnsupported) || !strings.Contains(err.Error(), "#121") {
 		t.Fatalf("Open: %v, want a refusal that names issue #121", err)
 	}
