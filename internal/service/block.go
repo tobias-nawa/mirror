@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/policy"
-	"github.com/tobias-nawa/mirror/internal/repoapi"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -33,7 +33,7 @@ func (r *request) writeAudit(ctx context.Context, e audit.Event) error {
 
 // blocked answers a block: it writes the audit log entry, raises the alert the decision names, and refuses with
 // the reason code and its message. A block whose entry cannot be written is refused with audit-unavailable.
-func (r *request) blocked(ctx context.Context, s subject, d policy.Decision, notes ...audit.Note) repoapi.Answer {
+func (r *request) blocked(ctx context.Context, s subject, d policy.Decision, notes ...audit.Note) ecosystem.Answer {
 	if d.Action == policy.ActionNone {
 		return refuse(r.req, string(policy.CodeNoQuorum), "this node of mirror cannot decide now, because it "+
 			"lost contact with the cluster; retry, or use another node")
@@ -55,7 +55,7 @@ func (r *request) blocked(ctx context.Context, s subject, d policy.Decision, not
 
 // blockNewest answers a metadata request whose every version is hidden with the block of the newest one: the one
 // with the latest publish time, or the last one the upstream lists.
-func (r *request) blockNewest(ctx context.Context, blocks []decision) repoapi.Answer {
+func (r *request) blockNewest(ctx context.Context, blocks []decision) ecosystem.Answer {
 	if len(blocks) == 0 {
 		return refuse(r.req, codePolicyUnavailable, "mirror cannot decide this request; retry later, or tell the "+
 			"operator")

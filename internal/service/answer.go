@@ -11,7 +11,6 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/policy"
-	"github.com/tobias-nawa/mirror/internal/repoapi"
 	"github.com/tobias-nawa/mirror/internal/upstream"
 )
 
@@ -34,14 +33,14 @@ const (
 	msgStorage = "mirror cannot store the file; retry later, or tell the operator"
 )
 
-func refuse(req ecosystem.Request, code, msg string) repoapi.Answer {
-	return repoapi.Answer{Outcome: repoapi.OutcomeRefuse, Parsed: req, Code: code, Message: msg}
+func refuse(req ecosystem.Request, code, msg string) ecosystem.Answer {
+	return ecosystem.Answer{Outcome: ecosystem.OutcomeRefuse, Parsed: req, Code: code, Message: msg}
 }
 
 // refuseError answers an error of an adapter or of the fetch. An *ecosystem.Error carries its code and a message
 // that is safe to show. Any other error gets fallback, or upstream-unavailable when it is a failure of the
 // upstream, with a message that names nothing of the cause.
-func refuseError(req ecosystem.Request, err error, fallback string) repoapi.Answer {
+func refuseError(req ecosystem.Request, err error, fallback string) ecosystem.Answer {
 	var ee *ecosystem.Error
 	var tooLarge *upstream.TooLargeError
 	switch {
@@ -59,13 +58,13 @@ func refuseError(req ecosystem.Request, err error, fallback string) repoapi.Answ
 }
 
 // serveBytes answers with a document the core built.
-func serveBytes(body []byte, req ecosystem.Request) repoapi.Answer {
-	return repoapi.Answer{Outcome: repoapi.OutcomeServe, Body: io.NopCloser(bytes.NewReader(body)),
+func serveBytes(body []byte, req ecosystem.Request) ecosystem.Answer {
+	return ecosystem.Answer{Outcome: ecosystem.OutcomeServe, Body: io.NopCloser(bytes.NewReader(body)),
 		ContentType: contentType(req), Length: int64(len(body))}
 }
 
 // contentType is the media type the adapter names in Form. A Form that is no media type, such as the name of a
-// variant, gives the default of repoapi.
+// variant, gives the default of the repository port.
 func contentType(req ecosystem.Request) string {
 	if strings.Contains(req.Form, "/") {
 		return req.Form

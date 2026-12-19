@@ -38,7 +38,7 @@ func TestMetadataHidesYoungVersions(t *testing.T) {
 		ver{v: "2.0", published: young, files: []upFile{{name: "demo-2.0.tar.gz", content: "two"}}})
 	status, body := e.get("meta/demo", goodToken)
 	wantStatus(t, status, body, http.StatusOK, "")
-	if !strings.Contains(body, "1.0\n") || !strings.Contains(body, e.port.URL+"/pypi/main/file/demo@1.0/") {
+	if !strings.Contains(body, "1.0\n") || !strings.Contains(body, repoURL+"/pypi/main/file/demo@1.0/") {
 		t.Errorf("body = %q, want version 1.0 with a mirror URL", body)
 	}
 	if strings.Contains(body, "2.0") {

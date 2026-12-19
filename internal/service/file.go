@@ -12,7 +12,6 @@ import (
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/policy"
-	"github.com/tobias-nawa/mirror/internal/repoapi"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -21,7 +20,7 @@ const msgBlobDamaged = "the stored copy of this file is damaged and cannot be fe
 
 // file answers a file request. The policy decides again, because a client with a lockfile asks for the file
 // without asking for the list. Only a file that the metadata names is fetched.
-func (r *request) file(ctx context.Context) repoapi.Answer {
+func (r *request) file(ctx context.Context) ecosystem.Answer {
 	md, ans, ok := r.fetchMetadata(ctx)
 	if !ok {
 		return ans
@@ -62,7 +61,7 @@ func findFile(md ecosystem.Metadata, path string) (ecosystem.Version, int, bool)
 // serveFile serves a file the policy lets through: from the blob its hash record names, or, when that blob is
 // missing or damaged, through the write path first. The bytes go out only from a blob whose hash was checked when
 // it was opened.
-func (r *request) serveFile(ctx context.Context, vf *versionFacts, ff *fileFacts, d decision) repoapi.Answer {
+func (r *request) serveFile(ctx context.Context, vf *versionFacts, ff *fileFacts, d decision) ecosystem.Answer {
 	if ff.record != nil {
 		f, err := r.openRecorded(ctx, ff.record)
 		if err == nil {
@@ -114,9 +113,9 @@ func (r *request) refetch(err error, s subject) bool {
 	return false
 }
 
-// send writes the audit log entry of the serve, then hands the verified blob to repoapi. No byte leaves before the
+// send writes the audit log entry of the serve, then hands the verified blob to the repository port. No byte leaves before the
 // entry is written.
-func (r *request) send(ctx context.Context, f *blob.File, d decision) repoapi.Answer {
+func (r *request) send(ctx context.Context, f *blob.File, d decision) ecosystem.Answer {
 	e := r.event(audit.PackageServe, d.subject, string(d.Code), []audit.Note{
 		{Name: "sha256", Value: f.Digest().String()},
 	})
@@ -126,7 +125,7 @@ func (r *request) send(ctx context.Context, f *blob.File, d decision) repoapi.An
 		r.c.logger.Error("the audit log entry of a serve cannot be written", "mirror", r.m.name, "error", err)
 		return refuse(r.req, codeAuditUnavailable, msgAuditUnavailable)
 	}
-	return repoapi.Answer{Outcome: repoapi.OutcomeServe, Body: f, Length: f.Size()}
+	return ecosystem.Answer{Outcome: ecosystem.OutcomeServe, Body: f, Length: f.Size()}
 }
 
 // quarantine moves the cached copy of a version the feed reports to quarantine (rule 8 of
@@ -148,7 +147,7 @@ func (r *request) quarantine(ctx context.Context, rec *store.HashRecord) {
 
 // failed answers a download that did not end in a stored blob. A file whose bytes differ from its hash record is a
 // block with an alert; every other failure is an error that is not a decision.
-func (r *request) failed(ctx context.Context, s subject, f *failure) repoapi.Answer {
+func (r *request) failed(ctx context.Context, s subject, f *failure) ecosystem.Answer {
 	if !f.block {
 		return refuse(r.req, f.code, f.msg)
 	}

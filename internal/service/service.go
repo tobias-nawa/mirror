@@ -23,7 +23,6 @@ import (
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/policy"
-	"github.com/tobias-nawa/mirror/internal/repoapi"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -81,8 +80,6 @@ type Core struct {
 	changes reportedTimes
 }
 
-var _ repoapi.Core = (*Core)(nil)
-
 // New checks the options and builds the policy of every mirror. A mirror whose policy does not merge, whose
 // package type has no rules, or that has no upstream client stops the start: a mirror that runs with a part of its
 // policy missing would serve what the operator meant to block.
@@ -137,8 +134,9 @@ type request struct {
 	now    time.Time
 }
 
-// Serve answers one package request (repoapi.Core).
-func (c *Core) Serve(ctx context.Context, req repoapi.Request) repoapi.Answer {
+// Serve answers one package request. It has the signature of repoapi.Core, and cmd/mirror passes the Core to
+// repoapi.New; this package does not import repoapi (docs/concepts/06-architecture.md, "Layer rules").
+func (c *Core) Serve(ctx context.Context, req ecosystem.Pull) ecosystem.Answer {
 	m := c.mirrors[req.Mirror]
 	who, ans, ok := c.identify(ctx, req, m)
 	if !ok {

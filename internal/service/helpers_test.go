@@ -26,7 +26,6 @@ import (
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/policy"
-	"github.com/tobias-nawa/mirror/internal/repoapi"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -252,11 +251,13 @@ func (u *upstreamServer) total() int {
 	return n
 }
 
-// env is a core with its database, storage folder, fake upstream, and the repository port in front of it.
+// repoURL is the public URL of the repository port in the tests.
+const repoURL = "https://mirror.example"
+
+// env is a core with its database, storage folder, and fake upstream.
 type env struct {
 	t        *testing.T
 	core     *Core
-	port     *httptest.Server
 	up       *upstreamServer
 	st       *store.Store
 	blobs    *blob.Store
@@ -272,16 +273,8 @@ func newEnv(t *testing.T, typ string, configure func(*config.Settings)) *env {
 	t.Helper()
 	e := &env{t: t, up: newUpstream(t), feed: &fakeFeed{listed: map[string]bool{}}, auth: &fakeAuth{},
 		adapter: &fakeAdapter{typ: typ, rewrites: true}}
-	var h http.Handler
-	e.port = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if addr, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
-			r = r.WithContext(WithClientAddress(r.Context(), addr.Addr()))
-		}
-		h.ServeHTTP(w, r)
-	}))
-	t.Cleanup(e.port.Close)
 	s := config.Defaults()
-	s.Repository.PublicURL = e.port.URL
+	s.Repository.PublicURL = repoURL
 	mc := &config.Mirror{Type: typ, Upstream: e.up.URL, UpstreamAuth: "none", Packages: map[string]*config.Policy{}}
 	if typ == "npm" || typ == "cargo" {
 		mc.Policy.ExternalSources = "block"
@@ -305,7 +298,6 @@ func newEnv(t *testing.T, typ string, configure func(*config.Settings)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h = repoapi.New(e.core, repoapi.Options{Adapters: []ecosystem.Adapter{e.adapter}})
 	return e
 }
 
@@ -331,31 +323,56 @@ func openStores(t *testing.T) (*store.Store, *blob.Store, string) {
 	return st, bs, dir
 }
 
-// get sends a GET to the repository port with token as a bearer token, or with none.
+// get sends a GET for path below the mirror "main" with token, or with none.
 func (e *env) get(path, token string) (int, string) {
 	e.t.Helper()
 	return e.do(http.MethodGet, "/"+e.adapter.typ+"/main/"+path, token)
 }
 
+// do sends a request for "/<type>/<mirror>/<rest>" to the core, as the repository port does from the loopback
+// address, and writes the answer as the port writes it: the status and the body.
 func (e *env) do(method, path, token string) (int, string) {
 	e.t.Helper()
-	req, err := http.NewRequest(method, e.port.URL+path, nil)
-	if err != nil {
-		e.t.Fatal(err)
+	parts := strings.SplitN(strings.TrimPrefix(path, "/"), "/", 3)
+	if len(parts) != 3 || parts[0] != e.adapter.typ {
+		e.t.Fatalf("path %q is not /%s/<mirror>/<rest>", path, e.adapter.typ)
 	}
+	return send(e.t, e.core, e.adapter, ecosystem.Pull{Mirror: parts[1], Method: method, Path: parts[2]}, token)
+}
+
+// send hands one request to the core and returns the status and the body the repository port writes for its
+// answer.
+func send(t *testing.T, c *Core, a ecosystem.Adapter, p ecosystem.Pull, token string) (int, string) {
+	t.Helper()
+	p.Adapter = a
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		p.Token = ecosystem.NewToken(token)
 	}
-	resp, err := e.port.Client().Do(req)
-	if err != nil {
-		e.t.Fatal(err)
+	ctx := WithClientAddress(context.Background(), netip.MustParseAddr("127.0.0.1"))
+	ans := c.Serve(ctx, p)
+	if ans.Body != nil {
+		defer func() { _ = ans.Body.Close() }()
 	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		e.t.Fatal(err)
+	switch ans.Outcome {
+	case ecosystem.OutcomeServe:
+		b, err := io.ReadAll(ans.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ans.Length >= 0 && int64(len(b)) != ans.Length {
+			t.Fatalf("body has %d bytes, the answer says %d", len(b), ans.Length)
+		}
+		return http.StatusOK, string(b)
+	case ecosystem.OutcomeRefuse:
+		reply := a.Refuse(ans.Parsed, ans.Code, ans.Message)
+		return reply.Status, string(reply.Body)
+	case ecosystem.OutcomeUnauthenticated:
+		return http.StatusUnauthorized, ""
+	case ecosystem.OutcomeDenied:
+		return http.StatusForbidden, ""
 	}
-	return resp.StatusCode, string(b)
+	t.Fatalf("answer without an outcome: %+v", ans)
+	return 0, ""
 }
 
 // upFile is one package file of the fake upstream.

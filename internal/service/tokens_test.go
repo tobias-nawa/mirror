@@ -7,14 +7,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
-	"github.com/tobias-nawa/mirror/internal/repoapi"
 )
 
 // issue creates a machine token as an operator on the host and returns it as the client sends it.
@@ -64,7 +62,7 @@ func TestTokenCheckOfAuth(t *testing.T) {
 		t.Errorf("MayPull of a caller Tokens did not make: %v", err)
 	}
 
-	// Through the repository port: the token in Basic authentication, as pip and cargo send it.
+	// Through the core, as the repository port hands a token to it.
 	s := config.Defaults()
 	s.Repository.PublicURL = "https://mirror.example"
 	s.Mirrors["main"] = &config.Mirror{Type: "pypi", Upstream: "https://pypi.example/"}
@@ -77,20 +75,12 @@ func TestTokenCheckOfAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(repoapi.New(core, repoapi.Options{Adapters: []ecosystem.Adapter{
-		&fakeAdapter{typ: "pypi", rewrites: true}}}))
-	t.Cleanup(srv.Close)
+	a := &fakeAdapter{typ: "pypi", rewrites: true}
 	for tok, want := range map[string]int{pull: http.StatusOK, api: http.StatusUnauthorized,
 		other: http.StatusForbidden} {
-		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/pypi/main/root", nil)
-		req.SetBasicAuth("ci", tok)
-		resp, err := srv.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != want {
-			t.Errorf("status = %d, want %d", resp.StatusCode, want)
+		if status, _ := send(t, core, a, ecosystem.Pull{Mirror: "main", Method: http.MethodGet, Path: "root"},
+			tok); status != want {
+			t.Errorf("status = %d, want %d", status, want)
 		}
 	}
 }

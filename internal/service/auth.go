@@ -11,7 +11,6 @@ import (
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
-	"github.com/tobias-nawa/mirror/internal/repoapi"
 )
 
 // The errors an Authenticator returns. Any other error means the check could not run, and the request is refused.
@@ -71,18 +70,18 @@ const (
 // identify checks the token before anything else (step 1 of "One package request"). A request without a token
 // passes only on a mirror that serves pulls without a token, and only when the core knows the address of the
 // client, which the audit log names in place of a token.
-func (c *Core) identify(ctx context.Context, req repoapi.Request, m *mirror) (caller, repoapi.Answer, bool) {
+func (c *Core) identify(ctx context.Context, req ecosystem.Pull, m *mirror) (caller, ecosystem.Answer, bool) {
 	addr := clientAddress(ctx)
 	if req.Token.Empty() {
 		if m == nil || !m.anonymous || !addr.IsValid() {
-			return caller{}, repoapi.Answer{Outcome: repoapi.OutcomeUnauthenticated}, false
+			return caller{}, ecosystem.Answer{Outcome: ecosystem.OutcomeUnauthenticated}, false
 		}
-		return caller{actor: audit.Client(addr), addr: addr}, repoapi.Answer{}, true
+		return caller{actor: audit.Client(addr), addr: addr}, ecosystem.Answer{}, true
 	}
 	who, err := c.auth.Authenticate(ctx, req.Token.Reveal())
 	switch {
 	case errors.Is(err, ErrUnauthenticated):
-		return caller{}, repoapi.Answer{Outcome: repoapi.OutcomeUnauthenticated}, false
+		return caller{}, ecosystem.Answer{Outcome: ecosystem.OutcomeUnauthenticated}, false
 	case err != nil:
 		c.logger.Error("the token check failed", "error", err)
 		return caller{}, refuse(ecosystem.Request{}, codePolicyUnavailable, msgAuthUnavailable), false
@@ -90,21 +89,21 @@ func (c *Core) identify(ctx context.Context, req repoapi.Request, m *mirror) (ca
 		c.logger.Error("the token check returned a caller without a token id")
 		return caller{}, refuse(ecosystem.Request{}, codePolicyUnavailable, msgAuthUnavailable), false
 	}
-	return caller{actor: audit.Token(who.TokenID), addr: addr, token: &who}, repoapi.Answer{}, true
+	return caller{actor: audit.Token(who.TokenID), addr: addr, token: &who}, ecosystem.Answer{}, true
 }
 
 // permit checks that the token may pull from m (step 2). A pull without a token passed identify only on a mirror
 // that serves such pulls.
-func (c *Core) permit(ctx context.Context, who caller, m *mirror) (repoapi.Answer, bool) {
+func (c *Core) permit(ctx context.Context, who caller, m *mirror) (ecosystem.Answer, bool) {
 	if who.token == nil {
-		return repoapi.Answer{}, true
+		return ecosystem.Answer{}, true
 	}
 	err := c.auth.MayPull(ctx, *who.token, m.name)
 	switch {
 	case err == nil:
-		return repoapi.Answer{}, true
+		return ecosystem.Answer{}, true
 	case errors.Is(err, ErrForbidden):
-		return repoapi.Answer{Outcome: repoapi.OutcomeDenied}, false
+		return ecosystem.Answer{Outcome: ecosystem.OutcomeDenied}, false
 	}
 	c.logger.Error("the permission check failed", "mirror", m.name, "error", err)
 	return refuse(ecosystem.Request{}, codePolicyUnavailable, msgAuthUnavailable), false
