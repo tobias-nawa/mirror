@@ -106,6 +106,8 @@ func (notListed) Lookup(context.Context, string, string, string) (policy.Feed, e
 	return policy.Feed{Status: policy.FeedNotListed, ReadAt: time.Now().Add(-time.Hour)}, nil
 }
 
+func (notListed) LastRead(context.Context) (time.Time, error) { return time.Now().Add(-time.Hour), nil }
+
 // testConfig writes a config file whose data folder is root/data, with extra appended.
 func testConfig(t *testing.T, root, extra string) string {
 	t.Helper()
@@ -160,12 +162,18 @@ func startServe(t *testing.T, path string, up *fakeRegistry) *running {
 		t.Fatalf("serve ended with %d before it listened:\n%s", code, r.stderr)
 	}
 	t.Cleanup(func() { r.stop() })
+	r.client = caClient(t, r.n)
+	return r
+}
+
+// caClient returns a client that trusts the CA of n.
+func caClient(t *testing.T, n *node) *http.Client {
+	t.Helper()
 	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(r.n.ca.CertificatePEM()) {
+	if !pool.AppendCertsFromPEM(n.ca.CertificatePEM()) {
 		t.Fatal("the CA certificate does not parse")
 	}
-	r.client = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
-	return r
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
 }
 
 // stop ends serve and checks that it stopped cleanly. It runs once.

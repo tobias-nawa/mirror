@@ -75,7 +75,7 @@ func (n *node) openPorts(anyPort bool) error {
 		if anyPort {
 			cfg.Port = 0
 		}
-		srv, err := server.New(cfg, p.handler, nil, n.log)
+		srv, err := server.New(cfg, p.handler, n.core.Ready, n.log)
 		if err != nil {
 			return err
 		}

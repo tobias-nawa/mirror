@@ -81,8 +81,8 @@ func ensureKey(database, keyFile string) (bool, error) {
 		return false, fmt.Errorf("the database %s exists and its key file %s does not. Restore the key file from "+
 			"the backup; a new key cannot read the database", filepath.Base(database), filepath.Base(keyFile))
 	}
-	if err := privateFolder(filepath.Dir(keyFile)); err != nil {
-		return false, fmt.Errorf("the folder of database.key_file: %w", err)
+	if err := ensureFolder(filepath.Dir(keyFile)); err != nil {
+		return false, fmt.Errorf("database.key_file: %w", err)
 	}
 	return true, store.CreateKey(keyFile)
 }
@@ -100,19 +100,13 @@ func exists(path string) (bool, error) {
 	return false, fmt.Errorf("cannot read %s: %w", filepath.Base(path), pathless(err))
 }
 
-// privateFolder creates dir and its missing parents, private, and refuses an existing folder that another account
-// can open (docs/concepts/03-security-defaults.md, "Folder of the database").
-func privateFolder(dir string) error {
+// ensureFolder creates dir and its missing parents, private, when dir is missing. It checks no folder that exists:
+// only the storage folder, the folder of the database, the CA folder, and the folders mirror creates must be
+// private, and their owners check them. A parent such as /srv with mode 0755 and owner root is fine
+// (docs/use/config-reference.md, "Storage and database"). Errors name the folder in full, as the operator wrote it.
+func ensureFolder(dir string) error {
 	if err := fileperm.MkdirAll(dir); err != nil {
-		return fmt.Errorf("create folder %s: %w", filepath.Base(dir), pathless(err))
-	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return fmt.Errorf("open folder %s: %w", filepath.Base(dir), pathless(err))
-	}
-	defer d.Close()
-	if err := fileperm.CheckDir(d); err != nil {
-		return fmt.Errorf("folder %s: %w", filepath.Base(dir), err)
+		return fmt.Errorf("create folder %s: %w", dir, pathless(err))
 	}
 	return nil
 }

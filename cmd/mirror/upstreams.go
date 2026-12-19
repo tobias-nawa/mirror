@@ -50,22 +50,14 @@ const maxCAFile = 1 << 20
 // newAdapters returns one adapter of every package type that the core has rules for, each with the name and version
 // rules of the policy, so a policy entry and a request meet one rule.
 func newAdapters() ([]ecosystem.Adapter, error) {
-	py, err := pypi.New(pypi.Options{Normalize: policy.NormalizePyPI, VersionKey: versions.PEP440Key,
+	// Each New fails only for a missing rule, so one check covers all four.
+	py, errPy := pypi.New(pypi.Options{Normalize: policy.NormalizePyPI, VersionKey: versions.PEP440Key,
 		VersionNormal: versions.PEP440Normal})
-	if err != nil {
-		return nil, err
-	}
-	cg, err := cargo.New(cargo.Options{Normalize: policy.NormalizeCargo, VersionKey: versions.SemVerKey})
-	if err != nil {
-		return nil, err
-	}
-	mv, err := maven.New(maven.Options{Normalize: policy.NormalizeMaven, VersionKey: versions.MavenKey,
+	cg, errCargo := cargo.New(cargo.Options{Normalize: policy.NormalizeCargo, VersionKey: versions.SemVerKey})
+	mv, errMaven := maven.New(maven.Options{Normalize: policy.NormalizeMaven, VersionKey: versions.MavenKey,
 		Compare: versions.MavenCompare})
-	if err != nil {
-		return nil, err
-	}
-	ng, err := nuget.New(nuget.Options{Normalize: policy.NormalizeNuGet, VersionKey: versions.NuGetKey})
-	if err != nil {
+	ng, errNuGet := nuget.New(nuget.Options{Normalize: policy.NormalizeNuGet, VersionKey: versions.NuGetKey})
+	if err := errors.Join(errPy, errCargo, errMaven, errNuGet); err != nil {
 		return nil, err
 	}
 	// Without the checksum database no Go module file has a hash, and the core blocks it with hash-missing.

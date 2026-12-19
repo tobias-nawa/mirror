@@ -90,23 +90,40 @@ func TestValidNodeID(t *testing.T) {
 	}
 }
 
-func TestPrivateFolderRefusesAnOpenFolder(t *testing.T) {
+// TestServeWithOpenParents: only the folders mirror owns must be private. A parent that others may open, such as
+// /srv with mode 0755, does not stop the start.
+func TestServeWithOpenParents(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the folder rights on Windows are access lists; internal/fileperm tests them")
 	}
-	dir := filepath.Join(t.TempDir(), "open")
-	if err := os.Mkdir(dir, 0o755); err != nil {
+	root := t.TempDir()
+	data := filepath.Join(root, "data")
+	if err := os.Mkdir(data, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// The umask can take bits off the mode of Mkdir.
-	if err := os.Chmod(dir, 0o755); err != nil {
+	if err := os.Chmod(data, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := privateFolder(dir); err == nil {
-		t.Error("a folder that others can open passes")
+	if code, stderr := serveOnce(t, testConfig(t, root, "")); code != exitOK {
+		t.Fatalf("exit code %d with an open parent:\n%s", code, stderr)
+	}
+	for _, dir := range []string{"storage", "db", "ca"} {
+		if info, err := os.Stat(filepath.Join(data, dir)); err != nil || info.Mode().Perm() != 0o700 {
+			t.Errorf("folder %s: %v, %v; want mode 0700", dir, info, err)
+		}
+	}
+}
+
+func TestEnsureFolderNamesTheFolder(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	writeAt(t, file, "")
+	dir := filepath.Join(file, "sub")
+	if err := ensureFolder(dir); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Errorf("ensureFolder below a file = %v, want an error that names %s", err, dir)
 	}
 	if _, err := ensureKey(filepath.Join(dir, "mirror.db"), filepath.Join(dir, "database.key")); err == nil {
-		t.Error("a key file is created in a folder that others can open")
+		t.Error("a key file is created below a file")
 	}
 }
 
@@ -118,5 +135,46 @@ func TestPathless(t *testing.T) {
 	other := errors.New("other")
 	if got := pathless(other); got != other {
 		t.Errorf("pathless = %v", got)
+	}
+}
+
+func TestDataFileErrors(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	writeAt(t, file, "")
+	below := filepath.Join(file, "x")
+	if _, err := ensureKey(filepath.Join(t.TempDir(), "mirror.db"), below); err == nil {
+		t.Error("a key path below a file passes")
+	}
+	if _, err := ensureKey(below, filepath.Join(t.TempDir(), "database.key")); err == nil {
+		t.Error("a database path below a file passes")
+	}
+	if _, _, err := loadNodeID(below); err == nil {
+		t.Error("a node id below a file is read")
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	open := filepath.Join(t.TempDir(), nodeIDFile)
+	if err := os.WriteFile(open, []byte("abc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := loadNodeID(open); err == nil {
+		t.Error("a node id file that others can read passes")
+	}
+}
+
+func TestWritePrivateNeverReplaces(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	if err := writePrivate(path, "one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(path, "two"); err == nil {
+		t.Error("writePrivate replaced a file")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "one\n" {
+		t.Errorf("file holds %q, %v", data, err)
 	}
 }

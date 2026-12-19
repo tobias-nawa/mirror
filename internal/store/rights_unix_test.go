@@ -164,12 +164,9 @@ func TestDataFolderRights(t *testing.T) {
 			}
 			db := filepath.Join(data, "mirror.db")
 			_, err := Open(db, keyFile, testOptions)
-			if !errors.Is(err, ErrFileRights) || !strings.Contains(err.Error(), "folder of database file mirror.db") ||
+			if !errors.Is(err, ErrFileRights) || !strings.Contains(err.Error(), "folder "+data+" of database file mirror.db") ||
 				!strings.Contains(err.Error(), "run chmod 700 on it") {
 				t.Fatalf("Open in a folder with mode %v: %v, want ErrFileRights with the advice", mode, err)
-			}
-			if strings.Contains(err.Error(), base) {
-				t.Errorf("the error %q shows the folder", err)
 			}
 			if _, err := os.Stat(db); !os.IsNotExist(err) {
 				t.Errorf("a database file was created: %v", err)

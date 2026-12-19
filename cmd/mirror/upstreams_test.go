@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -132,5 +134,52 @@ func TestPortConfig(t *testing.T) {
 				t.Errorf("tls %q, %v; want %q", got.TLS, err, tt.want)
 			}
 		})
+	}
+}
+
+func TestOperatorCertificate(t *testing.T) {
+	newCA := func() string {
+		dir := filepath.Join(t.TempDir(), "ca")
+		if _, err := certs.LoadOrCreate(dir, certs.Options{}); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	one, two := newCA(), newCA()
+	big := filepath.Join(t.TempDir(), "big.crt")
+	writeAt(t, big, strings.Repeat("x", maxCertFile+1))
+	tests := []struct {
+		name, cert, key, want string
+	}{
+		{"pair", filepath.Join(one, "ca.crt"), filepath.Join(one, "ca.key"), ""},
+		{"key of another certificate", filepath.Join(one, "ca.crt"), filepath.Join(two, "ca.key"), "private key"},
+		{"missing key", filepath.Join(one, "ca.crt"), filepath.Join(one, "none.key"), "open none.key"},
+		{"certificate too large", big, filepath.Join(one, "ca.key"), "larger than"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			get, err := operatorCertificate(tt.cert, tt.key)
+			if tt.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.want) {
+					t.Fatalf("error %v, want %q", err, tt.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c, err := get(nil); err != nil || c == nil {
+				t.Errorf("GetCertificate = %v, %v", c, err)
+			}
+		})
+	}
+	if runtime.GOOS != "windows" {
+		key := filepath.Join(one, "ca.key")
+		if err := os.Chmod(key, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := operatorCertificate(filepath.Join(one, "ca.crt"), key); err == nil {
+			t.Error("a key file that others can read passes")
+		}
 	}
 }

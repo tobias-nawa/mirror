@@ -135,8 +135,9 @@ func (n *node) openData() error {
 	if created {
 		n.log.Info("created the key file of the database", "path", p.keyFile)
 	}
-	if err := privateFolder(filepath.Dir(p.storage)); err != nil {
-		return fmt.Errorf("the folder of storage.dir: %w", err)
+	// blob.Open creates and checks the storage folder itself, but only below a parent that exists.
+	if err := ensureFolder(filepath.Dir(p.storage)); err != nil {
+		return fmt.Errorf("storage.dir: %w", err)
 	}
 	if n.blobs, err = blob.Open(p.storage); err != nil {
 		return err
@@ -193,10 +194,12 @@ func (n *node) openCore(opts startOptions) error {
 	return nil
 }
 
-// shutdown closes the ports, lets the requests in progress finish until ctx ends, and then closes the database and
-// the storage folder. The ports stop together, so no port takes new requests while another one drains.
+// shutdown closes the ports and lets the requests in progress finish, then lets the downloads of the core finish,
+// both until ctx ends, and then closes the database and the storage folder. The ports stop together, so no port
+// takes new requests while another one drains. A download runs detached from its request, so the store stays open
+// until it ended.
 func (n *node) shutdown(ctx context.Context) error {
-	errs := make([]error, len(n.servers)+1)
+	errs := make([]error, len(n.servers))
 	var wg sync.WaitGroup
 	for i, p := range n.servers {
 		wg.Go(func() {
@@ -207,8 +210,12 @@ func (n *node) shutdown(ctx context.Context) error {
 	}
 	wg.Wait()
 	n.servers = nil
-	errs[len(errs)-1] = n.close()
-	return errors.Join(errs...)
+	if n.core != nil {
+		if err := n.core.Close(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("downloads: %w", err))
+		}
+	}
+	return errors.Join(append(errs, n.close())...)
 }
 
 // close closes what a start opened, in the reverse order: the ports of a start that failed, the database, and the

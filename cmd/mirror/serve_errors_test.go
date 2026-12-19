@@ -6,6 +6,8 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -135,5 +137,92 @@ func TestServeWithoutPorts(t *testing.T) {
 	code, stderr := serveOnce(t, path)
 	if code != exitOK || strings.Count(stderr, `"msg":"port is off`) != 2 {
 		t.Errorf("exit code %d, stderr:\n%s\nwant 0 and two ports off", code, stderr)
+	}
+}
+
+// TestServeNotReadyWithoutFeed: without feed data every version is blocked, so /readyz says not ready and a load
+// balancer sends no client to this node. /livez still answers.
+func TestServeNotReadyWithoutFeed(t *testing.T) {
+	path := testConfig(t, t.TempDir(), "")
+	ctx, cancel := context.WithCancel(context.Background())
+	started, code := make(chan *node, 1), make(chan int, 1)
+	var stderr syncBuffer
+	go func() {
+		code <- serve(ctx, path, &stderr, startOptions{anyPort: true, started: func(n *node) { started <- n }})
+	}()
+	var n *node
+	select {
+	case n = <-started:
+	case c := <-code:
+		t.Fatalf("serve ended with %d:\n%s", c, stderr.String())
+	}
+	r := &running{t: t, n: n, stderr: &stderr, cancel: cancel, code: code, client: caClient(t, n)}
+	defer r.stop()
+	r.want(r.url("repository", "/readyz"), "", http.StatusServiceUnavailable, "not ready")
+	r.want(r.url("user", "/readyz"), "", http.StatusServiceUnavailable, "not ready")
+	r.want(r.url("repository", "/livez"), "", http.StatusOK, "ok")
+}
+
+// TestServeRefusesBrokenData: a data file or folder that cannot be used stops the start, and the start closes what
+// it opened.
+func TestServeRefusesBrokenData(t *testing.T) {
+	tests := []struct {
+		name string
+		prep func(t *testing.T, data string)
+		want string
+	}{
+		{"storage folder is a file", func(t *testing.T, data string) {
+			writeAt(t, filepath.Join(data, "storage"), "")
+		}, "storage"},
+		{"key of another database", func(t *testing.T, data string) {
+			other := t.TempDir()
+			if _, err := ensureKey(filepath.Join(other, "x.db"), filepath.Join(data, "db", "database.key")); err != nil {
+				t.Fatal(err)
+			}
+			writeAt(t, filepath.Join(data, "db", "mirror.db"), "not a database, longer than a header of 100 bytes "+
+				strings.Repeat("x", 200))
+		}, "mirror.db"},
+		{"database folder is a file", func(t *testing.T, data string) {
+			writeAt(t, filepath.Join(data, "db"), "")
+		}, "database.key"},
+		{"CA folder is a file", func(t *testing.T, data string) {
+			writeAt(t, filepath.Join(data, "ca"), "")
+		}, "CA folder"},
+		{"setup code is a folder", func(t *testing.T, data string) {
+			writeAt(t, filepath.Join(data, "db", setupCodeFile, "x"), "")
+		}, "remove the old setup code"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			tt.prep(t, filepath.Join(root, "data"))
+			code, stderr := serveOnce(t, testConfig(t, root, ""))
+			if code != exitFail || !strings.Contains(stderr, tt.want) {
+				t.Errorf("exit code %d, stderr:\n%s\nwant 1 and %q", code, stderr, tt.want)
+			}
+		})
+	}
+}
+
+// TestServeClosesOpenPortsOnFailure: a port that cannot be opened stops the start, and the ports that opened before
+// it close again. 192.0.2.1 is a documentation address (RFC 5737) that no host has.
+func TestServeClosesOpenPortsOnFailure(t *testing.T) {
+	path := testConfig(t, t.TempDir(), "\n[user]\naddresses = [\"192.0.2.1\"]\n")
+	code, stderr := serveOnce(t, path)
+	if code != exitFail || !strings.Contains(stderr, "port user") || !strings.Contains(stderr, "port listens") {
+		t.Errorf("exit code %d, stderr:\n%s\nwant 1 after the repository port opened", code, stderr)
+	}
+}
+
+// TestServeWithoutConfigFile: without a config file mirror runs with the built-in defaults, below the working
+// directory.
+func TestServeWithoutConfigFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	code, stderr := serveOnce(t, "")
+	if code != exitOK || !strings.Contains(stderr, "no config file, using the built-in defaults") {
+		t.Errorf("exit code %d, stderr:\n%s", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join("mirror-data", "mirror.db")); err != nil {
+		t.Errorf("no database in mirror-data: %v", err)
 	}
 }
