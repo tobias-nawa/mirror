@@ -18,7 +18,7 @@ const (
 	msgMethod     = "method not allowed: the repository port answers GET and HEAD only\n"
 	msgMirrorName = "the path has no valid mirror name: a mirror name has 1 to 63 characters a-z, 0-9, and -, " +
 		"not at the start or the end"
-	msgUnauthenticated = "authentication required: send a pull token in the Authorization header, as a bearer " +
+	msgUnauthenticated = "unauthenticated: send a valid pull token in the Authorization header, as a bearer " +
 		"token or as the password of Basic authentication\n"
 	msgDenied   = "forbidden: this pull token may not read this mirror; ask an admin for a token that may\n"
 	msgInternal = "internal error: mirror cannot answer this request; retry, or tell the operator\n"
@@ -143,10 +143,13 @@ func replyAllowed(status int, code string) bool {
 	return 400 <= status && status <= 599
 }
 
-// writeUnauthenticated sends 401 with the Basic challenge, which every package client answers
-// (RFC 9110, section 11.6.1, requires a challenge; RFC 7617, section 2).
+// writeUnauthenticated sends 401 with the problem type unauthenticated and a Bearer and a Basic challenge, the two
+// schemes the port reads (RFC 9110, section 11.6.1, requires a challenge; RFC 6750, section 3; RFC 7617, section
+// 2). The answer is the same for a missing, unknown, wrong, expired, and revoked token, so it tells nobody which
+// token exists (docs/concepts/05-roles-and-auth.md, "Fail closed").
 func writeUnauthenticated(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("WWW-Authenticate", `Basic realm="mirror"`)
+	w.Header().Add("WWW-Authenticate", `Bearer realm="mirror"`)
+	w.Header().Add("WWW-Authenticate", `Basic realm="mirror"`)
 	writeText(w, r, http.StatusUnauthorized, msgUnauthenticated)
 }
 

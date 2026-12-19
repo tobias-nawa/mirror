@@ -76,11 +76,11 @@ func (a *Adapter) Parse(method, path, accept string) (ecosystem.Request, error) 
 	if err != nil {
 		return ecosystem.Request{}, err
 	}
-	kind := ecosystem.KindMetadata
 	if t.ep == epPackage {
-		kind = ecosystem.KindFile
+		return ecosystem.Request{Kind: ecosystem.KindFile, Package: t.id, Version: t.version, Path: path}, nil
 	}
-	return ecosystem.Request{Kind: kind, Package: t.id, Version: t.version, Path: path}, nil
+	return ecosystem.Request{Kind: ecosystem.KindMetadata, Package: t.id, Version: t.version, Path: path,
+		Form: MediaJSON}, nil
 }
 
 // parsePath splits and checks a path.

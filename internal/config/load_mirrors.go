@@ -112,9 +112,27 @@ func (r tbl) namespaces(v []string) []string {
 	return v
 }
 
+// fileHosts checks upstream_file_hosts: DNS names in lower case, each once. mirror compares a host of the
+// metadata with them byte for byte, so a scheme, a port, a path, or an upper-case letter would never match.
+func (r tbl) fileHosts(v []string) []string {
+	for i, h := range v {
+		if !validHostName(h) || strings.ToLower(h) != h {
+			r.fail("upstream_file_hosts", "must hold host names in lower case, such as \"files.example.com\", "+
+				"without a scheme, a port, or a path.")
+			return nil
+		}
+		if slices.Contains(v[:i], h) {
+			r.fail("upstream_file_hosts", "names a host twice. Remove one.")
+			return nil
+		}
+	}
+	return v
+}
+
 var mirrorKeys = withPairs([]string{
 	"type", "upstream", "upstream_auth", "upstream_user", "upstream_secret", "upstream_private_host",
-	"upstream_ca_file", "upstream_plain_http", "pull_without_token", "policy", "cache", "packages",
+	"upstream_ca_file", "upstream_plain_http", "upstream_file_hosts", "pull_without_token", "policy", "cache",
+	"packages",
 }, mirrorOpeners)
 
 func (l *loader) loadMirrors(root tbl) {
@@ -167,11 +185,16 @@ func (l *loader) loadMirror(name string, r tbl) {
 	r.filePath("upstream_ca_file", &m.UpstreamCAFile)
 	r.boolean("upstream_plain_http", &m.UpstreamPlainHTTP)
 	r.boolean("pull_without_token", &m.PullWithoutToken)
+	if v, ok := r.list("upstream_file_hosts"); ok {
+		m.UpstreamFileHosts = r.fileHosts(v)
+	}
 	r.upstreamRules(m)
 	r.opener("upstream_private_host", r.t.Has("upstream_private_host"), &m.UpstreamPrivateHostReason,
 		&m.UpstreamPrivateHostOwner)
 	r.opener("upstream_plain_http", m.UpstreamPlainHTTP, &m.UpstreamPlainHTTPReason, &m.UpstreamPlainHTTPOwner)
 	r.opener("pull_without_token", m.PullWithoutToken, &m.PullWithoutTokenReason, &m.PullWithoutTokenOwner)
+	r.opener("upstream_file_hosts", len(m.UpstreamFileHosts) > 0, &m.UpstreamFileHostsReason,
+		&m.UpstreamFileHostsOwner)
 	if m.Type == "" {
 		return
 	}

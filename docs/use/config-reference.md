@@ -370,6 +370,7 @@ One table per mirror. The built-in defaults contain no mirror.
 | `mirrors.<name>.upstream_private_host` | string | not set | the host of `upstream`, written again exactly, without a port: mirror reaches this one host also at a private address | `upstream_private_host = "npm.example.com"` |
 | `mirrors.<name>.upstream_ca_file` | path | not set | certificates of a certificate authority in PEM; only with `upstream_private_host` | `upstream_ca_file = "/etc/mirror/tls/internal-ca.crt"` |
 | `mirrors.<name>.upstream_plain_http` | boolean | `false` | `false`; `true`: `upstream` is an `http` URL; only with `upstream_private_host` | `upstream_plain_http = true` |
+| `mirrors.<name>.upstream_file_hosts` | list of strings | empty | host names in lower case, without a scheme, a port, or a path: mirror also fetches the files that the metadata names from these hosts, over `https` | `upstream_file_hosts = ["files.example.com"]` |
 | `mirrors.<name>.pull_without_token` | boolean | `false` | `false`; `true`: clients fetch from this mirror without a token | `pull_without_token = true` |
 | `mirrors.<name>.policy` | table | see [Policy](#policy) | | `[mirrors.npmjs.policy]` |
 | `mirrors.<name>.cache` | table | see [Cache](#cache) | | `[mirrors.npmjs.cache]` |
@@ -384,10 +385,25 @@ The name is part of the package path: clients reach the mirror `npmjs` at `/npm/
   certificates of the system are not used for this host. Verification is never off.
 - `upstream_plain_http = true` and an `http` URL go together: one without the other stops the start. Plain HTTP to a
   public address has no setting.
+- mirror fetches a file that the metadata names only from the host of `upstream`, from the file hosts that the
+  package type declares for a known public upstream (table below), and from `upstream_file_hosts`. A file on any
+  other host is refused with `file-host-refused` and left out of the version list
+  ([decision 0045](../decisions/0045-file-hosts-of-an-upstream.md)). The hosts of `upstream_file_hosts` must be
+  public, like every host but `upstream_private_host`.
 - With `pull_without_token = true`, a request without a token gets every file the mirror serves, also a file that
   mirror has to fetch first. Every check stays in force.
 - The three `upstream_auth` keys ship together with the encryption of the files of such an upstream
   ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)). A version before that refuses them.
+
+File hosts that a package type declares for a known public upstream. Every other upstream has none:
+
+| Package type | Upstream host | File hosts | Source |
+|---|---|---|---|
+| `pypi` | `pypi.org` | `files.pythonhosted.org` | [PyPI API, Predictable URLs](https://docs.pypi.org/api/#predictable-urls) |
+| `cargo` | `index.crates.io` | `static.crates.io` | the `dl` field of [index.crates.io/config.json](https://index.crates.io/config.json) ([registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html#index-configuration)) |
+
+npm (`registry.npmjs.org`), the Go module proxy (`proxy.golang.org`), Maven Central (`repo1.maven.org`,
+`repo.maven.apache.org`), and NuGet (`api.nuget.org`) serve their files from the host of the metadata.
 
 ```toml
 [mirrors.npmjs]
@@ -622,7 +638,8 @@ installs it with `mirror update` ([decision 0031](../decisions/0031-updates-are-
 ## Settings that open a strict default
 
 Each of these is off by default ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md),
-[decision 0044](../decisions/0044-dependencies-outside-the-registry.md)). A change to one of them is written to the
+[decision 0044](../decisions/0044-dependencies-outside-the-registry.md),
+[decision 0045](../decisions/0045-file-hosts-of-an-upstream.md)). A change to one of them is written to the
 audit log. Every one is of the class live.
 
 | Key | Scope | Opens | What follows |
@@ -630,6 +647,7 @@ audit log. Every one is of the class live.
 | `mirrors.<name>.pull_without_token` | one mirror | pulls without a token | The audit log names the address in place of a token. mirror warns at every start when the mirror is served on an address that is not loopback. The cache limits and the request limits bound the use of the disk. |
 | `mirrors.<name>.upstream_private_host`, `mirrors.<name>.upstream_ca_file` | one mirror | one named upstream host on a private address | an audit log entry |
 | `mirrors.<name>.upstream_plain_http` | one mirror | plain HTTP to that named host | A warning at every start and an audit log entry. Someone in that network can change the metadata that carries the hashes, so the first hash record of a version can be wrong. |
+| `mirrors.<name>.upstream_file_hosts` | one mirror | files that the metadata names on the listed hosts | an audit log entry. The hash checks stay in force for these files. |
 | `oidc.private_host`, `oidc.ca_file` | the installation | the identity provider on a private address | an audit log entry |
 | `policy.serve_private_namespaces` | one mirror | a private namespace, on the one mirror that serves it | an audit log entry |
 | `policy.allow_malware_release`, `[[malware_releases]]` | the switch: the installation; an entry: one exact version on one mirror | a version that the feed reports as malware | an alert for each release; the entry needs an owner, a reason, and an end |

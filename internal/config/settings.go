@@ -174,11 +174,16 @@ type Mirror struct {
 	UpstreamPlainHTTP         bool      `key:"upstream_plain_http"`
 	UpstreamPlainHTTPReason   string    `key:"upstream_plain_http_reason"`
 	UpstreamPlainHTTPOwner    string    `key:"upstream_plain_http_owner"`
-	PullWithoutToken          bool      `key:"pull_without_token"`
-	PullWithoutTokenReason    string    `key:"pull_without_token_reason"`
-	PullWithoutTokenOwner     string    `key:"pull_without_token_owner"`
-	Policy                    Policy    `key:"policy"`
-	Cache                     Cache     `key:"cache"`
+	// UpstreamFileHosts are hosts besides the host of Upstream from which mirror fetches the files that the
+	// metadata names, over https (decision 0045).
+	UpstreamFileHosts       []string `key:"upstream_file_hosts"`
+	UpstreamFileHostsReason string   `key:"upstream_file_hosts_reason"`
+	UpstreamFileHostsOwner  string   `key:"upstream_file_hosts_owner"`
+	PullWithoutToken        bool     `key:"pull_without_token"`
+	PullWithoutTokenReason  string   `key:"pull_without_token_reason"`
+	PullWithoutTokenOwner   string   `key:"pull_without_token_owner"`
+	Policy                  Policy   `key:"policy"`
+	Cache                   Cache    `key:"cache"`
 	// Packages holds packages."<name>".policy of each package.
 	Packages map[string]*Policy `key:"packages" sub:"policy"`
 }

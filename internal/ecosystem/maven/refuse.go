@@ -37,10 +37,11 @@ func statusOf(code string) int {
 		return statusNotFound
 	case ecosystem.CodeUpstreamUnavailable, ecosystem.CodeSizeLimit, "download-mismatch":
 		return statusBadGateway
-	case "no-quorum", "policy-unavailable", "feed-unavailable", "audit-unavailable", "storage-full":
+	case "no-quorum", "policy-unavailable", "feed-unavailable", "audit-unavailable", "storage-full", "blob-damaged",
+		"auth-unavailable":
 		return statusUnavailable
 	case "private-namespace", "deny-list", "malware", "hash-missing", "hash-mismatch", "install-script",
-		"publish-time-missing", "cooldown-active", "quarantined":
+		"external-source", "publish-time-missing", "cooldown-active", "quarantined", "file-host-refused":
 		return statusForbidden
 	}
 	return statusInternal

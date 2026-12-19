@@ -90,12 +90,25 @@ func (a *Adapter) Parse(method, path, accept string) (ecosystem.Request, error) 
 	if err != nil {
 		return ecosystem.Request{}, err
 	}
-	kind := ecosystem.KindMetadata
-	if t.ep == epMod || t.ep == epZip {
-		kind = ecosystem.KindFile
+	req := ecosystem.Request{Kind: ecosystem.KindMetadata, Package: t.module, Version: t.version, Path: path}
+	switch t.ep {
+	case epMod, epZip:
+		req.Kind = ecosystem.KindFile
+	case epList:
+		req.Form = MediaList
+	default:
+		req.Form = MediaInfo
 	}
-	return ecosystem.Request{Kind: kind, Package: t.module, Version: t.version, Path: path}, nil
+	return req, nil
 }
+
+// The media types of the metadata answers, in ecosystem.Request.Form. The protocol names @v/list a plain text list
+// and .info and @latest JSON documents (https://go.dev/ref/mod#goproxy-protocol); proxy.golang.org sends them with
+// these types.
+const (
+	MediaList = "text/plain; charset=utf-8"
+	MediaInfo = "application/json"
+)
 
 // parsePath splits and checks a path. The module path cannot contain "@" (https://go.dev/ref/mod#go-mod-file-ident),
 // so the first "/@" ends it.

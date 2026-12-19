@@ -117,3 +117,27 @@ func TestStoreFolderRemoved(t *testing.T) {
 		t.Error("Scrub without blobs/: no error")
 	}
 }
+
+func TestInQuarantine(t *testing.T) {
+	s, dir := newStore(t)
+	d := mustWrite(t, s, []byte("reported"))
+	if in, err := s.InQuarantine(d); in || err != nil {
+		t.Fatalf("InQuarantine before the move: %v, %v", in, err)
+	}
+	if _, err := s.Quarantine(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	if in, err := s.InQuarantine(d); !in || err != nil {
+		t.Fatalf("InQuarantine after the move: %v, %v", in, err)
+	}
+	// A folder in place of the file is no file of the layout.
+	if err := os.Remove(diskPath(dir, AreaQuarantine, d)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(diskPath(dir, AreaQuarantine, d), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.InQuarantine(d); err == nil {
+		t.Error("InQuarantine of a folder gave no error")
+	}
+}

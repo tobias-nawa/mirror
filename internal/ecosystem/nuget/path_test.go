@@ -47,6 +47,9 @@ func TestParse(t *testing.T) {
 				t.Fatalf("Parse(%s %q): %v", method, tt.path, err)
 			}
 			want := ecosystem.Request{Kind: tt.kind, Package: tt.pkg, Version: tt.version, Path: tt.path}
+			if tt.kind == ecosystem.KindMetadata {
+				want.Form = MediaJSON
+			}
 			if req != want {
 				t.Errorf("Parse(%q) = %+v, want %+v", tt.path, req, want)
 			}

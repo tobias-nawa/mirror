@@ -30,12 +30,13 @@ type Sums interface {
 }
 
 // files returns the .mod and .zip of the version of t, with the hashes from the checksum database when the
-// adapter has one and the database knows the version.
-func (a *Adapter) files(ctx context.Context, t target) ([]ecosystem.File, error) {
+// adapter has one and the database knows the version. A private module is never looked up: the public database
+// does not have it, and the lookup would tell the database its path (decision 0042).
+func (a *Adapter) files(ctx context.Context, t target, private bool) ([]ecosystem.File, error) {
 	mod := t.with(epMod, t.version).source()
 	zip := t.with(epZip, t.version).source()
 	files := []ecosystem.File{{Path: mod, Source: mod}, {Path: zip, Source: zip}}
-	if a.sums == nil {
+	if a.sums == nil || private {
 		return files, nil
 	}
 	rec, err := a.sums.Lookup(ctx, t.module, t.version)

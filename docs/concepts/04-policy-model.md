@@ -262,8 +262,12 @@ exemption, and no dry run changes them.
 | `quarantined` | the decision is serve, and the stored file is in quarantine | `docs/concepts/09-storage-and-cache.md` |
 | `storage-full` | the file cannot be written because the disk is full | `docs/concepts/09-storage-and-cache.md` |
 | `audit-unavailable` | the audit log entry cannot be written; nothing is sent | `docs/concepts/09-storage-and-cache.md` |
+| `file-host-refused` | the decision is serve, and the metadata names the file on a host that is not the host of the upstream, not a file host the package type declares for that public upstream, and not in `mirrors.<name>.upstream_file_hosts`; mirror does not fetch the file, and the version list leaves it out | [decision 0045](../decisions/0045-file-hosts-of-an-upstream.md) |
+| `auth-unavailable` | the pull token cannot be checked because the database cannot be read; the request is refused, never let through | `docs/concepts/05-roles-and-auth.md` |
 
-`not-found` is the only code that may be answered with the status a client reads as "not here".
+`not-found` is the only code that may be answered with the status a client reads as "not here". A request without a
+valid pull token never reaches these codes: the repository port answers it with `401` and the problem type
+`unauthenticated` (`docs/concepts/05-roles-and-auth.md`).
 
 ## Examples
 

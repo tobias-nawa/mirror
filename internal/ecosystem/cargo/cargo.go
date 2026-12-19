@@ -75,6 +75,16 @@ func New(opts Options) (*Adapter, error) {
 // Type returns "cargo".
 func (a *Adapter) Type() string { return Type }
 
+// FileHosts names the host of the crate files of index.crates.io: static.crates.io, the host of the "dl" template
+// in https://index.crates.io/config.json, read on 2026-12-19. Any other registry names its own in its config.json,
+// and mirror does not know it.
+func (a *Adapter) FileHosts(host string) []string {
+	if host == "index.crates.io" {
+		return []string{"static.crates.io"}
+	}
+	return nil
+}
+
 // Rewrites is true: the index is not signed, and mirror removes the lines of hidden versions and points the
 // downloads to itself through its own config.json.
 func (a *Adapter) Rewrites() bool { return true }
