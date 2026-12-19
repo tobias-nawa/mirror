@@ -1,0 +1,239 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/blob"
+	"github.com/tobias-nawa/mirror/internal/certs"
+	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/server"
+	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/store"
+)
+
+// node is a started mirror: what it opened, in the order of the start, and the servers of its ports.
+type node struct {
+	log      *slog.Logger
+	settings *config.Settings
+	paths    dataPaths
+	nodeID   string
+	st       *store.Store
+	blobs    *blob.Store
+	accounts *auth.Manager
+	core     *service.Core
+	ca       *certs.CA
+	certs    *certs.Server
+	// repository is the handler of the repository port.
+	repository http.Handler
+	servers    []*port
+}
+
+// port is the server of one port with its name.
+type port struct {
+	name string
+	srv  *server.Server
+}
+
+// start runs the start of docs/concepts/07-configuration.md and docs/concepts/02-user-flows.md: it checks the whole
+// config file before it opens anything, then opens the key file, the storage folder, the database, the CA, and the
+// core, and only then the ports. A failure closes what it opened and returns the error; a port that is turned on and
+// cannot be opened stops the start.
+func start(path string, stderr io.Writer, opts startOptions) (*node, error) {
+	s, err := loadSettings(path, stderr)
+	if err != nil {
+		return nil, err
+	}
+	n := &node{settings: s, log: newLogger(stderr, s.Log)}
+	if path == "" {
+		n.log.Info("no config file, using the built-in defaults")
+	}
+	for _, w := range s.Warnings(time.Now()) {
+		n.log.Warn(w.Error())
+	}
+	if err := n.open(opts); err != nil {
+		return nil, errors.Join(err, n.close())
+	}
+	return n, nil
+}
+
+// loadSettings reads and checks the config file, or returns the built-in defaults without one. Every finding is
+// printed to stderr, one line each, with the line and the reason.
+func loadSettings(path string, stderr io.Writer) (*config.Settings, error) {
+	s := config.Defaults()
+	if path != "" {
+		if s = loadFile(path, stderr); s == nil {
+			return nil, errReported
+		}
+	}
+	if err := s.CheckFiles(true); err != nil {
+		fmt.Fprintln(stderr, err)
+		return nil, errReported
+	}
+	if s.Metrics.Enabled {
+		// A port that is turned on and cannot be opened stops the start (docs/concepts/02-user-flows.md).
+		return nil, errors.New("metrics.enabled is true, and this version has no metrics port yet. Remove the key " +
+			"or set enabled = false")
+	}
+	return s, nil
+}
+
+// newLogger returns the log of log.level and log.format on stderr (docs/use/config-reference.md, Logging).
+func newLogger(w io.Writer, l config.Log) *slog.Logger {
+	var level slog.Level
+	// The config allows only the four names, and UnmarshalText reads each of them.
+	_ = level.UnmarshalText([]byte(l.Level))
+	o := &slog.HandlerOptions{Level: level}
+	if l.Format == "json" {
+		return slog.New(slog.NewJSONHandler(w, o))
+	}
+	return slog.New(slog.NewTextHandler(w, o))
+}
+
+// open opens everything in the order of the start. What it opened stays in n, so close can undo it.
+func (n *node) open(opts startOptions) error {
+	paths, err := resolvePaths(n.settings)
+	if err != nil {
+		return err
+	}
+	n.paths = paths
+	if err := n.openData(); err != nil {
+		return err
+	}
+	if err := n.openCA(); err != nil {
+		return err
+	}
+	if err := n.openCore(opts); err != nil {
+		return err
+	}
+	if err := n.firstStart(); err != nil {
+		return err
+	}
+	return n.openPorts(opts.anyPort)
+}
+
+// openData opens the key file, the storage folder, the database, and the node id. The storage folder comes before
+// the database: its lock keeps a second mirror on the same folders from migrating the database at the same time.
+func (n *node) openData() error {
+	p := n.paths
+	created, err := ensureKey(p.database, p.keyFile)
+	if err != nil {
+		return err
+	}
+	if created {
+		n.log.Info("created the key file of the database", "path", p.keyFile)
+	}
+	// blob.Open creates and checks the storage folder itself, but only below a parent that exists.
+	if err := ensureFolder(filepath.Dir(p.storage)); err != nil {
+		return fmt.Errorf("storage.dir: %w", err)
+	}
+	if n.blobs, err = blob.Open(p.storage); err != nil {
+		return err
+	}
+	n.st, err = store.Open(p.database, p.keyFile, store.Options{Version: version,
+		ManualMigration: !n.settings.Database.MigrateAtStart})
+	if err != nil {
+		return err
+	}
+	id, created, err := loadNodeID(filepath.Join(filepath.Dir(p.database), nodeIDFile))
+	if err != nil {
+		return err
+	}
+	n.nodeID = id
+	if created {
+		n.log.Info("created the node id", "node", id)
+	}
+	return nil
+}
+
+// openCore builds the audit log, the accounts, the upstream clients, and the core.
+func (n *node) openCore(opts startOptions) error {
+	ctx := context.Background()
+	log, err := audit.New(ctx, n.st, n.nodeID)
+	if err != nil {
+		return err
+	}
+	a := n.settings.Auth
+	n.accounts, err = auth.NewManager(n.st, auth.Settings{LocalAccounts: a.LocalAccounts, TokenExpiry: a.TokenExpiry,
+		TokenMaxExpiry: a.TokenMaxExpiry, TokenRotationOverlap: a.TokenRotationOverlap,
+		PasswordMinLength: a.PasswordMinLength})
+	if err != nil {
+		return err
+	}
+	ads, err := newAdapters()
+	if err != nil {
+		return err
+	}
+	doers := opts.upstreams
+	if doers == nil {
+		if doers, err = upstreamClients(n.settings, ads); err != nil {
+			return err
+		}
+	}
+	if opts.feed == nil {
+		n.log.Warn("no malware feed data yet: every version is blocked with feed-unavailable")
+	}
+	n.core, err = service.New(service.Options{Settings: n.settings, Store: n.st, Blobs: n.blobs, Audit: log,
+		Auth: service.NewTokens(n.accounts), Feed: opts.feed, Upstreams: doers, Logger: n.log})
+	if err != nil {
+		return err
+	}
+	n.repository = repositoryHandler(n.core, ads, n.log)
+	return nil
+}
+
+// shutdown closes the ports and lets the requests in progress finish, then lets the downloads of the core finish,
+// both until ctx ends, and then closes the database and the storage folder. The ports stop together, so no port
+// takes new requests while another one drains. A download runs detached from its request, so the store stays open
+// until it ended.
+func (n *node) shutdown(ctx context.Context) error {
+	errs := make([]error, len(n.servers))
+	var wg sync.WaitGroup
+	for i, p := range n.servers {
+		wg.Go(func() {
+			if err := p.srv.Shutdown(ctx); err != nil {
+				errs[i] = fmt.Errorf("port %s: %w", p.name, err)
+			}
+		})
+	}
+	wg.Wait()
+	n.servers = nil
+	if n.core != nil {
+		if err := n.core.Close(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("downloads: %w", err))
+		}
+	}
+	return errors.Join(append(errs, n.close())...)
+}
+
+// close closes what a start opened, in the reverse order: the ports of a start that failed, the database, and the
+// storage folder.
+func (n *node) close() error {
+	if len(n.servers) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		return n.shutdown(ctx)
+	}
+	var errs []error
+	if n.st != nil {
+		errs = append(errs, n.st.Close())
+		n.st = nil
+	}
+	if n.blobs != nil {
+		errs = append(errs, n.blobs.Close())
+		n.blobs = nil
+	}
+	return errors.Join(errs...)
+}

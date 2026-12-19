@@ -72,6 +72,9 @@ Start settings of the node: they exist only in the file of that node.
 | `database.migrate_at_start` | boolean | `true` | `true`: mirror applies pending migrations at the start, after a backup; `false`: mirror refuses to start while a migration is pending | `migrate_at_start = false` |
 
 - The storage folder holds only `blobs/`, `tmp/`, and `quarantine/` (`docs/concepts/09-storage-and-cache.md`).
+- Only the storage folder, the folder of `database.path`, the folder of `tls.ca_dir`, and the folders mirror creates
+  must be private. mirror creates a missing parent folder private and does not check one that exists, so
+  `dir = "/srv/cache"` works with `/srv` at mode 0755 and owner root. An error names the folder with its full path.
 - The folder of `database.path` holds the journal files of the database and the backups before a migration. mirror
   creates a missing folder private: mode 0700 on Linux and macOS, and on Windows an access list for the service
   account, SYSTEM, and Administrators that files in it inherit. mirror refuses to start when an existing folder is

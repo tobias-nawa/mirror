@@ -99,7 +99,7 @@ func TestDataFolderOpenToUsers(t *testing.T) {
 		user.User.Sid.String()+")(A;OICI;FR;;;BU)")
 	db := filepath.Join(data, "mirror.db")
 	_, err = Open(db, keyFile, testOptions)
-	if !errors.Is(err, ErrFileRights) || !strings.Contains(err.Error(), "folder of database file mirror.db") {
+	if !errors.Is(err, ErrFileRights) || !strings.Contains(err.Error(), "folder "+data+" of database file mirror.db") {
 		t.Fatalf("Open in a folder that Users may read: %v, want ErrFileRights", err)
 	}
 	if _, err := os.Stat(db); !os.IsNotExist(err) {
