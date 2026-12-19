@@ -48,7 +48,9 @@ func (l *loader) loadOIDC(root tbl) {
 		return
 	}
 	l.oidcRules(r)
-	r.opener("private_host", r.t.Has("private_host"), &o.PrivateHostReason, &o.PrivateHostOwner)
+	for _, op := range o.openings() {
+		r.opener(op)
+	}
 }
 
 // scopes checks oidc.scopes: "openid" is required (OpenID Connect Core 1.0, 3.1.2.1), and an entry is one word.

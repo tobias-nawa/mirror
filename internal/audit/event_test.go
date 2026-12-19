@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/tobias-nawa/mirror/internal/safetext"
 )
 
 func TestAppendRefuses(t *testing.T) {
@@ -148,7 +150,7 @@ func FuzzEventText(f *testing.F) {
 		}
 		for _, s := range []string{pkg, version, file, reason, value} {
 			lower := strings.ToLower(s)
-			if !utf8.ValidString(s) || strings.ContainsFunc(s, isControl) || strings.Contains(lower, "mirror_api_") ||
+			if !utf8.ValidString(s) || strings.ContainsFunc(s, safetext.IsControl) || strings.Contains(lower, "mirror_api_") ||
 				strings.Contains(lower, "mirror_pull_") {
 				t.Fatalf("accepted %q", s)
 			}

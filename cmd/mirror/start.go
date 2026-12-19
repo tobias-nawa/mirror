@@ -9,10 +9,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"path/filepath"
-	"slices"
 	"sync"
 	"time"
 
@@ -214,29 +212,41 @@ func (n *node) openCore(opts startOptions) error {
 	return nil
 }
 
-// auditOpeners writes a config.start entry for each mirror that serves pulls without a token, with the reason and
-// the owner of the setting, so the audit log shows from which start on its entries name addresses in place of tokens
-// (decision 0029, docs/concepts/07-configuration.md). An entry that cannot be written stops the start: the opened
-// default must not be in force without its record.
+// auditOpeners writes a config.start entry for each setting in force that opens a strict default
+// (config.Settings.Opened), with its value, reason, and owner, so the audit log shows from which start on each
+// default was open, for example from when its entries name addresses in place of tokens (decision 0029,
+// docs/use/config-reference.md, Settings that open a strict default). The entries commit together, and an entry
+// that cannot be written stops the start: an opened default must not be in force without its record.
 func (n *node) auditOpeners(ctx context.Context, log *audit.Log) error {
+	opened := n.settings.Opened()
+	if len(opened) == 0 {
+		return nil
+	}
 	now := time.Now()
-	for _, name := range slices.Sorted(maps.Keys(n.settings.Mirrors)) {
-		m := n.settings.Mirrors[name]
-		if !m.PullWithoutToken {
-			continue
+	return n.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
+		for _, o := range opened {
+			e := audit.Event{Time: now, Kind: audit.ConfigStart, Actor: audit.System, Mirror: o.Mirror,
+				Package: o.Package, Version: o.Version, Reason: o.Reason, Notes: openedNotes(o)}
+			if _, err := log.Append(ctx, w, e); err != nil {
+				return fmt.Errorf("%s: %w", o.Key, err)
+			}
 		}
-		e := audit.Event{Time: now, Kind: audit.ConfigStart, Actor: audit.System, Mirror: name,
-			Reason: m.PullWithoutTokenReason, Notes: []audit.Note{{Name: "pull_without_token", Value: "true"},
-				{Name: "owner", Value: m.PullWithoutTokenOwner}}}
-		err := n.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
-			_, err := log.Append(ctx, w, e)
-			return err
-		})
-		if err != nil {
-			return fmt.Errorf("mirrors.%s.pull_without_token: %w", name, err)
+		return nil
+	})
+}
+
+// openedNotes returns the notes of the config.start entry of o: the key first, then each fact that o has.
+func openedNotes(o config.Opened) []audit.Note {
+	notes := []audit.Note{{Name: "key", Value: o.Key}}
+	for _, n := range []audit.Note{{Name: "value", Value: o.Value}, {Name: "owner", Value: o.Owner}} {
+		if n.Value != "" {
+			notes = append(notes, n)
 		}
 	}
-	return nil
+	if !o.Expires.IsZero() {
+		notes = append(notes, audit.Note{Name: "expires", Value: o.Expires.UTC().Format(time.RFC3339)})
+	}
+	return notes
 }
 
 // shutdown cancels the feed updater, closes the ports and lets the requests in progress finish, then waits for the

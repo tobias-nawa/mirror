@@ -189,12 +189,9 @@ func (l *loader) loadMirror(name string, r tbl) {
 		m.UpstreamFileHosts = r.fileHosts(v)
 	}
 	r.upstreamRules(m)
-	r.opener("upstream_private_host", r.t.Has("upstream_private_host"), &m.UpstreamPrivateHostReason,
-		&m.UpstreamPrivateHostOwner)
-	r.opener("upstream_plain_http", m.UpstreamPlainHTTP, &m.UpstreamPlainHTTPReason, &m.UpstreamPlainHTTPOwner)
-	r.opener("pull_without_token", m.PullWithoutToken, &m.PullWithoutTokenReason, &m.PullWithoutTokenOwner)
-	r.opener("upstream_file_hosts", len(m.UpstreamFileHosts) > 0, &m.UpstreamFileHostsReason,
-		&m.UpstreamFileHostsOwner)
+	for _, o := range m.openings() {
+		r.opener(o)
+	}
 	if m.Type == "" {
 		return
 	}

@@ -102,23 +102,12 @@ func (l *loader) loadPolicy(r tbl, lv level, dst *Policy) {
 	r.policyOpeners(ok, dst)
 }
 
-// policyOpeners reads the reason and the owner of each key of the table that opens a strict default.
+// policyOpeners reads the reason and the owner of each key of the table that opens a strict default and that its
+// level allows.
 func (r tbl) policyOpeners(ok map[string]bool, p *Policy) {
-	served, _, _ := r.t.List("serve_private_namespaces")
-	on := func(b *bool) bool { return b != nil && *b }
-	for _, o := range []struct {
-		key           string
-		open          bool
-		reason, owner *string
-	}{
-		{"dry_run_until", p.DryRunUntil != nil && p.DryRunUntil.Never, &p.DryRunUntilReason, &p.DryRunUntilOwner},
-		{"serve_private_namespaces", len(served) > 0, &p.ServePrivateNamespacesReason, &p.ServePrivateNamespacesOwner},
-		{"allow_malware_release", on(p.AllowMalwareRelease), &p.AllowMalwareReleaseReason, &p.AllowMalwareReleaseOwner},
-		{"approve_own_request", on(p.ApproveOwnRequest), &p.ApproveOwnRequestReason, &p.ApproveOwnRequestOwner},
-		{"external_sources", p.ExternalSources == "allow", &p.ExternalSourcesReason, &p.ExternalSourcesOwner},
-	} {
+	for _, o := range p.openings() {
 		if ok[o.key] {
-			r.opener(o.key, o.open, o.reason, o.owner)
+			r.opener(o)
 		}
 	}
 }
@@ -273,13 +262,13 @@ func (l *loader) servePrivate(r tbl, lv level) []string {
 		if !slices.Contains(declared, ns) {
 			r.fail("serve_private_namespaces", "names an entry that types.%s.private_namespaces does not hold. "+
 				"Write it exactly as there.", lv.typ)
-			return nil
+			return v
 		}
 		k := lv.typ + "\x00" + ns
 		if other, taken := l.served[k]; taken {
 			r.fail("serve_private_namespaces", "names an entry that the mirror %s serves too. One mirror serves "+
 				"a namespace; remove the entry from one of them.", other)
-			return nil
+			return v
 		}
 		l.served[k] = lv.mirror
 	}
