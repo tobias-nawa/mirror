@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -172,6 +174,9 @@ func (n *node) openCore(opts startOptions) error {
 	if err != nil {
 		return err
 	}
+	if err := n.auditOpeners(ctx, log); err != nil {
+		return err
+	}
 	a := n.settings.Auth
 	n.accounts, err = auth.NewManager(n.st, auth.Settings{LocalAccounts: a.LocalAccounts, TokenExpiry: a.TokenExpiry,
 		TokenMaxExpiry: a.TokenMaxExpiry, TokenRotationOverlap: a.TokenRotationOverlap,
@@ -202,6 +207,31 @@ func (n *node) openCore(opts startOptions) error {
 		return err
 	}
 	n.repository = repositoryHandler(n.core, ads, n.log)
+	return nil
+}
+
+// auditOpeners writes a config.start entry for each mirror that serves pulls without a token, with the reason and
+// the owner of the setting, so the audit log shows from which start on its entries name addresses in place of tokens
+// (decision 0029, docs/concepts/07-configuration.md). An entry that cannot be written stops the start: the opened
+// default must not be in force without its record.
+func (n *node) auditOpeners(ctx context.Context, log *audit.Log) error {
+	now := time.Now()
+	for _, name := range slices.Sorted(maps.Keys(n.settings.Mirrors)) {
+		m := n.settings.Mirrors[name]
+		if !m.PullWithoutToken {
+			continue
+		}
+		e := audit.Event{Time: now, Kind: audit.ConfigStart, Actor: audit.System, Mirror: name,
+			Reason: m.PullWithoutTokenReason, Notes: []audit.Note{{Name: "pull_without_token", Value: "true"},
+				{Name: "owner", Value: m.PullWithoutTokenOwner}}}
+		err := n.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
+			_, err := log.Append(ctx, w, e)
+			return err
+		})
+		if err != nil {
+			return fmt.Errorf("mirrors.%s.pull_without_token: %w", name, err)
+		}
+	}
 	return nil
 }
 

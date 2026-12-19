@@ -647,7 +647,7 @@ audit log. Every one is of the class live.
 
 | Key | Scope | Opens | What follows |
 |---|---|---|---|
-| `mirrors.<name>.pull_without_token` | one mirror | pulls without a token | The audit log names the address in place of a token. mirror warns at every start when the mirror is served on an address that is not loopback. The cache limits and the request limits bound the use of the disk. |
+| `mirrors.<name>.pull_without_token` | one mirror | pulls without a token | The audit log names the address in place of a token, and every start writes an audit log entry with the reason and the owner. mirror warns at every start when the mirror is served on an address that is not loopback. The cache limits and the request limits bound the use of the disk. |
 | `mirrors.<name>.upstream_private_host`, `mirrors.<name>.upstream_ca_file` | one mirror | one named upstream host on a private address | an audit log entry |
 | `mirrors.<name>.upstream_plain_http` | one mirror | plain HTTP to that named host | A warning at every start and an audit log entry. Someone in that network can change the metadata that carries the hashes, so the first hash record of a version can be wrong. |
 | `mirrors.<name>.upstream_file_hosts` | one mirror | files that the metadata names on the listed hosts | an audit log entry. The hash checks stay in force for these files. |
