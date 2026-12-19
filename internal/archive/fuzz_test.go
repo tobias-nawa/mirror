@@ -6,6 +6,8 @@ package archive
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"testing"
@@ -92,6 +94,26 @@ func FuzzGzipReader(f *testing.F) {
 		typedOnly(t, err)
 		if int64(len(out)) > lim.MaxTotalSize {
 			t.Fatalf("read %d bytes, over the limit %d", len(out), lim.MaxTotalSize)
+		}
+	})
+}
+
+func FuzzGoZipHash(f *testing.F) {
+	for _, m := range goModules() {
+		addSeed(f, readGoTestdata(f, m.file+".zip"))
+	}
+	const p = "example.com/m@v1.0.0/"
+	addSeed(f, buildZip(f, zdir(p), zfile(p+"go.mod", "module example.com/m\n"), zfile(p+"sub/a.go", "package sub\n")))
+	addSeed(f, buildZip(f, zfile(p+"a.go", "1"), zfile("example.com/n@v1.0.0/a.go", "2")))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		got, err := goZipHash(data, "example.com/m", "v1.0.0", fuzzLimits())
+		typedOnly(t, err)
+		if err != nil {
+			return
+		}
+		raw, err := base64.StdEncoding.Strict().DecodeString(got)
+		if err != nil || len(raw) != sha256.Size {
+			t.Fatalf("hash %q is not a base64 SHA-256", got)
 		}
 	})
 }
