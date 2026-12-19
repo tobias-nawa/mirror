@@ -351,7 +351,7 @@ func TestFailedBackupLeavesNoFile(t *testing.T) {
 	s, dir := rawStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := s.backup(ctx, 1); err == nil || !strings.Contains(err.Error(), "no migration ran") {
+	if _, err := s.backup(ctx, 1); err == nil || !strings.Contains(err.Error(), "no migration ran") {
 		t.Fatalf("backup: %v, want a failure", err)
 	}
 	if got := backups(t, dir); len(got) != 0 {
@@ -362,28 +362,30 @@ func TestFailedBackupLeavesNoFile(t *testing.T) {
 func TestPruneBackups(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "mirror.db")
-	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	var made []string
-	// Written out of order, and with schema versions that do not follow the time, so only the time can sort them.
-	for i, day := range []int{3, 1, 5, 2, 4} {
-		name := backupPath(path, 10-i, base.AddDate(0, 0, day))
-		made = append(made, filepath.Base(name))
+	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
+	write := func(version int, at time.Time) string {
+		name := backupPath(path, version, at)
 		if err := os.WriteFile(name, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
+		return filepath.Base(name)
 	}
+	// The clock was set back: older schema versions carry later times. The schema version orders first.
+	v1, v2, v3a, v3b := write(1, day(9)), write(2, day(8)), write(3, day(5)), write(3, day(6))
+	// The backup just written has the oldest time of all and stays.
+	fresh := write(4, day(1))
 	others := []string{"mirror.db", "mirror.db.schema-1.backup", "mirror.db.schema-x.20261201T000000.000000000Z.backup",
-		"mirror.db.schema-1.yesterday.backup", "other.db.schema-1.20261201T000000.000000000Z.backup", "notes.txt"}
+		"mirror.db.schema-1.yesterday.backup", "mirror.db.schema-99999999999999999999.20261201T000000.000000000Z.backup",
+		"other.db.schema-1.20261201T000000.000000000Z.backup", "notes.txt"}
 	for _, n := range others {
 		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := pruneBackups(path, 3); err != nil {
+	if err := pruneBackups(path, filepath.Join(dir, fresh), 3); err != nil {
 		t.Fatal(err)
 	}
-	// The backups of days 3, 5, and 4 stay; days 1 and 2 go. No other file is touched.
-	want := append([]string{made[0], made[2], made[4]}, others...)
+	want := append([]string{v3a, v3b, fresh}, others...)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -395,10 +397,31 @@ func TestPruneBackups(t *testing.T) {
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
-		t.Errorf("left %v, want %v", got, want)
+		t.Errorf("left %v, want %v; %s and %s go", got, want, v1, v2)
 	}
-	if err := pruneBackups(filepath.Join(dir, "missing", "mirror.db"), 3); err == nil {
+	if err := pruneBackups(filepath.Join(dir, "missing", "mirror.db"), fresh, 3); err == nil {
 		t.Error("pruneBackups in a missing folder passed")
+	}
+}
+
+// TestFailedMigrationKeepsBackups checks that old backups are removed only after the migrations succeeded.
+func TestFailedMigrationKeepsBackups(t *testing.T) {
+	s, dir := rawStore(t)
+	ctx := context.Background()
+	if err := s.migrate(ctx, testMigrations(createA), testOptions); err != nil {
+		t.Fatal(err)
+	}
+	for d := 1; d <= keepBackups; d++ {
+		if err := os.WriteFile(backupPath(s.path, 1, time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC)), nil,
+			0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.migrate(ctx, testMigrations(createA, failing), testOptions); err == nil {
+		t.Fatal("a failing migration passed")
+	}
+	if got := backups(t, dir); len(got) != keepBackups+1 {
+		t.Errorf("%d backups after a failed migration, want %d", len(got), keepBackups+1)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,28 +28,25 @@ func backupPath(path string, from int, at time.Time) string {
 // backup writes a copy of the database next to it, before the first pending migration (decision 0030). SQLite
 // writes the copy with VACUUM INTO through the encrypting VFS of the database, so the copy is encrypted with the
 // same key. No code opens the database file itself: closing such a handle would drop the locks of the process
-// (issue #24). Then only the newest keepBackups backups stay.
-func (s *Store) backup(ctx context.Context, from int) error {
+// (issue #24). It returns the path of the backup.
+func (s *Store) backup(ctx context.Context, from int) (string, error) {
 	target := backupPath(s.path, from, time.Now())
 	name := filepath.Base(target)
 	// The file exists before SQLite writes it, so it has mode 0600 from the start. VACUUM INTO accepts an empty file
 	// (https://www.sqlite.org/lang_vacuum.html#vacuuminto).
 	f, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return fmt.Errorf("backup %s before the migration: %w; no migration ran", name, pathless(err))
+		return "", fmt.Errorf("backup %s before the migration: %w; no migration ran", name, pathless(err))
 	}
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("backup %s before the migration: %w; no migration ran", name, pathless(err))
+		return "", fmt.Errorf("backup %s before the migration: %w; no migration ran", name, pathless(err))
 	}
 	if err := s.writeBackup(ctx, target); err != nil {
 		// A partial copy is no backup; the next start writes a new one.
-		return errors.Join(fmt.Errorf("backup %s before the migration: %w; no migration ran", name, err),
+		return "", errors.Join(fmt.Errorf("backup %s before the migration: %w; no migration ran", name, err),
 			pathless(os.Remove(target)))
 	}
-	if err := pruneBackups(s.path, keepBackups); err != nil {
-		return fmt.Errorf("remove old backups of %s: %w; no migration ran", s.name, err)
-	}
-	return nil
+	return target, nil
 }
 
 // keepBackups is how many backups of the database stay, so the way back covers the last three upgrades and the
@@ -57,51 +55,68 @@ func (s *Store) backup(ctx context.Context, from int) error {
 // TODO(#103): make the number a setting.
 const keepBackups = 3
 
-// pruneBackups removes every backup of the database at path but the newest keep. It touches only files whose names
-// backupPath would write, and orders them by the time in the name.
-func pruneBackups(path string, keep int) error {
+// pruneBackups removes the backups of the database at path but fresh, the backup just written, and the newest
+// keep-1 others. It runs after the migrations succeeded, so a failed start keeps every backup. It touches only files
+// whose names backupPath would write, and orders them by schema version, then time: a clock that was set back does
+// not make an old backup look new.
+func pruneBackups(path, fresh string, keep int) error {
 	dir, base := filepath.Split(path)
 	entries, err := os.ReadDir(filepath.Clean(dir))
 	if err != nil {
 		return pathless(err)
 	}
-	var names []string
+	var found []backupName
 	for _, e := range entries {
-		if _, ok := backupTime(base, e.Name()); ok && e.Type().IsRegular() {
-			names = append(names, e.Name())
+		if b, ok := parseBackupName(base, e.Name()); ok && e.Type().IsRegular() && e.Name() != filepath.Base(fresh) {
+			found = append(found, b)
 		}
 	}
-	if len(names) <= keep {
+	if len(found) < keep {
 		return nil
 	}
-	slices.SortFunc(names, func(a, b string) int {
-		ta, _ := backupTime(base, a)
-		tb, _ := backupTime(base, b)
-		return ta.Compare(tb)
+	slices.SortFunc(found, func(a, b backupName) int {
+		if a.version != b.version {
+			return a.version - b.version
+		}
+		return a.time.Compare(b.time)
 	})
 	var errs []error
-	for _, n := range names[:len(names)-keep] {
-		errs = append(errs, pathless(os.Remove(filepath.Join(dir, n))))
+	for _, b := range found[:len(found)-(keep-1)] {
+		errs = append(errs, pathless(os.Remove(filepath.Join(dir, b.name))))
 	}
 	return errors.Join(errs...)
 }
 
-// backupTime reads the time from the name of a backup of the database file base, as backupPath writes it.
-func backupTime(base, name string) (time.Time, bool) {
+// backupName is the name of a backup with the schema version and the time it holds.
+type backupName struct {
+	name    string
+	version int
+	time    time.Time
+}
+
+// maxBackupVersion bounds the schema version in a backup name, so the number fits an int on every platform.
+const maxBackupVersion = 1 << 30
+
+// parseBackupName reads a backup of the database file base from its name, as backupPath writes it.
+func parseBackupName(base, name string) (backupName, bool) {
 	rest, ok := strings.CutPrefix(name, base+".schema-")
 	if !ok {
-		return time.Time{}, false
+		return backupName{}, false
 	}
 	rest, ok = strings.CutSuffix(rest, ".backup")
 	if !ok {
-		return time.Time{}, false
+		return backupName{}, false
 	}
-	version, stamp, ok := strings.Cut(rest, ".")
-	if !ok || version == "" || strings.Trim(version, "0123456789") != "" {
-		return time.Time{}, false
+	digits, stamp, ok := strings.Cut(rest, ".")
+	if !ok || digits == "" || strings.Trim(digits, "0123456789") != "" {
+		return backupName{}, false
+	}
+	version, err := strconv.Atoi(digits)
+	if err != nil || version > maxBackupVersion {
+		return backupName{}, false
 	}
 	t, err := time.Parse(backupTimeFormat, stamp)
-	return t, err == nil
+	return backupName{name: name, version: version, time: t}, err == nil
 }
 
 func (s *Store) writeBackup(ctx context.Context, target string) error {

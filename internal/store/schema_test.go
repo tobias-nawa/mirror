@@ -53,6 +53,11 @@ func TestOpenRefuses(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, testOptions, ErrNewerDatabase, "start the mirror that wrote it"},
+		{"damaged", func(t *testing.T, s *Store) {
+			if _, err := s.db.Exec("DROP TRIGGER hash_records_never_changed; DROP TRIGGER tokens_fixed"); err != nil {
+				t.Fatal(err)
+			}
+		}, testOptions, ErrSchemaDamaged, "hash_records_never_changed, tokens_fixed are missing"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -110,24 +115,34 @@ var fixture = []string{
 	"INSERT INTO users VALUES (1, 'alice', 'admin', 'local', x'01', NULL, NULL, 0, 1)",
 	"INSERT INTO users VALUES (2, 'bob', 'developer', 'oidc', NULL, 'https://idp.example', 'sub-bob', 0, 1)",
 	"INSERT INTO users VALUES (3, 'glass', 'admin', 'break-glass', x'01', NULL, NULL, 0, 1)",
-	"INSERT INTO tokens (id, kind, name, owner_id, secret_sha256, created_by, created_at, expires_at) " +
-		"VALUES ('t1', 'pull', 'laptop', 2, " + blob1 + ", 'bob', 1, 100)",
-	"INSERT INTO tokens (id, kind, name, owner_id, secret_sha256, created_by, created_at, expires_at) " +
-		"VALUES ('t2', 'api', 'siem-export', NULL, " + blob2 + ", 'alice', 1, 100)",
+	"INSERT INTO tokens (id, kind, name, owner_id, secret_sha256, created_by, created_at, expires_at, scopes_open) " +
+		"VALUES ('t1', 'pull', 'laptop', 2, " + blob1 + ", 'bob', 1, 100, 1)",
+	"INSERT INTO tokens (id, kind, name, owner_id, secret_sha256, created_by, created_at, expires_at, scopes_open) " +
+		"VALUES ('t2', 'api', 'siem-export', NULL, " + blob2 + ", 'alice', 1, 100, 1)",
 	"INSERT INTO token_scopes VALUES ('t1', 'pull'), ('t2', 'audit.read')",
+	"UPDATE tokens SET scopes_open = NULL",
 	"UPDATE tokens SET revoked_at = 5 WHERE id = 't1'",
 	"INSERT INTO sessions VALUES (" + blob3 + ", 1, 'admin', 1, 100)",
 	"INSERT INTO session_last_seen VALUES (" + blob3 + ", 5)",
 }
 
-// fixtureStore returns a database with the schema and the fixture.
+// fixtureStore returns a database with the schema and the fixture, written in one transaction as the apply
+// function writes a command.
 func fixtureStore(t *testing.T) *Store {
 	t.Helper()
 	s := newStore(t)
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
 	for _, q := range fixture {
-		if _, err := s.db.Exec(q); err != nil {
+		if _, err := tx.Exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 	return s
 }
@@ -231,15 +246,22 @@ func constraintCases() []struct{ name, stmt, want string } {
 			"created_at, expires_at) VALUES ('t3', 'api', 'n', 9, x'" + strings.Repeat("44", 32) +
 			"', 'alice', 1, 100)", "FOREIGN KEY"},
 		{"token with a used secret", "INSERT INTO tokens (id, kind, name, secret_sha256, created_by, created_at, " +
-			"expires_at) VALUES ('t3', 'api', 'n', " + blob1 + ", 'alice', 1, 100)", "UNIQUE"},
+			"expires_at) VALUES ('t3', 'api', 'n', " + blob1 + ", 'alice', 1, 100)", "never replaced"},
+		{"replaced token", "INSERT OR REPLACE INTO tokens (id, kind, name, secret_sha256, created_by, created_at, " +
+			"expires_at) VALUES ('t2', 'api', 'n', x'" + strings.Repeat("44", 32) + "', 'alice', 1, 9999)",
+			"never replaced"},
+		{"longer token", "UPDATE tokens SET expires_at = 9999 WHERE id = 't2'", "never change"},
+		{"renamed token", "UPDATE tokens SET name = 'other' WHERE id = 't2'", "never change"},
+		{"other creator", "UPDATE tokens SET created_by = 'bob' WHERE id = 't2'", "never change"},
+		{"undone revocation", "UPDATE tokens SET revoked_at = NULL WHERE id = 't1'", "never undone"},
+		{"moved revocation", "UPDATE tokens SET revoked_at = 50 WHERE id = 't1'", "never undone"},
+		{"reopened scopes", "UPDATE tokens SET scopes_open = 1 WHERE id = 't2'", "never open again"},
+		{"deleted token", "DELETE FROM tokens WHERE id = 't2'", "never deleted"},
+		{"scope after creation", "INSERT INTO token_scopes VALUES ('t2', 'status.read')", "only when the token"},
+		{"deleted scope", "DELETE FROM token_scopes", "never change"},
+		{"filled open table", "INSERT INTO token_scopes_open VALUES (1)", "stays empty"},
 		{"new secret for a token", "UPDATE tokens SET secret_sha256 = " + blob3 + " WHERE id = 't2'", "never change"},
 		{"new owner for a token", "UPDATE tokens SET owner_id = 1 WHERE id = 't2'", "never change"},
-		{"API scope on a pull token", "INSERT INTO token_scopes VALUES ('t1', 'audit.read')", "does not fit"},
-		{"pull scope on an API token", "INSERT INTO token_scopes VALUES ('t2', 'pull')", "does not fit"},
-		{"machine token approves", "INSERT INTO token_scopes VALUES ('t2', 'exemptions.approve')", "does not fit"},
-		{"machine token releases", "INSERT INTO token_scopes VALUES ('t2', 'packages.release')", "does not fit"},
-		{"token creates users", "INSERT INTO token_scopes VALUES ('t2', 'users.write')", "CHECK"},
-		{"scope of an unknown token", "INSERT INTO token_scopes VALUES ('t9', 'pull')", "does not fit"},
 		{"changed scope", "UPDATE token_scopes SET scope = 'status.read' WHERE token_id = 't2'", "never change"},
 		{"session of another port", "INSERT INTO sessions VALUES (x'" + strings.Repeat("55", 32) + "', 1, " +
 			"'repository', 1, 100)", "CHECK"},
@@ -248,6 +270,8 @@ func constraintCases() []struct{ name, stmt, want string } {
 		{"session of an unknown user", "INSERT INTO sessions VALUES (x'" + strings.Repeat("55", 32) + "', 9, " +
 			"'user', 1, 100)", "FOREIGN KEY"},
 		{"longer session", "UPDATE sessions SET expires_at = 1000", "never changes"},
+		{"replaced session", "INSERT OR REPLACE INTO sessions VALUES (" + blob3 + ", 2, 'user', 1, 100)",
+			"never replaced"},
 		{"setting changed by nobody", "INSERT INTO settings VALUES ('cache.mode', 'on', '', '', '', 1)", "CHECK"},
 	}...)
 }

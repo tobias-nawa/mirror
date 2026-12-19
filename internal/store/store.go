@@ -73,8 +73,8 @@ type Options struct {
 // Open opens the encrypted database at path, or creates it, with the key in keyFile, and brings its schema to the
 // version of this mirror. It refuses a key file that is not a regular file of 32 bytes or that others can read, a
 // database file that others can read or change, a database that the key does not open, a database that is newer
-// than this mirror or whose applied migrations were changed, and, with opts.ManualMigration, a database with a
-// pending migration.
+// than this mirror or whose applied migrations were changed, a database that lacks a trigger that keeps records
+// from change, and, with opts.ManualMigration, a database with a pending migration.
 func Open(path, keyFile string, opts Options) (*Store, error) {
 	if opts.Version == "" {
 		return nil, errors.New("open the database: the version of mirror is empty")
@@ -90,6 +90,11 @@ func Open(path, keyFile string, opts Options) (*Store, error) {
 	// No time limit: the backup and a migration take as long as the database is large, and a limit would stop
 	// every start of a large database.
 	if err := s.migrate(context.Background(), ms, opts); err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
+	defer cancel()
+	if err := s.checkGuards(ctx); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return s, nil

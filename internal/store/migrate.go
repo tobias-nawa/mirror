@@ -173,8 +173,9 @@ func (s *Store) migrate(ctx context.Context, ms []migration, opts Options) error
 			ErrMigrationPending)
 	}
 	// A database without a schema holds no data, so there is nothing to back up.
+	var fresh string
 	if len(applied) > 0 {
-		if err := s.backup(ctx, len(applied)); err != nil {
+		if fresh, err = s.backup(ctx, len(applied)); err != nil {
 			return err
 		}
 	}
@@ -183,6 +184,13 @@ func (s *Store) migrate(ctx context.Context, ms []migration, opts Options) error
 			return fmt.Errorf("database file %s: apply migration %s: %w; the database stays at schema version %d",
 				s.name, m.name, err, m.version-1)
 		}
+	}
+	if fresh == "" {
+		return nil
+	}
+	if err := pruneBackups(s.path, fresh, keepBackups); err != nil {
+		return fmt.Errorf("database file %s: the migrations are applied, and old backups could not be removed: %w; "+
+			"remove them by hand", s.name, err)
 	}
 	return nil
 }

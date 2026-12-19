@@ -149,7 +149,8 @@ CREATE TABLE settings (
 ) STRICT;
 
 -- Agreed state. A deny entry names a package, a name prefix with a trailing '*', or one exact version, on a package
--- type or on a mirror (docs/concepts/04-policy-model.md).
+-- type or on a mirror (docs/concepts/04-policy-model.md). The prefix '*' alone is allowed and denies every
+-- package of its scope.
 CREATE TABLE deny_entries (
     id         INTEGER PRIMARY KEY,
     level      TEXT    NOT NULL CHECK (level IN ('type', 'mirror')),
@@ -240,7 +241,19 @@ CREATE TABLE users (
 
 CREATE UNIQUE INDEX users_one_break_glass ON users (kind) WHERE kind = 'break-glass';
 
--- Agreed state. A token is stored as its id and the SHA-256 of its secret, never the secret.
+-- Always empty: the parent of tokens.scopes_open. A token whose scopes_open is still set breaks its deferred foreign
+-- key, so the transaction that creates the token cannot commit before it closes the scopes.
+CREATE TABLE token_scopes_open (
+    id INTEGER PRIMARY KEY
+) STRICT;
+
+CREATE TRIGGER token_scopes_open_stays_empty BEFORE INSERT ON token_scopes_open
+BEGIN
+    SELECT RAISE(ABORT, 'token_scopes_open stays empty');
+END;
+
+-- Agreed state. A token is stored as its id and the SHA-256 of its secret, never the secret. Expired and revoked
+-- tokens stay (docs/concepts/05-roles-and-auth.md).
 CREATE TABLE tokens (
     id            TEXT    PRIMARY KEY CHECK (id <> ''),
     kind          TEXT    NOT NULL CHECK (kind IN ('pull', 'api')),
@@ -254,16 +267,47 @@ CREATE TABLE tokens (
     revoked_at    INTEGER,
     -- The token that this one replaced by rotation.
     rotated_from  TEXT    REFERENCES tokens (id),
+    -- 1 while the transaction that creates the token writes its scopes; that transaction sets it to NULL before it
+    -- commits, and it never comes back. SQLite has no id of a transaction, so this marker stands for one: the
+    -- deferred foreign key to the empty table refuses a commit that leaves it set
+    -- (https://www.sqlite.org/foreignkeys.html#fk_deferred).
+    scopes_open   INTEGER CHECK (scopes_open = 1)
+                  REFERENCES token_scopes_open (id) DEFERRABLE INITIALLY DEFERRED,
     CHECK (expires_at > created_at),
     CHECK (revoked_at IS NULL OR revoked_at >= created_at)
 ) STRICT;
 
 CREATE INDEX tokens_by_owner ON tokens (owner_id);
 
--- The identity and the secret of a token never change; revocation sets revoked_at.
-CREATE TRIGGER tokens_identity_fixed BEFORE UPDATE OF id, kind, owner_id, secret_sha256, created_at ON tokens
+-- An INSERT OR REPLACE would delete the old row without a delete trigger
+-- (https://www.sqlite.org/lang_conflict.html), so an insert with a used id or secret stops here.
+CREATE TRIGGER tokens_never_replaced BEFORE INSERT ON tokens
+WHEN EXISTS (SELECT 1 FROM tokens t WHERE t.id = NEW.id OR t.secret_sha256 = NEW.secret_sha256)
 BEGIN
-    SELECT RAISE(ABORT, 'the id, kind, owner, and secret of a token never change');
+    SELECT RAISE(ABORT, 'a token is never replaced');
+END;
+
+CREATE TRIGGER tokens_fixed BEFORE UPDATE OF id, kind, name, owner_id, secret_sha256, created_by, created_at,
+    expires_at, rotated_from ON tokens
+BEGIN
+    SELECT RAISE(ABORT, 'a token never changes; only its revocation is written');
+END;
+
+CREATE TRIGGER tokens_revocation_final BEFORE UPDATE OF revoked_at ON tokens
+WHEN OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL
+BEGIN
+    SELECT RAISE(ABORT, 'a revocation is written once and never undone');
+END;
+
+CREATE TRIGGER tokens_scopes_close BEFORE UPDATE OF scopes_open ON tokens
+WHEN NEW.scopes_open IS NOT NULL
+BEGIN
+    SELECT RAISE(ABORT, 'the scopes of a token are closed when it is created and never open again');
+END;
+
+CREATE TRIGGER tokens_never_deleted BEFORE DELETE ON tokens
+BEGIN
+    SELECT RAISE(ABORT, 'a token is never deleted; revoke it');
 END;
 
 -- Agreed state. No token holds users.write, tokens.write, or auth.write, so those scopes are not in the list.
@@ -289,7 +333,19 @@ BEGIN
     SELECT RAISE(ABORT, 'the scope does not fit the kind and the owner of the token');
 END;
 
+-- A scope is written only in the transaction that creates its token, so no later change widens a token.
+CREATE TRIGGER token_scopes_at_creation BEFORE INSERT ON token_scopes
+WHEN NOT EXISTS (SELECT 1 FROM tokens t WHERE t.id = NEW.token_id AND t.scopes_open IS NOT NULL)
+BEGIN
+    SELECT RAISE(ABORT, 'the scopes of a token are written only when the token is created');
+END;
+
 CREATE TRIGGER token_scopes_fixed BEFORE UPDATE ON token_scopes
+BEGIN
+    SELECT RAISE(ABORT, 'the scopes of a token never change');
+END;
+
+CREATE TRIGGER token_scopes_never_deleted BEFORE DELETE ON token_scopes
 BEGIN
     SELECT RAISE(ABORT, 'the scopes of a token never change');
 END;
@@ -305,6 +361,13 @@ CREATE TABLE sessions (
 ) STRICT;
 
 CREATE INDEX sessions_by_user ON sessions (user_id);
+
+-- An INSERT OR REPLACE would move a session to another user or port.
+CREATE TRIGGER sessions_never_replaced BEFORE INSERT ON sessions
+WHEN EXISTS (SELECT 1 FROM sessions s WHERE s.id_sha256 = NEW.id_sha256)
+BEGIN
+    SELECT RAISE(ABORT, 'a session is never replaced; a login makes a new one');
+END;
 
 CREATE TRIGGER sessions_fixed BEFORE UPDATE ON sessions
 BEGIN
