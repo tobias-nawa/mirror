@@ -9,11 +9,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/tobias-nawa/mirror/internal/fileperm"
 )
 
 // ErrFileRights means that someone other than the user mirror runs as can read or change the key file or the
-// database file.
-var ErrFileRights = errors.New("the file is open to other users")
+// database file, or that it belongs to another user. On Windows, SYSTEM and Administrators may also have access.
+var ErrFileRights = fileperm.ErrNotPrivate
 
 // openPrivate opens a file that must be a regular file that only the user mirror runs as can read or change. what
 // names the kind of file in errors, such as "key file"; errors name the file, not its full path. On success the
@@ -43,12 +45,22 @@ func openPrivate(what, path string) (*os.File, fs.FileInfo, error) {
 	case !os.SameFile(link, info):
 		err = fmt.Errorf("%s %s was replaced while it was read; start again", what, name)
 	default:
-		err = checkRights(what, name, info)
+		err = checkRights(what, name, f)
 	}
 	if err != nil {
 		return nil, nil, errors.Join(err, f.Close())
 	}
 	return f, info, nil
+}
+
+// checkRights refuses a file that another user can read or change or that belongs to another user: on Linux and
+// macOS mode 0600 and 0400 of the user mirror runs as pass (concept 03, "Database file"), and on Windows the owner and
+// the access list name only that user, SYSTEM, and Administrators (decision 0025).
+func checkRights(what, name string, f *os.File) error {
+	if err := fileperm.Check(f); err != nil {
+		return fmt.Errorf("%s %s: %w", what, name, err)
+	}
+	return nil
 }
 
 // pathless drops the path from an error of the os package, so that a message does not show where the key or the

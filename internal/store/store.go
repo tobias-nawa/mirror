@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/fileperm"
 	"modernc.org/sqlite"
 	"modernc.org/sqlite/vfs/xts"
 )
@@ -106,11 +107,12 @@ func dsn(path, vfsName string) string {
 		fmt.Sprintf("&_busy_timeout=%d", busyTimeout.Milliseconds())
 }
 
-// createFile creates a missing database file with mode 0600 before SQLite opens it, and checks an existing one as
-// the key file: a regular file that only the user mirror runs as can read or change. The SQLite file layer gives
-// its journal files the mode of the database file.
+// createFile creates a missing database file before SQLite opens it, with mode 0600 on Linux and macOS and an access
+// list for the user mirror runs as, SYSTEM, and Administrators on Windows. It checks an existing one as the key file:
+// a regular file that only the user mirror runs as can read or change. On Linux and macOS the SQLite file layer
+// gives its journal files the mode of the database file.
 func createFile(path string) error {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := fileperm.Create(path)
 	if errors.Is(err, os.ErrExist) {
 		f, _, err := openPrivate("database file", path)
 		if err != nil {
