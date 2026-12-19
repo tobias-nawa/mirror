@@ -170,7 +170,9 @@ func pubtime(raw json.RawMessage) time.Time {
 // absent or null (registry-index.html, "JSON schema"). cargo fetches such a crate from that registry, not through
 // mirror. A development dependency is not counted: development dependencies "are not propagated to other packages
 // which depend on this package" (https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html). A "deps"
-// that is not a list of objects counts too: mirror cannot say what cargo makes of it.
+// that is not a list of objects counts too: mirror cannot say what cargo makes of it. This is the one form of
+// decision 0044 that the index expresses: it has no field for a git or a path dependency, and cargo writes the
+// registry version in place of one when it publishes.
 func externalSources(raw json.RawMessage) bool {
 	if isNull(raw) {
 		return false

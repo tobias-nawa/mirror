@@ -62,7 +62,7 @@ func Defaults() *Settings {
 		Version:    1,
 		Storage:    Storage{Dir: "mirror-data/storage"},
 		Database:   Database{Path: "mirror-data/mirror.db", KeyFile: "mirror-data/database.key", MigrateAtStart: true},
-		Repository: listener(6477), // decision 0038
+		Repository: RepositoryListener{Listener: listener(6477)}, // decision 0038
 		User:       web(5477),
 		Admin:      web(4477),
 		TLS:        TLS{Names: []string{"localhost", "127.0.0.1", "::1"}, CADir: "mirror-data/ca"},

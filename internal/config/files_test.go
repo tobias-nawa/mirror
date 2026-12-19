@@ -140,7 +140,8 @@ func TestCheckFilesTLSAndCAFiles(t *testing.T) {
 	checkFiles(t, s, true, "")
 
 	s = mustLoad(t, oidcFile(f, "env:X")[:len(oidcFile(f, "env:X"))-len("[oidc.role_map]\nadmins = \"admin\"\n")]+
-		"private_host = \"login.example.com\"\nca_file = "+lit(f.path("oidc.pem"))+"\n[oidc.role_map]\na = \"admin\"\n")
+		"private_host = \"login.example.com\"\nprivate_host_reason = \"internal\"\nprivate_host_owner = \"bob\"\n"+
+		"ca_file = "+lit(f.path("oidc.pem"))+"\n[oidc.role_map]\na = \"admin\"\n")
 	t.Setenv("X", "set")
 	checkFiles(t, s, true, "oidc.ca_file: the file does not exist.")
 }

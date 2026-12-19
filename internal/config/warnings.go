@@ -19,7 +19,7 @@ func (l *loader) startWarnings() {
 		name   string
 		ln     *Listener
 		opened bool
-	}{{"repository", &l.s.Repository, true}, {"user", &l.s.User.Listener, l.s.User.Opened()},
+	}{{"repository", &l.s.Repository.Listener, true}, {"user", &l.s.User.Listener, l.s.User.Opened()},
 		{"admin", &l.s.Admin.Listener, l.s.Admin.Opened()}} {
 		if p.opened && p.ln.TLS == TLSOff {
 			l.warn(l.s.origin[p.name+".tls"], p.name+`.tls is "off": tokens, passwords, and session cookies cross the `+
