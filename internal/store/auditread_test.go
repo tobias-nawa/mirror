@@ -149,7 +149,7 @@ func TestAuditKinds(t *testing.T) {
 }
 
 func TestAuditOnAClosedStore(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	mustClose(t, s)
 	ctx := context.Background()

@@ -303,8 +303,8 @@ func TestVerify(t *testing.T) {
 }
 
 func TestReadsOnAClosedStore(t *testing.T) {
-	dir := t.TempDir()
-	key := filepath.Join(dir, "database.key")
+	dir := privateDir(t)
+	key := filepath.Join(filepath.Dir(dir), "database.key")
 	if err := store.CreateKey(key); err != nil {
 		t.Fatal(err)
 	}

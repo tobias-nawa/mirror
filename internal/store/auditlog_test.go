@@ -273,7 +273,7 @@ func TestOpenRefusesChangedGuards(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tempDir(t)
 			path := filepath.Join(dir, "mirror.db")
 			key := writeKey(t, dir, "database.key")
 			s := mustOpen(t, path, key)
@@ -310,7 +310,7 @@ func TestGuardSQL(t *testing.T) {
 }
 
 func TestCreateKey(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	key := filepath.Join(dir, "database.key")
 	if err := CreateKey(key); err != nil {
 		t.Fatal(err)
