@@ -66,7 +66,7 @@ func (f *Feed) refresh(ctx context.Context, res *Result) (string, error) {
 	if err != nil && !first {
 		return "", fmt.Errorf("feed: %w", err)
 	}
-	list, modified, err := f.fetchList(ctx, dir, src.ListModified)
+	list, modified, err := f.fetchList(ctx, res, src.ListModified)
 	if err != nil || list == nil {
 		return modified, err
 	}
@@ -89,19 +89,22 @@ func (f *Feed) refresh(ctx context.Context, res *Result) (string, error) {
 	if err := f.fetchRecords(ctx, res, changed); err != nil {
 		return "", err
 	}
-	if err := f.opts.Store.DeleteFeedRecords(ctx, dir, gone); err != nil {
-		return "", fmt.Errorf("feed: %w", err)
+	if err := f.removeGone(ctx, res, gone); err != nil {
+		return "", err
 	}
-	res.Removed = len(gone)
 	return modified, nil
 }
 
 // compare returns the lines of list whose time differs from the stored record, and the stored records that list
-// does not name.
+// does not name. A list that would remove more records than removeBound allows is an error: an export that is
+// still being written, or cut short, must not remove what it lacks.
 func (f *Feed) compare(ctx context.Context, dir string, list []ModifiedID) ([]ModifiedID, []string, error) {
 	stored, err := f.opts.Store.FeedRecordTimes(ctx, dir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("feed: %w", err)
+	}
+	if len(list) == 0 && len(stored) > 0 {
+		return nil, nil, fmt.Errorf("feed: the list of %s names no MAL record, and %d are stored", dir, len(stored))
 	}
 	named := make(map[string]bool, len(list))
 	var changed []ModifiedID
@@ -118,12 +121,18 @@ func (f *Feed) compare(ctx context.Context, dir string, list []ModifiedID) ([]Mo
 		}
 	}
 	slices.Sort(gone)
+	if limit := f.removeBound(len(stored)); len(gone) > limit {
+		return nil, nil, fmt.Errorf("feed: the list of %s leaves out %d stored records, the limit is %d", dir,
+			len(gone), limit)
+	}
 	return changed, gone, nil
 }
 
-// fetchList reads the modified_id.csv list of dir and returns its MAL lines, one per id, and the Last-Modified time
-// to send next time. With since set, a 304 answer returns no list and since.
-func (f *Feed) fetchList(ctx context.Context, dir, since string) ([]ModifiedID, string, error) {
+// fetchList reads the modified_id.csv list of the directory of res and returns its MAL lines, one per id, and the
+// Last-Modified time to send next time. With since set, a 304 answer returns no list and since. An id in the form
+// of a token of mirror is left out (tokenLike).
+func (f *Feed) fetchList(ctx context.Context, res *Result, since string) ([]ModifiedID, string, error) {
+	dir := res.Ecosystem
 	resp, err := f.get(ctx, dir, "modified_id.csv", since)
 	if err != nil {
 		return nil, "", fmt.Errorf("feed: the list of %s: %w", dir, err)
@@ -143,10 +152,14 @@ func (f *Feed) fetchList(ctx context.Context, dir, since string) ([]ModifiedID, 
 	list := []ModifiedID{}
 	for _, m := range all {
 		// The list is newest first, so the first line of an id holds its current time.
-		if strings.HasPrefix(m.ID, malPrefix) && !seen[m.ID] {
-			seen[m.ID] = true
-			list = append(list, m)
+		if !strings.HasPrefix(m.ID, malPrefix) || seen[m.ID] {
+			continue
 		}
+		seen[m.ID] = true
+		if f.skipTokenLike(res, m.ID) {
+			continue
+		}
+		list = append(list, m)
 	}
 	modified := ""
 	if t, err := http.ParseTime(resp.Header.Get("Last-Modified")); err == nil {

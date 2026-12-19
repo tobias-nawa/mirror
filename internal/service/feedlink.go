@@ -73,6 +73,9 @@ func (a feedAudit) Updated(ctx context.Context, r feed.Result) error {
 		{Name: "archive", Value: strconv.FormatBool(r.Archive)}, {Name: "stored", Value: strconv.Itoa(r.Stored)},
 		{Name: "removed", Value: strconv.Itoa(r.Removed)}, {Name: "marked", Value: strconv.Itoa(r.Marked)},
 	}
+	if r.Skipped > 0 {
+		notes = append(notes, audit.Note{Name: "skipped", Value: strconv.Itoa(r.Skipped)})
+	}
 	if n := len(r.Unreadable); n > 0 {
 		notes = append(notes, audit.Note{Name: "unreadable", Value: strconv.Itoa(n)},
 			audit.Note{Name: "unreadable_records", Value: strings.Join(r.Unreadable[:min(n, maxNotedRecords)], " ")})

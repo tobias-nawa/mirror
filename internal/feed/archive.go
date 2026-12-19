@@ -119,7 +119,7 @@ func (f *Feed) readArchive(ctx context.Context, res *Result, r io.ReaderAt, size
 	seen := map[string]bool{}
 	for _, zf := range zr.File {
 		id, ok := strings.CutSuffix(zf.Name, ".json")
-		if !ok || !strings.HasPrefix(id, malPrefix) {
+		if !ok || !strings.HasPrefix(id, malPrefix) || f.skipTokenLike(res, id) {
 			continue
 		}
 		b, err := f.readEntry(ctx, res.Type, zf, id, times.listed[id])

@@ -98,7 +98,8 @@ func TestIncrementalUpdate(t *testing.T) {
 		t.Errorf("a 304 did not move the read time: %+v", a)
 	}
 
-	// A changed record and a new one are fetched; a record the list no longer names is removed.
+	// A changed record and a new one are fetched; a record the list no longer names, and whose file is gone, is
+	// removed.
 	e.advance(time.Hour)
 	e.bucket.put("npm", "MAL-2025-1", t3, "npm", "chalk", `"versions":["5.6.1","5.6.2"]`)
 	e.bucket.put("npm", "MAL-2025-4", t3, "npm", "@scope/left", `"versions":["1.0.0"]`)
@@ -107,7 +108,7 @@ func TestIncrementalUpdate(t *testing.T) {
 	if r := e.lastRun(); r.Archive || r.Stored != 2 || r.Removed != 1 {
 		t.Errorf("result of the increment: %+v", r)
 	}
-	for path, want := range map[string]int{"/npm/MAL-2025-1.json": 1, "/npm/MAL-2025-2.json": 0,
+	for path, want := range map[string]int{"/npm/MAL-2025-1.json": 1, "/npm/MAL-2025-2.json": 1,
 		"/npm/MAL-2025-3.json": 0, "/npm/MAL-2025-4.json": 1, "/npm/all.zip": 1} {
 		if n := e.bucket.count(path); n != want {
 			t.Errorf("%s fetched %d times, want %d", path, n, want)

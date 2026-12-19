@@ -60,6 +60,8 @@ type Result struct {
 	Archive bool
 	// Stored, Removed, and Marked count the records stored or removed and the quarantine marks written.
 	Stored, Removed, Marked int
+	// Skipped counts the ids left out because they have the form of a token of mirror (tokenLike).
+	Skipped int
 	// Unreadable are the ids of the records that did not parse and block every version of the packages they name.
 	Unreadable []string
 	// Err is the error of the update, or nil.

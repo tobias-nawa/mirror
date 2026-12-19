@@ -96,7 +96,7 @@ func TestFeedAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	ok := feed.Result{Type: "npm", Ecosystem: "npm", Start: testNow, Archive: true, Stored: 3,
-		Unreadable: []string{"MAL-1"}}
+		Unreadable: []string{"MAL-1"}, Skipped: 1}
 	failed := feed.Result{Type: "pypi", Ecosystem: "PyPI", Start: testNow,
 		Err: errors.New("feed: the list of PyPI:\x1b[31m status 500 \u00e9")}
 	for _, r := range []feed.Result{ok, failed} {
@@ -114,7 +114,8 @@ func TestFeedAudit(t *testing.T) {
 			t.Errorf("entry %d = %q, want %q", i, got, want[i])
 		}
 	}
-	if d := string(list[1].Details); !strings.Contains(d, `"unreadable_records"`) || !strings.Contains(d, "MAL-1") {
+	if d := string(list[1].Details); !strings.Contains(d, `"unreadable_records"`) || !strings.Contains(d, "MAL-1") ||
+		!strings.Contains(d, `"skipped"`) {
 		t.Errorf("details of the update = %s", d)
 	}
 	if d := string(list[2].Details); !strings.Contains(d, "PyPI:?[31m status 500 ?") {
