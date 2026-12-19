@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/tobias-nawa/mirror/internal/fileperm"
 )
 
 // Errors that Open returns. Each one stops the start of mirror.
@@ -33,6 +35,8 @@ const markerName = "layout-version"
 var layoutVersion = []byte("1\n")
 
 // Folders and files get these modes on creation, never by a later chmod (rule 9 of docs/concepts/09-storage-and-cache.md).
+// On Windows the storage folder gets a protected access list from fileperm.Mkdir, and every folder and file below
+// inherits it.
 const (
 	dirMode  fs.FileMode = 0o700
 	fileMode fs.FileMode = 0o600
@@ -50,14 +54,14 @@ type Store struct {
 	locks            digestLocks
 }
 
-// Open checks and prepares the storage folder at dir, an absolute path. It creates the folder if its parent exists,
-// takes the lock, checks the layout and the rights, and removes the temp files a crash left behind. It must run
+// Open checks and prepares the storage folder at dir, an absolute path. It creates the folder, private, if its parent
+// exists, takes the lock, checks the layout and the rights, and removes the temp files a crash left behind. It must run
 // before any download starts.
 func Open(dir string) (*Store, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, fmt.Errorf("storage folder %q is not an absolute path", dir)
 	}
-	if err := os.Mkdir(dir, dirMode); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := fileperm.Mkdir(dir); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, fmt.Errorf("create storage folder: %w", err)
 	}
 	root, err := os.OpenRoot(dir)
@@ -82,7 +86,8 @@ func (s *Store) prepare(dir string) error {
 		return err
 	}
 	s.marker = marker
-	if err := checkMode(s.root, markerName); err != nil {
+	// The check reads the held handle: on Windows the lock refuses every other open of the marker.
+	if err := checkHandle(markerName, marker); err != nil {
 		return err
 	}
 	if err := s.checkMarker(); err != nil {

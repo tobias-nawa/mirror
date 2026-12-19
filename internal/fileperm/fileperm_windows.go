@@ -166,28 +166,37 @@ const protectedDACL = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;%s)"
 // path, as os.OpenFile does for O_CREATE|O_EXCL (src/syscall/syscall_windows.go in Go 1.27), so a dangling link
 // cannot make it create a file elsewhere.
 func Create(path string) (*os.File, error) {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	sa, err := attributes(protectedDACL)
 	if err != nil {
-		return nil, fmt.Errorf("cannot read the account mirror runs as: %w", err)
-	}
-	sd, err := windows.SecurityDescriptorFromString(fmt.Sprintf(protectedDACL, user.User.Sid))
-	if err != nil {
-		return nil, fmt.Errorf("cannot build the access list of a new file: %w", err)
+		return nil, err
 	}
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
-	sa := windows.SecurityAttributes{
-		// The size of the structure, which the call checks. reflect reads it without package unsafe.
-		Length:             uint32(reflect.TypeFor[windows.SecurityAttributes]().Size()),
-		SecurityDescriptor: sd,
-	}
 	h, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, &sa, windows.CREATE_NEW,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, sa, windows.CREATE_NEW,
 		windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
 	return os.NewFile(uintptr(h), path), nil
+}
+
+// attributes builds the security attributes of a new file or folder from an SDDL format with one %s for the SID of
+// the account mirror runs as.
+func attributes(format string) (*windows.SecurityAttributes, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the account mirror runs as: %w", err)
+	}
+	sd, err := windows.SecurityDescriptorFromString(fmt.Sprintf(format, user.User.Sid))
+	if err != nil {
+		return nil, fmt.Errorf("cannot build the access list of a new file: %w", err)
+	}
+	return &windows.SecurityAttributes{
+		// The size of the structure, which the call checks. reflect reads it without package unsafe.
+		Length:             uint32(reflect.TypeFor[windows.SecurityAttributes]().Size()),
+		SecurityDescriptor: sd,
+	}, nil
 }

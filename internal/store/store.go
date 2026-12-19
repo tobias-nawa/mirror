@@ -153,8 +153,12 @@ func dsn(path, vfsName string) string {
 // createFile creates a missing database file before SQLite opens it, with mode 0600 on Linux and macOS and an access
 // list for the user mirror runs as, SYSTEM, and Administrators on Windows. It checks an existing one as the key file:
 // a regular file that only the user mirror runs as can read or change. On Linux and macOS the SQLite file layer
-// gives its journal files the mode of the database file.
+// gives its journal files the mode of the database file. On Windows a journal file and a backup get the access list
+// that they inherit from their folder, so a missing folder of the database is created private, with its parents.
 func createFile(path string) error {
+	if err := fileperm.MkdirAll(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("create the folder of database file %s: %w", filepath.Base(path), pathless(err))
+	}
 	f, err := fileperm.Create(path)
 	if errors.Is(err, os.ErrExist) {
 		f, _, err := openPrivate("database file", path)

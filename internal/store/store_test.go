@@ -259,9 +259,10 @@ func TestDatabaseFileIsPrivate(t *testing.T) {
 func TestCreateFileError(t *testing.T) {
 	dir := t.TempDir()
 	key := writeKey(t, dir, "database.key")
-	_, err := Open(filepath.Join(dir, "missing", "mirror.db"), key, testOptions)
-	if !errors.Is(err, fs.ErrNotExist) || strings.Contains(err.Error(), dir) {
-		t.Fatalf("Open in a missing folder: %v", err)
+	// A NUL byte is refused by the call that creates the file, after the folder exists.
+	_, err := Open(filepath.Join(dir, "mirror\x00.db"), key, testOptions)
+	if err == nil || !strings.Contains(err.Error(), "create database file") || strings.Contains(err.Error(), dir) {
+		t.Fatalf("Open of a name with a NUL byte: %v", err)
 	}
 }
 

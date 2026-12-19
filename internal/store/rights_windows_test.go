@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/tobias-nawa/mirror/internal/fileperm"
 )
 
 // TestKeyFileOpenToEveryone gives the key file an entry that lets Everyone read it. Open must refuse it before it
@@ -47,5 +49,59 @@ func TestKeyFileOpenToEveryone(t *testing.T) {
 	}
 	if _, err := os.Stat(db); !os.IsNotExist(err) {
 		t.Errorf("a database file was created: %v", err)
+	}
+}
+
+// TestDataFolderPrivate opens a database in a new folder inside a folder that lets Users read everything below it.
+// The new folder must not inherit that entry, and a file that SQLite creates in it without a security descriptor,
+// such as the journal file, inherits only private entries.
+func TestDataFolderPrivate(t *testing.T) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(t.TempDir(), "shared")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" +
+		user.User.Sid.String() + ")(A;OICI;FR;;;BU)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = windows.SetNamedSecurityInfo(shared, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyFile := writeKey(t, t.TempDir(), "database.key")
+	data := filepath.Join(shared, "mirror-data")
+	db := filepath.Join(data, "mirror.db")
+	mustClose(t, mustOpen(t, db, keyFile))
+	journal := filepath.Join(data, "mirror.db-journal")
+	if err := os.WriteFile(journal, []byte("j"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{data, db, journal} {
+		got, err := windows.GetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text := got.String(); strings.Contains(text, ";BU)") {
+			t.Errorf("%s inherits the entry for Users: %s", filepath.Base(p), text)
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = fileperm.Check(f)
+		_ = f.Close()
+		if err != nil {
+			t.Errorf("Check of %s: %v", filepath.Base(p), err)
+		}
 	}
 }

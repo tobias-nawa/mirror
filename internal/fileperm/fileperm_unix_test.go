@@ -129,3 +129,76 @@ func TestCreate(t *testing.T) {
 		t.Errorf("Create of an existing file: %v, want fs.ErrExist", err)
 	}
 }
+
+func checkDir(t *testing.T, path string) error {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	return Check(f)
+}
+
+func TestMkdir(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "data")
+	if err := Mkdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDir(t, dir); err != nil {
+		t.Errorf("Check of a new folder: %v", err)
+	}
+	if err := Mkdir(dir); !errors.Is(err, fs.ErrExist) {
+		t.Errorf("Mkdir of an existing folder: %v, want fs.ErrExist", err)
+	}
+	if err := Mkdir(filepath.Join(base, "missing", "data")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Mkdir in a missing folder: %v, want fs.ErrNotExist", err)
+	}
+	if err := os.Symlink(filepath.Join(base, "target"), filepath.Join(base, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Mkdir(filepath.Join(base, "link")); !errors.Is(err, fs.ErrExist) {
+		t.Errorf("Mkdir at a dangling link: %v, want fs.ErrExist", err)
+	}
+	if _, err := os.Lstat(filepath.Join(base, "target")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Mkdir made the target of the link: %v", err)
+	}
+}
+
+func TestMkdirAll(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "a", "b", "c")
+	if err := MkdirAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join(base, "a"), filepath.Join(base, "a", "b"), dir} {
+		if err := checkDir(t, p); err != nil {
+			t.Errorf("Check of %s: %v", p, err)
+		}
+	}
+	if err := MkdirAll(dir); err != nil {
+		t.Errorf("MkdirAll of an existing folder: %v", err)
+	}
+	file := filepath.Join(base, "file")
+	if err := os.WriteFile(file, []byte("k"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := MkdirAll(filepath.Join(file, "sub")); err == nil {
+		t.Error("MkdirAll below a file succeeded")
+	}
+}
+
+func TestCheckFolderAdvice(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := Mkdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	err := checkDir(t, dir)
+	if !errors.Is(err, ErrNotPrivate) || !strings.Contains(err.Error(), "run chmod 700 on it") {
+		t.Errorf("Check of a folder with mode 0750: %v, want the advice for a folder", err)
+	}
+}
