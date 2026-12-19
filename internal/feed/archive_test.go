@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"net/http"
 	"os"
@@ -52,6 +53,13 @@ func TestArchiveRefused(t *testing.T) {
 		{"announced too large", func(e *env) { e.feed.opts.MaxArchiveSize = 10 }, "max_archive_size"},
 		{"not a zip", func(e *env) { e.bucket.answer("/npm/all.zip", http.StatusOK, "not a zip") }, "not a zip"},
 		{"too many entries", func(e *env) { e.setMaxEntries(e.t, 1) }, "the limit is 1"},
+		{"claims a huge count", func(e *env) {
+			z := []byte(zipOf(t, [2]string{"MAL-2025-1.json", good}))
+			size := binary.LittleEndian.Uint32(z[len(z)-10:])
+			end := uint64(len(z) - endLen)
+			e.bucket.answer("/npm/all.zip", http.StatusOK, string(z[:end])+
+				string(zip64Tail(end, 1<<40, uint64(size), end-uint64(size))))
+		}, "names 1099511627776 entries"},
 		{"record twice", func(e *env) {
 			e.bucket.answer("/npm/all.zip", http.StatusOK, zipOf(t, [2]string{"MAL-2025-1.json", good},
 				[2]string{"MAL-2025-1.json", good}))

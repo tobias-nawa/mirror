@@ -22,10 +22,6 @@ import (
 // archivePrefix starts the name of the temp file of an archive, so New finds the files an update left behind.
 const archivePrefix = "feed-archive-"
 
-// maxArchiveEntries is the most entries the archive of one directory may have. The npm archive, the largest, had
-// 234,596 on 2026-12-19, the same as its list; the limit is that of a list (maxListLines). A variable for tests.
-var maxArchiveEntries = 1 << 21
-
 // removeArchives removes the temp files of archives in dir.
 func removeArchives(dir string) error {
 	entries, err := os.ReadDir(dir)
@@ -104,21 +100,20 @@ type archiveTimes struct {
 
 // readArchive stores the MAL records of the zip archive r.
 //
-// Decision 0021 puts every reader of package archives in internal/archive. This archive is no package: it is the
-// feed data of one fixed host over HTTPS, read here with archive/zip over a private file, never into memory as a
-// whole, and never extracted. The limits: at most maxArchiveEntries entries, only entries named "MAL-<id>.json"
-// are opened, each at most MaxRecordSize bytes after decompression and checked against its CRC-32 by archive/zip,
-// no id twice, and the time limit of the update. The total read is bounded by the entries times MaxRecordSize.
-// archive/zip reads the central directory before the entry count can be checked; MaxArchiveSize bounds it.
+// Decision 0021 covers package archives, which internal/archive reads. This archive is no package: it is the feed
+// data of one fixed host over HTTPS, read here with archive/zip over a private file, never into memory as a whole,
+// and never extracted (decision 0046). The limits: checkDirectory bounds the central directory before archive/zip
+// reads it; only entries named "MAL-<id>.json" are opened, each at most MaxRecordSize bytes after decompression and
+// checked against its CRC-32 by archive/zip; no id twice; and the time limit of the update. The total read is
+// bounded by the entries times MaxRecordSize.
 func (f *Feed) readArchive(ctx context.Context, res *Result, r io.ReaderAt, size int64, times archiveTimes) error {
 	dir := res.Ecosystem
+	if err := checkDirectory(r, size); err != nil {
+		return fmt.Errorf("feed: the archive of %s: %w", dir, err)
+	}
 	zr, err := zip.NewReader(r, size)
 	if err != nil {
 		return fmt.Errorf("feed: the archive of %s is not a zip file: %w", dir, err)
-	}
-	if len(zr.File) > maxArchiveEntries {
-		return fmt.Errorf("feed: the archive of %s has %d entries, the limit is %d", dir, len(zr.File),
-			maxArchiveEntries)
 	}
 	w := f.newWriter(context.WithoutCancel(ctx), res)
 	seen := map[string]bool{}
