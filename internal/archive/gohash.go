@@ -12,6 +12,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Sizes the go command enforces on a module zip (https://go.dev/ref/mod#zip-files and the constants MaxZipFile,
@@ -37,8 +39,9 @@ type fileSum struct {
 // The zip is read with WalkZip under lim, with the input and the total size capped at the 500 MiB the go command
 // allows. On top of the rules of WalkZip, which refuse duplicate names and names with a control character such
 // as a newline, the zip must follow the rules of a module zip: every name starts with "<module>@<version>/" (rule
-// go-prefix), a file named go.mod in any case is the go.mod of the module root (rule go-mod), and that go.mod and
-// the LICENSE in the module root have at most 16 MiB (limit entry-size). module and version are the checked
+// go-prefix), the rest of the name holds only the characters the go command allows in a file path (rule
+// go-file-name), a file named go.mod in any case is the go.mod of the module root (rule go-mod), and that go.mod
+// and the LICENSE in the module root have at most 16 MiB (limit entry-size). module and version are the checked
 // values of the request; the caller validates them.
 //
 // An error is the one WalkZip returns, or an error for a module and version that do not make a valid prefix.
@@ -86,6 +89,9 @@ func checkGoEntry(e Entry, prefix string) error {
 	if !ok {
 		return &RuleError{Rule: RuleGoPrefix, Name: e.Name}
 	}
+	if strings.IndexFunc(name, badGoFileChar) != -1 {
+		return &RuleError{Rule: RuleGoFileName, Name: e.Name}
+	}
 	if e.Dir {
 		return nil
 	}
@@ -97,6 +103,21 @@ func checkGoEntry(e Entry, prefix string) error {
 		return &LimitError{Limit: LimitEntrySize, Max: goMaxRootDoc, Name: e.Name}
 	}
 	return nil
+}
+
+// badGoFileChar reports a character that a file path in a module zip must not hold: the opposite of fileNameOK in
+// golang.org/x/mod/module (module.go, used by CheckFilePath). That rule allows ASCII letters and digits, the
+// space, and the punctuation !#$%&()+,-.=@[]^_{}~, and outside ASCII only letters (unicode.IsLetter). The slash
+// separates the elements, which the name rules checked.
+func badGoFileChar(r rune) bool {
+	if r == '/' {
+		return false
+	}
+	if r < utf8.RuneSelf {
+		return !('0' <= r && r <= '9' || 'A' <= r && r <= 'Z' || 'a' <= r && r <= 'z' ||
+			strings.ContainsRune("!#$%&()+,-.=@[]^_{}~ ", r))
+	}
+	return !unicode.IsLetter(r)
 }
 
 // hash1 is dirhash Hash1 over files. It sorts files by name in byte order, as the go command does, and refuses a

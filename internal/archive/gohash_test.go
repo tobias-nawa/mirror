@@ -104,6 +104,13 @@ func TestGoZipHash(t *testing.T) {
 		{name: "file outside the prefix", data: zipOf(zfile(p+"a.go", "1"), zfile("example.com/n@v1.0.0/a.go", "2")),
 			want: "rule:" + RuleGoPrefix},
 		{name: "prefix as a file", data: zipOf(zfile("example.com/m@v1.0.0", "1")), want: "rule:" + RuleGoPrefix},
+		{name: "semicolon", data: zipOf(zfile(p+"a;b.go", "1")), want: "rule:" + RuleGoFileName},
+		{name: "quote", data: zipOf(zfile(p+"a'b.go", "1")), want: "rule:" + RuleGoFileName},
+		{name: "backquote", data: zipOf(zfile(p+"a`b.go", "1")), want: "rule:" + RuleGoFileName},
+		{name: "copyright sign", data: zipOf(zfile(p+"a\u00a9.go", "1")), want: "rule:" + RuleGoFileName},
+		{name: "no-break space", data: zipOf(zfile(p+"a\u00a0b.go", "1")), want: "rule:" + RuleGoFileName},
+		{name: "emoji", data: zipOf(zfile(p+"a\U0001f600.go", "1")), want: "rule:" + RuleGoFileName},
+		{name: "folder with a semicolon", data: zipOf(zdir(p + "a;b/")), want: "rule:" + RuleGoFileName},
 		{name: "longer version", data: zipOf(zfile("example.com/m@v1.0.01/a.go", "1")), want: "rule:" + RuleGoPrefix},
 		{name: "too many files", data: zipOf(zfile(p+"1", ""), zfile(p+"2", ""), zfile(p+"3", ""), zfile(p+"4", ""),
 			zfile(p+"5", ""), zfile(p+"6", ""), zfile(p+"7", ""), zfile(p+"8", ""), zfile(p+"9", "")),
@@ -135,6 +142,15 @@ func TestGoZipHash(t *testing.T) {
 				t.Errorf("got %s (%v), want %s", got, err, tt.want)
 			}
 		})
+	}
+}
+
+// TestGoZipHashAllowsGoFileNames passes every character that fileNameOK in golang.org/x/mod/module allows.
+func TestGoZipHashAllowsGoFileNames(t *testing.T) {
+	const p = "example.com/m@v1.0.0/"
+	data := buildZip(t, zfile(p+"Az09 !#$%&()+,-.=@[]^_{}~.go", "1"), zfile(p+"\u00e9t\u00e9/\u4e2d.go", "2"))
+	if _, err := goZipHash(data, "example.com/m", "v1.0.0", testLimits()); err != nil {
+		t.Errorf("got %v, want no error", err)
 	}
 }
 

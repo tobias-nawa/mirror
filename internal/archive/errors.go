@@ -43,9 +43,11 @@ const (
 	RuleMethod            = "method"
 	RuleFormat            = "format"
 	// Rules of a Go module zip (https://go.dev/ref/mod#zip-files): every name starts with "<module>@<version>/",
-	// and a file named go.mod, in any case, is the exact name go.mod in the module root.
-	RuleGoPrefix = "go-prefix"
-	RuleGoMod    = "go-mod"
+	// the rest holds only the characters of a Go file path, and a file named go.mod, in any case, is the exact
+	// name go.mod in the module root.
+	RuleGoPrefix   = "go-prefix"
+	RuleGoFileName = "go-file-name"
+	RuleGoMod      = "go-mod"
 )
 
 // LimitError reports a limit that a read reached. The read stops at the limit.
