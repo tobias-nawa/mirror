@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -64,6 +65,33 @@ func TestAnonymousPullNamesAddress(t *testing.T) {
 	_, ans, ok := e.core.identify(context.Background(), ecosystem.Pull{Mirror: "main"}, e.core.mirrors["main"])
 	if ok || ans.Outcome != ecosystem.OutcomeUnauthenticated {
 		t.Errorf("identify without an address = %+v, %v", ans, ok)
+	}
+}
+
+// TestPullFromZonedAddress serves a link-local client: the zone names an interface of this host, and the audit log
+// refuses an address with a zone, so the core drops it.
+func TestPullFromZonedAddress(t *testing.T) {
+	e := newEnv(t, "pypi", func(s *config.Settings) { s.Mirrors["main"].PullWithoutToken = true })
+	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "a"},
+		{name: "b.tar.gz", content: "b"}}})
+	zoned := netip.MustParseAddr("fe80::1%eth0")
+	for _, c := range []struct{ file, token string }{{"a.tar.gz", ""}, {"b.tar.gz", goodToken}} {
+		p := ecosystem.Pull{Mirror: "main", Method: http.MethodGet, Path: "file/demo@1.0/" + c.file}
+		status, body := sendFrom(t, e.core, e.adapter, p, c.token, zoned)
+		wantStatus(t, status, body, http.StatusOK, "")
+	}
+	served := 0
+	for _, x := range e.entries() {
+		if x.Kind != string(audit.PackageFirstDownload) {
+			continue
+		}
+		served++
+		if x.Address != "fe80::1" {
+			t.Errorf("entry %s %s names the address %q, want fe80::1", x.Kind, x.File, x.Address)
+		}
+	}
+	if served != 2 {
+		t.Errorf("first-download entries = %d, want 2", served)
 	}
 }
 
