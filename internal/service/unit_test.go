@@ -167,8 +167,7 @@ func (j joined) Done() <-chan struct{} {
 }
 
 func TestFlights(t *testing.T) {
-	var fs flights
-	fs.m = map[string]*flight{}
+	fs := newFlights(Limits{FileTimeout: time.Minute, DownloadGrace: time.Minute, MaxDownloads: 4})
 	release := make(chan struct{})
 	started := make(chan struct{})
 	var runs atomic.Int32
@@ -180,18 +179,18 @@ func TestFlights(t *testing.T) {
 		return outcome{fail: &failure{code: "done"}}
 	}
 	results := make(chan outcome, 3)
-	go func() { results <- fs.do(context.Background(), "k", time.Minute, fn) }()
+	go func() { results <- fs.do(context.Background(), "k", fn) }()
 	<-started
 	waiting := make(chan struct{}, 2)
 	for range 2 {
-		go func() { results <- fs.do(joined{context.Background(), waiting}, "k", time.Minute, fn) }()
+		go func() { results <- fs.do(joined{context.Background(), waiting}, "k", fn) }()
 	}
 	<-waiting
 	<-waiting
 	// A caller whose context ends stops waiting; the download goes on for the others.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if out := fs.do(ctx, "k", time.Minute, fn); out.fail.code != ecosystem.CodeUpstreamUnavailable {
+	if out := fs.do(ctx, "k", fn); out.fail.code != ecosystem.CodeUpstreamUnavailable {
 		t.Errorf("canceled caller got %+v", out.fail)
 	}
 	close(release)
@@ -203,11 +202,12 @@ func TestFlights(t *testing.T) {
 	if runs.Load() != 1 {
 		t.Errorf("fn ran %d times, want 1", runs.Load())
 	}
-	out := fs.do(context.Background(), "p", time.Minute, func(context.Context) outcome { panic("boom") })
+	out := fs.do(context.Background(), "p", func(context.Context) outcome { panic("boom") })
 	if out.fail == nil || out.fail.code != ecosystem.CodeUpstreamUnavailable {
 		t.Errorf("panic gave %+v", out)
 	}
-	out = fs.do(context.Background(), "t", time.Millisecond, func(ctx context.Context) outcome {
+	fs = newFlights(Limits{FileTimeout: time.Millisecond, DownloadGrace: time.Minute, MaxDownloads: 4})
+	out = fs.do(context.Background(), "t", func(ctx context.Context) outcome {
 		<-ctx.Done()
 		return fail("timeout", "")
 	})

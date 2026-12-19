@@ -49,7 +49,7 @@ func (r *request) blocked(ctx context.Context, s subject, d policy.Decision, not
 	e := r.event(audit.PackageBlock, s, string(d.Code), notes)
 	e.WouldBlock = string(d.WouldBlock)
 	if err := r.writeAudit(ctx, e); err != nil {
-		r.c.logger.Error("the audit log entry of a block cannot be written", "mirror", r.m.name, "error", err)
+		r.c.logger.Error("the audit log entry of a block cannot be written", "mirror", r.m.name, "error", logErr(err))
 		return refuse(r.req, codeAuditUnavailable, msgAuditUnavailable)
 	}
 	return refuse(r.req, string(d.Code), r.message(s, d))

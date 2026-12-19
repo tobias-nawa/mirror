@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 
+	"github.com/tobias-nawa/mirror/internal/archive"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
@@ -31,8 +32,7 @@ func (r *request) file(ctx context.Context) ecosystem.Answer {
 	}
 	facts, err := r.gather(ctx, []ecosystem.Version{v})
 	if err != nil {
-		r.c.logger.Error("the facts of a decision cannot be read", "mirror", r.m.name, "error", err)
-		return refuse(r.req, codePolicyUnavailable, msgFacts)
+		return r.factsFailed(err)
 	}
 	vf := &facts[0]
 	ff := &vf.files[idx]
@@ -63,19 +63,22 @@ func findFile(md ecosystem.Metadata, path string) (ecosystem.Version, int, bool)
 
 // serveFile serves a file the policy lets through: from the blob its hash record names, or, when that blob is
 // missing or damaged, through the write path first. The bytes go out only from a blob whose hash was checked when
-// it was opened.
+// it was opened, and that matches every hash the metadata of this request states.
 func (r *request) serveFile(ctx context.Context, vf *versionFacts, ff *fileFacts, d decision) ecosystem.Answer {
 	if ff.record != nil {
 		f, err := r.openRecorded(ctx, ff.record)
 		if err == nil {
-			return r.send(ctx, f, d)
+			return r.checkAndSend(ctx, vf, ff, *ff.record, f, d)
+		}
+		if ans, ok := r.quarantined(err, ff.record, d); !ok {
+			return ans
 		}
 		if !r.refetch(err, d.subject) {
 			return refuse(r.req, codeBlobDamaged, msgBlobDamaged)
 		}
 	}
-	key := r.m.name + "\x00" + r.hashKey(vf.v, ff.f.Path).String()
-	out := r.c.flights.do(ctx, key, r.c.lim.FileTimeout, func(fctx context.Context) outcome {
+	key := r.hashKey(vf.v, ff.f.Path)
+	out := r.c.flights.do(ctx, r.m.name+"\x00"+key.String(), func(fctx context.Context) outcome {
 		return r.download(fctx, vf, ff)
 	})
 	if out.fail != nil {
@@ -83,18 +86,71 @@ func (r *request) serveFile(ctx context.Context, vf *versionFacts, ff *fileFacts
 	}
 	f, err := r.c.blobs.Open(ctx, out.digest)
 	if err != nil {
-		r.c.logger.Error("a blob cannot be opened after its download", "mirror", r.m.name, "error", err)
+		r.c.logger.Error("a blob cannot be opened after its download", "mirror", r.m.name, "error", logErr(err))
 		return refuse(r.req, codeBlobDamaged, msgBlobDamaged)
+	}
+	// The download may have run for another request, with the hashes of its own metadata: compare with the hash
+	// record it left and with the hashes this request was given.
+	rec, err := r.record(ctx, key)
+	if err != nil || rec == nil {
+		_ = f.Close()
+		r.c.logger.Error("the hash record of a download cannot be read", "mirror", r.m.name, "error", logErr(err))
+		return refuse(r.req, codePolicyUnavailable, msgFacts)
+	}
+	return r.checkAndSend(ctx, vf, ff, *rec, f, d)
+}
+
+// quarantined answers a blob that is missing because it is in quarantine: quarantined, unless the version is
+// released, which fetches it again (docs/concepts/09-storage-and-cache.md, "Quarantine and a released version"). It
+// returns false when it answered.
+//
+// TODO(#32): read the quarantine mark from the database, so a file another node moved is refused too.
+func (r *request) quarantined(err error, rec *store.HashRecord, d decision) (ecosystem.Answer, bool) {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return ecosystem.Answer{}, true
+	}
+	in, qerr := r.c.blobs.InQuarantine(recordDigest(*rec))
+	switch {
+	case qerr != nil:
+		r.c.logger.Error("quarantine cannot be read", "mirror", r.m.name, "error", logErr(qerr))
+		return refuse(r.req, codeBlobDamaged, msgBlobDamaged), false
+	case in && d.Code != policy.CodeMalwareRelease:
+		return refuse(r.req, codeQuarantined, "the stored copy of this file is in quarantine, so mirror does not "+
+			"serve it or fetch it again. Tell the operator."), false
+	}
+	return ecosystem.Answer{}, true
+}
+
+// checkAndSend sends f when it matches every hash the metadata of this request states, and blocks it with
+// hash-mismatch otherwise.
+func (r *request) checkAndSend(ctx context.Context, vf *versionFacts, ff *fileFacts, rec store.HashRecord,
+	f *blob.File, d decision) ecosystem.Answer {
+	fl, err := r.checkServed(ctx, vf, ff, rec, f)
+	if err != nil {
+		_ = f.Close()
+		var le *archive.LimitError
+		if errors.As(err, &le) {
+			return r.failed(ctx, d.subject, archiveFailure(err).fail)
+		}
+		r.c.logger.Error("a stored file cannot be read for its hashes", "mirror", r.m.name, "error", logErr(err))
+		return refuse(r.req, codeBlobDamaged, msgBlobDamaged)
+	}
+	if fl != nil {
+		_ = f.Close()
+		return r.failed(ctx, d.subject, fl)
 	}
 	return r.send(ctx, f, d)
 }
 
 func (r *request) openRecorded(ctx context.Context, rec *store.HashRecord) (*blob.File, error) {
-	d, err := blob.DigestFromBytes(rec.SHA256[:])
-	if err != nil {
-		return nil, err
-	}
-	return r.c.blobs.Open(ctx, d)
+	return r.c.blobs.Open(ctx, recordDigest(*rec))
+}
+
+// recordDigest is the digest of the blob of rec. The record holds the 32 bytes that DigestFromBytes takes, so it
+// returns no error.
+func recordDigest(rec store.HashRecord) blob.Digest {
+	d, _ := blob.DigestFromBytes(rec.SHA256[:])
+	return d
 }
 
 // refetch reports whether a blob that failed to open is fetched again: a missing one, and a damaged one, which the
@@ -109,10 +165,10 @@ func (r *request) refetch(err error, s subject) bool {
 		return true
 	case errors.Is(err, blob.ErrMismatch):
 		r.c.logger.Warn("alert: a stored file is damaged; mirror fetches it again", "alert", codeBlobDamaged,
-			"mirror", r.m.name, "package", s.pkg, "version", s.version, "error", err)
+			"mirror", r.m.name, "package", s.pkg, "version", s.version, "error", logErr(err))
 		return true
 	}
-	r.c.logger.Error("a stored file cannot be opened", "mirror", r.m.name, "error", err)
+	r.c.logger.Error("a stored file cannot be opened", "mirror", r.m.name, "error", logErr(err))
 	return false
 }
 
@@ -125,7 +181,7 @@ func (r *request) send(ctx context.Context, f *blob.File, d decision) ecosystem.
 	e.WouldBlock = string(d.WouldBlock)
 	if err := r.writeAudit(ctx, e); err != nil {
 		_ = f.Close()
-		r.c.logger.Error("the audit log entry of a serve cannot be written", "mirror", r.m.name, "error", err)
+		r.c.logger.Error("the audit log entry of a serve cannot be written", "mirror", r.m.name, "error", logErr(err))
 		return refuse(r.req, codeAuditUnavailable, msgAuditUnavailable)
 	}
 	return ecosystem.Answer{Outcome: ecosystem.OutcomeServe, Body: f, Length: f.Size()}
@@ -139,12 +195,9 @@ func (r *request) quarantine(ctx context.Context, rec *store.HashRecord) {
 	if rec == nil {
 		return
 	}
-	d, err := blob.DigestFromBytes(rec.SHA256[:])
-	if err == nil {
-		_, err = r.c.blobs.Quarantine(ctx, d)
-	}
+	_, err := r.c.blobs.Quarantine(ctx, recordDigest(*rec))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		r.c.logger.Error("a reported file cannot be moved to quarantine", "mirror", r.m.name, "error", err)
+		r.c.logger.Error("a reported file cannot be moved to quarantine", "mirror", r.m.name, "error", logErr(err))
 	}
 }
 

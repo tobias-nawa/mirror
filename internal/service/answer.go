@@ -22,6 +22,7 @@ const (
 	codeAuditUnavailable  = "audit-unavailable"
 	codeAuthUnavailable   = "auth-unavailable"
 	codeFileHostRefused   = "file-host-refused"
+	codeQuarantined       = "quarantined"
 	codePolicyUnavailable = string(policy.CodePolicyUnavailable)
 	codeHashMismatch      = string(policy.CodeHashMismatch)
 	codeHashMissing       = string(policy.CodeHashMissing)
