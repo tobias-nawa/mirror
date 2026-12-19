@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -65,6 +66,14 @@ func TestArchiveRefused(t *testing.T) {
 		{"broken entry", func(e *env) {
 			e.bucket.answer("/npm/all.zip", http.StatusOK, zipOf(t, [2]string{"MAL-2025-1.json", "{"}))
 		}, "not valid JSON"},
+		{"unknown compression", func(e *env) {
+			var buf bytes.Buffer
+			zw := zip.NewWriter(&buf)
+			w, _ := zw.CreateRaw(&zip.FileHeader{Name: "MAL-2025-1.json", Method: 99})
+			_, _ = w.Write([]byte(good))
+			_ = zw.Close()
+			e.bucket.answer("/npm/all.zip", http.StatusOK, buf.String())
+		}, "algorithm"},
 		{"no temp folder", func(e *env) { _ = os.Remove(e.tmp) }, "temp file"},
 		{"time limit", func(e *env) { e.feed.opts.UpdateTimeout = time.Nanosecond }, "deadline"},
 	}
@@ -242,5 +251,67 @@ func TestLeftoverArchivesRemoved(t *testing.T) {
 	}
 	if _, err := New(context.Background(), e.options("npm")); err == nil {
 		t.Error("New started with an archive it cannot remove")
+	}
+}
+
+func TestArchiveConnectionLost(t *testing.T) {
+	for name, header := range map[string]bool{"before the answer": false, "in the body": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, "npm")
+			e.bucket.put("npm", "MAL-2025-1", t1, "npm", "chalk", `"versions":["1.0.0"]`)
+			e.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasSuffix(r.URL.Path, "all.zip") {
+					e.bucket.ServeHTTP(w, r)
+					return
+				}
+				if header {
+					w.Header().Set("Content-Length", "1000")
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte("PK"))
+					w.(http.Flusher).Flush()
+				}
+				conn, _, err := http.NewResponseController(w).Hijack()
+				if err == nil {
+					_ = conn.Close()
+				}
+			})
+			if err := e.update(); err == nil || !strings.Contains(err.Error(), "the archive of npm") {
+				t.Fatalf("Update = %v", err)
+			}
+			if left, _ := filepath.Glob(filepath.Join(e.tmp, "*")); len(left) != 0 {
+				t.Errorf("files left in the temp folder: %v", left)
+			}
+		})
+	}
+}
+
+func TestArchiveDatabaseFails(t *testing.T) {
+	e := newEnv(t, "npm")
+	for i := range batchSize + 1 {
+		e.bucket.put("npm", fmt.Sprintf("MAL-2025-%d", i+10), t1, "npm", fmt.Sprintf("p%d", i), `"versions":["1"]`)
+	}
+	st := newStoreFile(t)
+	e.feed.opts.Store = st
+	e.bucket.onServe = func(p string) {
+		if p == "/npm/all.zip" {
+			_ = st.Close()
+		}
+	}
+	if err := e.update(); err == nil || !strings.HasPrefix(err.Error(), "feed: ") {
+		t.Errorf("Update on a database closed during the archive: %v", err)
+	}
+}
+
+func TestSourceWriteFails(t *testing.T) {
+	e := newEnv(t, "npm")
+	loadNPM(e)
+	st := newStoreFile(t)
+	e.feed.opts.Store = st
+	e.onUpdated = func() { _ = st.Close() }
+	if err := e.update(); err == nil || !strings.HasPrefix(err.Error(), "feed: ") {
+		t.Errorf("Update = %v", err)
+	}
+	if read, _ := e.feed.LastRead(context.Background()); !read.IsZero() {
+		t.Errorf("LastRead = %v after the read time was not stored", read)
 	}
 }

@@ -10,9 +10,7 @@ import (
 )
 
 // Feed answers check 3 of the policy model: whether the malware feed lists a version, and when the feed was last
-// read.
-//
-// TODO(#32): the feed entries in the database implement it.
+// read. FeedOf turns the malware feed of internal/feed into one.
 type Feed interface {
 	// Lookup returns what the feed data says about one version. typ is the package type, pkg the name as the
 	// adapter reports it. An error blocks the version with feed-unavailable.

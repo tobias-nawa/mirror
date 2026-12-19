@@ -46,6 +46,10 @@ func removeArchives(dir string) error {
 // records, and removes the file. A record that the archive has in an older state than list, and a record that is
 // stored with the same time already, is not stored.
 func (f *Feed) loadArchive(ctx context.Context, res *Result, list []ModifiedID) error {
+	stored, err := f.opts.Store.FeedRecordTimes(ctx, res.Ecosystem)
+	if err != nil {
+		return fmt.Errorf("feed: %w", err)
+	}
 	file, size, err := f.download(ctx, res.Ecosystem)
 	if err != nil {
 		return err
@@ -55,10 +59,6 @@ func (f *Feed) loadArchive(ctx context.Context, res *Result, list []ModifiedID) 
 		_ = file.Close()
 		_ = os.Remove(file.Name())
 	}()
-	stored, err := f.opts.Store.FeedRecordTimes(ctx, res.Ecosystem)
-	if err != nil {
-		return fmt.Errorf("feed: %w", err)
-	}
 	listed := make(map[string]time.Time, len(list))
 	for _, m := range list {
 		listed[m.ID] = m.Modified

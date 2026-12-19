@@ -215,8 +215,10 @@ type env struct {
 	runs   []Result
 	// auditErr and markErr, when set, fail every Updated and Marked call.
 	auditErr, markErr error
-	feed              *Feed
-	tmp               string
+	// onUpdated, when set, runs in every Updated call.
+	onUpdated func()
+	feed      *Feed
+	tmp       string
 }
 
 func newEnv(t *testing.T, types ...string) *env {
@@ -263,6 +265,9 @@ func (e *env) Updated(_ context.Context, r Result) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.runs = append(e.runs, r)
+	if e.onUpdated != nil {
+		e.onUpdated()
+	}
 	return e.auditErr
 }
 

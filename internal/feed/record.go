@@ -5,10 +5,10 @@
 // data export (https://google.github.io/osv.dev/data/), and answers whether a version is reported. It reports; the
 // policy decides (docs/concepts/06-architecture.md).
 //
-// The export serves one JSON file per record and a modified_id.csv list per ecosystem, so the feed reads no archive.
-// An update reads the list of each package type and fetches the MAL records whose time in the list differs from the
-// stored one: the first update fetches every MAL record, a later one only the changed records. The ids in the list
-// select the MAL records before any is fetched; the export has no download of MAL records only.
+// The export serves, per ecosystem, an all.zip archive of every record, one JSON file per record, and a
+// modified_id.csv list. An update reads the list of each package type. The first update, and one that finds more
+// than Options.MaxChanged changed records, reads the MAL records out of all.zip (archive.go); then it fetches each
+// MAL record whose time in the list differs from the stored one. The export has no download of MAL records only.
 package feed
 
 import (
