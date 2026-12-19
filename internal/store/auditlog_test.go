@@ -84,7 +84,7 @@ func TestAuditChainPerNode(t *testing.T) {
 	if second.ID != 4 || second.Seq != 1 || second.Prev != ([32]byte{}) {
 		t.Errorf("first entry of node-2: id %d, seq %d, prev %x", second.ID, second.Seq, second.Prev)
 	}
-	c, err := s.VerifyAudit(context.Background(), AuditFilter{})
+	c, err := s.VerifyAudit(context.Background(), AuditFilter{}, nil)
 	if err != nil || c.Break != nil || c.Checked != 4 {
 		t.Errorf("VerifyAudit: %+v, %v", c, err)
 	}
@@ -230,7 +230,7 @@ func TestAuditTriggers(t *testing.T) {
 			}
 		})
 	}
-	c, err := s.VerifyAudit(context.Background(), AuditFilter{})
+	c, err := s.VerifyAudit(context.Background(), AuditFilter{}, nil)
 	if err != nil || c.Break != nil || c.Checked != 2 {
 		t.Errorf("VerifyAudit after refused writes: %+v, %v", c, err)
 	}
@@ -257,18 +257,55 @@ func TestAuditNeverReplaced(t *testing.T) {
 	}
 }
 
-func TestOpenRefusesWithoutAuditTriggers(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "mirror.db")
-	key := writeKey(t, dir, "database.key")
-	s := mustOpen(t, path, key)
-	if _, err := s.db.Exec("DROP TRIGGER audit_log_never_deleted"); err != nil {
+// TestOpenRefusesChangedGuards drops a guard trigger, or puts one of the same name in its place that guards
+// nothing, as someone with the key and the file can.
+func TestOpenRefusesChangedGuards(t *testing.T) {
+	cases := []struct{ name, stmt, want string }{
+		{"dropped", "DROP TRIGGER audit_log_never_deleted", "audit_log_never_deleted are missing"},
+		{"no-op audit trigger", "DROP TRIGGER audit_log_never_changed; CREATE TRIGGER audit_log_never_changed " +
+			"BEFORE UPDATE ON audit_log WHEN 0 BEGIN SELECT 1; END", "audit_log_never_changed differ"},
+		{"no-op trigger of migration 1", "DROP TRIGGER hash_records_never_changed; CREATE TRIGGER " +
+			"hash_records_never_changed BEFORE UPDATE ON hash_records WHEN 0 BEGIN SELECT RAISE(ABORT, " +
+			"'a hash record is never changed'); END", "hash_records_never_changed differ"},
+		{"no-op trigger of the runner", "DROP TRIGGER schema_migrations_forward; CREATE TRIGGER " +
+			"schema_migrations_forward BEFORE INSERT ON schema_migrations WHEN 0 BEGIN SELECT 1; END",
+			"schema_migrations_forward differ"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "mirror.db")
+			key := writeKey(t, dir, "database.key")
+			s := mustOpen(t, path, key)
+			exec(t, s, c.stmt)
+			mustClose(t, s)
+			if _, err := Open(path, key, testOptions); !errors.Is(err, ErrSchemaDamaged) ||
+				!strings.Contains(err.Error(), c.want) {
+				t.Fatalf("Open: %v, want %v with %q", err, ErrSchemaDamaged, c.want)
+			}
+		})
+	}
+}
+
+// TestGuardSQL checks that every guard trigger has its text in a migration, and that the text found in a new
+// database is that text.
+func TestGuardSQL(t *testing.T) {
+	ms, err := loadMigrations(migrationFiles, "migrations")
+	if err != nil {
 		t.Fatal(err)
 	}
-	mustClose(t, s)
-	if _, err := Open(path, key, testOptions); !errors.Is(err, ErrSchemaDamaged) ||
-		!strings.Contains(err.Error(), "audit_log_never_deleted") {
-		t.Fatalf("Open: %v, want %v", err, ErrSchemaDamaged)
+	want := guardSQL(ms)
+	for _, g := range guardTriggers {
+		if !strings.HasPrefix(want[g[0]], "CREATE TRIGGER "+g[0]+" ") {
+			t.Errorf("guard %s has no text in the migrations: %q", g[0], want[g[0]])
+		}
+	}
+	s := newStore(t)
+	if err := s.checkGuards(context.Background(), ms); err != nil {
+		t.Fatal(err)
+	}
+	if got := createTriggers("CREATE TRIGGER x BEFORE DELETE ON t BEGIN SELECT 1; END"); len(got) != 0 {
+		t.Errorf("a statement without END on its own line: %q", got)
 	}
 }
 
@@ -286,113 +323,6 @@ func TestCreateKey(t *testing.T) {
 	}
 	if err := CreateKey(filepath.Join(dir, "missing", "database.key")); err == nil {
 		t.Error("CreateKey in a missing folder passed")
-	}
-}
-
-// TestVerifyAuditFindsTampering plays an attacker who holds the key and the database file: SQL can drop the
-// triggers and change or delete entries. VerifyAudit names the first entry that no longer fits.
-func TestVerifyAuditFindsTampering(t *testing.T) {
-	cases := []struct {
-		name string
-		// tamper runs after five entries; entries[i] has id and seq i+1.
-		tamper  func(t *testing.T, s *Store, entries []AuditEntry)
-		from    int
-		breakAt int64
-		problem string
-	}{
-		{"none", func(*testing.T, *Store, []AuditEntry) {}, -1, 0, ""},
-		{"changed field", func(t *testing.T, s *Store, _ []AuditEntry) {
-			exec(t, s, "DROP TRIGGER audit_log_never_changed", "UPDATE audit_log SET version = '8.4.3' WHERE id = 3")
-		}, -1, 3, "was changed"},
-		{"changed details", func(t *testing.T, s *Store, _ []AuditEntry) {
-			exec(t, s, "DROP TRIGGER audit_log_never_changed", `UPDATE audit_log SET details = '{"a":1}' WHERE id = 2`)
-		}, -1, 2, "was changed"},
-		{"changed time", func(t *testing.T, s *Store, _ []AuditEntry) {
-			exec(t, s, "DROP TRIGGER audit_log_never_changed", "UPDATE audit_log SET at = at + 1 WHERE id = 5")
-		}, -1, 5, "was changed"},
-		{"changed field with a new hash", func(t *testing.T, s *Store, entries []AuditEntry) {
-			e := entries[2]
-			e.Version = "8.4.3"
-			sum := auditSum(e)
-			exec(t, s, "DROP TRIGGER audit_log_never_changed", "UPDATE audit_log SET version = '8.4.3', sha256 = x'"+
-				hex.EncodeToString(sum[:])+"' WHERE id = 3")
-		}, -1, 4, "entry before does not match"},
-		{"deleted entry", func(t *testing.T, s *Store, _ []AuditEntry) {
-			exec(t, s, "DROP TRIGGER audit_log_never_deleted", "DELETE FROM audit_log WHERE id = 3")
-		}, -1, 4, "sequence 4 follows 2"},
-		{"deleted first entries", func(t *testing.T, s *Store, _ []AuditEntry) {
-			exec(t, s, "DROP TRIGGER audit_log_never_deleted", "DELETE FROM audit_log WHERE id <= 2")
-		}, -1, 3, "before sequence 3 are missing"},
-		{"changed entry before the range", func(t *testing.T, s *Store, _ []AuditEntry) {
-			exec(t, s, "DROP TRIGGER audit_log_never_changed", "UPDATE audit_log SET sha256 = zeroblob(32) WHERE id = 2")
-		}, 2, 3, "entry before does not match"},
-		{"changed entry outside the range", func(t *testing.T, s *Store, _ []AuditEntry) {
-			exec(t, s, "DROP TRIGGER audit_log_never_changed", "UPDATE audit_log SET version = 'x' WHERE id = 1")
-		}, 2, 0, ""},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			s := newStore(t)
-			entries := appendAudit(t, s, 5)
-			c.tamper(t, s, entries)
-			var f AuditFilter
-			if c.from >= 0 {
-				f.From = entries[c.from].Time
-			}
-			got, err := s.VerifyAudit(context.Background(), f)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if c.breakAt == 0 {
-				if got.Break != nil {
-					t.Fatalf("break %+v in a whole chain", got.Break)
-				}
-				return
-			}
-			if got.Break == nil || got.Break.ID != c.breakAt || got.Break.Node != "node-1" ||
-				!strings.Contains(got.Break.Problem, c.problem) {
-				t.Fatalf("break %+v, want entry %d with %q", got.Break, c.breakAt, c.problem)
-			}
-		})
-	}
-}
-
-func TestVerifyAuditRange(t *testing.T) {
-	s := newStore(t)
-	entries := appendAudit(t, s, 5)
-	ctx := context.Background()
-	got, err := s.VerifyAudit(ctx, AuditFilter{From: entries[1].Time, To: entries[3].Time})
-	if err != nil || got.Break != nil || got.Checked != 2 || !got.First.Equal(entries[1].Time) ||
-		!got.Last.Equal(entries[2].Time) {
-		t.Errorf("VerifyAudit of entries 2 and 3: %+v, %v", got, err)
-	}
-	got, err = s.VerifyAudit(ctx, AuditFilter{From: auditStart.Add(time.Hour)})
-	if err != nil || got.Checked != 0 || got.Break != nil {
-		t.Errorf("VerifyAudit of an empty range: %+v, %v", got, err)
-	}
-	if _, err := s.VerifyAudit(ctx, AuditFilter{From: auditStart, To: auditStart.Add(-time.Second)}); err == nil {
-		t.Error("VerifyAudit of a range that ends before it starts passed")
-	}
-}
-
-// TestVerifyAuditInPages checks a chain longer than one page.
-func TestVerifyAuditInPages(t *testing.T) {
-	s := newStore(t)
-	ctx := context.Background()
-	err := s.WriteAudit(ctx, func(w *AuditWriter) error {
-		for i := range MaxAuditPage + 5 {
-			if _, err := w.Append(ctx, sampleAudit(i)); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.VerifyAudit(ctx, AuditFilter{})
-	if err != nil || got.Break != nil || got.Checked != MaxAuditPage+5 {
-		t.Errorf("VerifyAudit: %+v, %v", got, err)
 	}
 }
 

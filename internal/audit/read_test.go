@@ -180,10 +180,13 @@ func TestExport(t *testing.T) {
 		t.Fatalf("Export: %d, %v", n, err)
 	}
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	if len(lines) != 4 {
+	if len(lines) != 5 {
 		t.Fatalf("%d lines: %q", len(lines), out.String())
 	}
-	fields := []string{"id", "node", "seq", "time", "kind", "actor", "port", "address", "mirror", "package", "version",
+	// The last line is the head of the node: the newest entry, whatever the filter selects.
+	checkHeadLine(t, lines[4], "node-1", 6)
+	lines = lines[:4]
+	fields := []string{"record", "id", "node", "seq", "time", "kind", "actor", "port", "address", "mirror", "package", "version",
 		"file", "code", "would_block", "reason", "details", "prev_sha256", "sha256"}
 	var prev map[string]any
 	for i, line := range lines {
@@ -207,11 +210,19 @@ func TestExport(t *testing.T) {
 		}
 		prev = m
 	}
-	want := `{"id":5,"node":"node-1","seq":5,"time":"2026-12-18T11:04:00Z","kind":"policy.deny","actor":"user:1",` +
+	want := `{"record":"entry","id":5,"node":"node-1","seq":5,"time":"2026-12-18T11:04:00Z","kind":"policy.deny","actor":"user:1",` +
 		`"port":"admin","address":"","mirror":"npm-main","package":"axios","version":"1.14.1","file":"","code":"",` +
 		`"would_block":"","reason":"malicious dependency plain-crypto-js 4.2.1","details":{},"prev_sha256":"`
 	if !strings.HasPrefix(lines[3], want) {
 		t.Errorf("line 4:\n%s\nwant it to start with\n%s", lines[3], want)
+	}
+}
+
+func checkHeadLine(t *testing.T, line, node string, seq int64) {
+	t.Helper()
+	var head Head
+	if err := json.Unmarshal([]byte(line), &head); err != nil || head.Node != node || head.Seq != seq {
+		t.Errorf("head line %s: %+v, %v", line, head, err)
 	}
 }
 
@@ -258,8 +269,8 @@ func TestExportInPages(t *testing.T) {
 	for sc.Scan() {
 		lines++
 	}
-	if lines != n {
-		t.Errorf("%d lines, want %d", lines, n)
+	if lines != n+1 {
+		t.Errorf("%d lines, want %d entries and a head", lines, n)
 	}
 }
 

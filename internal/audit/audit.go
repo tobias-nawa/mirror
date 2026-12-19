@@ -122,15 +122,16 @@ func fromStore(r store.AuditEntry) Entry {
 	}
 }
 
-// MarshalJSON returns the line of the export: the fields of Entry, details as a JSON object, prev_sha256, and
-// sha256.
+// MarshalJSON returns the line of the export: "record":"entry", the fields of Entry, details as a JSON object,
+// prev_sha256, and sha256.
 func (e Entry) MarshalJSON() ([]byte, error) {
 	// plain has the fields of Entry without this method.
 	type plain Entry
 	return json.Marshal(struct {
+		Record string `json:"record"`
 		plain
 		Details json.RawMessage `json:"details"`
 		Prev    string          `json:"prev_sha256"`
 		Hash    string          `json:"sha256"`
-	}{plain(e), e.Details, hex.EncodeToString(e.Prev[:]), hex.EncodeToString(e.Hash[:])})
+	}{"entry", plain(e), e.Details, hex.EncodeToString(e.Prev[:]), hex.EncodeToString(e.Hash[:])})
 }

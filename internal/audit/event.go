@@ -52,10 +52,12 @@ type Change struct {
 	Secret bool   `json:"secret,omitempty"`
 }
 
-// Note is one named fact of an event.
+// Note is one named fact of an event. A note with Secret set is stored as "(secret)" when its value is not empty,
+// as a change is: a failed login records that a password was given, never the password.
 type Note struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
+	Name   string `json:"name"`
+	Value  string `json:"value"`
+	Secret bool   `json:"secret,omitempty"`
 }
 
 // secretText stands for the value of a secret.
@@ -79,9 +81,9 @@ const (
 // the audit log.
 var tokenPrefixes = []string{"mirror_pull_", "mirror_api_"}
 
-// checkText refuses text that is too long, is not UTF-8, has a control character, or holds a token. An upstream
-// names packages and files, so an entry that a terminal or an export shows as written cannot move the cursor, start
-// a new line, or show its text in another order.
+// checkText refuses text that is too long, is not UTF-8, holds a token, or has a control or format character. An
+// upstream names packages and files, so an entry that a terminal or an export shows as written cannot move the
+// cursor, start a new line, hide a character, or show its text in another order.
 func checkText(what, s string, limit int) error {
 	if len(s) > limit {
 		return fmt.Errorf("%s has %d bytes; at most %d", what, len(s), limit)
@@ -89,23 +91,37 @@ func checkText(what, s string, limit int) error {
 	if !utf8.ValidString(s) {
 		return fmt.Errorf("%s is not UTF-8", what)
 	}
+	// The token check comes first and skips the characters that the next check refuses, so a token split by a
+	// zero-width space is still named as a token.
+	if holdsToken(s) {
+		return fmt.Errorf("%s: %w", what, ErrSecret)
+	}
 	if strings.ContainsFunc(s, isControl) {
 		return fmt.Errorf("%s has a control character", what)
-	}
-	lower := strings.ToLower(s)
-	for _, p := range tokenPrefixes {
-		if strings.Contains(lower, p) {
-			return fmt.Errorf("%s: %w", what, ErrSecret)
-		}
 	}
 	return nil
 }
 
-// isControl reports a control character, a line or paragraph separator, or a mark that changes the direction of
-// text (https://www.unicode.org/reports/tr9/#Explicit_Directional_Embeddings).
+func holdsToken(s string) bool {
+	plain := strings.ToLower(strings.Map(func(r rune) rune {
+		if isControl(r) {
+			return -1
+		}
+		return r
+	}, s))
+	for _, p := range tokenPrefixes {
+		if strings.Contains(plain, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// isControl reports a control character, a line or paragraph separator, or a format character: the zero-width
+// characters, the byte order mark, and the marks that change the direction of text
+// (https://www.unicode.org/reports/tr9/#Explicit_Directional_Embeddings).
 func isControl(r rune) bool {
-	return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || (r >= '\u202a' && r <= '\u202e') ||
-		(r >= '\u2066' && r <= '\u2069')
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029'
 }
 
 // checkCode refuses a code that is not lower-case letters, digits, and hyphens.
@@ -183,12 +199,18 @@ type details struct {
 // encodeDetails returns the JSON of the changes and notes, with secrets replaced, or an error when a text is refused
 // or the JSON is longer than MaxDetails.
 func (e Event) encodeDetails() ([]byte, error) {
-	d := details{Changes: make([]Change, 0, len(e.Changes)), Notes: e.Notes}
+	d := details{Changes: make([]Change, 0, len(e.Changes)), Notes: make([]Note, 0, len(e.Notes))}
 	for _, c := range e.Changes {
 		if c.Secret {
 			c.Old, c.New = hideSecret(c.Old), hideSecret(c.New)
 		}
 		d.Changes = append(d.Changes, c)
+	}
+	for _, n := range e.Notes {
+		if n.Secret {
+			n.Value = hideSecret(n.Value)
+		}
+		d.Notes = append(d.Notes, n)
 	}
 	for _, c := range d.Changes {
 		if err := errors.Join(checkText("the key of a change", c.Key, maxName),

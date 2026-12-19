@@ -38,6 +38,16 @@ func TestAppendRefuses(t *testing.T) {
 		{"escape in a file", func(e *Event) { e.File = "a\x1b[2Jb.tgz" }, "control character"},
 		{"direction mark in a package", func(e *Event) { e.Package = "a" + string(rune(0x202e)) + "b" },
 			"control character"},
+		{"zero-width space in a package", func(e *Event) { e.Package = "vi" + string(rune(0x200b)) + "te" },
+			"control character"},
+		{"right-to-left mark in a file", func(e *Event) { e.File = "a" + string(rune(0x200f)) + "b" },
+			"control character"},
+		{"left-to-right mark in a version", func(e *Event) { e.Version = "1" + string(rune(0x200e)) },
+			"control character"},
+		{"Arabic letter mark in a reason", func(e *Event) { e.Reason = "a" + string(rune(0x061c)) + "b" },
+			"control character"},
+		{"byte order mark in a mirror", func(e *Event) { e.Mirror = string(rune(0xfeff)) + "npm-main" },
+			"control character"},
 		{"not UTF-8", func(e *Event) { e.Package = "a\xffb" }, "not UTF-8"},
 		{"code in upper case", func(e *Event) { e.Code = "OK" }, "not a reason code"},
 		{"long code", func(e *Event) { e.WouldBlock = strings.Repeat("c", maxCode+1) }, "the code of dry run has"},
@@ -84,6 +94,8 @@ func TestNoSecretInTheLog(t *testing.T) {
 		"note":             func(e *Event) { e.Notes = []Note{{Name: "token", Value: token}} },
 		"upper case token": func(e *Event) { e.Reason = strings.ToUpper(token) },
 		"pull token":       func(e *Event) { e.Reason = "mirror_" + "pull_t1_" + secret },
+		"zero-width split": func(e *Event) { e.Reason = "mirror" + string(rune(0x200b)) + "_pull_t1_" + secret },
+		"control split":    func(e *Event) { e.Package = "mirror_" + "\x00api_t1_" + secret },
 	}
 	for name, change := range cases {
 		e := serve(0)
@@ -142,4 +154,34 @@ func FuzzEventText(f *testing.F) {
 			}
 		}
 	})
+}
+
+// TestFailedLoginHidesThePassword is the pattern for the login code: a failed login records the user name that was
+// tried and that a password was given, as a note marked secret. The password is in no row and in no export.
+func TestFailedLoginHidesThePassword(t *testing.T) {
+	l := newLog(t)
+	password := "correct horse battery staple"
+	addr := netip.MustParseAddr("192.0.2.15")
+	e := Event{Time: start, Kind: LoginFail, Actor: Client(addr), Port: AdminPort, Address: addr,
+		Code: "wrong-password", Notes: []Note{{Name: "user", Value: "alice"},
+			{Name: "password", Value: password, Secret: true}, {Name: "otp", Value: "", Secret: true}},
+		Changes: []Change{{Key: "auth.break_glass.secret", Old: password, New: password, Secret: true}}}
+	got := mustRecord(t, l, e)[0]
+	want := `{"changes":[{"key":"auth.break_glass.secret","old":"(secret)","new":"(secret)","secret":true}],` +
+		`"notes":[{"name":"user","value":"alice"},{"name":"password","value":"(secret)","secret":true},` +
+		`{"name":"otp","value":"","secret":true}]}`
+	if string(got.Details) != want {
+		t.Errorf("details %s, want %s", got.Details, want)
+	}
+	var out bytes.Buffer
+	if _, err := l.Export(context.Background(), Filter{Kind: LoginFail}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "horse") || !strings.Contains(out.String(), `"(secret)"`) {
+		t.Errorf("the export of a failed login: %s", out.String())
+	}
+	p, err := l.Query(context.Background(), Filter{Kind: LoginFail}, Cursor{}, 0)
+	if err != nil || len(p.Entries) != 1 || bytes.Contains(p.Entries[0].Details, []byte("horse")) {
+		t.Errorf("Query of a failed login: %+v, %v", p, err)
+	}
 }
