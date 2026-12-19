@@ -160,20 +160,20 @@ func recordDigest(rec store.HashRecord) blob.Digest {
 func (r *request) refetch(err error, s subject) bool {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		r.c.logger.Warn("a stored file is missing; mirror fetches it again", "mirror", r.m.name, "package", s.pkg,
-			"version", s.version)
+		r.c.logger.Warn("a stored file is missing; mirror fetches it again", "mirror", r.m.name,
+			"package", logText(s.pkg), "version", logText(s.version))
 		return true
 	case errors.Is(err, blob.ErrMismatch):
 		r.c.logger.Warn("alert: a stored file is damaged; mirror fetches it again", "alert", codeBlobDamaged,
-			"mirror", r.m.name, "package", s.pkg, "version", s.version, "error", logErr(err))
+			"mirror", r.m.name, "package", logText(s.pkg), "version", logText(s.version), "error", logErr(err))
 		return true
 	}
 	r.c.logger.Error("a stored file cannot be opened", "mirror", r.m.name, "error", logErr(err))
 	return false
 }
 
-// send writes the audit log entry of the serve, then hands the verified blob to the repository port. No byte leaves before the
-// entry is written.
+// send writes the audit log entry of the serve, then hands the verified blob to the repository port. No byte
+// leaves before the entry is written.
 func (r *request) send(ctx context.Context, f *blob.File, d decision) ecosystem.Answer {
 	e := r.event(audit.PackageServe, d.subject, string(d.Code), []audit.Note{
 		{Name: "sha256", Value: f.Digest().String()},

@@ -92,7 +92,7 @@ func (r *request) writePin(ctx context.Context, a *store.Agreed, p *pin) error {
 		*p.out, p.stored = conflict.Stored.Published, conflict.Stored.Published
 	}
 	r.c.logger.Warn("alert: the upstream states another publish time than the one stored",
-		"alert", codePublishTimeChanged, "mirror", r.m.name, "version", p.key.String(),
+		"alert", codePublishTimeChanged, "mirror", r.m.name, "version", logText(p.key.String()),
 		"stored", p.stored.Format(time.RFC3339Nano), "upstream", p.upstream.Format(time.RFC3339Nano))
 	_, err := r.c.log.Append(ctx, a.AuditLog(), r.event(audit.PublishTimeChange, subject{pkg: p.key.Package,
 		version: p.key.Version, file: p.key.File}, codePublishTimeChanged, []audit.Note{

@@ -25,7 +25,8 @@ func (r *request) fetchMetadata(ctx context.Context) (ecosystem.Metadata, ecosys
 	defer cancel()
 	md, err := r.a.Metadata(mctx, r.fetcher(), r.req)
 	if err != nil {
-		r.c.logger.Info("the metadata cannot be read", "mirror", r.m.name, "package", r.req.Package, "error", logErr(err))
+		r.c.logger.Info("the metadata cannot be read", "mirror", r.m.name, "package", logText(r.req.Package),
+			"error", logErr(err))
 		return ecosystem.Metadata{}, refuseError(r.req, err, ecosystem.CodeUpstreamUnavailable), false
 	}
 	return md, ecosystem.Answer{}, true
@@ -53,7 +54,7 @@ func (r *request) metadata(ctx context.Context) ecosystem.Answer {
 	case errors.Is(err, ecosystem.ErrHidden):
 		return r.blockNewest(ctx, blocks)
 	case err != nil:
-		r.c.logger.Error("the metadata cannot be rendered", "mirror", r.m.name, "package", r.req.Package,
+		r.c.logger.Error("the metadata cannot be rendered", "mirror", r.m.name, "package", logText(r.req.Package),
 			"error", logErr(err))
 		return refuseError(r.req, err, ecosystem.CodeUpstreamUnavailable)
 	}
