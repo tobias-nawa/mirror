@@ -86,7 +86,7 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  User
 
 | Element | Shows | Value from | Action |
 |---|---|---|---|
-| Alerts | active alerts, newest first: kind, object, time; `!` and `danger` for a block or a failed check | the alerts of the status ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)); the alert list is issue #109 | `Acknowledge` hides the alert for every admin and writes the audit log ([open decision 1](#open-decisions)) |
+| Alerts | active alerts, newest first: kind, object, time; `!` and `danger` for a block or a failed check | the alerts of the status ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)); the alert list is issue #109 | `Acknowledge` hides the alert for every admin and writes the audit log; scope `alerts.write`, held by security admin and admin ([roles and permissions](../concepts/05-roles-and-auth.md#roles-and-permissions)) |
 | Requests | open exemption requests | the store | link to `exemptions`, open requests first |
 | Blocks, 24 h | count per reason code in the last 24 hours; only codes with a count | the audit log ([reason codes](../concepts/04-policy-model.md#reason-codes)) | a code is a link to `audit-log`, filtered by that code; `Audit log >` without a filter |
 | Feed | time of the last feed read, and the maximum age; `!` when the data is missing or older | `feed.max_age`; the feed | none. With old data every version is blocked with `feed-unavailable` |
@@ -136,9 +136,3 @@ The page shows numbers of one node. What a cluster adds is issue #110.
 | `dashboard.status-unavailable` | Status unavailable |
 
 Reason codes and alert kinds stay as they are; they are not translated.
-
-## Open decisions
-
-| Decision | Options | Trade-off | Recommendation |
-|---|---|---|---|
-| 1. Who may acknowledge an alert | (a) security admin and admin, under a new scope; (b) admin only | The table of web UI actions in the configuration concept has the action, and [roles and permissions](../concepts/05-roles-and-auth.md#roles-and-permissions) names no scope for it. An alert hides for every admin once acknowledged. (a) lets the person on call act on a `hash-mismatch`; (b) keeps it with fewer people | (a), with the scope `alerts.write` that the API concept proposes |

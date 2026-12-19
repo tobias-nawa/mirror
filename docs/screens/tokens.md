@@ -152,14 +152,8 @@ My tokens   0                                                                  [
 | `Client setup` | a link | | opens `client-setup` |
 | `Rotate` | creates the successor and shows its value once; the old row shows until when it works | | writes the audit log. Same as `mirror token rotate` |
 | `Revoke` | a confirmation that names the token | | in effect from the next request; the row stays with the state `revoked`; writes the audit log. Same as `mirror token revoke` |
-| Tokens of users | the tokens of every user, filtered by user and state | the token records | admin only: `Revoke` |
+| Tokens of users | the tokens of every user, filtered by user and state | the token records | admin only: `Revoke`, never `Rotate`: a rotation would show the new value of a person's credential to the admin |
 
 - The web UI and the command line are the only places that create, rotate, or revoke a token; no API route does
   ([tokens](../concepts/05-roles-and-auth.md#tokens)).
 - Expired and revoked tokens stay in the list with their id, so a later use in the audit log names the right token.
-
-## Open decisions
-
-| Decision | Options | Recommendation |
-|---|---|---|
-| Rotation of the token of another user | a. as [configuration](../concepts/07-configuration.md#web-ui-actions-and-their-equivalents) lists it: an admin rotates any token and sees the new value; b. an admin rotates machine tokens only and revokes the tokens of other users | b: a rotation shows the value of a personal credential to a second person, and a revoke closes a leak as fast. The mockup shows b |

@@ -82,7 +82,7 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Secu
 
 Exemptions
 
-Open requests   2                                                            [ Add exemption... ]
+Open requests   2
 Asked              By      Mirror      Package    Version  Code
 2026-12-18 11:20   carol   npm-main    next       16.5.2   cooldown-active          [ Decide... ]
                    "needed for the release of 2026-12-19"
@@ -142,7 +142,10 @@ Expires      [2026-12-18 21:40] UTC   alert own-approval                        
 
 ## Admin web UI: add an exemption
 
-An admin grants an exemption without a request. The owner is the person who answers for it.
+A security admin or an admin grants an exemption without a request. Nobody else has looked at it, so the grant is an
+own approval of the user who makes it, whoever the owner is. `Add exemption...` shows next to `Open requests` only
+while `policy.approve_own_request` is on; each grant raises the alert `own-approval`, and the audit log entry marks it
+as an own approval. The owner is the person who answers for the exemption.
 
 ```text
 mirror admin                                                               alice  security-admin v
@@ -157,6 +160,7 @@ Version    [16.5.2_____]
 Owner      [carol         v]
 Reason     [needed for the release of 2026-12-19__________________________________]
 Expires    [2026-12-18 18:55] UTC
+Alert      own-approval
 
 [ Add ]   [ Cancel ]
 ```
@@ -177,7 +181,7 @@ Expires    [2026-12-18 18:55] UTC
 
 | Line | When |
 |---|---|
-| `not exemptable` | the version is served, or blocked with a code that an exemption does not lift: `private-namespace`, `deny-list`, `malware`, `feed-unavailable`, `hash-missing`, `hash-mismatch`, `install-script`, `policy-unavailable` |
+| `not exemptable` | the version is served, or blocked with a code that an exemption does not lift: `private-namespace`, `deny-list`, `malware`, `feed-unavailable`, `hash-missing`, `hash-mismatch`, `install-script`, `external-source`, `policy-unavailable` |
 | `version` | the input names a range, a pattern, or a tag, or a version the package type cannot read |
 | `expires` | the expiry is missing or in the past; on `Shorten`, it is not earlier than the current expiry |
 | `not approved` | another user decided first, or the requester approves while `policy.approve_own_request` is off |
@@ -199,7 +203,7 @@ Expires    [2026-12-18 18:55] UTC
 | In force | active exemptions: mirror, package, version, owner, expiry, time left below 24 hours, and whether the entry is from the web UI or the config file (file name) | `[[exemptions]]` from the database and the file | `listExemptions` |
 | `Shorten` | a new expiry, earlier than the current one | | `shortenExemption`; writes the audit log |
 | `Revoke` | a confirmation | | `revokeExemption`; writes the audit log. From the next request the version is decided as if the exemption did not exist |
-| `Add exemption...`, `Add` | the form: mirror, package, version, owner, reason, expiry, all required | | `createExemption`, scope `exemptions.approve`; writes the audit log |
+| `Add exemption...`, `Add` | the form: mirror, package, version, owner, reason, expiry, all required; only while `policy.approve_own_request` is on | | `createExemption`, scope `exemptions.approve`; an own approval: raises the alert `own-approval` and writes the audit log as an own approval |
 | Closed | requests decided, withdrawn, or closed, and exemptions that expired or were revoked, in the last 30 days | the requests and the audit log | `Show` lists them |
 
 - An exemption lifts the publish time check and the cooldown for one exact version on one mirror and nothing else
@@ -208,9 +212,3 @@ Expires    [2026-12-18 18:55] UTC
   the admin port only ([decision 0015](../decisions/0015-three-ports.md)).
 - A request made with a machine token counts as a request of the admin who created that token
   ([tokens](../concepts/05-roles-and-auth.md#tokens)).
-
-## Open decisions
-
-| Decision | Options | Recommendation |
-|---|---|---|
-| `Add exemption` without a request | a. as [configuration](../concepts/07-configuration.md#web-ui-actions-and-their-equivalents) lists it: a security admin grants an exemption with any owner, also the own name; b. the owner must be another user, or the grant counts as an own approval and needs `policy.approve_own_request` with its alert | b: with a, one account lets a version through alone, which the rule for own requests forbids |

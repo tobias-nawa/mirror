@@ -63,7 +63,8 @@ Text on a screen follows the same rules and a few more:
 - Put a label only where rows differ. A word that is the same on every row is noise. `[x]` already marks a choice:
   no "recommended" on every row.
 - Calm and direct: no marketing words, no exclamation marks.
-- No source labels on a screen ("source:", "basis:"); the source goes on the details page.
+- No "source:" or "basis:" prefix on a screen. The source of a value (`default`, `global`, `file mirror.toml:14`) shows
+  as a bare label on detail pages and in forms, never in lists.
 - Explanations of terms go on a help page, not on the main screen.
 - No hints, nags, or status the user did not ask for. A running job or an update gets one line.
 - Use short keywords, never a cut-off sentence: "blocked: too new, 2 of 3 days".

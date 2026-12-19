@@ -25,11 +25,13 @@ mirror admin                                                               alice
 Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
 
-Audit log
+Audit log                                                    [ Check chain ]  [ Export JSON Lines ]
 
 From [2026-12-18 00:00]  To [__________]  Kind [all          v]  Code [all              v]
 Mirror [all      v]  Package [____________]  Version [_______]  User [______]  Token [______]
 Address [_______________]                                                              [ Filter ]
+
+Chain      whole   7 entries checked   2026-12-18 03:00:00 to 11:58:02
 
 Time                 Kind            Actor               Mirror    Package  Version  Code
 2026-12-18 11:58:02  package.serve   token ci-runner-1   npm-main  vite     8.4.4    ok
@@ -106,12 +108,14 @@ Time                 Kind            Actor               Mirror    Package  Vers
 ! cannot read the audit log: database unavailable
 ! filter: "1.14.*" is not one exact version
 ! filter: From is after To
+! Chain      broken at 2026-12-18 10:31:55   node-1   sequence 48,211
 ```
 
 | Line | When |
 |---|---|
 | `cannot read` | the database cannot be read; the page shows no entries and no cached copy |
 | `filter` | a version filter with a pattern, or a time range that ends before it starts |
+| `Chain broken` | `Check chain` found an entry whose stored hash of the entry before does not match; the line names the first break |
 
 ## Elements
 
@@ -123,6 +127,8 @@ Time                 Kind            Actor               Mirror    Package  Vers
 | Reason | the reason a person wrote for the change | the entry | |
 | `Older`, `Newer` | the next page of 100 | the cursor of the page | no total count: counting costs as much as reading |
 | One entry | every field: kind, actor, port, client address, mirror, package, version, file, code, the code a dry run did not apply, reason, changes, node, sequence number, hash of the entry before, id | the entry | `getAuditEntry`; an alert id opens the alert |
+| `Check chain`, Chain | after `Check chain`: whether the hash chain of the entries in the time range of the filter is whole: count and range, or `!` and `danger` at the first break | each entry and the hash of the entry before it | scope `audit.read`, security admin and admin; changes nothing |
+| `Export JSON Lines` | a download of the entries of the filter, one JSON object per line, every field of one entry with the hash of the entry before | the audit log table | scope `audit.read`, security admin and admin |
 
 - The audit log is never evicted, and the code has no function that changes or deletes an entry
   ([fixed rules](../concepts/09-storage-and-cache.md#fixed-rules), rule 7).
@@ -130,10 +136,6 @@ Time                 Kind            Actor               Mirror    Package  Vers
   mirror.
 - The kinds in the mockups (`package.serve`, `package.block`, `setting.change`, and others) are examples; the list
   of kinds is owned by the audit log package (`docs/concepts/06-architecture.md`).
-
-## Open decisions
-
-| Decision | Options | Recommendation |
-|---|---|---|
-| Export from the web UI | a. no export on the page, the admin API only; b. a download of the filtered entries as JSON Lines | b, once [decision 0027](../decisions/0027-audit-log-in-the-database.md) has its follow-up on export: the export is the protection against a lost or changed database |
-| Check of the hash chain | a. none on the page; b. a line that shows whether the chain of the shown entries is whole, with `!` at the first break | b: every entry carries the hash of the one before it, and a break is the sign of a changed database |
+- The export is the copy that survives a lost or changed database
+  ([decision 0027](../decisions/0027-audit-log-in-the-database.md)). A break in the chain is the sign of a changed
+  database.
