@@ -102,6 +102,8 @@ const everyOpener = `version = 1
 tls = "off"
 [user]
 public_url = "https://a"
+tls = "proxy"
+trusted_proxies = ["192.0.2.5"]
 [admin]
 public_url = "http://b"
 tls = "off"
@@ -150,6 +152,13 @@ private_host_reason = "internal provider"
 private_host_owner = "bob"
 [oidc.role_map]
 a = "admin"
+[[malware_releases]]
+mirror = "m"
+package = "undici"
+version = "8.14.1"
+owner = "alice"
+reason = "a false report"
+expires = "2027-01-31T00:00:00Z"
 `
 
 // startEntries returns the config.start entries of log by the key they name.
@@ -173,7 +182,9 @@ func startEntries(t *testing.T, log *audit.Log) map[string]audit.Entry {
 	return named
 }
 
-func TestAuditOpenersNamesEverySetting(t *testing.T) {
+// auditEveryOpener runs auditOpeners with everyOpener and returns the settings and the entries by key.
+func auditEveryOpener(t *testing.T) (*config.Settings, map[string]audit.Entry) {
+	t.Helper()
 	n := openNode(t)
 	s, err := config.Load("m.toml", []byte(everyOpener))
 	if err != nil {
@@ -188,10 +199,14 @@ func TestAuditOpenersNamesEverySetting(t *testing.T) {
 	if err := n.auditOpeners(ctx, log); err != nil {
 		t.Fatal(err)
 	}
-	named := startEntries(t, log)
+	return s, startEntries(t, log)
+}
+
+func TestAuditOpenersNamesEverySetting(t *testing.T) {
+	s, named := auditEveryOpener(t)
 	opened := s.Opened()
-	if len(named) != len(opened) || len(opened) != 12 {
-		t.Errorf("config.start entries = %d, opened settings = %d, want 12 each", len(named), len(opened))
+	if len(named) != len(opened) || len(opened) != 14 {
+		t.Errorf("config.start entries = %d, opened settings = %d, want 14 each", len(named), len(opened))
 	}
 	for _, o := range opened {
 		e, ok := named[o.Key]
@@ -208,6 +223,19 @@ func TestAuditOpenersNamesEverySetting(t *testing.T) {
 		if _, ok := named[key]; !ok {
 			t.Errorf("no config.start entry names %s", key)
 		}
+	}
+}
+
+func TestAuditOpenersNamesReleasesAndProxies(t *testing.T) {
+	_, named := auditEveryOpener(t)
+	release := named["malware_releases[0]"]
+	if release.Mirror != "m" || release.Package != "undici" || release.Version != "8.14.1" ||
+		release.Reason != "a false report" || !strings.Contains(string(release.Details),
+		`{"name":"owner","value":"alice"},{"name":"expires","value":"2027-01-31T00:00:00Z"}`) {
+		t.Errorf("the entry of the release = %+v, details %s", release, release.Details)
+	}
+	if d := string(named["user.tls"].Details); !strings.Contains(d, `{"name":"value","value":"\"proxy\""}`) {
+		t.Errorf("the entry of user.tls has details %s", d)
 	}
 }
 

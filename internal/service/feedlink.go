@@ -43,21 +43,21 @@ func (l feedLink) Lookup(ctx context.Context, typ, pkg, version string) (policy.
 // LastRead returns the time of the last complete read of the feed data of every package type.
 func (l feedLink) LastRead(ctx context.Context) (time.Time, error) { return l.f.LastRead(ctx) }
 
-// Limits of the feed.update entry, well inside audit.MaxDetails.
-const (
-	maxNotedRecords = 100
-	maxNotedError   = 2000
-)
+// maxNotedError bounds the error text of a feed.update entry, well inside audit.MaxDetails.
+const maxNotedError = 2000
 
-// partReserve is the room an entry keeps for the notes part and removed_records around the ids: their names, the
-// JSON around them, and a part number of up to 20 digits on each side of "of".
-const partReserve = 128
+// partReserve is the room an entry keeps for the note part: its name, the JSON around it, and a part number of up
+// to 20 digits on each side of "of".
+const partReserve = 96
+
+// noteOverhead is the JSON around a note besides its name and value: {"name":"","value":""} and a comma.
+const noteOverhead = len(`,{"name":"","value":""}`)
 
 // FeedAudit writes the audit log entries of the feed: malware.mark with each new quarantine mark, in its
 // transaction, and feed.update after each update of a package type, in the transaction that removes the records
-// that are gone. now is the clock of feed.update. The note removed_records names every removed id: when they do not
-// fit in one entry under audit.MaxDetails, the update writes more feed.update entries, numbered by the note part.
-// The note unreadable_records lists at most maxNotedRecords ids; unreadable counts them all.
+// that are gone. now is the clock of feed.update. The notes removed_records and unreadable_records name every id:
+// when they do not fit in one entry under audit.MaxDetails, the update writes more feed.update entries, numbered by
+// the note part.
 func FeedAudit(log *audit.Log, now func() time.Time) feed.Auditor {
 	return feedAudit{log: log, now: now}
 }
@@ -76,12 +76,12 @@ func (a feedAudit) Marked(ctx context.Context, ag *store.Agreed, m store.Quarant
 }
 
 // Updated writes the entries of one update in the transaction of ag: the first with the counts, the error, and the
-// ids that fit after them, and one more for each further part of the removed ids.
+// ids that fit after them, and one more for each further part of the ids.
 func (a feedAudit) Updated(ctx context.Context, ag *store.Agreed, r feed.Result) error {
 	first := updateNotes(r)
 	next := []audit.Note{{Name: "type", Value: r.Type}, {Name: "ecosystem", Value: r.Ecosystem}}
-	parts := splitIDs(r.Removed, audit.MaxDetails-notesSize(first)-partReserve,
-		audit.MaxDetails-notesSize(next)-partReserve)
+	parts := packIDs([]idNote{{"removed_records", r.Removed}, {"unreadable_records", r.Unreadable}},
+		audit.MaxDetails-notesSize(first)-partReserve, audit.MaxDetails-notesSize(next)-partReserve)
 	code := ""
 	if r.Err != nil {
 		code = string(policy.CodeFeedUnavailable)
@@ -96,8 +96,8 @@ func (a feedAudit) Updated(ctx context.Context, ag *store.Agreed, r feed.Result)
 			notes = append(slices.Clip(notes), audit.Note{Name: "part",
 				Value: strconv.Itoa(i+1) + " of " + strconv.Itoa(len(parts))})
 		}
-		if len(ids) > 0 {
-			notes = append(slices.Clip(notes), audit.Note{Name: "removed_records", Value: strings.Join(ids, " ")})
+		for _, n := range ids {
+			notes = append(slices.Clip(notes), audit.Note{Name: n.name, Value: strings.Join(n.ids, " ")})
 		}
 		_, err := a.log.Append(ctx, ag.AuditLog(), audit.Event{Time: now, Kind: audit.FeedUpdate,
 			Actor: audit.System, Code: code, Notes: notes})
@@ -108,7 +108,7 @@ func (a feedAudit) Updated(ctx context.Context, ag *store.Agreed, r feed.Result)
 	return nil
 }
 
-// updateNotes returns the notes of the first entry of an update, without the removed ids.
+// updateNotes returns the notes of the first entry of an update, without the ids.
 func updateNotes(r feed.Result) []audit.Note {
 	notes := []audit.Note{
 		{Name: "type", Value: r.Type}, {Name: "ecosystem", Value: r.Ecosystem},
@@ -119,8 +119,7 @@ func updateNotes(r feed.Result) []audit.Note {
 		notes = append(notes, audit.Note{Name: "skipped", Value: strconv.Itoa(r.Skipped)})
 	}
 	if n := len(r.Unreadable); n > 0 {
-		notes = append(notes, audit.Note{Name: "unreadable", Value: strconv.Itoa(n)},
-			audit.Note{Name: "unreadable_records", Value: strings.Join(r.Unreadable[:min(n, maxNotedRecords)], " ")})
+		notes = append(notes, audit.Note{Name: "unreadable", Value: strconv.Itoa(n)})
 	}
 	if r.Err != nil {
 		notes = append(notes, audit.Note{Name: "error", Value: printable(r.Err.Error(), maxNotedError)})
@@ -136,23 +135,42 @@ func notesSize(notes []audit.Note) int {
 	return len(b)
 }
 
-// splitIDs splits ids into parts whose JSON text, joined by spaces, has at most firstRoom bytes in the first part
-// and nextRoom in each other. It returns one part at least, which is empty when ids is, and puts one id in each
-// part after the first even when it does not fit, so the split ends; Append then refuses the entry.
-func splitIDs(ids []string, firstRoom, nextRoom int) [][]string {
-	parts := [][]string{nil}
+// idNote is a note that names ids, joined by spaces.
+type idNote struct {
+	name string
+	ids  []string
+}
+
+// packIDs puts the ids of lists, in their order, into the entries of an update, so that the notes of the ids take at
+// most firstRoom bytes of JSON in the first entry and nextRoom in each other. It returns one entry at least, and
+// puts one id in each entry after the first even when it does not fit, so the split ends; Append then refuses the
+// entry.
+func packIDs(lists []idNote, firstRoom, nextRoom int) [][]idNote {
+	parts := [][]idNote{nil}
 	used, room := 0, firstRoom
-	for _, id := range ids {
-		b, _ := json.Marshal(id) // a string always encodes
-		size := len(b) - 2 + 1   // the text without the quotes, and a space before the next id
-		last := len(parts) - 1
-		if used+size > room+1 && (len(parts[last]) > 0 || last == 0) {
-			parts = append(parts, nil)
-			last++
-			used, room = 0, nextRoom
+	for _, l := range lists {
+		for i, id := range l.ids {
+			b, _ := json.Marshal(id) // a string always encodes
+			size := len(b) - 2 + 1   // the text without the quotes, and a space before the next id
+			last := len(parts) - 1
+			// A new note costs its name and its JSON: at the first id of a list and in a new entry.
+			opened := i > 0 && len(parts[last]) > 0
+			cost := size
+			if !opened {
+				cost += noteOverhead + len(l.name)
+			}
+			if used+cost > room && (len(parts[last]) > 0 || last == 0) {
+				parts = append(parts, nil)
+				last++
+				used, room, opened, cost = 0, nextRoom, false, size+noteOverhead+len(l.name)
+			}
+			if !opened {
+				parts[last] = append(parts[last], idNote{name: l.name})
+			}
+			n := &parts[last][len(parts[last])-1]
+			n.ids = append(n.ids, id)
+			used += cost
 		}
-		parts[last] = append(parts[last], id)
-		used += size
 	}
 	return parts
 }

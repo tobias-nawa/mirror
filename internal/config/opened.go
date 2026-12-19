@@ -3,15 +3,25 @@
 
 package config
 
+import (
+	"strconv"
+	"time"
+)
+
 // Opened is one setting in force that opens a strict default: the path of the key as `mirror config show` prints
 // it, its value as the file writes it, and its reason and owner. Mirror names the mirror of a setting of one mirror.
-// A port in plain HTTP has no reason and no owner: the config file has no keys for them (decision 0019).
+// A port in plain HTTP or behind a proxy has no reason and no owner: the config file has no keys for them
+// (decision 0019). A [[malware_releases]] entry has no value; Package, Version, and Expires name what it releases
+// until when.
 type Opened struct {
-	Key    string
-	Value  string
-	Reason string
-	Owner  string
-	Mirror string
+	Key     string
+	Value   string
+	Reason  string
+	Owner   string
+	Mirror  string
+	Package string
+	Version string
+	Expires time.Time
 }
 
 // opening is one key of a table that can open a strict default: whether the table opens it, its value as the file
@@ -69,9 +79,10 @@ func (o *OIDC) openings() []opening {
 	}
 }
 
-// openings lists the keys of a port that open a strict default: plain HTTP (decision 0019).
+// openings lists the keys of a port that open a strict default (decision 0019): plain HTTP, and a reverse proxy
+// that ends TLS and writes the client address that the audit log records.
 func (l *Listener) openings() []opening {
-	return []opening{{"tls", l.TLS == TLSOff, quoteString(string(TLSOff)), "", ""}}
+	return []opening{{"tls", l.TLS == TLSOff || l.TLS == TLSProxy, quoteString(string(l.TLS)), "", ""}}
 }
 
 // port is a port of mirror with its name, and whether it has a listener.
@@ -86,8 +97,9 @@ func (s *Settings) ports() []port {
 		{"admin", &s.Admin.Listener, s.Admin.Opened()}}
 }
 
-// Opened returns every setting in force that opens a strict default: plain HTTP on a port that is opened, and each
-// key of the openings of a policy level, a mirror, and [oidc]. mirror writes each to the audit log at every start.
+// Opened returns every setting in force that opens a strict default: plain HTTP or a proxy on a port that is
+// opened, each key of the openings of a policy level, a mirror, and [oidc], and each [[malware_releases]] entry, the
+// strongest of them, also after it expired. mirror writes each to the audit log at every start.
 func (s *Settings) Opened() []Opened {
 	var out []Opened
 	add := func(path, mirror string, list []opening) {
@@ -113,5 +125,9 @@ func (s *Settings) Opened() []Opened {
 		add("mirrors."+name+".policy", name, m.Policy.openings())
 	}
 	add("oidc", "", s.OIDC.openings())
+	for i, e := range s.MalwareReleases {
+		out = append(out, Opened{Key: "malware_releases[" + strconv.Itoa(i) + "]", Reason: e.Reason, Owner: e.Owner,
+			Mirror: e.Mirror, Package: e.Package, Version: e.Version, Expires: e.Expires})
+	}
 	return out
 }

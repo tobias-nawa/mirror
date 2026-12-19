@@ -42,10 +42,14 @@ var openedFiles = map[string]struct{ file, path string }{
 		"[oidc]\nissuer = \"https://login.example.com/\"\nclient_id = \"m\"\nprivate_host = \"login.example.com\"\n" +
 		pair("private_host") + "[oidc.role_map]\na = \"admin\"\n", "oidc.private_host"},
 	"port.tls": {"[admin]\ntls = \"off\"\n", "admin.tls"},
+	"release": {releasesOn + npmMirror + exemption("malware_releases", nil) +
+		exemption("malware_releases", map[string]string{"version": `"8.14.2"`}), "malware_releases[1]"},
 }
 
-func TestOpenedNamesEveryOpener(t *testing.T) {
-	var keys []string
+// openerCases returns the name of each opener as openedFiles keys it: each key of the openings of a table, and the
+// [[malware_releases]] entries.
+func openerCases() []string {
+	keys := []string{"release"}
 	for table, list := range map[string][]opening{"policy": (&Policy{}).openings(),
 		"mirror": (&Mirror{}).openings(), "oidc": (&OIDC{}).openings(), "port": (&Listener{}).openings()} {
 		for _, k := range openingKeys(list) {
@@ -53,33 +57,48 @@ func TestOpenedNamesEveryOpener(t *testing.T) {
 		}
 	}
 	slices.Sort(keys)
+	return keys
+}
+
+func TestOpenedNamesEveryOpener(t *testing.T) {
+	keys := openerCases()
 	for _, k := range keys {
 		c, ok := openedFiles[k]
 		if !ok {
 			t.Errorf("the opener %s has no case: add one to openedFiles", k)
 			continue
 		}
-		key := c.path[strings.LastIndex(c.path, ".")+1:]
-		var found *Opened
-		for _, o := range mustLoad(t, c.file).Opened() {
-			if o.Key == c.path {
-				found = &o
-			}
-		}
-		switch {
-		case found == nil:
-			t.Errorf("%s: Opened does not name %s", k, c.path)
-		case key != "tls" && (found.Reason != "why "+key || found.Owner != "owner "+key):
-			t.Errorf("%s: Opened gives %+v", k, *found)
-		}
+		checkOpened(t, k, c.file, c.path)
 	}
 	if len(openedFiles) != len(keys) {
 		t.Errorf("openedFiles has %d cases for %d openers", len(openedFiles), len(keys))
 	}
 }
 
+// checkOpened checks that Opened of file names path, with the texts of its case k.
+func checkOpened(t *testing.T, k, file, path string) {
+	t.Helper()
+	key := path[strings.LastIndex(path, ".")+1:]
+	var found *Opened
+	for _, o := range mustLoad(t, file).Opened() {
+		if o.Key == path {
+			found = &o
+		}
+	}
+	switch {
+	case found == nil:
+		t.Errorf("%s: Opened does not name %s", k, path)
+	case k == "release" && (found.Package != "undici" || found.Version != "8.14.2" || found.Owner != "alice" ||
+		found.Reason != "a fix" || found.Expires.IsZero()):
+		t.Errorf("%s: Opened gives %+v", k, *found)
+	case k != "release" && key != "tls" && (found.Reason != "why "+key || found.Owner != "owner "+key):
+		t.Errorf("%s: Opened gives %+v", k, *found)
+	}
+}
+
 func TestOpenedValues(t *testing.T) {
 	s := mustLoad(t, "[repository]\ntls = \"off\"\n[user]\ntls = \"off\"\nweb_ui = false\napi = false\n"+
+		"[admin]\ntls = \"proxy\"\ntrusted_proxies = [\"192.0.2.5\"]\n"+
 		"[types.npm]\nprivate_namespaces = [\"@x/*\"]\n[types.npm.policy]\ndry_run = true\n"+
 		"dry_run_until = \"never\"\nreason = \"measure\"\n"+pair("dry_run_until")+
 		openedFiles["mirror.upstream_plain_http"].file+"upstream_file_hosts = [\"a.example\", \"b.example\"]\n"+
@@ -87,6 +106,7 @@ func TestOpenedValues(t *testing.T) {
 		pair("serve_private_namespaces"))
 	want := []Opened{
 		{Key: "repository.tls", Value: `"off"`},
+		{Key: "admin.tls", Value: `"proxy"`},
 		{Key: "types.npm.policy.dry_run_until", Value: `"never"`, Reason: "why dry_run_until",
 			Owner: "owner dry_run_until"},
 		{Key: "mirrors.m.upstream_private_host", Value: `"npm.example.com"`, Reason: "why upstream_private_host",

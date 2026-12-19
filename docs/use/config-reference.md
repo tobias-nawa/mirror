@@ -124,7 +124,7 @@ The TLS mode of a port ([decision 0019](../decisions/0019-tls-on-by-default.md))
 |---|---|---|
 | `"mirror-ca"` | mirror ends TLS with a server certificate that it issues from its own CA | nothing; the names come from `tls.names` |
 | `"certificate"` | mirror ends TLS with a certificate of the operator | `tls_cert_file` and `tls_key_file` |
-| `"proxy"` | a reverse proxy in front of mirror ends TLS | `trusted_proxies`. mirror accepts connections on that port only from these addresses, and takes the client address from the last entry of the `X-Forwarded-For` header, which the proxy wrote. A client cannot write its own address into the audit log. |
+| `"proxy"` | a reverse proxy in front of mirror ends TLS | `trusted_proxies`. mirror accepts connections on that port only from these addresses, and takes the client address from the last entry of the `X-Forwarded-For` header, which the proxy wrote. A client cannot write its own address into the audit log. Every start writes the choice to the audit log. |
 | `"off"` | plain HTTP | nothing. mirror logs a warning for that port at every start and reload, and every start writes the choice to the audit log. |
 
 - A port without a `tls` key uses `"mirror-ca"`, on every address and also without a config file. Nothing falls back
@@ -644,7 +644,7 @@ Each of these is off by default ([decision 0029](../decisions/0029-settings-that
 [decision 0044](../decisions/0044-dependencies-outside-the-registry.md),
 [decision 0045](../decisions/0045-file-hosts-of-an-upstream.md)). A change to one of them is written to the
 audit log, and every start writes a `config.start` entry for each one in force, with its value, reason, and owner,
-as it does for a port with `tls = "off"`. A start whose entries cannot be written stops. Every one is of the class
+as it does for each `[[malware_releases]]` entry and for a port with `tls = "off"` or `tls = "proxy"`. A start whose entries cannot be written stops. Every one is of the class
 live.
 
 | Key | Scope | Opens | What follows |

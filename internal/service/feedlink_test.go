@@ -135,7 +135,7 @@ func longIDs(prefix string, n int) []string {
 	return ids
 }
 
-func TestFeedAuditNamesEveryRemovedRecord(t *testing.T) {
+func TestFeedAuditNamesEveryRecord(t *testing.T) {
 	cases := []struct {
 		name    string
 		r       feed.Result
@@ -146,6 +146,7 @@ func TestFeedAuditNamesEveryRemovedRecord(t *testing.T) {
 		{"many", feed.Result{Removed: longIDs("MAL", 1000)}, 9},
 		{"many after a full first entry", feed.Result{Removed: longIDs("MAL", 300),
 			Unreadable: longIDs("BAD", 150), Err: errors.New(strings.Repeat("e", 5000))}, 4},
+		{"many unreadable", feed.Result{Unreadable: longIDs("BAD", 500)}, 5},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -164,8 +165,12 @@ func TestFeedAuditNamesEveryRemovedRecord(t *testing.T) {
 			if err != nil || len(list) != c.entries {
 				t.Fatalf("entries = %d, %v; want %d", len(list), err, c.entries)
 			}
-			if named := removedIn(t, list); !slices.Equal(named, c.r.Removed) {
-				t.Errorf("the entries name %d removed records, want %d", len(named), len(c.r.Removed))
+			named := removedIn(t, list)
+			if !slices.Equal(named["removed_records"], c.r.Removed) ||
+				!slices.Equal(named["unreadable_records"], c.r.Unreadable) {
+				t.Errorf("the entries name %d removed and %d unreadable records, want %d and %d",
+					len(named["removed_records"]), len(named["unreadable_records"]), len(c.r.Removed),
+					len(c.r.Unreadable))
 			}
 		})
 	}
@@ -191,10 +196,11 @@ func TestFeedAuditRefusedPartUndoesTheUpdate(t *testing.T) {
 	}
 }
 
-// removedIn checks that each entry is a part of one feed.update of npm and returns the removed ids they name.
-func removedIn(t *testing.T, list []store.AuditEntry) []string {
+// removedIn checks that each entry is a part of one feed.update of npm and returns the removed and the unreadable
+// ids they name.
+func removedIn(t *testing.T, list []store.AuditEntry) map[string][]string {
 	t.Helper()
-	var named []string
+	named := map[string][]string{}
 	for i, e := range list {
 		var d struct{ Notes []audit.Note }
 		if err := json.Unmarshal(e.Details, &d); err != nil || e.Kind != string(audit.FeedUpdate) {
@@ -210,31 +216,34 @@ func removedIn(t *testing.T, list []store.AuditEntry) []string {
 		if notes["type"] != "npm" || notes["ecosystem"] != "npm" {
 			t.Errorf("entry %d does not name the package type: %s", i, e.Details)
 		}
-		if ids := notes["removed_records"]; ids != "" {
-			named = append(named, strings.Split(ids, " ")...)
+		for _, name := range []string{"removed_records", "unreadable_records"} {
+			if ids := notes[name]; ids != "" {
+				named[name] = append(named[name], strings.Split(ids, " ")...)
+			}
 		}
 	}
 	return named
 }
 
-func TestSplitIDs(t *testing.T) {
-	ids := []string{"aaaa", "bbbb", "cccc"}
+func TestPackIDs(t *testing.T) {
+	lists := []idNote{{"r", []string{"aaaa", "bbbb"}}, {"u", []string{"cccc"}}, {"e", nil}}
+	// Each id costs its bytes and a space, and each note noteOverhead and its name: 24 bytes for these.
 	cases := []struct {
 		first, next int
 		want        string
 	}{
-		{100, 100, "[[aaaa bbbb cccc]]"},
-		{9, 4, "[[aaaa bbbb] [cccc]]"},
-		{0, 9, "[[] [aaaa bbbb] [cccc]]"},
-		{-5, 1, "[[] [aaaa] [bbbb] [cccc]]"},
-		{8, 8, "[[aaaa] [bbbb] [cccc]]"},
+		{1000, 1000, "[[{r [aaaa bbbb]} {u [cccc]}]]"},
+		{0, 1000, "[[] [{r [aaaa bbbb]} {u [cccc]}]]"},
+		{34, 29, "[[{r [aaaa bbbb]}] [{u [cccc]}]]"},
+		{29, 29, "[[{r [aaaa]}] [{r [bbbb]}] [{u [cccc]}]]"},
+		{-5, 1, "[[] [{r [aaaa]}] [{r [bbbb]}] [{u [cccc]}]]"},
 	}
 	for _, c := range cases {
-		if got := fmt.Sprint(splitIDs(ids, c.first, c.next)); got != c.want {
-			t.Errorf("splitIDs(%d, %d) = %s, want %s", c.first, c.next, got, c.want)
+		if got := fmt.Sprint(packIDs(lists, c.first, c.next)); got != c.want {
+			t.Errorf("packIDs(%d, %d) = %s, want %s", c.first, c.next, got, c.want)
 		}
 	}
-	if got := fmt.Sprint(splitIDs(nil, 10, 10)); got != "[[]]" {
-		t.Errorf("splitIDs of no ids = %s", got)
+	if got := fmt.Sprint(packIDs(nil, 10, 10)); got != "[[]]" {
+		t.Errorf("packIDs of no ids = %s", got)
 	}
 }
