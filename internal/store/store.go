@@ -219,10 +219,22 @@ func (s *Store) Ping(ctx context.Context) error {
 	return nil
 }
 
+// closeWait bounds how long Close waits for a connection that is still in use. database/sql rolls back a
+// transaction whose context ended in a goroutine of its own (Tx.awaitDone), so the caller can return, and Close can
+// start, before the rollback released the connection. DB.Close closes only idle connections and leaves the others
+// to close when they are released. A rollback waits for no lock, so the busy timeout is far above it.
+const closeWait = busyTimeout
+
+// closePoll is how often Close looks whether the last connection closed.
+const closePoll = 5 * time.Millisecond
+
 // Close closes the database and then removes the key from the process.
 func (s *Store) Close() error {
 	dbErr := s.db.Close()
-	// The VFS refuses to close while a file is open through it, so it closes after the database.
+	// The VFS refuses to close while a file is open through it, so it closes after the last connection.
+	for deadline := time.Now().Add(closeWait); s.db.Stats().OpenConnections > 0 && time.Now().Before(deadline); {
+		time.Sleep(closePoll)
+	}
 	return errors.Join(dbErr, s.vfs.Close())
 }
 
