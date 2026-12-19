@@ -31,6 +31,17 @@ const applicationID = 0x6d697272
 // #24), so 5 s is far above a normal wait, and a statement that waits longer fails instead of hanging.
 const busyTimeout = 5 * time.Second
 
+// The connection pool. Without a write-ahead log, one connection writes at a time and a commit waits until no other
+// connection reads (https://www.sqlite.org/lockingv3.html), so more connections add waiters on the lock, not
+// throughput. Four let a few reads, such as those of the web UI and the API, run next to one write, and bound the
+// memory: each connection has its own page cache of up to 2000 KiB
+// (https://www.sqlite.org/pragma.html#pragma_cache_size). Idle connections stay open, because a new one reads the
+// schema again, and close after five minutes, so an idle server gives the memory back.
+const (
+	maxConns        = 4
+	connMaxIdleTime = 5 * time.Minute
+)
+
 // checkTimeout bounds the queries that Open runs to check the database.
 const checkTimeout = 30 * time.Second
 
@@ -45,7 +56,8 @@ type Store struct {
 }
 
 // Open opens the encrypted database at path, or creates it, with the key in keyFile. It refuses a key file that is
-// not a regular file of 32 bytes or that others can read, and a database that the key does not open.
+// not a regular file of 32 bytes or that others can read, a database file that others can read or change, and a
+// database that the key does not open.
 func Open(path, keyFile string) (*Store, error) {
 	if strings.ContainsRune(path, '?') {
 		// The driver takes everything after the first '?' of a file name as parameters.
@@ -67,6 +79,9 @@ func Open(path, keyFile string) (*Store, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open database file %s: %w", filepath.Base(path), err), vfs.Close())
 	}
+	db.SetMaxOpenConns(maxConns)
+	db.SetMaxIdleConns(maxConns)
+	db.SetConnMaxIdleTime(connMaxIdleTime)
 	s := &Store{db: db, vfs: vfs}
 	if err := s.check(filepath.Base(path)); err != nil {
 		return nil, errors.Join(err, s.Close())
@@ -79,19 +94,29 @@ func Open(path, keyFile string) (*Store, error) {
 //     (https://pkg.go.dev/modernc.org/sqlite/vfs/xts#hdr-What_it_does_not_do);
 //   - foreign_keys, which SQLite turns off by default (https://www.sqlite.org/foreignkeys.html#fk_enable);
 //   - defensive mode, which turns off the statements that can corrupt the file on purpose
-//     (https://www.sqlite.org/c3ref/c_dbconfig_defensive.html).
+//     (https://www.sqlite.org/c3ref/c_dbconfig_defensive.html);
+//   - BEGIN IMMEDIATE, so that a transaction takes the write lock at its start and waits for the busy timeout. With
+//     the default BEGIN DEFERRED, a transaction that reads and then writes fails at once with SQLITE_BUSY when
+//     another one holds the write lock
+//     (https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions). The driver
+//     still begins a transaction with sql.TxOptions.ReadOnly deferred, so it takes no write lock.
 func dsn(path, vfsName string) string {
 	return path + "?vfs=" + vfsName +
-		"&_journal_mode=DELETE&_foreign_keys=1&_defensive=1" +
+		"&_journal_mode=DELETE&_foreign_keys=1&_defensive=1&_txlock=immediate" +
 		fmt.Sprintf("&_busy_timeout=%d", busyTimeout.Milliseconds())
 }
 
-// createFile creates a missing database file with mode 0600 before SQLite opens it. The SQLite file layer gives its
-// journal files the mode of the database file.
+// createFile creates a missing database file with mode 0600 before SQLite opens it, and checks an existing one as
+// the key file: a regular file that only the user mirror runs as can read or change. The SQLite file layer gives
+// its journal files the mode of the database file.
 func createFile(path string) error {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, os.ErrExist) {
-		return nil
+		f, _, err := openPrivate("database file", path)
+		if err != nil {
+			return err
+		}
+		return f.Close()
 	}
 	if err != nil {
 		return fmt.Errorf("create database file %s: %w", filepath.Base(path), pathless(err))

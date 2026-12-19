@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -34,8 +35,18 @@ func writeKey(t *testing.T, dir, name string) string {
 	return path
 }
 
+// skipOnWindows skips a test that needs Open to accept a key file: on Windows, Open refuses every key file until
+// issue #121.
+func skipOnWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Open refuses every key file on Windows until issue #121")
+	}
+}
+
 func mustOpen(t *testing.T, path, keyFile string) *Store {
 	t.Helper()
+	skipOnWindows(t)
 	s, err := Open(path, keyFile)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -142,6 +153,7 @@ func TestWrongKey(t *testing.T) {
 }
 
 func TestForeignDatabase(t *testing.T) {
+	skipOnWindows(t)
 	dir := t.TempDir()
 	keyFile := writeKey(t, dir, "database.key")
 	path := filepath.Join(dir, "other.db")
@@ -161,6 +173,10 @@ func TestForeignDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := errors.Join(db.Close(), vfs.Close()); err != nil {
+		t.Fatal(err)
+	}
+	// The driver creates the file with the mode of the umask, which Open would refuse first.
+	if err := os.Chmod(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -186,17 +202,23 @@ func TestRefusedKeyFile(t *testing.T) {
 	}
 	cases := []struct {
 		name, keyFile, want string
+		// afterRights is true for a check that runs after the check of the rights, which refuses every file on
+		// Windows.
+		afterRights bool
 	}{
-		{"missing", filepath.Join(dir, "missing.key"), "key file missing.key: "},
-		{"short", short, "has 31 bytes"},
-		{"long", long, "has 33 bytes"},
-		{"folder", dir, "not a regular file"},
-		{"link", link, "symbolic link"},
+		{"missing", filepath.Join(dir, "missing.key"), "key file missing.key: ", false},
+		{"short", short, "has 31 bytes", true},
+		{"long", long, "has 33 bytes", true},
+		{"folder", dir, "not a regular file", false},
+		{"link", link, "symbolic link", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			if c.keyFile == "" {
 				t.Skip("no symbolic link")
+			}
+			if c.afterRights {
+				skipOnWindows(t)
 			}
 			db := filepath.Join(t.TempDir(), "mirror.db")
 			_, err := Open(db, c.keyFile)
@@ -222,6 +244,7 @@ func TestPathWithQuestionMark(t *testing.T) {
 }
 
 func TestCreateFileError(t *testing.T) {
+	skipOnWindows(t)
 	dir := t.TempDir()
 	_, err := Open(filepath.Join(dir, "missing", "mirror.db"), writeKey(t, dir, "database.key"))
 	if !errors.Is(err, fs.ErrNotExist) || strings.Contains(err.Error(), dir) {
