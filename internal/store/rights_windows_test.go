@@ -38,7 +38,7 @@ func TestKeyFileOpenToEveryone(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := filepath.Join(dir, "mirror.db")
-	_, err = Open(db, keyFile)
+	_, err = Open(db, keyFile, testOptions)
 	if !errors.Is(err, ErrFileRights) || !strings.Contains(err.Error(), "key file database.key") {
 		t.Fatalf("Open: %v, want ErrFileRights for the key file", err)
 	}
