@@ -29,7 +29,7 @@ func (s *Settings) CheckFiles(readSecrets bool) error {
 	for _, p := range []struct {
 		name string
 		ln   *Listener
-	}{{"repository", &s.Repository}, {"user", &s.User.Listener}, {"admin", &s.Admin.Listener}} {
+	}{{"repository", &s.Repository.Listener}, {"user", &s.User.Listener}, {"admin", &s.Admin.Listener}} {
 		if p.ln.TLS == TLSCertificate {
 			c.file(p.name+".tls_cert_file", p.ln.TLSCertFile, false)
 			c.file(p.name+".tls_key_file", p.ln.TLSKeyFile, true)

@@ -203,7 +203,7 @@ Seven strict defaults have a setting that is off by default
 upstream on a private address and plain HTTP for it, the mirror that serves a private namespace, the release of a
 version that the feed reports, a dry run without an end, the approval of an own request, and versions with a
 dependency from outside the registry (`policy.external_sources`, with `policy.external_sources_reason` and
-`policy.external_sources_owner`, planned). The
+`policy.external_sources_owner`). The
 [reference](../use/config-reference.md#settings-that-open-a-strict-default) has the key of each and the warning or
 alert that follows. Every change to one of them is written to the audit log. Two rules have no setting: the login on
 the user port and the admin port, and the block of a version whose hash changed.

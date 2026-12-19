@@ -17,13 +17,14 @@ const clusterPort = 10477
 // finding, so each value has its type and its range.
 func (l *loader) rules() {
 	l.portRules()
-	l.listenerRules("repository", &l.s.Repository)
+	l.listenerRules("repository", &l.s.Repository.Listener)
+	l.publicURLRule("repository", l.s.Repository.TLS, l.s.Repository.PublicURL, "a package client")
 	for _, p := range []struct {
 		name string
 		w    *WebListener
 	}{{"user", &l.s.User}, {"admin", &l.s.Admin}} {
 		l.listenerRules(p.name, &p.w.Listener)
-		l.publicURLRule(p.name, p.w)
+		l.publicURLRule(p.name, p.w.TLS, p.w.PublicURL, "a browser")
 	}
 	l.pathRules()
 	l.cacheRules()
@@ -77,20 +78,21 @@ func (l *loader) listenerRules(name string, ln *Listener) {
 	}
 }
 
-// publicURLRule checks public_url: a URL whose scheme matches the TLS mode of the port, http only with tls = "off".
-func (l *loader) publicURLRule(name string, w *WebListener) {
+// publicURLRule checks public_url: a URL without a query or a fragment whose scheme matches the TLS mode of the
+// port, http only with tls = "off". client names who uses the address.
+func (l *loader) publicURLRule(name string, tls TLSMode, publicURL, client string) {
 	key := name + ".public_url"
-	if w.PublicURL == "" && !l.s.FromFile(key) {
+	if publicURL == "" && !l.s.FromFile(key) {
 		return
 	}
-	u, msg := parseURL(w.PublicURL)
+	u, msg := parseURL(publicURL)
 	switch {
 	case msg != "":
 		l.at(key+" "+msg, key)
-	case u.Scheme == "http" && w.TLS != TLSOff:
-		l.at(fmt.Sprintf(`%s is an http URL and %s.tls is %q. Write https, the scheme a browser uses for the port.`,
-			key, name, w.TLS), key)
-	case u.Scheme == "https" && w.TLS == TLSOff:
+	case u.Scheme == "http" && tls != TLSOff:
+		l.at(fmt.Sprintf(`%s is an http URL and %s.tls is %q. Write https, the scheme %s uses for the port.`,
+			key, name, tls, client), key)
+	case u.Scheme == "https" && tls == TLSOff:
 		l.at(fmt.Sprintf(`%s is an https URL and %s.tls is "off". Write http, or turn TLS on.`, key, name), key)
 	}
 }

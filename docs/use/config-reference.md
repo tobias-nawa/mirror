@@ -235,6 +235,7 @@ Agreed settings.
 | `policy.allow`, `policy.deny` | no | yes | yes | no |
 | `policy.serve_private_namespaces` | no | no | yes | no |
 | `policy.allow_malware_release`, `policy.approve_own_request` | yes | no | no | no |
+| `policy.external_sources` | no | no | of the types `npm` and `cargo` | no |
 
 - The types `oci`, `rpm`, `apt`, `apk`, and `pacman` have no cooldown
   ([decision 0005](../decisions/0005-default-cooldown.md)). The global cooldown and the global dry run do not apply
@@ -246,7 +247,8 @@ Agreed settings.
   than the level above, or `dry_run = true`, needs `reason`; for `[policy]` the level above is the built-in
   default. The reason goes into the audit log. Without it the start stops: a relaxed rule must say why it exists. A
   key that opens a strict default has its own reason and owner instead
-  ([settings that open a strict default](#settings-that-open-a-strict-default)).
+  ([settings that open a strict default](#settings-that-open-a-strict-default)). They stand at the levels of their
+  key.
 - A dry run has an end: from the time in `dry_run_until` the policy blocks as with `dry_run = false`, and
   `mirror config check` warns about an end that has passed. A forgotten dry run would be a mirror without a cooldown.
   `"never"` is the written choice of a dry run without an end
@@ -278,11 +280,11 @@ reason = "the compiler is pinned by a lockfile and reviewed on update"
 
 ### Dependencies from outside the registry
 
-Planned keys: the check ships with the npm and Cargo adapters
-([decision 0044](../decisions/0044-dependencies-outside-the-registry.md)). They are set on a mirror of the type `npm`
-or `cargo` only, in `[mirrors.<name>.policy]`; on another level or another type they stop the start.
+The npm and Cargo adapters check the dependencies of a version
+([decision 0044](../decisions/0044-dependencies-outside-the-registry.md)). The keys are set on a mirror of the type
+`npm` or `cargo` only, in `[mirrors.<name>.policy]`; on another level or another type they stop the start.
 
-| Planned key | Type | Default | Allowed values | Example |
+| Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
 | `policy.external_sources` | string | `"block"` | `"block"`; `"allow"`: this mirror serves a version with a dependency from outside the registry | `external_sources = "allow"` |
 | `policy.external_sources_reason` | string | not set | text; required with `"allow"`, refused otherwise. It goes into the audit log | `external_sources_reason = "our tools depend on a pinned git commit"` |
@@ -614,7 +616,7 @@ audit log. Every one is of the class live.
 | `policy.allow_malware_release`, `[[malware_releases]]` | the switch: the installation; an entry: one exact version on one mirror | a version that the feed reports as malware | an alert for each release; the entry needs an owner, a reason, and an end |
 | `policy.dry_run_until` with the value `"never"` | global, package type, or mirror | a dry run without an end | an audit log entry |
 | `policy.approve_own_request` | the installation | the approval of an own request for an exemption | an alert for each such approval |
-| `policy.external_sources` (planned) | one mirror of the type `npm` or `cargo` | versions with a dependency from outside the registry | needs `policy.external_sources_reason` and `policy.external_sources_owner`; an audit log entry. Those dependencies reach the client without the cooldown, the hash check, and the malware check |
+| `policy.external_sources` | one mirror of the type `npm` or `cargo` | versions with a dependency from outside the registry | needs `policy.external_sources_reason` and `policy.external_sources_owner`; an audit log entry. Those dependencies reach the client without the cooldown, the hash check, and the malware check |
 
 Each key in the first column has its own reason and owner, in two keys next to it in the same table:
 `<key>_reason` and `<key>_owner`. The pair is required when the key opens the default and refused otherwise. A pair
@@ -663,6 +665,7 @@ built-in default as a comment. A value that is set here is read-only in the admi
 # A commented line with a key shows the built-in default. Remove the "#" to set the value in this file.
 # A value set in this file is read-only in the admin web UI. A value not set here can be changed there.
 # Lines and blocks marked "example" have no default.
+# A key that opens a strict default needs its own <key>_reason and <key>_owner next to it.
 # Check a changed file with "mirror config check" and apply it with "mirror config reload".
 
 version = 1
@@ -787,7 +790,8 @@ version = 1
 # [mirrors.npmjs]
 # type = "npm"
 # upstream = "https://registry.npmjs.org/"
-# To let clients fetch from a mirror without a token, add "pull_without_token = true" to its table.
+# To let clients fetch from a mirror without a token, add "pull_without_token = true" to its table, with
+# pull_without_token_reason and pull_without_token_owner.
 # mirror then warns at every start when the mirror is served on an address that is not loopback.
 #
 # A mirror for an upstream inside the network that needs a login. The secret is a reference, never the value.
@@ -798,6 +802,8 @@ version = 1
 # type = "npm"
 # upstream = "https://npm.example.com/"
 # upstream_private_host = "npm.example.com"
+# upstream_private_host_reason = "our own registry inside the network"
+# upstream_private_host_owner = "bob"
 # upstream_ca_file = "/etc/mirror/tls/internal-ca.crt"
 # upstream_auth = "bearer"
 # upstream_secret = "file:/etc/mirror/secrets/npm-internal"
@@ -806,7 +812,8 @@ version = 1
 # example:
 # [mirrors.npm-internal.policy]
 # serve_private_namespaces = ["@example-corp/*"]
-# reason = "our own packages come from the internal registry"
+# serve_private_namespaces_reason = "our own packages come from the internal registry"
+# serve_private_namespaces_owner = "bob"
 
 # Block a package, one version, or every name with a prefix ("example-*") in a mirror or in a package type.
 # example:
@@ -860,8 +867,7 @@ version = 1
 
 # The malware feed. With older feed data, a version that the feed does not list is blocked.
 [feed]
-# max_age: the default is not set yet
-# example: max_age = "12h"
+# max_age = "24h"
 
 # mirror asks once a day whether a new version exists and reports it. It never installs one.
 [update]

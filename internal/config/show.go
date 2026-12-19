@@ -29,12 +29,18 @@ const (
 
 // Lines returns every setting in force, one per key, in the order of the config reference. Below the global level,
 // a key that is not set is left out: the level above applies. A secret reference is printed as the reference; the
-// settings hold no secret.
+// settings hold no secret. repository.public_url shows the address in force, which is derived when the file does
+// not set it (RepositoryURL).
 func (s *Settings) Lines() []Line {
 	w := &walker{origin: s.origin}
 	w.fields("", reflect.ValueOf(s).Elem(), false)
 	for _, t := range packageTypes {
 		w.builtins(s, t)
+	}
+	for i, l := range w.lines {
+		if l.Key == "repository.public_url" && l.Value == valueNotSet {
+			w.lines[i].Value = quoteIfSet(s.RepositoryURL())
+		}
 	}
 	return w.lines
 }
