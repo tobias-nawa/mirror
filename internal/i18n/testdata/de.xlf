@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- nav.help is left untranslated on purpose: the test of the English fallback uses it. -->
+<xliff xmlns="urn:oasis:names:tc:xliff:document:2.0" version="2.0" srcLang="en" trgLang="de">
+  <file id="ui">
+    <unit id="nav.packages">
+      <segment state="translated">
+        <source>Packages</source>
+        <target>Pakete</target>
+      </segment>
+    </unit>
+    <unit id="nav.about">
+      <segment state="final">
+        <source xml:lang="en">About</source>
+        <target xml:lang="de">&#xDC;ber</target>
+      </segment>
+    </unit>
+    <unit id="nav.help">
+      <segment>
+        <source>Help</source>
+      </segment>
+    </unit>
+    <unit id="package.blocked">
+      <segment>
+        <source>blocked: too new, <ph id="age"/> of <ph id="cooldown"/> days</source>
+        <target>gesperrt: zu neu, <ph id="age"/> von <ph id="cooldown"/> Tagen</target>
+      </segment>
+    </unit>
+    <unit id="files:one">
+      <segment>
+        <source><ph id="count"/> file in <ph id="dir"/></source>
+        <target><ph id="count"/> Datei in <ph id="dir"/></target>
+      </segment>
+    </unit>
+    <unit id="files:other">
+      <segment>
+        <source><ph id="count"/> files in <ph id="dir"/></source>
+        <target><ph id="count"/> Dateien in <ph id="dir"/></target>
+      </segment>
+    </unit>
+  </file>
+</xliff>

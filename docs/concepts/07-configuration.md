@@ -220,7 +220,7 @@ A key of the type "secret reference" accepts one of two forms and nothing else:
 
 | Form | The secret is | Refused when |
 |---|---|---|
-| `"file:<absolute path>"` | the content of the file, without one line break at the end | the path is relative; the file is missing, empty, or not a regular file; on Linux and macOS, group or others can read it |
+| `"file:<absolute path>"` | the content of the file, without one line break at the end | the path is relative; the file is missing, empty, or not a regular file; on Linux and macOS, group or others can read it, or another user than the one who runs mirror owns it |
 | `"env:<NAME>"` | the value of the environment variable `NAME` of the mirror process | the variable is unset or empty; `NAME` does not match `[A-Z_][A-Z0-9_]*` |
 
 ```toml
@@ -253,7 +253,8 @@ client_secret = "env:MIRROR_OIDC_CLIENT_SECRET"
 - A secret that an admin enters in the admin web UI, for a key the file does not set, is stored in the database and
   encrypted per field ([decision 0032](../decisions/0032-built-in-database-only.md)).
 - On Windows the permission check reads the access control list of the file
-  ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)).
+  ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)). Until that check exists (issue #121), a secret
+  file, a key file, or a TLS key on Windows is refused: `mirror config check` exits with code 1.
 
 ## Commands
 

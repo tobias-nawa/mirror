@@ -1,0 +1,83 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package npm
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+// installedDeps are the dependency fields that npm installs for a package from the registry. devDependencies are
+// installed for the root project only (https://docs.npmjs.com/cli/configuring-npm/package-json#devdependencies).
+var installedDeps = []string{"dependencies", "optionalDependencies", "peerDependencies"}
+
+// externalSources reports a version that makes npm fetch code without asking mirror: a dependency whose spec is
+// not a registry spec, or a shrinkwrap file, whose "resolved" URLs npm follows as they are (_hasShrinkwrap,
+// @npmcli/arborist 9.7.0, lib/node.js). A dependency field that is not an object counts too: mirror cannot say
+// what npm makes of it.
+func externalSources(m map[string]json.RawMessage) bool {
+	if truthy(m["_hasShrinkwrap"]) {
+		return true
+	}
+	for _, field := range installedDeps {
+		raw, ok := m[field]
+		if !ok || string(raw) == "null" {
+			continue
+		}
+		deps, ok := object(raw)
+		if !ok {
+			return true
+		}
+		for _, spec := range deps {
+			s, ok := str(spec)
+			if !ok || !registrySpec(s) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// registrySpec reports whether npm resolves spec through the registry. npm-package-arg 13.0.2 (lib/npa.js,
+// resolve) takes a spec in this order: "file:" or a leading ".", "~/", "/", or drive letter is a folder or file;
+// "npm:" is an alias; a hosted git shortcut or anything that starts with a scheme ("<letters>:") is git or a URL;
+// a spec with a slash or ending in .tgz, .tar.gz, or .tar is a file. Only the rest goes to the registry, as a
+// version, a range, or a dist-tag (fromRegistry). A semver range and a dist-tag hold no ":", "/", or "\", so a
+// spec with one of them, or with a leading ".", is never taken as a registry spec here. An alias counts when its
+// target is "<name>" or "<name>@<registry spec>" (fromAlias).
+func registrySpec(spec string) bool {
+	if rest, ok := cutPrefixFold(spec, "npm:"); ok {
+		return aliasTarget(rest)
+	}
+	return plainSpec(spec)
+}
+
+// plainSpec reports a spec that is a version, a range, or a dist-tag.
+func plainSpec(spec string) bool {
+	s := strings.TrimSpace(spec)
+	if strings.ContainsAny(s, ":/\\") || strings.HasPrefix(s, ".") {
+		return false
+	}
+	l := strings.ToLower(s)
+	return !strings.HasSuffix(l, ".tgz") && !strings.HasSuffix(l, ".tar.gz") && !strings.HasSuffix(l, ".tar")
+}
+
+// aliasTarget checks the part after "npm:". The name ends at the first "@" after the first byte, as in npa.
+func aliasTarget(s string) bool {
+	name, spec := s, ""
+	if i := strings.IndexByte(s[min(len(s), 1):], '@'); i >= 0 {
+		name, spec = s[:i+1], s[i+2:]
+	}
+	if !checkName(name) {
+		return false
+	}
+	return spec == "" || plainSpec(spec) // a nested "npm:" has a colon
+}
+
+func cutPrefixFold(s, prefix string) (string, bool) {
+	if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+		return s[len(prefix):], true
+	}
+	return s, false
+}

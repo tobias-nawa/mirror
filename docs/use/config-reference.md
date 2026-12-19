@@ -97,7 +97,7 @@ admin port ([decision 0015](../decisions/0015-three-ports.md)). Each has a table
 | `<port>.tls` | string | `"mirror-ca"` | `"mirror-ca"`, `"certificate"`, `"proxy"`, `"off"` | `tls = "certificate"` |
 | `<port>.tls_cert_file` | path | not set | a certificate chain in PEM; required with `"certificate"`, refused otherwise | `tls_cert_file = "/etc/mirror/tls/user.crt"` |
 | `<port>.tls_key_file` | path | not set | a private key in PEM that only the service user can read; required with `"certificate"`, refused otherwise | `tls_key_file = "/etc/mirror/tls/user.key"` |
-| `<port>.trusted_proxies` | list of strings | empty | IP addresses, or prefixes such as `"192.0.2.0/28"`; required with `"proxy"`, refused otherwise | `trusted_proxies = ["192.0.2.5"]` |
+| `<port>.trusted_proxies` | list of strings | empty | IP addresses, or prefixes such as `"192.0.2.0/28"`, no wider than `/8` for IPv4 and `/32` for IPv6: a client inside a prefix writes its own address into the audit log; required with `"proxy"`, refused otherwise | `trusted_proxies = ["192.0.2.5"]` |
 | `user.public_url`, `admin.public_url` | URL | not set | the address of that port as a browser reaches it; `http` only if the `tls` of that port is `"off"` | `public_url = "https://mirror.example.com"` |
 | `user.web_ui`, `admin.web_ui` | boolean | `true` | `true`; `false`: the routes of that web UI are not registered | `web_ui = false` |
 | `user.api`, `admin.api` | boolean | `true` | `true`; `false`: the routes of that API are not registered | `api = false` |
