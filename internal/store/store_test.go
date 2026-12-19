@@ -5,6 +5,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -309,5 +310,17 @@ func TestParallelWrites(t *testing.T) {
 	}
 	if n != writers*rows {
 		t.Errorf("%d rows, want %d", n, writers*rows)
+	}
+}
+
+func TestPing(t *testing.T) {
+	dir := tempDir(t)
+	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
+	if err := s.Ping(context.Background()); err != nil {
+		t.Errorf("Ping of an open database = %v", err)
+	}
+	mustClose(t, s)
+	if err := s.Ping(context.Background()); err == nil {
+		t.Error("Ping of a closed database passes")
 	}
 }

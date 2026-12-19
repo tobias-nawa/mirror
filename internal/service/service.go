@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/archive"
@@ -97,6 +98,9 @@ type Core struct {
 	mirrors map[string]*mirror
 	flights *flights
 	changes reportedTimes
+	// feedMaxAge is feed.max_age, for Ready.
+	feedMaxAge time.Duration
+	closed     atomic.Bool
 }
 
 // New checks the options and builds the policy of every mirror. A mirror whose policy does not merge, whose
@@ -111,7 +115,7 @@ func New(opts Options) (*Core, error) {
 		return nil, errors.New("service: a token check is required")
 	}
 	c := &Core{st: opts.Store, blobs: opts.Blobs, log: opts.Audit, auth: opts.Auth, feed: opts.Feed,
-		now: opts.Now, logger: opts.Logger, lim: withDefaults(opts.Limits)}
+		now: opts.Now, logger: opts.Logger, lim: withDefaults(opts.Limits), feedMaxAge: opts.Settings.Feed.MaxAge}
 	if c.feed == nil {
 		c.feed = noFeed{}
 	}
