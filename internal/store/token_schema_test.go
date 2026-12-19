@@ -23,7 +23,7 @@ func createToken(t *testing.T, tx *sql.Tx, id, kind, owner, secret string) {
 // and the owner is refused there too.
 func TestTokenScopesFit(t *testing.T) {
 	s := newStore(t)
-	if _, err := s.db.Exec("INSERT INTO users VALUES (1, 'alice', 'admin', 'local', x'01', NULL, NULL, 0, 1)"); err != nil {
+	if _, err := s.db.Exec(insertUser + "(1, 'alice', 'admin', 'local', x'01', NULL, NULL, 0, 1)"); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := s.db.Begin()

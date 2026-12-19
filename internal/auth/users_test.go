@@ -356,10 +356,11 @@ func TestStoreClosed(t *testing.T) {
 			return err
 		},
 		"SetRole":          func() error { return m.SetRole(f.ctx, f.root, dev.ID, Reader) },
+		"ResetPassword":    func() error { return m.ResetPassword(f.ctx, f.root, dev.ID, strongPassword) },
 		"SetDisabled":      func() error { return m.SetDisabled(f.ctx, f.root, dev.ID, true) },
 		"ChangePassword":   func() error { return m.ChangePassword(f.ctx, PersonActor(dev), strongPassword, strongPassword) },
 		"RevokeToken":      func() error { return m.RevokeToken(f.ctx, PersonActor(dev), tk.ID) },
-		"RotateToken":      func() error { _, err := m.RotateToken(f.ctx, PersonActor(dev), tk.ID, false); return err },
+		"RotateToken":      func() error { _, err := m.RotateToken(f.ctx, PersonActor(dev), tk.ID); return err },
 		"RotateBreakGlass": func() error { _, err := m.RotateBreakGlass(f.ctx, f.root); return err },
 		"CreateBreakGlass": func() error { _, err := m.CreateBreakGlass(f.ctx, f.root); return err },
 		"CreateToken": func() error {

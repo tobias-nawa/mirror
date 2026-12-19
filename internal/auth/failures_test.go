@@ -16,6 +16,7 @@ import (
 func TestRandomFails(t *testing.T) {
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
+	other := f.user(t, "other", Developer)
 	if _, err := f.m.CreateBreakGlass(f.ctx, f.root); err != nil {
 		t.Fatal(err)
 	}
@@ -32,6 +33,7 @@ func TestRandomFails(t *testing.T) {
 		},
 		"ChangePassword":   func() error { return f.m.ChangePassword(f.ctx, dev, strongPassword, strongPassword+"!") },
 		"RotateBreakGlass": func() error { _, err := f.m.RotateBreakGlass(f.ctx, f.root); return err },
+		"ResetPassword":    func() error { return f.m.ResetPassword(f.ctx, f.root, other.ID, strongPassword) },
 		"rehash at login":  func() error { _, err := f.m.Login(f.ctx, UserPort, "dev", strongPassword); return err },
 	} {
 		if err := fn(); err == nil || !strings.Contains(err.Error(), "no entropy") {
@@ -48,7 +50,7 @@ func TestRandomFails(t *testing.T) {
 func TestDamagedHash(t *testing.T) {
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
-	err := f.st.WriteAgreed(f.ctx, func(a *store.Agreed) error { return a.SetPasswordHash(f.ctx, dev.ID, "$damaged") })
+	err := f.st.WriteAgreed(f.ctx, func(a *store.Agreed) error { return a.SetPasswordHash(f.ctx, dev.ID, "$damaged", false) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +109,7 @@ func TestRotateDisabledOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The session of the disabled user ended; a stale actor still cannot rotate.
-	if _, err := f.m.RotateToken(f.ctx, PersonActor(dev), tk.ID, false); !errors.Is(err, ErrForbidden) {
+	if _, err := f.m.RotateToken(f.ctx, PersonActor(dev), tk.ID); !errors.Is(err, ErrForbidden) {
 		t.Errorf("rotation by a disabled owner: %v", err)
 	}
 }

@@ -60,7 +60,8 @@ func loginPerson(u store.User, port Port) (Person, error) {
 		return Person{}, fmt.Errorf("%w: user %s has the role %q, which this version does not know", ErrForbidden,
 			u.Name, u.Role)
 	}
-	p := Person{ID: u.ID, Name: u.Name, Role: role, BreakGlass: u.Kind == store.UserBreakGlass}
+	p := Person{ID: u.ID, Name: u.Name, Role: role, BreakGlass: u.Kind == store.UserBreakGlass,
+		MustChangePassword: u.MustChangePassword}
 	switch {
 	case p.BreakGlass && port != AdminPort:
 		return Person{}, fmt.Errorf("%w: the break-glass admin logs in on the admin port only", ErrForbidden)
@@ -85,12 +86,12 @@ func (m *Manager) rehash(ctx context.Context, u store.User, password string) err
 		if now.PasswordHash != u.PasswordHash {
 			return nil
 		}
-		return a.SetPasswordHash(ctx, u.ID, store.PasswordHash(hash))
+		return a.SetPasswordHash(ctx, u.ID, store.PasswordHash(hash), now.MustChangePassword)
 	})
 }
 
-// ChangePassword sets a new password for the person of a session, after the current password was checked, and
-// ends every session of the user. A token cannot change a password.
+// ChangePassword sets a new password for the person of a session, after the current password was checked, clears
+// the mark of a password that an admin set, and ends every session of the user. A token cannot change a password.
 func (m *Manager) ChangePassword(ctx context.Context, by Actor, current, next string) error {
 	if by.person == nil {
 		return fmt.Errorf("%w: only a logged-in person changes their own password", ErrForbidden)
@@ -117,7 +118,7 @@ func (m *Manager) ChangePassword(ctx context.Context, by Actor, current, next st
 		return err
 	}
 	return m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
-		if err := a.SetPasswordHash(ctx, u.ID, store.PasswordHash(hash)); err != nil {
+		if err := a.SetPasswordHash(ctx, u.ID, store.PasswordHash(hash), false); err != nil {
 			return err
 		}
 		_, err := a.EndSessions(ctx, u.ID)

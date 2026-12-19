@@ -5,7 +5,6 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -21,6 +20,9 @@ type TokenRequest struct {
 	Machine bool
 	// Scopes of an API token. A pull token has the scope pull only; Scopes is then empty or exactly pull.
 	Scopes []Scope
+	// Mirrors limit a pull token to these mirrors; empty means every mirror. An API token has none. The caller
+	// checks that each mirror exists.
+	Mirrors []string
 	// Lifetime is the time until the token expires; 0 takes auth.token_expiry.
 	Lifetime time.Duration
 	// Port is where the request came from. A personal API token with a scope other than packages.read and
@@ -50,6 +52,10 @@ func (m *Manager) CreateToken(ctx context.Context, by Actor, req TokenRequest) (
 	if err != nil {
 		return IssuedToken{}, err
 	}
+	mirrors, err := tokenMirrors(req)
+	if err != nil {
+		return IssuedToken{}, err
+	}
 	life := req.Lifetime
 	if life == 0 {
 		life = m.set.TokenExpiry
@@ -59,8 +65,41 @@ func (m *Manager) CreateToken(ctx context.Context, by Actor, req TokenRequest) (
 			"(auth.token_max_expiry)", req.Name, life, m.set.TokenMaxExpiry)
 	}
 	t := store.Token{Kind: string(req.Kind), Name: req.Name, OwnerID: owner.ID, Scopes: scopeNames(scopes),
-		CreatedBy: by.Name()}
+		Mirrors: mirrors, CreatedBy: by.Name()}
 	return m.issue(ctx, t, life, nil)
+}
+
+// tokenMirrors checks the mirrors of req: only a pull token has them, each once, each with the form of a mirror
+// name of the config file.
+func tokenMirrors(req TokenRequest) ([]string, error) {
+	if len(req.Mirrors) > 0 && req.Kind != PullToken {
+		return nil, fmt.Errorf("token %s: only a pull token is limited to mirrors", req.Name)
+	}
+	out := slices.Clone(req.Mirrors)
+	slices.Sort(out)
+	for i, m := range out {
+		if !validMirrorName(m) {
+			return nil, fmt.Errorf("token %s: %q is not a mirror name", req.Name, m)
+		}
+		if i > 0 && out[i-1] == m {
+			return nil, fmt.Errorf("token %s: mirror %s is listed twice", req.Name, m)
+		}
+	}
+	return out, nil
+}
+
+// validMirrorName reports whether s has the form of a mirror name: 1 to 63 characters a to z, 0 to 9, and -, not
+// at the start or end, as the config file and the schema require.
+func validMirrorName(s string) bool {
+	if s == "" || len(s) > 63 || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	for i := range len(s) {
+		if c := s[i]; (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // tokenCreator returns the owner of a new token: the person of the session, or nobody for a machine token.
@@ -128,10 +167,10 @@ func scopeNames(scopes []Scope) []string {
 	return out
 }
 
-// issue makes the id and secret of t, stores it with a lifetime of life, and runs before, when set, in the same
-// transaction first.
+// issue makes the id and secret of t and stores it with a lifetime of life. When set, after runs in the same
+// transaction with the new id.
 func (m *Manager) issue(ctx context.Context, t store.Token, life time.Duration,
-	before func(*store.Agreed, time.Time) error) (IssuedToken, error) {
+	after func(a *store.Agreed, id string, now time.Time) error) (IssuedToken, error) {
 	id, secret, sum, err := newToken(m.random, TokenKind(t.Kind))
 	if err != nil {
 		return IssuedToken{}, err
@@ -139,12 +178,10 @@ func (m *Manager) issue(ctx context.Context, t store.Token, life time.Duration,
 	now := m.now()
 	t.ID, t.SecretSHA256, t.CreatedAt, t.ExpiresAt = id, sum, now, now.Add(life)
 	err = m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
-		if before != nil {
-			if err := before(a, now); err != nil {
-				return err
-			}
+		if err := a.CreateToken(ctx, t); err != nil || after == nil {
+			return err
 		}
-		return a.CreateToken(ctx, t)
+		return after(a, id, now)
 	})
 	if err != nil {
 		return IssuedToken{}, err
@@ -165,12 +202,7 @@ func (m *Manager) RevokeToken(ctx context.Context, by Actor, id string) error {
 				return err
 			}
 		}
-		err = a.RevokeToken(ctx, id, m.now())
-		if errors.Is(err, store.ErrRevoked) && t.RevokedAt.After(m.now()) {
-			return fmt.Errorf("token %s was rotated and stops working at %s; a revocation is written once and "+
-				"cannot move: %w", t.Name, t.RevokedAt.Format(time.RFC3339), store.ErrRevoked)
-		}
-		return err
+		return a.RevokeToken(ctx, id, m.now())
 	})
 }
 
@@ -179,11 +211,11 @@ func ownsToken(by Actor, t store.Token) bool {
 	return by.person != nil && t.OwnerID != 0 && by.person.ID == t.OwnerID
 }
 
-// RotateToken replaces token id with a new token of the same kind, name, scopes, owner, and lifetime. The old token
-// works for auth.token_rotation_overlap more, or stops now with endOldNow. The owner rotates a personal token; a
+// RotateToken replaces token id with a new token of the same kind, name, scopes, mirrors, owner, and lifetime. The
+// old token works for auth.token_rotation_overlap more, unless it is revoked. The owner rotates a personal token; a
 // machine token needs tokens.write. An admin never rotates the token of another person, because the rotation shows
 // the new secret to whoever rotates.
-func (m *Manager) RotateToken(ctx context.Context, by Actor, id string, endOldNow bool) (IssuedToken, error) {
+func (m *Manager) RotateToken(ctx context.Context, by Actor, id string) (IssuedToken, error) {
 	old, err := m.st.Token(ctx, id)
 	if err != nil {
 		return IssuedToken{}, err
@@ -199,21 +231,20 @@ func (m *Manager) RotateToken(ctx context.Context, by Actor, id string, endOldNo
 	}
 	life := min(old.ExpiresAt.Sub(old.CreatedAt), m.set.TokenMaxExpiry)
 	next := store.Token{Kind: old.Kind, Name: old.Name, OwnerID: old.OwnerID, Scopes: old.Scopes,
-		CreatedBy: by.Name(), RotatedFrom: old.ID}
-	return m.issue(ctx, next, life, func(a *store.Agreed, now time.Time) error {
-		return m.endRotated(ctx, a, id, now, endOldNow)
+		Mirrors: old.Mirrors, CreatedBy: by.Name(), RotatedFrom: old.ID}
+	return m.issue(ctx, next, life, func(a *store.Agreed, nextID string, now time.Time) error {
+		return m.endRotated(ctx, a, id, nextID, now)
 	})
 }
 
 // endRotated checks in the transaction of the rotation that token id still works and that its owner still has
-// every scope, then writes its end.
-func (m *Manager) endRotated(ctx context.Context, a *store.Agreed, id string, now time.Time,
-	endOldNow bool) error {
+// every scope, then writes its successor nextID and the end of its overlap.
+func (m *Manager) endRotated(ctx context.Context, a *store.Agreed, id, nextID string, now time.Time) error {
 	t, err := a.Token(ctx, id)
 	if err != nil {
 		return err
 	}
-	if !t.RevokedAt.IsZero() || !now.Before(t.ExpiresAt) {
+	if !t.RevokedAt.IsZero() || t.ReplacedBy != "" || !now.Before(t.ExpiresAt) {
 		return fmt.Errorf("token %s is revoked, rotated, or expired; create a new one", t.Name)
 	}
 	if t.OwnerID != 0 {
@@ -221,11 +252,7 @@ func (m *Manager) endRotated(ctx context.Context, a *store.Agreed, id string, no
 			return err
 		}
 	}
-	end := now.Add(m.set.TokenRotationOverlap)
-	if endOldNow {
-		end = now
-	}
-	return a.RevokeToken(ctx, id, end)
+	return a.MarkRotated(ctx, id, nextID, now.Add(m.set.TokenRotationOverlap))
 }
 
 // ownerKeepsScopes refuses the rotation of the personal token t when its owner is disabled or the owner's role, as

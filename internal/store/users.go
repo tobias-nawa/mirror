@@ -57,7 +57,9 @@ type User struct {
 	OIDCIssuer   string
 	OIDCSubject  string
 	Disabled     bool
-	CreatedAt    time.Time
+	// MustChangePassword is set when an admin set the password; the user changes it at the next login.
+	MustChangePassword bool
+	CreatedAt          time.Time
 }
 
 func (u User) check() error {
@@ -80,7 +82,8 @@ func (u User) check() error {
 // passwordField is the additional data of a sealed password hash: the hash opens only in the row of its user name.
 func passwordField(name string) string { return "users.password_hash:" + name }
 
-// CreateUser stores u and returns its id. u.ID and u.Disabled are ignored: a new user is enabled. The database
+// CreateUser stores u and returns its id. u.ID and u.Disabled are ignored: a new user is enabled.
+// u.MustChangePassword is stored for a local account whose first password an admin set. The database
 // refuses a second user whose name differs only in ASCII case, and a second break-glass user.
 func (a *Agreed) CreateUser(ctx context.Context, u User) (int64, error) {
 	if err := u.check(); err != nil {
@@ -91,9 +94,10 @@ func (a *Agreed) CreateUser(ctx context.Context, u User) (int64, error) {
 		hash = sealField(a.seal, []byte(u.PasswordHash), passwordField(u.Name))
 	}
 	res, err := a.tx.ExecContext(ctx, `INSERT INTO users
-		(name, role, kind, password_hash, oidc_issuer, oidc_subject, disabled, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
-		u.Name, u.Role, u.Kind, hash, nullString(u.OIDCIssuer), nullString(u.OIDCSubject), micros(u.CreatedAt))
+		(name, role, kind, password_hash, oidc_issuer, oidc_subject, disabled, must_change_password, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+		u.Name, u.Role, u.Kind, hash, nullString(u.OIDCIssuer), nullString(u.OIDCSubject), u.MustChangePassword,
+		micros(u.CreatedAt))
 	if err != nil {
 		return 0, fmt.Errorf("store user %s: %w", u.Name, err)
 	}
@@ -118,8 +122,9 @@ func (a *Agreed) SetUserDisabled(ctx context.Context, id int64, disabled bool) e
 	return a.updateUser(ctx, id, "state", "UPDATE users SET disabled = ? WHERE id = ?", v)
 }
 
-// SetPasswordHash stores a new password hash for user id, a local or break-glass user.
-func (a *Agreed) SetPasswordHash(ctx context.Context, id int64, hash PasswordHash) error {
+// SetPasswordHash stores a new password hash for user id, a local or break-glass user. mustChange is true when an
+// admin set the password, and false when the user did.
+func (a *Agreed) SetPasswordHash(ctx context.Context, id int64, hash PasswordHash, mustChange bool) error {
 	if hash == "" {
 		return fmt.Errorf("user %d: the new password hash is empty", id)
 	}
@@ -131,11 +136,13 @@ func (a *Agreed) SetPasswordHash(ctx context.Context, id int64, hash PasswordHas
 		return fmt.Errorf("user %s logs in with OIDC and has no password in mirror", u.Name)
 	}
 	sealed := sealField(a.seal, []byte(hash), passwordField(u.Name))
-	return a.updateUser(ctx, id, "password", "UPDATE users SET password_hash = ? WHERE id = ?", sealed)
+	return a.updateUser(ctx, id, "password",
+		"UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?", sealed, mustChange)
 }
 
-func (a *Agreed) updateUser(ctx context.Context, id int64, what, query string, v any) error {
-	res, err := a.tx.ExecContext(ctx, query, v, id)
+// updateUser runs query with args and then id, and reports a missing user.
+func (a *Agreed) updateUser(ctx context.Context, id int64, what, query string, args ...any) error {
+	res, err := a.tx.ExecContext(ctx, query, append(args, id)...)
 	if err != nil {
 		return fmt.Errorf("store the %s of user %d: %w", what, id, err)
 	}
@@ -162,10 +169,12 @@ func (a *Agreed) EndSessions(ctx context.Context, id int64) (int64, error) {
 	return n, nil
 }
 
-// EnabledAdmins returns the number of enabled users with the role admin, the break-glass admin included.
+// EnabledAdmins returns the number of enabled users with the role admin, without the break-glass admin: it is for
+// emergencies, and an installation needs an admin for daily work.
 func (a *Agreed) EnabledAdmins(ctx context.Context) (int, error) {
 	var n int
-	err := a.tx.QueryRowContext(ctx, "SELECT count(*) FROM users WHERE role = 'admin' AND disabled = 0").Scan(&n)
+	err := a.tx.QueryRowContext(ctx,
+		"SELECT count(*) FROM users WHERE role = 'admin' AND disabled = 0 AND kind <> 'break-glass'").Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count the enabled admins: %w", err)
 	}
@@ -188,7 +197,8 @@ func (s *Store) UserByName(ctx context.Context, name string) (User, error) {
 	return readUser(ctx, s.db, s.seal, "name = ?", name)
 }
 
-const userColumns = `id, name, role, kind, password_hash, oidc_issuer, oidc_subject, disabled, created_at`
+const userColumns = `id, name, role, kind, password_hash, oidc_issuer, oidc_subject, disabled, must_change_password,
+	created_at`
 
 func readUser(ctx context.Context, q querier, seal cipher.AEAD, where string, key any) (User, error) {
 	row := q.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users WHERE "+where, key)
@@ -227,9 +237,9 @@ func scanUser(row interface{ Scan(...any) error }, seal cipher.AEAD) (User, erro
 	var u User
 	var hash []byte
 	var issuer, subject sql.NullString
-	var disabled int
+	var disabled, mustChange int
 	var created int64
-	err := row.Scan(&u.ID, &u.Name, &u.Role, &u.Kind, &hash, &issuer, &subject, &disabled, &created)
+	err := row.Scan(&u.ID, &u.Name, &u.Role, &u.Kind, &hash, &issuer, &subject, &disabled, &mustChange, &created)
 	if err != nil {
 		return User{}, err
 	}
@@ -242,6 +252,7 @@ func scanUser(row interface{ Scan(...any) error }, seal cipher.AEAD) (User, erro
 	}
 	u.OIDCIssuer, u.OIDCSubject = issuer.String, subject.String
 	u.Disabled = disabled != 0
+	u.MustChangePassword = mustChange != 0
 	u.CreatedAt = fromMicros(created)
 	return u, nil
 }

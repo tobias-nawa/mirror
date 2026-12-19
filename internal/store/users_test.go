@@ -150,6 +150,8 @@ func TestUserChanges(t *testing.T) {
 	id := createUser(t, s, localUser("alice", "admin"))
 	oidcID := createUser(t, s, User{Name: "bob", Role: "admin", Kind: UserOIDC, OIDCIssuer: "i", OIDCSubject: "s",
 		CreatedAt: created})
+	// The break-glass admin is not counted among the enabled admins.
+	createUser(t, s, User{Name: "glass", Role: "admin", Kind: UserBreakGlass, PasswordHash: "$g", CreatedAt: created})
 	if _, err := s.db.Exec("INSERT INTO sessions VALUES (x'"+strings.Repeat("ab", 32)+"', ?, 'user', 1, 2)",
 		id); err != nil {
 		t.Fatal(err)
@@ -158,7 +160,7 @@ func TestUserChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, err := s.User(ctx, id)
-	if err != nil || u.Role != "reader" || u.PasswordHash != "$new" {
+	if err != nil || u.Role != "reader" || u.PasswordHash != "$new" || !u.MustChangePassword {
 		t.Errorf("after the changes: %+v, %v", u, err)
 	}
 	refuseChanges(t, s, id, oidcID)
@@ -180,7 +182,7 @@ func applyChanges(ctx context.Context, a *Agreed, id, oidcID int64) error {
 	if err := a.SetUserRole(ctx, id, "reader"); err != nil {
 		return err
 	}
-	if err := a.SetPasswordHash(ctx, id, "$new"); err != nil {
+	if err := a.SetPasswordHash(ctx, id, "$new", true); err != nil {
 		return err
 	}
 	if n, err := a.EndSessions(ctx, id); err != nil || n != 1 {
@@ -199,10 +201,15 @@ func refuseChanges(t *testing.T, s *Store, id, oidcID int64) {
 		{"role of unknown user", func(ctx context.Context, a *Agreed) error { return a.SetUserRole(ctx, 99, "admin") },
 			"not found"},
 		{"unknown role", func(ctx context.Context, a *Agreed) error { return a.SetUserRole(ctx, id, "root") }, "CHECK"},
-		{"empty hash", func(ctx context.Context, a *Agreed) error { return a.SetPasswordHash(ctx, id, "") }, "empty"},
-		{"hash of OIDC user", func(ctx context.Context, a *Agreed) error { return a.SetPasswordHash(ctx, oidcID, "$x") },
+		{"empty hash", func(ctx context.Context, a *Agreed) error { return a.SetPasswordHash(ctx, id, "", false) }, "empty"},
+		{"hash of OIDC user", func(ctx context.Context, a *Agreed) error { return a.SetPasswordHash(ctx, oidcID, "$x", false) },
 			"OIDC"},
-		{"hash of unknown user", func(ctx context.Context, a *Agreed) error { return a.SetPasswordHash(ctx, 99, "$x") },
+		{"OIDC user must change", func(ctx context.Context, a *Agreed) error {
+			_, err := a.CreateUser(ctx, User{Name: "o2", Role: "reader", Kind: UserOIDC, OIDCIssuer: "i",
+				OIDCSubject: "s2", MustChangePassword: true, CreatedAt: created})
+			return err
+		}, "only a local account"},
+		{"hash of unknown user", func(ctx context.Context, a *Agreed) error { return a.SetPasswordHash(ctx, 99, "$x", false) },
 			"not found"},
 	} {
 		if err := write(s, c.fn); err == nil || !strings.Contains(err.Error(), c.want) {

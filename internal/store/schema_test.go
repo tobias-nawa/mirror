@@ -111,9 +111,9 @@ var fixture = []string{
 		"approved_at) VALUES ('npm-main', 'left-pad', '1.3.1', 'platform', 'fix', 100, 'bob', 'alice', 1)",
 	"INSERT INTO malware_releases (mirror, package, version, owner, reason, expires_at, released_by, released_at) " +
 		"VALUES ('npm-main', 'evil', '1.0.0', 'security', 'analysis', 100, 'alice', 1)",
-	"INSERT INTO users VALUES (1, 'alice', 'admin', 'local', x'01', NULL, NULL, 0, 1)",
-	"INSERT INTO users VALUES (2, 'bob', 'developer', 'oidc', NULL, 'https://idp.example', 'sub-bob', 0, 1)",
-	"INSERT INTO users VALUES (3, 'glass', 'admin', 'break-glass', x'01', NULL, NULL, 0, 1)",
+	insertUser + "(1, 'alice', 'admin', 'local', x'01', NULL, NULL, 0, 1)",
+	insertUser + "(2, 'bob', 'developer', 'oidc', NULL, 'https://idp.example', 'sub-bob', 0, 1)",
+	insertUser + "(3, 'glass', 'admin', 'break-glass', x'01', NULL, NULL, 0, 1)",
 	"INSERT INTO tokens (id, kind, name, owner_id, secret_sha256, created_by, created_at, expires_at, scopes_open) " +
 		"VALUES ('t1', 'pull', 'laptop', 2, " + blob1 + ", 'bob', 1, 100, 1)",
 	"INSERT INTO tokens (id, kind, name, owner_id, secret_sha256, created_by, created_at, expires_at, scopes_open) " +
@@ -224,14 +224,14 @@ func constraintCases() []struct{ name, stmt, want string } {
 			"VALUES ('npm-main', 'left-pad', '1.3.1', 'o', 'r', 200, 'bob', 'alice', 2)", "UNIQUE"},
 		{"release without owner", "INSERT INTO malware_releases (mirror, package, version, owner, reason, " +
 			"expires_at, released_by, released_at) VALUES ('npm-main', 'x', '1', '', 'r', 100, 'alice', 1)", "CHECK"},
-		{"name that differs in case", "INSERT INTO users VALUES (4, 'Alice', 'reader', 'local', x'01', NULL, NULL, " +
+		{"name that differs in case", insertUser + "(4, 'Alice', 'reader', 'local', x'01', NULL, NULL, " +
 			"0, 1)", "UNIQUE"},
-		{"unknown role", "INSERT INTO users VALUES (4, 'carol', 'root', 'local', x'01', NULL, NULL, 0, 1)", "CHECK"},
-		{"local user without password", "INSERT INTO users VALUES (4, 'carol', 'reader', 'local', NULL, NULL, " +
+		{"unknown role", insertUser + "(4, 'carol', 'root', 'local', x'01', NULL, NULL, 0, 1)", "CHECK"},
+		{"local user without password", insertUser + "(4, 'carol', 'reader', 'local', NULL, NULL, " +
 			"NULL, 0, 1)", "CHECK"},
-		{"OIDC user with password", "INSERT INTO users VALUES (4, 'carol', 'reader', 'oidc', x'01', 'https://i', " +
+		{"OIDC user with password", insertUser + "(4, 'carol', 'reader', 'oidc', x'01', 'https://i', " +
 			"'s', 0, 1)", "CHECK"},
-		{"second break-glass admin", "INSERT INTO users VALUES (4, 'glass2', 'admin', 'break-glass', x'01', NULL, " +
+		{"second break-glass admin", insertUser + "(4, 'glass2', 'admin', 'break-glass', x'01', NULL, " +
 			"NULL, 0, 1)", "UNIQUE"},
 		{"break-glass reader", "UPDATE users SET role = 'reader' WHERE id = 3", "CHECK"},
 		{"token secret of 31 bytes", "INSERT INTO tokens (id, kind, name, secret_sha256, created_by, created_at, " +
@@ -274,3 +274,7 @@ func constraintCases() []struct{ name, stmt, want string } {
 		{"setting changed by nobody", "INSERT INTO settings VALUES ('cache.mode', 'on', '', '', '', 1)", "CHECK"},
 	}...)
 }
+
+// insertUser names the columns of migration 1, so a row of the tests stays valid when a migration adds a column.
+const insertUser = "INSERT INTO users (id, name, role, kind, password_hash, oidc_issuer, oidc_subject, disabled, " +
+	"created_at) VALUES "

@@ -16,8 +16,9 @@ import (
 // another database.
 var ErrSealedField = errors.New("the sealed field does not open")
 
-// fieldKeyInfo names the use of the key that HKDF derives from the database key, so that a key derived later for
-// another use differs from it (RFC 5869, section 3.2).
+// fieldKeyInfo is the HKDF info label of the key for secret fields, "mirror store field seal v1". Each purpose of a
+// key derived from the database key has a label of its own, so two purposes never share a key (RFC 5869, section
+// 3.2).
 const fieldKeyInfo = "mirror store field seal v1"
 
 // sealVersion is the first byte of a sealed field. A later change of the key or the cipher gets a new byte, so an

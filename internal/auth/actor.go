@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -23,19 +24,34 @@ var (
 	ErrUnavailable = errors.New("credentials cannot be checked now")
 )
 
-// EndedError is the error for an expired or revoked token whose secret was right. It wraps ErrUnauthenticated.
+// End is how a token stopped working.
+type End int
+
+// The ends of a token.
+const (
+	Expired End = iota
+	Revoked
+	// Rotated is the end of the overlap after a rotation.
+	Rotated
+)
+
+// EndedError is the error for an expired, revoked, or rotated token whose secret was right. It wraps
+// ErrUnauthenticated.
 type EndedError struct {
-	Name    string
-	At      time.Time
-	Revoked bool
+	Name string
+	At   time.Time
+	End  End
 }
 
 func (e *EndedError) Error() string {
-	verb := "expired"
-	if e.Revoked {
-		verb = "was revoked"
+	day := e.At.UTC().Format(time.DateOnly)
+	switch e.End {
+	case Revoked:
+		return fmt.Sprintf("token %s was revoked on %s; create a new one", e.Name, day)
+	case Rotated:
+		return fmt.Sprintf("token %s was rotated and stopped working on %s; use the new token", e.Name, day)
 	}
-	return fmt.Sprintf("token %s %s on %s; create a new one", e.Name, verb, e.At.UTC().Format(time.DateOnly))
+	return fmt.Sprintf("token %s expired on %s; create a new one", e.Name, day)
 }
 
 // Unwrap returns ErrUnauthenticated.
@@ -48,6 +64,9 @@ type Person struct {
 	Role Role
 	// BreakGlass marks the break-glass admin.
 	BreakGlass bool
+	// MustChangePassword is set after a login with a password that an admin set: the login page asks for a new
+	// password before anything else.
+	MustChangePassword bool
 }
 
 // Credential is a valid token as a check sees it.
@@ -59,7 +78,6 @@ type Credential struct {
 	Owner  *Person
 	Scopes []Scope
 	// Mirrors limits a pull token to these mirrors; empty means every mirror.
-	// TODO(#27): the store keeps no list of mirrors per token yet, so every stored pull token is for every mirror.
 	Mirrors []string
 }
 
@@ -80,11 +98,12 @@ func LocalActor(osUser string) Actor { return Actor{local: osUser} }
 // tokenActor is a token that Authenticate checked.
 func tokenActor(c Credential) Actor { return Actor{token: &c} }
 
-// Name names the actor in actor columns and the audit log: user:<name>, token:<id>, or local:<user>.
+// Name names the actor in actor columns and the audit log by a stable id: user:<user id>, token:<token id>, or
+// local:<operating system user>. The audit view resolves the ids to names.
 func (a Actor) Name() string {
 	switch {
 	case a.person != nil:
-		return "user:" + a.person.Name
+		return "user:" + strconv.FormatInt(a.person.ID, 10)
 	case a.token != nil:
 		return "token:" + a.token.ID
 	case a.local != "":

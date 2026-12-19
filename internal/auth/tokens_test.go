@@ -5,6 +5,7 @@ package auth
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -146,7 +147,7 @@ func TestAuthenticateRefused(t *testing.T) {
 	f.clock.advance(day)
 	_, err := f.m.Authenticate(f.ctx, raw)
 	var ended *EndedError
-	if !errors.As(err, &ended) || ended.Revoked || !errors.Is(err, ErrUnauthenticated) ||
+	if !errors.As(err, &ended) || ended.End != Expired || !errors.Is(err, ErrUnauthenticated) ||
 		err.Error() != "token ci-runner-1 expired on 2026-12-02; create a new one" {
 		t.Errorf("expired token: %v", err)
 	}
@@ -188,7 +189,7 @@ func TestRevokeToken(t *testing.T) {
 		}
 		_, err := f.m.Authenticate(f.ctx, c.tk.Secret.Reveal())
 		var ended *EndedError
-		if !errors.As(err, &ended) || !ended.Revoked || !strings.Contains(err.Error(), "was revoked on 2026-12-01") {
+		if !errors.As(err, &ended) || ended.End != Revoked || !strings.Contains(err.Error(), "was revoked on 2026-12-01") {
 			t.Errorf("revoked token %s: %v", c.tk.Name, err)
 		}
 	}
@@ -213,7 +214,7 @@ func TestRotateRefused(t *testing.T) {
 		{"developer rotates a machine token", dev, machine.ID, ErrForbidden},
 		{"unknown token", dev, "nope", store.ErrNotFound},
 	} {
-		if _, err := f.m.RotateToken(f.ctx, c.by, c.id, false); !errors.Is(err, c.want) {
+		if _, err := f.m.RotateToken(f.ctx, c.by, c.id); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", c.name, err, c.want)
 		}
 	}
@@ -223,21 +224,18 @@ func TestRotateRefused(t *testing.T) {
 // new one keeps working.
 func TestRotationWindow(t *testing.T) {
 	f := newFixture(t)
-	dev := PersonActor(f.user(t, "dev", Developer))
-	personal := f.token(t, dev, TokenRequest{Kind: PullToken, Lifetime: 10 * day})
+	devPerson := f.user(t, "dev", Developer)
+	dev, devID := PersonActor(devPerson), devPerson.ID
+	personal := f.token(t, dev, TokenRequest{Kind: PullToken, Lifetime: 10 * day, Mirrors: []string{"npm-main"}})
 	f.clock.advance(time.Hour)
-	next, err := f.m.RotateToken(f.ctx, dev, personal.ID, false)
+	next, err := f.m.RotateToken(f.ctx, dev, personal.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.Name != personal.Name || next.ID == personal.ID || !next.ExpiresAt.Equal(f.clock.t.Add(10*day)) {
-		t.Errorf("successor = %+v", next)
+	checkSuccessor(t, f, personal, next, devID)
+	if _, err := f.m.RotateToken(f.ctx, dev, personal.ID); err == nil {
+		t.Error("a rotated token was rotated again")
 	}
-	stored, err := f.st.Token(f.ctx, next.ID)
-	if err != nil || stored.RotatedFrom != personal.ID || stored.CreatedBy != "user:dev" {
-		t.Errorf("stored successor = %+v, %v", stored, err)
-	}
-	refuseRotated(t, f, dev, personal.ID)
 	f.clock.advance(24*time.Hour - time.Microsecond)
 	for _, tk := range []IssuedToken{personal, next} {
 		if _, err := f.m.Authenticate(f.ctx, tk.Secret.Reveal()); err != nil {
@@ -246,7 +244,8 @@ func TestRotationWindow(t *testing.T) {
 	}
 	f.clock.advance(time.Microsecond)
 	var ended *EndedError
-	if _, err := f.m.Authenticate(f.ctx, personal.Secret.Reveal()); !errors.As(err, &ended) || !ended.Revoked {
+	if _, err := f.m.Authenticate(f.ctx, personal.Secret.Reveal()); !errors.As(err, &ended) || ended.End != Rotated ||
+		!strings.Contains(err.Error(), "was rotated and stopped working on 2026-12-02") {
 		t.Errorf("old token after the overlap: %v", err)
 	}
 	if _, err := f.m.Authenticate(f.ctx, next.Secret.Reveal()); err != nil {
@@ -254,32 +253,37 @@ func TestRotationWindow(t *testing.T) {
 	}
 }
 
-// refuseRotated checks that the rotated token id is not rotated again, and that its end cannot move.
-func refuseRotated(t *testing.T, f *fixture, by Actor, id string) {
+// checkSuccessor checks that next took over name, lifetime, and mirrors of personal, and names its creator by id.
+func checkSuccessor(t *testing.T, f *fixture, personal, next IssuedToken, devID int64) {
 	t.Helper()
-	if _, err := f.m.RotateToken(f.ctx, by, id, false); err == nil {
-		t.Error("a rotated token was rotated again")
+	if next.Name != personal.Name || next.ID == personal.ID || !next.ExpiresAt.Equal(f.clock.t.Add(10*day)) {
+		t.Errorf("successor = %+v", next)
 	}
-	if err := f.m.RevokeToken(f.ctx, by, id); !errors.Is(err, store.ErrRevoked) ||
-		!strings.Contains(err.Error(), "stops working at") {
-		t.Errorf("revoke during the overlap: %v", err)
+	stored, err := f.st.Token(f.ctx, next.ID)
+	if err != nil || stored.RotatedFrom != personal.ID || stored.CreatedBy != fmt.Sprintf("user:%d", devID) ||
+		!slices.Equal(stored.Mirrors, []string{"npm-main"}) {
+		t.Errorf("stored successor = %+v, %v", stored, err)
 	}
 }
 
-// TestRotateMachineToken: an admin and the operator rotate a machine token; endOldNow stops the old one at once.
+// TestRotateMachineToken: an admin and the operator rotate a machine token, and a revocation during the overlap
+// stops the old one at once.
 func TestRotateMachineToken(t *testing.T) {
 	f := newFixture(t)
 	admin := PersonActor(f.user(t, "admin", Admin))
 	machine := f.token(t, admin, TokenRequest{Kind: APIToken, Machine: true, Scopes: []Scope{StatusRead}})
-	m2, err := f.m.RotateToken(f.ctx, admin, machine.ID, true)
+	m2, err := f.m.RotateToken(f.ctx, admin, machine.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ended *EndedError
-	if _, err := f.m.Authenticate(f.ctx, machine.Secret.Reveal()); !errors.As(err, &ended) {
-		t.Errorf("old machine token after a rotation that ends it now: %v", err)
+	if err := f.m.RevokeToken(f.ctx, admin, machine.ID); err != nil {
+		t.Fatalf("revoke during the overlap: %v", err)
 	}
-	if _, err := f.m.RotateToken(f.ctx, f.root, m2.ID, false); err != nil {
+	var ended *EndedError
+	if _, err := f.m.Authenticate(f.ctx, machine.Secret.Reveal()); !errors.As(err, &ended) || ended.End != Revoked {
+		t.Errorf("old machine token revoked during the overlap: %v", err)
+	}
+	if _, err := f.m.RotateToken(f.ctx, f.root, m2.ID); err != nil {
 		t.Errorf("operator rotates a machine token: %v", err)
 	}
 }
@@ -294,7 +298,7 @@ func TestRotateRefusedState(t *testing.T) {
 		t.Fatal(err)
 	}
 	lowered := PersonActor(Person{ID: sec.ID, Name: sec.Name, Role: Developer})
-	if _, err := f.m.RotateToken(f.ctx, lowered, tk.ID, false); !errors.Is(err, ErrForbidden) {
+	if _, err := f.m.RotateToken(f.ctx, lowered, tk.ID); !errors.Is(err, ErrForbidden) {
 		t.Errorf("rotation beyond the role: %v", err)
 	}
 	a, err := f.m.Authenticate(f.ctx, tk.Secret.Reveal())
@@ -302,7 +306,7 @@ func TestRotateRefusedState(t *testing.T) {
 		t.Errorf("a personal token does more than its owner's role now: %v", err)
 	}
 	f.clock.advance(day)
-	if _, err := f.m.RotateToken(f.ctx, lowered, tk.ID, false); err == nil ||
+	if _, err := f.m.RotateToken(f.ctx, lowered, tk.ID); err == nil ||
 		!strings.Contains(err.Error(), "expired") {
 		t.Errorf("rotation of an expired token: %v", err)
 	}

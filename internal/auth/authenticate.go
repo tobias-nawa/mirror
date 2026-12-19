@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/store"
 )
@@ -40,13 +41,10 @@ func (m *Manager) Authenticate(ctx context.Context, raw string) (Actor, error) {
 		return Actor{}, ErrUnauthenticated
 	}
 	now := m.now()
-	if !t.RevokedAt.IsZero() && !now.Before(t.RevokedAt) {
-		return Actor{}, &EndedError{Name: t.Name, At: t.RevokedAt, Revoked: true}
+	if err := ended(t, now); err != nil {
+		return Actor{}, err
 	}
-	if !now.Before(t.ExpiresAt) {
-		return Actor{}, &EndedError{Name: t.Name, At: t.ExpiresAt}
-	}
-	c := Credential{ID: t.ID, Name: t.Name, Kind: TokenKind(t.Kind)}
+	c := Credential{ID: t.ID, Name: t.Name, Kind: TokenKind(t.Kind), Mirrors: t.Mirrors}
 	if c.Scopes, err = parseScopes(t.Name, t.Scopes); err != nil {
 		return Actor{}, err
 	}
@@ -58,6 +56,19 @@ func (m *Manager) Authenticate(ctx context.Context, raw string) (Actor, error) {
 		c.Owner = &owner
 	}
 	return tokenActor(c), nil
+}
+
+// ended returns an *EndedError when t is revoked, past the overlap of its rotation, or expired at now.
+func ended(t store.Token, now time.Time) error {
+	switch {
+	case !t.RevokedAt.IsZero() && !now.Before(t.RevokedAt):
+		return &EndedError{Name: t.Name, At: t.RevokedAt, End: Revoked}
+	case !t.GraceUntil.IsZero() && !now.Before(t.GraceUntil) && now.Before(t.ExpiresAt):
+		return &EndedError{Name: t.Name, At: t.GraceUntil, End: Rotated}
+	case !now.Before(t.ExpiresAt):
+		return &EndedError{Name: t.Name, At: t.ExpiresAt, End: Expired}
+	}
+	return nil
 }
 
 // owner returns the owner of the personal token t as the owner is now.

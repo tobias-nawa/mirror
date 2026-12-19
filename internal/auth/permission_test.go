@@ -179,7 +179,7 @@ func TestActorNames(t *testing.T) {
 		actor Actor
 		want  string
 	}{
-		{PersonActor(owner), "user:alice"},
+		{PersonActor(owner), "user:7"},
 		{tok, "token:tok1"},
 		{LocalActor("root"), "local:root"},
 		{Actor{}, ""},

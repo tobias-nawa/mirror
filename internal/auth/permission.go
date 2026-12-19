@@ -40,9 +40,6 @@ func ParseRole(s string) (Role, error) {
 type Scope string
 
 // The scopes.
-//
-// TODO(#27): migration 1 does not list alerts.write in token_scopes, so a token with it fails to store until a
-// migration adds it.
 const (
 	Pull              Scope = "pull"
 	PackagesRead      Scope = "packages.read"

@@ -32,10 +32,10 @@ type NewUser struct {
 }
 
 // CreateUser creates a local account and returns its id. It needs users.write: a logged-in admin or an operator on
-// the host, who also creates the first admin.
+// the host, who also creates the first admin. The user changes the password at the next login, because someone else
+// picked it; only the first admin, made before any admin exists, keeps the password it was created with.
 //
-// TODO(#27): the setup wizard with the setup code, and the one-time password that has to be changed at the next
-// login, which needs a column of its own.
+// TODO(#27): the setup wizard with the setup code.
 func (m *Manager) CreateUser(ctx context.Context, by Actor, u NewUser) (int64, error) {
 	if err := Allow(by, UsersWrite, ""); err != nil {
 		return 0, err
@@ -58,11 +58,49 @@ func (m *Manager) CreateUser(ctx context.Context, by Actor, u NewUser) (int64, e
 	}
 	var id int64
 	err = m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
+		admins, err := a.EnabledAdmins(ctx)
+		if err != nil {
+			return err
+		}
 		id, err = a.CreateUser(ctx, store.User{Name: u.Name, Role: string(u.Role), Kind: store.UserLocal,
-			PasswordHash: store.PasswordHash(hash), CreatedAt: m.now()})
+			PasswordHash: store.PasswordHash(hash), MustChangePassword: admins > 0, CreatedAt: m.now()})
 		return err
 	})
 	return id, err
+}
+
+// ResetPassword sets a password for local user id that the user has to change at the next login, and ends the
+// user's sessions. It needs users.write. Mirror sends no reset mail; the admin hands the password over. A user
+// changes their own password with ChangePassword.
+func (m *Manager) ResetPassword(ctx context.Context, by Actor, id int64, password string) error {
+	if err := Allow(by, UsersWrite, ""); err != nil {
+		return err
+	}
+	if p, ok := by.Person(); ok && p.ID == id {
+		return fmt.Errorf("%w: change your own password with the current one", ErrForbidden)
+	}
+	u, err := m.st.User(ctx, id)
+	if err != nil {
+		return err
+	}
+	if u.Kind != store.UserLocal {
+		return fmt.Errorf("user %s is not a local account; only a local account has a password that a person picks",
+			u.Name)
+	}
+	if err := checkPassword(password, u.Name, m.set.PasswordMinLength); err != nil {
+		return err
+	}
+	hash, err := hashPassword(m.random, password, m.params)
+	if err != nil {
+		return err
+	}
+	return m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
+		if err := a.SetPasswordHash(ctx, id, store.PasswordHash(hash), true); err != nil {
+			return err
+		}
+		_, err := a.EndSessions(ctx, id)
+		return err
+	})
 }
 
 // CreateBreakGlass creates the break-glass admin and returns its secret, which is shown once. It needs auth.write.
@@ -103,7 +141,7 @@ func (m *Manager) RotateBreakGlass(ctx context.Context, by Actor) (Secret, error
 		return Secret{}, err
 	}
 	err = m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
-		if err := a.SetPasswordHash(ctx, u.ID, store.PasswordHash(hash)); err != nil {
+		if err := a.SetPasswordHash(ctx, u.ID, store.PasswordHash(hash), false); err != nil {
 			return err
 		}
 		_, err := a.EndSessions(ctx, u.ID)
@@ -143,7 +181,7 @@ func (m *Manager) SetDisabled(ctx context.Context, by Actor, id int64, disabled 
 		if err != nil {
 			return err
 		}
-		if disabled && u.Role == string(Admin) && !u.Disabled {
+		if disabled && u.Role == string(Admin) && !u.Disabled && u.Kind != store.UserBreakGlass {
 			if err := lastAdminCheck(ctx, a, u.Name); err != nil {
 				return err
 			}
@@ -195,6 +233,8 @@ func (m *Manager) SetRole(ctx context.Context, by Actor, id int64, role Role) er
 	})
 }
 
+// lastAdminCheck refuses a change that leaves no enabled admin besides the break-glass admin: the break-glass
+// account is for emergencies, and daily work needs an ordinary admin.
 func lastAdminCheck(ctx context.Context, a *store.Agreed, name string) error {
 	n, err := a.EnabledAdmins(ctx)
 	if err != nil {
