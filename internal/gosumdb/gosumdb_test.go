@@ -70,7 +70,7 @@ type setup struct {
 	logs   *logBuffer
 }
 
-func newSetup(t *testing.T) setup {
+func newSetup(t testing.TB) setup {
 	t.Helper()
 	s := setup{ed: ed25519Key(t), ml: mldsaKeyPair(t), logs: &logBuffer{}}
 	s.f = newFakeDB(t, s.ed, s.ml)

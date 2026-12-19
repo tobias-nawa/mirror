@@ -33,7 +33,7 @@ type keyPair struct {
 }
 
 // ed25519Key returns a new Ed25519 key of the fake database.
-func ed25519Key(t *testing.T) keyPair {
+func ed25519Key(t testing.TB) keyPair {
 	t.Helper()
 	skey, vkey, err := note.GenerateKey(rand.Reader, testName)
 	if err != nil {
@@ -49,7 +49,7 @@ func ed25519Key(t *testing.T) keyPair {
 // mldsaKeyPair returns a new ML-DSA-44 key of the fake database. note has no exported generator for it, so the key
 // is encoded here as note encodes it: algorithm byte 6, then the public key or the seed; the key hash is the first
 // four bytes of SHA-256 over the name, a line feed, and the encoded public key.
-func mldsaKeyPair(t *testing.T) keyPair {
+func mldsaKeyPair(t testing.TB) keyPair {
 	t.Helper()
 	seed := make([]byte, mldsa.PrivateKeySize)
 	if _, err := rand.Read(seed); err != nil {
@@ -75,7 +75,7 @@ func mldsaKeyPair(t *testing.T) keyPair {
 // fakeDB is a checksum database that serves lookups and tiles (https://go.dev/design/25530-sumdb). Its log only
 // grows. A module version can get a second record; a lookup returns the last one.
 type fakeDB struct {
-	t       *testing.T
+	t       testing.TB
 	signers []note.Signer
 	srv     *httptest.Server
 
@@ -95,7 +95,7 @@ type fakeDB struct {
 	requests atomic.Int32
 }
 
-func newFakeDB(t *testing.T, keys ...keyPair) *fakeDB {
+func newFakeDB(t testing.TB, keys ...keyPair) *fakeDB {
 	t.Helper()
 	f := &fakeDB{t: t, byKey: map[string]int64{}}
 	for _, k := range keys {
