@@ -86,7 +86,7 @@ func TestDenyEntryIsNormalized(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			l, in := baseCase()
-			l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: tt.norm, VersionKey: version.SemVerKey,
+			l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: tt.norm, DenyKey: version.SemVerKey, ExactKey: version.SemVerKey,
 				Deny: []Entry{{Package: tt.entry, Version: tt.version, Reason: "incident"}}}
 			p, err := Merge(l)
 			if !errors.Is(err, tt.wantErr) {
@@ -128,7 +128,7 @@ func TestPackageCooldownIsNormalized(t *testing.T) {
 // A deny entry Foo_Bar blocks the crate foo-bar, and two package levels for one crate are a duplicate.
 func TestCargoNames(t *testing.T) {
 	l, in := baseCase()
-	l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeCargo, VersionKey: version.SemVerKey,
+	l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeCargo, DenyKey: version.SemVerKey, ExactKey: version.SemVerKey,
 		Deny: []Entry{{Package: "Foo_Bar", Reason: "incident"}}}
 	p, err := Merge(l)
 	if err != nil {

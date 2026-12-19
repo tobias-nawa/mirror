@@ -11,12 +11,15 @@ import (
 
 // VersionKey maps a version to the one form that the package type compares, so that two spellings of one version
 // meet one entry. It returns an error for a version the package type refuses, so an entry that could never match
-// stops the policy from loading. The core passes the rule of each package type from the version package:
-// PEP440Key for PyPI, where "1.0" and "1.0.0" are one version (https://peps.python.org/pep-0440/#version-matching),
-// SemVerKey for npm, and GoKey for Go modules.
+// stops the policy from loading. The core passes the rules of each package type from the version package. Where
+// the key is the version the client resolves, one function is both the deny key and the exact key: PEP440Key for
+// PyPI, where "1.0" and "1.0.0" are one version (https://peps.python.org/pep-0440/#version-matching), SemVerKey
+// for npm and Cargo, NuGetKey for NuGet, and GoKey for Go modules. Maven resolves a version by the string in its
+// repository path, so its exact key is MavenExact, and its deny key MavenKey joins the spellings Maven orders
+// alike.
 type VersionKey func(version string) (string, error)
 
-var errNoVersionKey = errors.New("the package type has no version key")
+var errNoVersionKey = errors.New("the package type has no deny key or no exact key")
 
 // collectVersion turns one version of an entry or a grant into its key and adds its error to errs. An empty version
 // stays empty: an entry without one names every version, and validate refuses a grant without one. A "*" gets its

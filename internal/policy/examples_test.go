@@ -38,7 +38,8 @@ func npmType() TypeLayer {
 	return TypeLayer{
 		Kind:              TypeNPM,
 		Normalize:         NormalizeNPM,
-		VersionKey:        version.SemVerKey,
+		DenyKey:           version.SemVerKey,
+		ExactKey:          version.SemVerKey,
 		PrivateNamespaces: []string{"@acme/*"},
 		Deny:              []Entry{{Package: "event-stream", Version: "3.3.6", Reason: "incident"}},
 		Allow:             []Entry{{Package: "typescript", Reason: "trusted publisher"}},
@@ -58,7 +59,7 @@ func exampleLayers(mirror string) Layers {
 	case "go-main":
 		l.Type = goType()
 	case "pypi-html":
-		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizePyPI, VersionKey: version.PEP440Key}
+		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizePyPI, DenyKey: version.PEP440Key, ExactKey: version.PEP440Key}
 	case "oci-main":
 		l.Type = ociType()
 	}
@@ -66,7 +67,7 @@ func exampleLayers(mirror string) Layers {
 }
 
 func goType() TypeLayer {
-	return TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact, VersionKey: version.GoKey}
+	return TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact, DenyKey: version.GoKey, ExactKey: version.GoKey}
 }
 
 // ociTag stands in for the version key of OCI, which its adapter brings: a tag as the distribution specification
@@ -80,7 +81,7 @@ func ociType() TypeLayer {
 		}
 		return v, nil
 	}
-	return TypeLayer{Kind: TypeWithoutCooldown, Normalize: NormalizeExact, VersionKey: key}
+	return TypeLayer{Kind: TypeWithoutCooldown, Normalize: NormalizeExact, DenyKey: key, ExactKey: key}
 }
 
 type example struct {
