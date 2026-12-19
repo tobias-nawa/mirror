@@ -9,6 +9,7 @@ import (
 	"net/netip"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/repoapi"
 )
@@ -22,9 +23,8 @@ var (
 )
 
 // Authenticator checks the tokens of the repository port. The core calls it on every request, also on a mirror
-// that serves pulls without a token when the client sent one.
-//
-// TODO(#27): internal/auth implements it.
+// that serves pulls without a token when the client sent one. Tokens implements it on internal/auth; the tests
+// use a fake.
 type Authenticator interface {
 	// Authenticate checks a token as the client sent it: as a bearer token, as the password of Basic
 	// authentication, or bare. It returns ErrUnauthenticated for a token that is not valid.
@@ -37,6 +37,8 @@ type Authenticator interface {
 type Caller struct {
 	// TokenID is the id of the token, never the token: the audit log names the actor as token:<id>.
 	TokenID string
+	// actor is the checked token as internal/auth sees it; zero for a Caller that Tokens did not make.
+	actor auth.Actor
 }
 
 // caller is who sent a request, as the audit log names it.

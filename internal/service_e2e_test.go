@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
@@ -145,23 +146,6 @@ type e2e struct {
 	token   string
 }
 
-// e2eAuth knows one token, which may pull from the mirror "main".
-type e2eAuth struct{ token string }
-
-func (a e2eAuth) Authenticate(_ context.Context, token string) (service.Caller, error) {
-	if token != a.token {
-		return service.Caller{}, service.ErrUnauthenticated
-	}
-	return service.Caller{TokenID: "t1"}, nil
-}
-
-func (a e2eAuth) MayPull(_ context.Context, who service.Caller, mirror string) error {
-	if who.TokenID == "t1" && mirror == "main" {
-		return nil
-	}
-	return service.ErrForbidden
-}
-
 // e2eFeed lists no version, read an hour ago.
 type e2eFeed struct{}
 
@@ -171,7 +155,7 @@ func (e2eFeed) Lookup(context.Context, string, string, string) (policy.Feed, err
 
 func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings)) *e2e {
 	t.Helper()
-	e := &e2e{t: t, typ: typ, w: w, up: newFakeUpstream(t), token: strings.Repeat("e2e", 4)}
+	e := &e2e{t: t, typ: typ, w: w, up: newFakeUpstream(t)}
 	var h http.Handler
 	e.port = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { h.ServeHTTP(rw, r) }))
 	t.Cleanup(e.port.Close)
@@ -207,7 +191,19 @@ func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings))
 	if err != nil {
 		t.Fatal(err)
 	}
-	core, err := service.New(service.Options{Settings: s, Store: st, Blobs: bs, Audit: log, Auth: e2eAuth{e.token},
+	// A machine pull token for the mirror, created as an operator on the host does it.
+	accounts, err := auth.NewManager(st, auth.DefaultSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := accounts.CreateToken(context.Background(), auth.LocalActor("root"), auth.TokenRequest{
+		Kind: auth.PullToken, Name: "ci", Machine: true, Mirrors: []string{"main"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.token = tk.Secret.Reveal()
+	core, err := service.New(service.Options{Settings: s, Store: st, Blobs: bs, Audit: log,
+		Auth: service.NewTokens(accounts),
 		Feed: e2eFeed{}, Upstreams: map[string]service.Doer{"main": e.up.Client()},
 		Now: func() time.Time { return e2eNow }, Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {

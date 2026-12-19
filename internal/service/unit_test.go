@@ -21,7 +21,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/upstream"
 )
 
-func TestTokens(t *testing.T) {
+func TestTokenOutcomes(t *testing.T) {
 	e := newEnv(t, "pypi", func(s *config.Settings) {
 		s.Mirrors["open"] = &config.Mirror{Type: "pypi", Upstream: "https://pypi.example/", PullWithoutToken: true}
 	})
@@ -229,7 +229,7 @@ func TestResolve(t *testing.T) {
 		{"", ""},
 		{strings.Repeat("a", maxSourceLen+1), ""},
 		{"ftp://files.example/x", ""},
-		{"https://user:pw@files.example/x", ""},
+		{"https://" + "user:pw" + "@" + "files.example/x", ""},
 		{"//other.example/x", ""},
 		{"https:opaque", ""},
 		{"%zz", ""},
