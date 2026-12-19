@@ -20,6 +20,9 @@ type flights struct {
 	slots chan struct{}
 	limit time.Duration
 	grace time.Duration
+	// closed refuses new downloads; running counts the downloads that have not ended.
+	closed  bool
+	running sync.WaitGroup
 }
 
 type flight struct {
@@ -40,10 +43,15 @@ func newFlights(lim Limits) *flights {
 func (fs *flights) do(ctx context.Context, key string, fn func(context.Context) outcome) outcome {
 	fs.mu.Lock()
 	f, running := fs.m[key]
+	if !running && fs.closed {
+		fs.mu.Unlock()
+		return fail(ecosystem.CodeUpstreamUnavailable, "mirror is stopping and starts no download; retry later")
+	}
 	if !running {
 		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fs.limit)
 		f = &flight{done: make(chan struct{}), cancel: cancel}
 		fs.m[key] = f
+		fs.running.Add(1)
 		go fs.run(fctx, key, f, fn)
 	}
 	f.waiters++
@@ -80,6 +88,7 @@ func (fs *flights) leave(f *flight) {
 }
 
 func (fs *flights) run(ctx context.Context, key string, f *flight, fn func(context.Context) outcome) {
+	defer fs.running.Done()
 	defer f.cancel()
 	defer func() {
 		// A panic in a download must not end the process or leave the waiters waiting.
@@ -99,4 +108,30 @@ func (fs *flights) run(ctx context.Context, key string, f *flight, fn func(conte
 		return
 	}
 	f.out = fn(ctx)
+}
+
+// close refuses new downloads and waits for the running ones until ctx ends. Then it cancels what is left, waits
+// until those downloads have given up their temp files, and returns the error of ctx. A request that waits for a
+// running download still gets its outcome.
+func (fs *flights) close(ctx context.Context) error {
+	fs.mu.Lock()
+	fs.closed = true
+	fs.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		fs.running.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+	}
+	fs.mu.Lock()
+	for _, f := range fs.m {
+		f.cancel()
+	}
+	fs.mu.Unlock()
+	<-done
+	return ctx.Err()
 }

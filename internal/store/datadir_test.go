@@ -39,10 +39,8 @@ func TestOpenDataFolderBelowFile(t *testing.T) {
 	base := tempDir(t)
 	keyFile := writeKey(t, base, "database.key")
 	_, err := Open(filepath.Join(keyFile, "db", "mirror.db"), keyFile, testOptions)
-	if err == nil || !strings.Contains(err.Error(), "create the folder of database file mirror.db") {
-		t.Fatalf("Open below a file: %v, want a refusal to create the folder", err)
-	}
-	if strings.Contains(err.Error(), base) {
-		t.Errorf("the error %q shows the folder", err)
+	want := "create the folder " + filepath.Join(keyFile, "db") + " of database file mirror.db"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Open below a file: %v, want a refusal to create the folder, named in full", err)
 	}
 }

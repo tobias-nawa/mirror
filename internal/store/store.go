@@ -211,6 +211,14 @@ func (s *Store) check(name string) error {
 	return nil
 }
 
+// Ping reports whether the database answers. It fails after Close.
+func (s *Store) Ping(ctx context.Context) error {
+	if err := s.db.PingContext(ctx); err != nil {
+		return fmt.Errorf("database file %s: %w", s.name, err)
+	}
+	return nil
+}
+
 // Close closes the database and then removes the key from the process.
 func (s *Store) Close() error {
 	dbErr := s.db.Close()
@@ -224,16 +232,18 @@ func (s *Store) Close() error {
 func privateDir(path string) error {
 	name := filepath.Base(path)
 	dir := filepath.Dir(path)
+	// The folder is named in full: the operator chose it, and the fix is a command on that folder. Its parents are
+	// not checked; a missing one is created private.
 	if err := fileperm.MkdirAll(dir); err != nil {
-		return fmt.Errorf("create the folder of database file %s: %w", name, pathless(err))
+		return fmt.Errorf("create the folder %s of database file %s: %w", dir, name, pathless(err))
 	}
 	d, err := os.Open(dir)
 	if err != nil {
-		return fmt.Errorf("open the folder of database file %s: %w", name, pathless(err))
+		return fmt.Errorf("open the folder %s of database file %s: %w", dir, name, pathless(err))
 	}
 	defer func() { _ = d.Close() }()
 	if err := fileperm.CheckDir(d); err != nil {
-		return fmt.Errorf("folder of database file %s: %w", name, err)
+		return fmt.Errorf("folder %s of database file %s: %w", dir, name, err)
 	}
 	return nil
 }
