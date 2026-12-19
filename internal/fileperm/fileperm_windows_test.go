@@ -137,31 +137,51 @@ func TestCheckInherited(t *testing.T) {
 	}
 }
 
-// TestCheckTempDir checks a file with the access list that the temp folder of the test gives it, and logs that list:
-// on a usual Windows the folder is in the profile of the user and gives access to the user, SYSTEM, and
-// Administrators only. If the list lets Users, Everyone, or Authenticated Users read, the check must refuse it.
+// TestCheckTempDir checks a file with the access list that the temp folder of the test gives it. On a usual Windows,
+// and on the CI runner, the folder is in the profile of the user and gives access to the user, SYSTEM, and
+// Administrators only, so the test fails when the list names any other account, and Check must accept the file.
 func TestCheckTempDir(t *testing.T) {
+	user := userSID(t)
 	dir := t.TempDir()
 	p := filepath.Join(dir, "default.key")
 	writeFile(t, p)
 	text := sddlOf(t, p)
 	t.Logf("SDDL of a file in the temp folder: %s", text)
-	err := checkPath(t, p)
-	t.Logf("Check: %v", err)
 	_, dacl, _ := strings.Cut(text, "D:")
-	entries, perr := parseDACL("D:" + dacl)
-	if perr != nil {
-		t.Fatalf("parseDACL: %v", perr)
+	entries, err := parseDACL("D:" + dacl)
+	if err != nil {
+		t.Fatalf("parseDACL: %v", err)
 	}
 	for _, e := range entries {
-		if e.typ == "A" && (e.sid == "BU" || e.sid == "WD" || e.sid == "AU") && !errors.Is(err, ErrNotPrivate) {
-			t.Errorf("the list gives %s access, and Check returns %v", e.sid, err)
+		if e.typ != "D" && e.sid != "SY" && e.sid != "BA" && e.sid != user {
+			t.Errorf("the temp folder gives %s an entry of type %s", e.sid, e.typ)
 		}
+	}
+	if err := checkPath(t, p); err != nil {
+		t.Errorf("Check of a file in the temp folder: %v", err)
 	}
 	created := filepath.Join(dir, "created.key")
 	mustCreate(t, created)
 	if err := checkPath(t, created); err != nil {
 		t.Errorf("Check of a created file in the temp folder: %v", err)
+	}
+}
+
+// TestCreateDanglingLink puts a link to a missing file at the path. Create must refuse it and must not create the
+// target, which could be in a folder of another account.
+func TestCreateDanglingLink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.key")
+	link := filepath.Join(dir, "link.key")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("cannot create a symbolic link:", err)
+	}
+	if f, err := Create(link); err == nil {
+		f.Close()
+		t.Fatal("Create through a dangling link succeeded")
+	}
+	if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Create made the target of the link: %v", err)
 	}
 }
 

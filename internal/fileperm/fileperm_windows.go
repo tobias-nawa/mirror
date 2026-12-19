@@ -162,7 +162,9 @@ const protectedDACL = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;%s)"
 
 // Create creates a new file for reading and writing with the access list protectedDACL, set by the call that
 // creates the file, so no other account can open it between the create and a later change of the list. It fails
-// with fs.ErrExist when the name exists.
+// with fs.ErrExist when the name exists. FILE_FLAG_OPEN_REPARSE_POINT keeps the call from following a link at the
+// path, as os.OpenFile does for O_CREATE|O_EXCL (src/syscall/syscall_windows.go in Go 1.27), so a dangling link
+// cannot make it create a file elsewhere.
 func Create(path string) (*os.File, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
@@ -182,7 +184,8 @@ func Create(path string) (*os.File, error) {
 		SecurityDescriptor: sd,
 	}
 	h, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, &sa, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, &sa, windows.CREATE_NEW,
+		windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
