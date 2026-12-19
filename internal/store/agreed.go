@@ -33,7 +33,9 @@ type Agreed struct {
 // WriteAgreed runs fn in one transaction and commits it when fn returns nil. When fn returns an error, nothing fn
 // wrote stays, and WriteAgreed returns that error.
 func (s *Store) WriteAgreed(ctx context.Context, fn func(*Agreed) error) error {
-	return s.inTx(ctx, "a change of agreed state", func(tx *sql.Tx) error { return fn(&Agreed{tx: tx, seal: s.seal}) })
+	return s.inTx(ctx, "a change of agreed state", func(tx *sql.Tx) error {
+		return fn(&Agreed{tx: tx, seal: s.seal})
+	})
 }
 
 // AuditLog appends to the audit log in the transaction of a, so a change of agreed state and its audit log entry

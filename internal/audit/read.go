@@ -5,10 +5,8 @@ package audit
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/netip"
 	"strings"
 	"time"
@@ -18,16 +16,6 @@ import (
 
 // ErrFilter means a filter of a read is not valid. The message names the field for the screen.
 var ErrFilter = errors.New("filter")
-
-// ErrExportTooLarge means more entries match the filter of an export than ExportLimit. Export writes nothing.
-var ErrExportTooLarge = errors.New("the export is too large")
-
-// ExportLimit is the most entries of one export. A line has at most about 25 KiB (MaxDetails and the other field
-// limits), so an export stays below about 25 GB; an operator exports a longer time in parts.
-const ExportLimit = 1_000_000
-
-// exportLimit is ExportLimit; the tests lower it.
-var exportLimit = ExportLimit
 
 // PageSize is the number of entries of a page when Query is given no size (docs/screens/audit-log.md).
 const PageSize = 100
@@ -125,85 +113,4 @@ func (l *Log) Query(ctx context.Context, f Filter, c Cursor, size int) (Page, er
 		}
 	}
 	return p, nil
-}
-
-// Export writes the entries that f selects to w as JSON Lines, the oldest first: one Entry in its JSON form per
-// line. It ends at the newest entry that existed when it started, and it writes nothing when more than ExportLimit
-// entries match. It reads in pages, so that writes go on during a long export. It returns the number of entries
-// written.
-func (l *Log) Export(ctx context.Context, f Filter, w io.Writer) (int, error) {
-	sf, err := f.toStore()
-	if err != nil {
-		return 0, err
-	}
-	upTo, err := l.st.LastAuditID(ctx)
-	if err != nil {
-		return 0, err
-	}
-	n, err := l.st.CountAudit(ctx, sf, upTo, exportLimit+1)
-	if err != nil {
-		return 0, err
-	}
-	if n > exportLimit {
-		return 0, fmt.Errorf("%w: more than %d entries match; export a shorter time range", ErrExportTooLarge,
-			exportLimit)
-	}
-	enc := json.NewEncoder(w)
-	written := 0
-	for after := int64(0); upTo > 0; {
-		rows, err := l.st.AuditEntries(ctx, sf, store.AuditPage{After: after, UpTo: upTo, Oldest: true,
-			Limit: store.MaxAuditPage})
-		if err != nil {
-			return written, err
-		}
-		for _, r := range rows {
-			if err := enc.Encode(fromStore(r)); err != nil {
-				return written, fmt.Errorf("write the export of the audit log: %w", err)
-			}
-			written++
-		}
-		if len(rows) < store.MaxAuditPage {
-			break
-		}
-		after = rows[len(rows)-1].ID
-	}
-	return written, nil
-}
-
-// Report is the result of Verify.
-type Report struct {
-	// Checked counts the entries whose hash was checked, up to the first break.
-	Checked int64
-	// First and Last are the earliest and the latest time of the checked entries.
-	First, Last time.Time
-	// Break is the first entry that does not fit the chain of its node, or nil when every chain is whole.
-	Break *Break
-}
-
-// Break names the first entry that does not fit.
-type Break struct {
-	ID   int64
-	Node string
-	Seq  int64
-	Time time.Time
-	// Problem says what does not fit, such as "the entry does not match its hash: it was changed".
-	Problem string
-}
-
-// Verify checks the hash chain of each node over the entries whose time is in the range of f; the other fields of
-// f are not used. It changes nothing and writes no entry.
-func (l *Log) Verify(ctx context.Context, f Filter) (Report, error) {
-	sf, err := Filter{From: f.From, To: f.To}.toStore()
-	if err != nil {
-		return Report{}, err
-	}
-	c, err := l.st.VerifyAudit(ctx, sf)
-	if err != nil {
-		return Report{}, err
-	}
-	r := Report{Checked: c.Checked, First: c.First, Last: c.Last}
-	if b := c.Break; b != nil {
-		r.Break = &Break{ID: b.ID, Node: b.Node, Seq: b.Seq, Time: b.Time, Problem: b.Problem}
-	}
-	return r, nil
 }

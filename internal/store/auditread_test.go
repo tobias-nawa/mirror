@@ -149,7 +149,7 @@ func TestAuditKinds(t *testing.T) {
 }
 
 func TestAuditOnAClosedStore(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	mustClose(t, s)
 	ctx := context.Background()
@@ -165,7 +165,7 @@ func TestAuditOnAClosedStore(t *testing.T) {
 	if _, err := s.LastAuditID(ctx); err == nil {
 		t.Error("LastAuditID passed")
 	}
-	if _, err := s.VerifyAudit(ctx, AuditFilter{}); err == nil {
+	if _, err := s.VerifyAudit(ctx, AuditFilter{}, nil); err == nil {
 		t.Error("VerifyAudit passed")
 	}
 	if err := s.WriteAudit(ctx, func(*AuditWriter) error { return nil }); err == nil {

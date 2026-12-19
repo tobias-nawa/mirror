@@ -19,11 +19,20 @@ import (
 
 var start = time.Date(2026, 12, 18, 11, 0, 0, 0, time.UTC)
 
-// newStore opens a new database in a temporary folder.
+// privateDir returns the name of a folder for the database that does not exist yet. store.Open refuses a folder
+// that others can read, and the temporary folder of a test can be open to others. Open creates a missing folder
+// private on every system, and this package may not import fileperm (docs/concepts/06-architecture.md). The key file
+// goes next to the folder: CreateKey makes the file itself private.
+func privateDir(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "data")
+}
+
+// newStore opens a new database in a private folder.
 func newStore(t *testing.T) *store.Store {
 	t.Helper()
-	dir := t.TempDir()
-	key := filepath.Join(dir, "database.key")
+	dir := privateDir(t)
+	key := filepath.Join(filepath.Dir(dir), "database.key")
 	if err := store.CreateKey(key); err != nil {
 		t.Fatal(err)
 	}
@@ -148,8 +157,8 @@ func TestNewRefuses(t *testing.T) {
 			t.Errorf("New with node id %q passed", node)
 		}
 	}
-	dir := t.TempDir()
-	key := filepath.Join(dir, "database.key")
+	dir := privateDir(t)
+	key := filepath.Join(filepath.Dir(dir), "database.key")
 	if err := store.CreateKey(key); err != nil {
 		t.Fatal(err)
 	}

@@ -329,7 +329,7 @@ func TestStoreClosed(t *testing.T) {
 	if err := store.CreateKey(key); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(filepath.Join(dir, "mirror.db"), key, store.Options{Version: "test"})
+	st, err := store.Open(filepath.Join(dir, "data", "mirror.db"), key, store.Options{Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}

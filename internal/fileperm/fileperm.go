@@ -1,11 +1,11 @@
 // Copyright the mirror contributors.
 // SPDX-License-Identifier: MIT
 
-// Package fileperm checks that a private file, such as a key file, the database file, or a secret file, is open to
-// the user mirror runs as only, and creates such files. On Linux and macOS it reads the file mode and the owner; on
-// Windows it reads the owner and the access control list (decision 0025).
+// Package fileperm checks that a private file, such as a key file, the database file, or a secret file, or a private
+// folder is open to the user mirror runs as only, and creates such files and folders. On Linux and macOS it reads the
+// file mode and the owner; on Windows it reads the owner and the access control list (decision 0025).
 //
-// Both functions work on one open handle, so a file cannot be swapped between the check and the read.
+// Check and Create work on one open handle, so a file cannot be swapped between the check and the read.
 package fileperm
 
 import (
