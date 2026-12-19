@@ -157,10 +157,10 @@ func isNull(raw json.RawMessage) bool {
 }
 
 // resolveSource turns the URL of a file into a source for the core: an absolute http or https URL without its
-// fragment, or a path relative to the upstream URL. A relative URL is relative to the project page
-// simple/<project>/ (PEP 691, "JSON Serialization"). A URL with credentials, a host-relative or
-// scheme-relative URL, and a relative URL that climbs above the upstream URL are refused: the adapter does not
-// know where the upstream URL sits on its host.
+// fragment, or a path relative to the upstream URL, which is the simple root that pip takes as --index-url. A
+// relative URL is relative to the project page <project>/ below it (PEP 691, "JSON Serialization"). A URL with
+// credentials, a host-relative or scheme-relative URL, and a relative URL that climbs more than one level above the
+// simple root are refused: the adapter does not know where the simple root sits on its host.
 func resolveSource(project, raw string) (string, bool) {
 	if raw == "" || len(raw) > maxURLLen {
 		return "", false
@@ -184,9 +184,11 @@ func absoluteSource(u *url.URL) (string, bool) {
 	return u.String(), true
 }
 
-// relativeSource resolves a relative URL against the project page. The path must not hold an encoded ".", "/", or
-// "\": path.Join does not decode them, so "%2e%2e/" passes the climb check here, and a server that decodes them
-// later climbs out of the upstream path anyway. A raw "\" comes out of EscapedPath as "%5C".
+// relativeSource resolves a relative URL against the project page. It may reach the folder that holds the simple
+// root, so a page that links ../../packages/<file> works, as it did against the upstream above simple/. The path
+// must not hold an encoded ".", "/", or "\": path.Join does not decode them, so "%2e%2e/" passes the climb check
+// here, and a server that decodes them later climbs out of the upstream path anyway. A raw "\" comes out of
+// EscapedPath as "%5C".
 func relativeSource(project string, u *url.URL) (string, bool) {
 	if u.Host != "" || u.Path == "" || strings.HasPrefix(u.Path, "/") {
 		return "", false
@@ -195,8 +197,9 @@ func relativeSource(project string, u *url.URL) (string, bool) {
 	if strings.Contains(escaped, "%2e") || strings.Contains(escaped, "%2f") || strings.Contains(escaped, "%5c") {
 		return "", false
 	}
-	joined := path.Join(simplePrefix+project, u.EscapedPath())
-	if joined == "." || joined == ".." || strings.HasPrefix(joined, "../") {
+	joined := path.Join(project, u.EscapedPath())
+	inside := strings.TrimPrefix(joined, "../")
+	if inside == "." || inside == ".." || strings.HasPrefix(inside, "../") {
 		return "", false
 	}
 	if u.RawQuery != "" {

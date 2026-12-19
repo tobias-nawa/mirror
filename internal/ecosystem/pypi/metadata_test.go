@@ -60,12 +60,12 @@ func requestsVersions() []ecosystem.Version {
 
 func TestMetadataProject(t *testing.T) {
 	f := newFakeFetcher()
-	f.docs["simple/requests/"] = requestsPage(t)
+	f.docs["requests/"] = requestsPage(t)
 	md, err := metadata(t, newAdapter(t), f, "simple/requests/")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(md.Raw) != f.docs["simple/requests/"] {
+	if string(md.Raw) != f.docs["requests/"] {
 		t.Error("Raw is not the upstream page")
 	}
 	if !versionsEqual(md.Versions, requestsVersions()) {
@@ -78,7 +78,7 @@ func TestMetadataProject(t *testing.T) {
 
 func TestMetadataFile(t *testing.T) {
 	f := newFakeFetcher()
-	f.docs["simple/requests/"] = requestsPage(t)
+	f.docs["requests/"] = requestsPage(t)
 	a := newAdapter(t)
 	for _, path := range []string{
 		"files/requests/requests-2.34.2.tar.gz",
@@ -106,7 +106,7 @@ func TestMetadataFile(t *testing.T) {
 // while each file keeps its own time.
 func TestPublishedPerFile(t *testing.T) {
 	f := newFakeFetcher()
-	f.docs["simple/foo/"] = pageDoc(t, "foo",
+	f.docs["foo/"] = pageDoc(t, "foo",
 		fileEntry("foo-1.0.tar.gz", oldSum, "2026-01-02T00:00:00Z"),
 		fileEntry("foo-1.0-py3-none-any.whl", whlHash, "2026-12-17T00:00:00Z"),
 		fileEntry("foo-2.0.tar.gz", oldSum, "2026-01-02T00:00:00Z"),
@@ -137,7 +137,7 @@ func TestSpellingsOfOneVersion(t *testing.T) {
 		fileEntry("foo-1.0+local-py3-none-any.whl", whlHash, "2026-12-17T00:00:00Z"),
 	)
 	f := newFakeFetcher()
-	f.docs["simple/foo/"] = page
+	f.docs["foo/"] = page
 	a := newAdapter(t)
 	md, err := metadata(t, a, f, "simple/foo/")
 	if err != nil {
@@ -195,10 +195,10 @@ func TestMetadataErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFakeFetcher()
 			if tt.doc != "" {
-				f.docs["simple/foo/"] = tt.doc
+				f.docs["foo/"] = tt.doc
 			}
 			if tt.err != nil {
-				f.errs["simple/foo/"] = tt.err
+				f.errs["foo/"] = tt.err
 			}
 			for _, path := range []string{"simple/foo/", "files/foo/foo-1.0.tar.gz"} {
 				_, err := metadata(t, newAdapter(t), f, path)

@@ -176,7 +176,12 @@ func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings))
 	t.Cleanup(e.port.Close)
 	s := config.Defaults()
 	s.Repository.PublicURL = e.port.URL
-	mc := &config.Mirror{Type: typ, Upstream: e.up.URL + "/", UpstreamAuth: "none"}
+	upstream := e.up.URL + "/"
+	if typ == "pypi" {
+		// The upstream of a PyPI mirror is the simple root, the URL pip takes as --index-url.
+		upstream += "simple/"
+	}
+	mc := &config.Mirror{Type: typ, Upstream: upstream, UpstreamAuth: "none"}
 	if typ == "npm" || typ == "cargo" {
 		mc.Policy.ExternalSources = "block"
 	}
