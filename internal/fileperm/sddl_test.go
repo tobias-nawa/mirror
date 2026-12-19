@@ -25,7 +25,12 @@ func TestParseDACL(t *testing.T) {
 		{"empty list", "D:P", nil, true},
 		{"empty list without flags", "D:", nil, true},
 		{"null DACL", "D:NO_ACCESS_CONTROL", nil, false},
-		{"owner first", "O:BAD:(A;;FA;;;SY)", nil, false},
+		{"owner and group first", "O:LAG:S-1-5-21-1-2-3-513D:(A;ID;FA;;;SY)(A;ID;FA;;;LA)",
+			[]entry{{"A", "SY"}, {"A", "LA"}}, true},
+		{"owner alias ends in D", "O:DDD:P(A;;FA;;;SY)", []entry{{"A", "SY"}}, true},
+		{"parenthesis before the DACL", "O:(A;;FA;;;WD)D:P", nil, false},
+		{"no DACL", "O:BAG:SY", nil, false},
+		{"SACL after the DACL", "D:P(A;;FA;;;SY)S:(AU;SA;FA;;;WD)", nil, false},
 		{"empty", "", nil, false},
 		{"unknown flag", "D:X(A;;FA;;;SY)", nil, false},
 		{"open entry", "D:P(", nil, false},
@@ -67,6 +72,10 @@ func FuzzParseDACL(f *testing.F) {
 		}
 		if strings.Count(s, "(") != len(entries) {
 			t.Fatalf("%q: %d entries for %d parentheses", s, len(entries), strings.Count(s, "("))
+		}
+		_, dacl, _ := strings.Cut(s, "D:")
+		if len(entries) > 0 && !strings.HasSuffix(dacl, ")") {
+			t.Fatalf("%q: entries from text that does not end the DACL", s)
 		}
 		for _, e := range entries {
 			if e.typ == "" || e.sid == "" || strings.ContainsAny(e.typ+e.sid, "();") {

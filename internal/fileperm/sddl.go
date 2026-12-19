@@ -18,15 +18,18 @@ type entry struct {
 // this reader does not know could hide an entry, so the check fails closed.
 var errSDDL = errors.New("the access list of the file has a form that mirror cannot read")
 
-// parseDACL reads the entries of a DACL in the Security Descriptor Definition Language: "D:", the flags "P", "AI",
-// and "AR", then one "(type;flags;rights;object;inherited object;account)" per entry
+// parseDACL reads the entries of the DACL of a security descriptor in the Security Descriptor Definition Language:
+// "D:", the flags "P", "AI", and "AR", then one "(type;flags;rights;object;inherited object;account)" per entry
 // (https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-string-format,
-// https://learn.microsoft.com/en-us/windows/win32/secauthz/ace-strings). It returns the entries in the order of
-// the list. Anything else is refused: a missing DACL ("D:NO_ACCESS_CONTROL"), a conditional entry, which holds
-// parentheses of its own, and an entry with a resource attribute, which has a seventh field.
+// https://learn.microsoft.com/en-us/windows/win32/secauthz/ace-strings). Windows may put the owner ("O:") and the
+// group ("G:") before it, also when only the DACL was asked for; they are skipped. A colon follows only the letter
+// of a part, and a SID or an alias holds none, so the first "D:" starts the DACL. It returns the entries in the
+// order of the list. Anything else is refused: a missing DACL ("D:NO_ACCESS_CONTROL"), a conditional entry, which
+// holds parentheses of its own, an entry with a resource attribute, which has a seventh field, and a SACL ("S:")
+// after the DACL.
 func parseDACL(s string) ([]entry, error) {
-	rest, ok := strings.CutPrefix(s, "D:")
-	if !ok {
+	head, rest, ok := strings.Cut(s, "D:")
+	if !ok || strings.ContainsAny(head, "()") {
 		return nil, errSDDL
 	}
 	flags, rest, hasEntries := strings.Cut(rest, "(")

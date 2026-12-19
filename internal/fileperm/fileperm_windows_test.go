@@ -56,6 +56,21 @@ func sddlOf(t *testing.T, path string) string {
 	return sd.String()
 }
 
+// handleDACL returns the access list as Check reads it, from an open handle, for the message of a failed test.
+func handleDACL(t *testing.T, path string) string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err.Error()
+	}
+	return sd.String()
+}
+
 func checkPath(t *testing.T, path string) error {
 	t.Helper()
 	f, err := os.Open(path)
@@ -147,18 +162,22 @@ func TestCheckTempDir(t *testing.T) {
 	writeFile(t, p)
 	text := sddlOf(t, p)
 	t.Logf("SDDL of a file in the temp folder: %s", text)
-	_, dacl, _ := strings.Cut(text, "D:")
-	entries, err := parseDACL("D:" + dacl)
+	entries, err := parseDACL(text)
 	if err != nil {
 		t.Fatalf("parseDACL: %v", err)
 	}
 	for _, e := range entries {
-		if e.typ != "D" && e.sid != "SY" && e.sid != "BA" && e.sid != user {
-			t.Errorf("the temp folder gives %s an entry of type %s", e.sid, e.typ)
+		// The account of the CI runner is the built-in Administrator, which SDDL names "LA", not by its SID.
+		sid, err := windows.StringToSid(e.sid)
+		if err != nil {
+			t.Fatalf("StringToSid(%q): %v", e.sid, err)
+		}
+		if e.typ != "D" && e.sid != "SY" && e.sid != "BA" && sid.String() != user {
+			t.Errorf("the temp folder gives %s (%s) an entry of type %s", e.sid, sid, e.typ)
 		}
 	}
 	if err := checkPath(t, p); err != nil {
-		t.Errorf("Check of a file in the temp folder: %v", err)
+		t.Errorf("Check of a file in the temp folder: %v; DACL read from the handle: %s", err, handleDACL(t, p))
 	}
 	created := filepath.Join(dir, "created.key")
 	mustCreate(t, created)
