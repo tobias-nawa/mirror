@@ -44,7 +44,7 @@ func (c fuzzCase) layers() Layers {
 	l.Global.AllowMalwareRelease = c.bit(0)
 	l.Type.Kind = TypeKind(c.bits(1, 2))
 	l.Type.Normalize = c.normalizer()
-	l.Type.VersionKey = c.versionKey()
+	l.Type.DenyKey, l.Type.ExactKey = c.versionKey(), c.versionKey()
 	l.Type.Deny = []Entry{{Package: c.denyPkg, Version: c.denyVersion, Reason: "r"}}
 	if c.bit(3) {
 		l.Mirror.Allow = []Entry{{Package: c.pkg, Reason: "r"}}
@@ -215,7 +215,8 @@ func richLayers() Layers {
 		Type: TypeLayer{
 			Kind:              TypeNPM,
 			Normalize:         NormalizeNPM,
-			VersionKey:        version.SemVerKey,
+			DenyKey:           version.SemVerKey,
+			ExactKey:          version.SemVerKey,
 			PrivateNamespaces: []string{"@acme/*", "@acme/billing-*", "internal"},
 			Deny: []Entry{
 				{Package: "event-stream", Version: "3.3.6", Reason: "r"}, {Package: "evil*", Reason: "r"},

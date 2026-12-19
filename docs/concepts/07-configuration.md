@@ -198,7 +198,7 @@ SHA-256 fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 
 ## Settings that open a strict default
 
-Six strict defaults have a setting that is off by default
+Seven strict defaults have a setting that is off by default
 ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)): pulls without a token for one mirror, an
 upstream on a private address and plain HTTP for it, the mirror that serves a private namespace, the release of a
 version that the feed reports, a dry run without an end, and the approval of an own request. The

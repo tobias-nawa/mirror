@@ -59,7 +59,7 @@ func TestCargoWithPolicyRules(t *testing.T) {
 func TestCargoDenyEntryMeetsEverySpelling(t *testing.T) {
 	a := newCargo(t)
 	l := policy.Layers{Global: policy.DefaultGlobal(), Type: policy.TypeLayer{Kind: policy.TypeWithCooldown,
-		Normalize: policy.NormalizeCargo, VersionKey: version.SemVerKey,
+		Normalize: policy.NormalizeCargo, DenyKey: version.SemVerKey, ExactKey: version.SemVerKey,
 		Deny: []policy.Entry{{Package: "Foo_Bar", Version: "1.0.0", Reason: "incident"}}}}
 	p, err := policy.Merge(l)
 	if err != nil {
