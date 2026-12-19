@@ -15,7 +15,7 @@ import (
 
 func newStore(t *testing.T) *Store {
 	t.Helper()
-	dir := t.TempDir()
+	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	t.Cleanup(func() { mustClose(t, s) })
 	return s

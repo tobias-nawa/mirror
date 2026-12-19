@@ -153,8 +153,13 @@ func dsn(path, vfsName string) string {
 // createFile creates a missing database file before SQLite opens it, with mode 0600 on Linux and macOS and an access
 // list for the user mirror runs as, SYSTEM, and Administrators on Windows. It checks an existing one as the key file:
 // a regular file that only the user mirror runs as can read or change. On Linux and macOS the SQLite file layer
-// gives its journal files the mode of the database file.
+// gives its journal files the mode of the database file. On Windows a journal file and a backup get the access list
+// that they inherit from their folder, so a missing folder of the database is created private, with its parents.
+// An existing folder must be private as well: another account that may write there could swap a journal file.
 func createFile(path string) error {
+	if err := privateDir(path); err != nil {
+		return err
+	}
 	f, err := fileperm.Create(path)
 	if errors.Is(err, os.ErrExist) {
 		f, _, err := openPrivate("database file", path)
@@ -203,4 +208,24 @@ func (s *Store) Close() error {
 	dbErr := s.db.Close()
 	// The VFS refuses to close while a file is open through it, so it closes after the database.
 	return errors.Join(dbErr, s.vfs.Close())
+}
+
+// privateDir creates the folder of the database file at path when it is missing, and checks its rights on an open
+// handle: mode 0700 on Linux and macOS, and on Windows an access list for the user mirror runs as, SYSTEM, and
+// Administrators that new files in the folder inherit.
+func privateDir(path string) error {
+	name := filepath.Base(path)
+	dir := filepath.Dir(path)
+	if err := fileperm.MkdirAll(dir); err != nil {
+		return fmt.Errorf("create the folder of database file %s: %w", name, pathless(err))
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("open the folder of database file %s: %w", name, pathless(err))
+	}
+	defer func() { _ = d.Close() }()
+	if err := fileperm.CheckDir(d); err != nil {
+		return fmt.Errorf("folder of database file %s: %w", name, err)
+	}
+	return nil
 }

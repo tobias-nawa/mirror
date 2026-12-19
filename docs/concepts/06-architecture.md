@@ -67,7 +67,7 @@ row. Every row names only rows above it, so the table has no cycle.
 | `fileperm` | nothing | two checks of file rights that disagree: the config check passes a key file that the start refuses, or the other way round |
 | `config` | `fileperm` | |
 | `store` | `fileperm` | |
-| `blob` | nothing | |
+| `blob` | `fileperm` | |
 | `upstream` | nothing | |
 | `archive` | nothing | an archive reader that runs on hostile input gets a path to the disk, the network, or the database. Only `service` imports it. |
 | `version` | nothing | two rules for one version: the policy, the feed, and the adapter compare a version by one key. `cmd/mirror` passes it to an adapter. |
@@ -83,7 +83,7 @@ row. Every row names only rows above it, so the table has no cycle.
 | `auth` | `store`, `upstream` | a login that is pointed at an internal address |
 | `repoapi` | `ecosystem` | an operation of a user or an admin, a token function, or a database call linked into the repository port |
 | `metrics` | nothing | an operation of a user or an admin linked into the metrics port: a stolen metrics token reads numbers and nothing else |
-| `certs` | nothing | code that holds the CA key gets a path to the network or the database |
+| `certs` | `fileperm` | code that holds the CA key gets a path to the network or the database |
 | `server` | `certs` | a certificate that is signed anywhere but in `certs`: only `server` and `cmd/mirror` import it |
 | `web` | nothing | |
 | `i18n` | nothing | translated text in an API error, a log line, or a reason code, where scripts and searches need one fixed text. Only `userweb`, `adminweb`, and `tui` import it. |
