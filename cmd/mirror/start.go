@@ -184,7 +184,11 @@ func (n *node) openCore(opts startOptions) error {
 	if err != nil {
 		return err
 	}
-	ads, err := newAdapters()
+	sums, err := newSums(n.st, n.log)
+	if err != nil {
+		return err
+	}
+	ads, err := newAdapters(sums)
 	if err != nil {
 		return err
 	}

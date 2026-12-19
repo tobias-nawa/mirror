@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/url"
 	"sort"
@@ -22,6 +23,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/ecosystem/npm"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/nuget"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/pypi"
+	"github.com/tobias-nawa/mirror/internal/gosumdb"
 	"github.com/tobias-nawa/mirror/internal/policy"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/upstream"
@@ -48,8 +50,9 @@ const (
 const maxCAFile = 1 << 20
 
 // newAdapters returns one adapter of every package type that the core has rules for, each with the name and version
-// rules of the policy, so a policy entry and a request meet one rule.
-func newAdapters() ([]ecosystem.Adapter, error) {
+// rules of the policy, so a policy entry and a request meet one rule. sums is the reader of the Go checksum database;
+// without it no Go module file has a hash, and the core blocks it with hash-missing.
+func newAdapters(sums gomod.Sums) ([]ecosystem.Adapter, error) {
 	// Each New fails only for a missing rule, so one check covers all four.
 	py, errPy := pypi.New(pypi.Options{Normalize: policy.NormalizePyPI, VersionKey: versions.PEP440Key,
 		VersionNormal: versions.PEP440Normal})
@@ -60,11 +63,17 @@ func newAdapters() ([]ecosystem.Adapter, error) {
 	if err := errors.Join(errPy, errCargo, errMaven, errNuGet); err != nil {
 		return nil, err
 	}
-	// Without the checksum database no Go module file has a hash, and the core blocks it with hash-missing.
-	//
-	// TODO(#168): the reader of the checksum database.
-	gm := gomod.New(gomod.Options{})
+	gm := gomod.New(gomod.Options{Sums: sums})
 	return []ecosystem.Adapter{gm, npm.New(), py, cg, mv, ng}, nil
+}
+
+// newSums returns the reader of the Go checksum database on the database of the node (decision 0042).
+func newSums(st gosumdb.State, logger *slog.Logger) (*gosumdb.DB, error) {
+	c, err := gosumdb.NewClient()
+	if err != nil {
+		return nil, err
+	}
+	return gosumdb.New(gosumdb.Options{State: st, Client: c, Logger: logger})
 }
 
 // upstreamClients builds the SSRF-safe client of every mirror. Its targets are the origin of the upstream, the file

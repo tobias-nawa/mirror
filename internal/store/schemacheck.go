@@ -55,6 +55,9 @@ var guardTriggers = [][2]string{
 	{"tokens_not_break_glass", "tokens"},
 	{"users_must_change_local", "users"},
 	{"users_must_change_local_insert", "users"},
+	{"sumdb_latest_never_replaced", "sumdb_latest"},
+	{"sumdb_latest_forward", "sumdb_latest"},
+	{"sumdb_latest_never_deleted", "sumdb_latest"},
 }
 
 // checkGuards refuses a database in which a trigger of guardTriggers is missing, sits on another table, or has
