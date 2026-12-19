@@ -4,13 +4,36 @@
 package store
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 
+	"github.com/tobias-nawa/mirror/internal/fileperm"
 	"modernc.org/sqlite/vfs/xts"
 )
+
+// CreateKey writes a new key file of random bytes for a new database, which only the user mirror runs as can read.
+// It refuses a name that exists, also as a link, so it never replaces a key. Errors name the file, not its full
+// path.
+func CreateKey(keyFile string) error {
+	name := filepath.Base(keyFile)
+	key := make([]byte, xts.KeySize)
+	defer clear(key)
+	// crypto/rand.Read never returns an error (https://pkg.go.dev/crypto/rand#Read).
+	_, _ = rand.Read(key)
+	f, err := fileperm.Create(keyFile)
+	if err != nil {
+		return fmt.Errorf("create key file %s: %w", name, pathless(err))
+	}
+	_, err = f.Write(key)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return errors.Join(fmt.Errorf("write key file %s: %w", name, pathless(err)), os.Remove(keyFile))
+	}
+	return nil
+}
 
 // readKey reads the key of the database: a regular file of exactly xts.KeySize bytes that only the user mirror runs
 // as can read. Errors name the file, not its full path.

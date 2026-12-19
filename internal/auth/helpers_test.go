@@ -35,7 +35,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	dir := t.TempDir()
 	key := filepath.Join(dir, "database.key")
-	if err := store.CreateKeyFile(key); err != nil {
+	if err := store.CreateKey(key); err != nil {
 		t.Fatal(err)
 	}
 	st, err := store.Open(filepath.Join(dir, "mirror.db"), key, store.Options{Version: "test"})

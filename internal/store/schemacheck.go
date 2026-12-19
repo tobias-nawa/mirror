@@ -39,6 +39,14 @@ var guardTriggers = [][2]string{
 	{"token_scopes_never_deleted", "token_scopes"},
 	{"sessions_never_replaced", "sessions"},
 	{"sessions_fixed", "sessions"},
+	{"audit_kinds_never_replaced", "audit_kinds"},
+	{"audit_kinds_never_changed", "audit_kinds"},
+	{"audit_kinds_never_deleted", "audit_kinds"},
+	{"audit_log_never_replaced", "audit_log"},
+	{"audit_log_in_order", "audit_log"},
+	{"audit_log_chain", "audit_log"},
+	{"audit_log_never_changed", "audit_log"},
+	{"audit_log_never_deleted", "audit_log"},
 }
 
 // checkGuards refuses a database in which a trigger of guardTriggers is missing or sits on another table. It names

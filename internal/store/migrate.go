@@ -18,8 +18,7 @@ import (
 	"time"
 )
 
-// TODO(#28): the audit log is a table of its own, added by its own migration file with the audit package; no
-// migration deletes or rewrites an entry of it (decision 0030).
+// No migration deletes or rewrites an entry of the audit log (decision 0030).
 
 // The errors of the migration runner. Open wraps them with the database file and the versions.
 var (

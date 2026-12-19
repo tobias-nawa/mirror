@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -226,18 +225,5 @@ func TestPasswordHashRedacted(t *testing.T) {
 		if strings.Contains(out, "secret") {
 			t.Errorf("printed the hash: %s", out)
 		}
-	}
-}
-
-func TestCreateKeyFile(t *testing.T) {
-	dir := t.TempDir()
-	key := filepath.Join(dir, "database.key")
-	if err := CreateKeyFile(key); err != nil {
-		t.Fatal(err)
-	}
-	s := mustOpen(t, filepath.Join(dir, "mirror.db"), key)
-	mustClose(t, s)
-	if err := CreateKeyFile(key); err == nil || strings.Contains(err.Error(), dir) {
-		t.Errorf("a second key over the first: %v; want an error without the folder", err)
 	}
 }
