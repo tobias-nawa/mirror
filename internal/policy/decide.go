@@ -84,7 +84,7 @@ func serve(code Code, check int) Decision {
 }
 
 // beforeAge runs checks 2 to 5; DecideName ran check 1. Nothing lifts them: no allow entry, no exemption, and no dry
-// run.
+// run. Within check 5 the install script block comes first, in the order of the policy model.
 func (w *walk) beforeAge() (Decision, bool) {
 	v := w.in.Version
 	if w.p.denied(v.Package, w.denyKey) {
@@ -103,6 +103,11 @@ func (w *walk) beforeAge() (Decision, bool) {
 	}
 	if w.p.kind == TypeNPM && v.InstallScript && w.p.installScripts == ScriptsBlock {
 		return block(CodeInstallScript, 5), true
+	}
+	// The fact blocks on every package type: only npm and Cargo adapters set it, and only their mirrors can allow
+	// it, so a fact from another type has no setting that lets it through.
+	if v.ExternalSources && !w.p.allowExternal {
+		return block(CodeExternalSource, 5), true
 	}
 	return Decision{}, false
 }
@@ -133,7 +138,7 @@ func (w *walk) age() Decision {
 	v, now := w.in.Version, w.in.Now
 	cooldown := w.p.cooldownFor(v.Package)
 	if cooldown == 0 {
-		if w.p.kind == TypeNPM {
+		if w.p.kind.hasCheckFive() {
 			return serve(CodeOK, 5)
 		}
 		return serve(CodeOK, 4)

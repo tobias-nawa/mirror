@@ -136,7 +136,7 @@ level that has a value gives the effective value. Entries are not looked up this
 | Cooldown for OCI and Linux distribution packages | none | no setting | no setting | no | fixed by decision 0005 |
 | Dry run (`policy.dry_run`, `policy.dry_run_until`) | off | on or off | on or off | never | either way; turned on with an end time, or without an end with a reason |
 | Install scripts (`policy.install_scripts`) | no | npm: flag or block | npm: flag or block | no | stricter only: a mirror cannot go back to flag when its package type blocks |
-| External sources (`policy.external_sources`) | no | no | npm and Cargo: block or allow | no | block by default; allow needs a reason and an owner (decision 0044; planned keys) |
+| External sources (`policy.external_sources`) | no | no | npm and Cargo: block or allow | no | block by default; allow needs a reason and an owner (decision 0044) |
 | Deny entry (`policy.deny`) | no | yes | yes | the entry names it | adds only: a mirror cannot remove an entry of its package type |
 | Allow entry (`policy.allow`) | no | yes | yes | the entry names it | adds only, and a deny entry on any level wins |
 | Exemption (`[[exemptions]]`) | no | no | yes | one exact version | applies to that mirror only |
@@ -240,12 +240,9 @@ The codes are stable. The audit log, both web UIs, the client error, the user AP
 | `hash-missing` | block | 4 | the upstream states a hash |
 | `hash-mismatch` | block | 4 | the upstream states and sends the recorded hash again |
 | `install-script` | block | 5 | the setting is `"flag"` again, or the metadata no longer flags the version |
+| `external-source` | block | 5 | the mirror allows external sources, or the metadata no longer names a dependency from outside the registry |
 | `publish-time-missing` | block | 8 | the upstream states a time, or an allow entry or exemption is added |
 | `cooldown-active` | block | 9 | the age reaches the cooldown, or an allow entry or exemption is added |
-
-Planned with the npm and Cargo adapters ([decision 0044](../decisions/0044-dependencies-outside-the-registry.md)):
-`external-source`, block, check 5. The decision changes when the mirror allows external sources, or the metadata no
-longer names a dependency from outside the registry.
 
 ### Errors that are not decisions
 

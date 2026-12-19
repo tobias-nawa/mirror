@@ -135,6 +135,7 @@ func TestInstallScript(t *testing.T) {
 		{`"bundledDependencies":["evil"]`, true},
 		{`"bundleDependencies":true`, true},
 		{`"bundleDependencies":false`, false},
+		{`"bundleDependencies":[]`, false},
 		{`"_hasShrinkwrap":true`, true},
 		{`"_hasShrinkwrap":false`, false},
 		{`"dependencies":{"x":"github:attacker/x"}`, true},
@@ -181,6 +182,15 @@ func TestExternalSources(t *testing.T) {
 		{`"dependencies":["a"]`, true},
 		{`"optionalDependencies":"x"`, true},
 		{`"_hasShrinkwrap":true`, true},
+		{`"_hasShrinkwrap":false`, false},
+		{`"bundleDependencies":["a"]`, true},
+		{`"bundledDependencies":["a"]`, true},
+		{`"bundleDependencies":true`, true},
+		{`"bundleDependencies":[]`, false},
+		{`"bundleDependencies":[ ]`, false},
+		{`"bundleDependencies":false`, false},
+		{`"bundleDependencies":"a"`, true},
+		{`"bundleDependencies":{}`, true},
 		{`"devDependencies":{"a":"github:u/r"}`, false},
 	}
 	for _, tt := range tests {

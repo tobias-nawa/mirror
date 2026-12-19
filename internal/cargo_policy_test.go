@@ -58,7 +58,7 @@ func TestCargoWithPolicyRules(t *testing.T) {
 // entry written as Foo_Bar 1.0.0: every spelling of the name, and the version with build metadata, is blocked.
 func TestCargoDenyEntryMeetsEverySpelling(t *testing.T) {
 	a := newCargo(t)
-	l := policy.Layers{Global: policy.DefaultGlobal(), Type: policy.TypeLayer{Kind: policy.TypeWithCooldown,
+	l := policy.Layers{Global: policy.DefaultGlobal(), Type: policy.TypeLayer{Kind: policy.TypeCargo,
 		Normalize: policy.NormalizeCargo, DenyKey: version.SemVerKey, ExactKey: version.SemVerKey,
 		Deny: []policy.Entry{{Package: "Foo_Bar", Version: "1.0.0", Reason: "incident"}}}}
 	p, err := policy.Merge(l)

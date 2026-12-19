@@ -221,12 +221,11 @@ func readVersion(raw json.RawMessage, name, key string) (ecosystem.Version, bool
 }
 
 // installScript reports the install script flag: the version runs code at install that the policy should see.
-// That is a lifecycle script, a bundled dependency, or code that npm fetches without mirror (externalSources).
+// That is a lifecycle script, or code that mirror did not check (externalSources), bundled dependencies included.
 // npm builds every bundled package, which runs its install scripts, and mirror never sees the metadata of a
 // bundled package (@npmcli/arborist 9.7.0, lib/arborist/rebuild.js, rebuildBundle).
 func installScript(m map[string]json.RawMessage) bool {
-	return lifecycleScripts(m) || truthy(m["bundleDependencies"]) || truthy(m["bundledDependencies"]) ||
-		externalSources(m)
+	return lifecycleScripts(m) || externalSources(m)
 }
 
 // lifecycleScripts reports the scripts of the version itself: npm runs the preinstall, install, and postinstall

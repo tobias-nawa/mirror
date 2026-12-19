@@ -29,7 +29,7 @@ var mergeRejectCases = []struct {
 }{
 	{"no global cooldown", func(l *Layers) { l.Global.Cooldown = nil }, errNoGlobalCooldown},
 	{"unknown package type", func(l *Layers) { l.Type.Kind = TypeUnknown }, errUnknownType},
-	{"package type out of range", func(l *Layers) { l.Type.Kind = TypeWithoutCooldown + 1 }, errUnknownType},
+	{"package type out of range", func(l *Layers) { l.Type.Kind = TypeCargo + 1 }, errUnknownType},
 	{"negative feed age", func(l *Layers) { l.Global.FeedMaxAge = -1 }, errNegative},
 	{"negative global cooldown", func(l *Layers) { l.Global.Cooldown = &negative }, errNegative},
 	{"negative mirror cooldown", func(l *Layers) { l.Mirror.Cooldown = &negative }, errNegative},
@@ -59,6 +59,20 @@ var mergeRejectCases = []struct {
 		l.Type = goType()
 		l.Type.InstallScripts = ScriptsBlock
 	}, errScriptsType},
+	{"external sources on a Go type", func(l *Layers) {
+		l.Type = goType()
+		l.Mirror.AllowExternalSources = &Opening{Reason: "r", Owner: "o"}
+	}, errExternalType},
+	{"external sources on an OCI type", func(l *Layers) {
+		l.Type = ociType()
+		l.Mirror.AllowExternalSources = &Opening{Reason: "r", Owner: "o"}
+	}, errExternalType},
+	{"external sources without an owner", func(l *Layers) {
+		l.Mirror.AllowExternalSources = &Opening{Reason: "r", Owner: " "}
+	}, errEmptyField},
+	{"external sources without a reason", func(l *Layers) {
+		l.Mirror.AllowExternalSources = &Opening{Owner: "o"}
+	}, errEmptyField},
 	{"deny entry without a reason", func(l *Layers) { l.Mirror.Deny = []Entry{{Package: "x"}} }, errEmptyField},
 	{"deny entry without a name", func(l *Layers) { l.Type.Deny = []Entry{{Reason: "r"}} }, errNPMName},
 	{"Go deny entry without a name", func(l *Layers) {

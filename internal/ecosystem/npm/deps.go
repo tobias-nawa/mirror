@@ -4,6 +4,7 @@
 package npm
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 )
@@ -12,12 +13,16 @@ import (
 // installed for the root project only (https://docs.npmjs.com/cli/configuring-npm/package-json#devdependencies).
 var installedDeps = []string{"dependencies", "optionalDependencies", "peerDependencies"}
 
-// externalSources reports a version that makes npm fetch code without asking mirror: a dependency whose spec is
-// not a registry spec, or a shrinkwrap file, whose "resolved" URLs npm follows as they are (_hasShrinkwrap,
-// @npmcli/arborist 9.7.0, lib/node.js). A dependency field that is not an object counts too: mirror cannot say
-// what npm makes of it.
+// externalSources reports a version that makes npm install code that mirror did not check (decision 0044): a
+// dependency whose spec is not a registry spec, bundled dependencies, which arrive inside the tarball, or a
+// shrinkwrap file (_hasShrinkwrap, @npmcli/arborist 9.7.0, lib/node.js). A dependency field that is not an object
+// counts too: mirror cannot say what npm makes of it.
+//
+// The package document only says that a shrinkwrap file exists, not what it names, so every version with one counts
+// here. ShrinkwrapExternal reads the file itself once the core has read it from the tarball through
+// internal/archive.
 func externalSources(m map[string]json.RawMessage) bool {
-	if truthy(m["_hasShrinkwrap"]) {
+	if truthy(m["_hasShrinkwrap"]) || bundles(m["bundleDependencies"]) || bundles(m["bundledDependencies"]) {
 		return true
 	}
 	for _, field := range installedDeps {
@@ -37,6 +42,18 @@ func externalSources(m map[string]json.RawMessage) bool {
 		}
 	}
 	return false
+}
+
+// bundles reports bundled dependencies: npm packs the listed dependencies, or all of them for true, into the
+// tarball (https://docs.npmjs.com/cli/v11/configuring-npm/package-json#bundledependencies). An empty list bundles
+// nothing. Any other value counts, as in JavaScript, when it is truthy: mirror cannot say what npm makes of it.
+func bundles(v json.RawMessage) bool {
+	v = bytes.TrimSpace(v)
+	if len(v) > 0 && v[0] == '[' {
+		var list []json.RawMessage
+		return json.Unmarshal(v, &list) != nil || len(list) > 0
+	}
+	return truthy(v)
 }
 
 // registrySpec reports whether npm resolves spec through the registry. npm-package-arg 13.0.2 (lib/npa.js,
