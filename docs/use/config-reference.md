@@ -291,8 +291,12 @@ The npm and Cargo adapters check the dependencies of a version
 | `policy.external_sources_owner` | string | not set | the person who answers for the setting; required with `"allow"`, refused otherwise | `external_sources_owner = "alice"` |
 
 - A dependency from outside the registry is a git repository, a URL, a local path, bundled dependencies, or a
-  shrinkwrap file with other sources in npm, and a `git` or `path` dependency in Cargo. The forms are listed in
+  shrinkwrap file in npm, and a dependency from another registry in Cargo. The forms are listed in
   `docs/concepts/03-security-defaults.md`.
+- The Cargo index cannot carry a `git` or `path` dependency: its `deps` entries name a registry only
+  ([index format](https://doc.rust-lang.org/cargo/reference/registry-index.html#json-schema)), and cargo publishes such a dependency with its registry
+  version ([multiple locations](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#multiple-locations)). For Cargo the check therefore covers
+  dependencies from another registry only.
 - Allow entries, exemptions, and dry run do not lift the block.
 
 ```toml

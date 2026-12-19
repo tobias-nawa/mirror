@@ -43,6 +43,9 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 - Check 5 runs for npm and Cargo; the install script flag is npm only. `docs/concepts/03-security-defaults.md` says
   what the flag covers and what it misses, and which dependencies come from outside the registry
   ([decision 0044](../decisions/0044-dependencies-outside-the-registry.md)).
+- The npm package document says only that a version has a shrinkwrap file (`_hasShrinkwrap`), not what the file
+  names. Such a version is blocked with `external-source` until the core reads `npm-shrinkwrap.json` from the tarball
+  and checks its entries (TODO(#167)).
 - Checks 6 to 9 are the age checks. They run only when the effective cooldown for the package is greater than 0. OCI
   images and Linux distribution packages have no cooldown
   ([decision 0005](../decisions/0005-default-cooldown.md)), so their walk ends after check 4 with serve `ok`.
