@@ -1,7 +1,7 @@
 # Security defaults
 
 Shows every security setting with its value and where the value comes from, and lists each strict default that is
-opened, with its reason and the person who opened it.
+opened, with its own reason and owner.
 
 | Property | Value |
 |---|---|
@@ -43,6 +43,7 @@ Opened   3
                              "@example-corp/* from the internal registry"
   Plain HTTP upstream        off
   OIDC on private host       off
+  External sources           off
   Malware release            off                                                       [ Change ]
   Dry run without an end     off
   Own approval               off                                                       [ Change ]
@@ -101,8 +102,9 @@ Serves           versions that cooldown-active or publish-time-missing would blo
 
 ## Open a strict default
 
-The six settings of [decision 0029](../decisions/0029-settings-that-open-a-strict-default.md). Each form names what
-follows when the setting is on.
+The settings of [settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default)
+([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). Each form names what follows when the
+setting is on, and asks for the reason and the owner of this one setting.
 
 ```text
 mirror admin                                                               alice  security-admin v
@@ -115,6 +117,7 @@ Own approval     (x) on   ( ) off          policy.approve_own_request
 Who              security admin, admin
 Alert            own-approval, per approval
 Reason           [one security admin in this team___________________________________]
+Owner            [alice                v]
 
 [ Save ]   [ Cancel ]
 ```
@@ -152,6 +155,7 @@ Opened   0
 ```text
 ! not saved: policy.cooldown is set in mirror.toml line 14
 ! not saved: reason required for a shorter cooldown
+! not saved: own approval needs its reason and owner
 ! not saved: dry run needs an end time or "never"
 ! not saved: value changed by bob at 11:58 UTC; reload the page
 ! not saved: audit-unavailable
@@ -160,7 +164,8 @@ Opened   0
 | Line | When |
 |---|---|
 | `set in mirror.toml` | the file sets the key; the admin API answers the same with `set-in-file` |
-| `reason required` | a shorter cooldown, a dry run, a dry run without an end, or one of the six settings of decision 0029 is saved without a reason |
+| `reason required` | a shorter cooldown or a dry run is saved without a reason |
+| `needs its reason and owner` | a setting that opens a strict default is saved without its own reason or owner |
 | `dry run needs an end` | `policy.dry_run` on without `policy.dry_run_until` |
 | `changed by` | another user saved the key after the page was opened |
 | `audit-unavailable` | the audit log entry cannot be written; nothing changed |
@@ -169,9 +174,10 @@ Opened   0
 
 | Element | Shows | Value from | Action |
 |---|---|---|---|
-| Opened | the settings of [settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default), `off` or each place where one is on: mirror or level, time, user, and reason | the effective settings; time and user from the audit log entry of the change, the reason from `policy.reason` of that level or from the audit log entry | `[ Mirror ]` opens `mirror-detail`, where per-mirror keys change |
-| Malware release | `policy.allow_malware_release` | the settings | `updateSettings`, scope `policy.write`; writes the audit log |
-| Own approval | `policy.approve_own_request` | the settings | `updateSettings`, scope `policy.write`; writes the audit log |
+| Opened | the settings of [settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default), `off` or each place where one is on: mirror or level, time, owner, and reason | the effective settings; the reason and the owner from `<key>_reason` and `<key>_owner` of that key at that place, also for a value from the file; the time from the audit log entry of the change | `[ Mirror ]` opens `mirror-detail`, where per-mirror keys change |
+| External sources | the mirrors that serve a version whose metadata names a dependency fetched outside mirror, which is blocked by default with `external-source` | `mirrors.<name>.policy.external_sources` with `external_sources_reason` and `external_sources_owner` (planned) | changes on `mirror-detail` |
+| Malware release | `policy.allow_malware_release` | the settings | `updateSettings`, scope `policy.write`, with reason and owner; writes the audit log |
+| Own approval | `policy.approve_own_request` | the settings | `updateSettings`, scope `policy.write`, with reason and owner; writes the audit log |
 | Policy rows | the global value of `policy.cooldown`, `policy.dry_run` with `policy.dry_run_until`, `types.npm.policy.install_scripts`, `feed.max_age`, `cache.stale_if_down`, and the mark of their source | `listSettings`: value and source | `updateSettings`, scope `policy.write`; writes the audit log with old and new value and the reason |
 | Login and tokens | the keys of `[auth]` and `update.check` | `listSettings` | `updateSettings`, admin only; writes the audit log |
 | Ports | address, port, and TLS mode of each port; the metrics port; the cluster port | the start settings of this node | none: start settings live in the file only |
@@ -184,10 +190,5 @@ Opened   0
 - A value from the file shows its line, and the change goes into the file, then `mirror config reload`
   ([reload](../concepts/07-configuration.md#reload)).
 - Opening a strict default writes the audit log, and the settings that raise an alert say so in their form.
-
-## Open decisions
-
-| Decision | Options | Recommendation |
-|---|---|---|
-| Reason for the six settings of decision 0029 | a. as the [config reference](../use/config-reference.md#settings-that-open-a-strict-default) has it: `policy.reason` only for a served private namespace and a dry run without an end; b. a reason for each of the six, in the file and in the web UI | b: the page then shows a reason on every opened default. Until then the web UI asks for one and keeps it in the audit log entry, and a value from the file shows none |
-| One `policy.reason` per level | a. one key for every relaxed value of the level; b. a reason per relaxed key | b: at the global level the shorter cooldown, a dry run, and the approval of an own request would share one text |
+- Each opened default has its own reason and owner, one pair per key and place; no two keys share a text
+  ([configuration](../concepts/07-configuration.md#settings-that-open-a-strict-default)).

@@ -219,6 +219,8 @@ Each file lists the keys of its text under the mockups. The prefixes:
 | `reason.hash-missing` | no hash in the metadata |
 | `reason.private-namespace` | private namespace: <namespace> |
 | `reason.install-script` | install script blocked |
+| `reason.external-source` | dependency from outside the registry: <dependency> |
+| `reason.blob-damaged` | stored file damaged; fetched again |
 | `reason.exemption` | exemption until <time> |
 | `reason.allow-list` | allowed: <reason> |
 | `reason.dry-run` | dry run: would block <code> |
@@ -226,10 +228,3 @@ Each file lists the keys of its text under the mockups. The prefixes:
 | `reason.upstream-unavailable` | upstream not reachable |
 
 `<name>` in the English column is a placeholder. A reason text stands next to its code, never in place of it.
-
-## Open decisions
-
-| Decision | Options | Trade-off | Recommendation |
-|---|---|---|---|
-| 1. Start page of the user web UI | (a) `mirrors-list`; (b) a page of its own with one's own requests and tokens | (a) needs no screen more and leads to the packages; (b) shows what changed for the user, and is one more screen to build and translate | (a) |
-| 2. Source of a value in a form | (a) on detail pages and in forms, as above; (b) on detail pages only, as the style guide says | The style guide puts the source on the details page and nowhere else. Flow 2 asks the form `mirror-add` to show "cooldown 3 days, from the global level". (a) tells an admin which level a new value overrides; (b) keeps forms shorter | (a), and the word "forms" added to that line of the style guide |

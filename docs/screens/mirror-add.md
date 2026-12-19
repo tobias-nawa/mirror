@@ -56,6 +56,8 @@ The form opens with no type chosen. The rows that depend on the type stay hidden
 
 ## Without a cooldown: OCI
 
+The types `oci`, `rpm`, `apt`, `apk`, and `pacman` have no cooldown and no dry run, so the form has neither row.
+
 ```text
   Type            [oci                     v]
   Name            [oci-main________________]   a-z 0-9 -, 1 to 63
@@ -64,6 +66,16 @@ The form opens with no type chosen. The rows that depend on the type stay hidden
 
   Policy          Effective
   Cooldown        none        oci
+```
+
+## Opening a strict default
+
+Each setting that opens a strict default gets its own reason and owner, below its field.
+
+```text
+  Repository port [x] Pulls without token
+  Reason          [public docs build on the lab network__________________]
+  Owner           [bob                     v]
 ```
 
 ## A value that relaxes the policy
@@ -133,9 +145,10 @@ When the file sets the cooldown of the package type, the effective value names i
 | Upstream credentials | not on the form | `upstream_auth`, `upstream_user`, `upstream_secret` ship with [decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md) (planned) | |
 | Policy, Effective | the value the mirror gets without an override, and its level: `default`, `global`, the package type, and the file name when the file sets it; `muted` | [inheritance](../concepts/04-policy-model.md#inheritance) | |
 | Cooldown override | a number and a unit; not shown for OCI and Linux distribution types | `mirrors.<name>.policy.cooldown` | a value shorter than the effective one needs a reason |
-| Dry run | off, until a time, or never | `mirrors.<name>.policy.dry_run`, `policy.dry_run_until` | on needs a reason; `never` opens a strict default |
+| Dry run | off, until a time, or never; not shown for OCI and Linux distribution types | `mirrors.<name>.policy.dry_run`, `policy.dry_run_until` | on needs a reason; `never` opens a strict default |
 | Install scripts | npm only; `flag` or `block`; `flag` is not offered when the package type blocks | `mirrors.<name>.policy.install_scripts` | |
-| Reason | one field for the policy of the mirror, required when a value relaxes it: a shorter cooldown, dry run on, `never` | `mirrors.<name>.policy.reason`, one per level | goes into the audit log |
+| Reason | one field for the policy of the mirror, required when a value relaxes it: a shorter cooldown, dry run on | `mirrors.<name>.policy.reason`, one per level | goes into the audit log |
+| Reason and owner of an opened default | one pair below each field that opens a strict default: private host, plain HTTP, pulls without token, dry run `never`; both required | `<key>_reason`, `<key>_owner` ([settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default)) | go into the audit log and onto `security-defaults` |
 | Save | `primary` | | checks the input; sends one test request to the upstream through the SSRF-safe client; stores the mirror and its policy in one operation and writes the audit log; opens [mirror-detail](mirror-detail.md) |
 | Cancel | | | back to [mirrors-list](mirrors-list.md); nothing is stored |
 
@@ -192,9 +205,5 @@ inherited; they change on `storage`.
 | `mirror-add.upstream-down` | upstream-unavailable: no answer from <host>. Nothing saved. |
 | `mirror-add.wrong-protocol` | the answer is not the <type> protocol. Nothing saved. |
 | `mirror-add.off` | off: database.ignore_settings = true |
-
-## Open decisions
-
-| Decision | Options | Trade-off | Recommendation |
-|---|---|---|---|
-| 1. Dry run on a mirror without a cooldown | (a) not offered for OCI and Linux distribution types, and refused in the file; (b) offered, as the config reference allows today | A dry run changes the publish time check and the cooldown only, and these types run neither. The config reference refuses a cooldown key for them because "a key that does nothing would look like protection"; the same holds for `dry_run`. (b) shows a switch that changes nothing | (a), with a line in the config reference |
+| `mirror-add.opened-reason` | Reason |
+| `mirror-add.opened-owner` | Owner |

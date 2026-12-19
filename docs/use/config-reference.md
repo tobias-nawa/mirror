@@ -99,6 +99,7 @@ admin port ([decision 0015](../decisions/0015-three-ports.md)). Each has a table
 | `<port>.tls_key_file` | path | not set | a private key in PEM that only the service user can read; required with `"certificate"`, refused otherwise | `tls_key_file = "/etc/mirror/tls/user.key"` |
 | `<port>.trusted_proxies` | list of strings | empty | IP addresses, or prefixes such as `"192.0.2.0/28"`, no wider than `/8` for IPv4 and `/32` for IPv6: a client inside a prefix writes its own address into the audit log; required with `"proxy"`, refused otherwise | `trusted_proxies = ["192.0.2.5"]` |
 | `user.public_url`, `admin.public_url` | URL | not set | the address of that port as a browser reaches it; `http` only if the `tls` of that port is `"off"` | `public_url = "https://mirror.example.com"` |
+| `repository.public_url` | URL | not set | the address of the repository port as package clients reach it, such as through a load balancer or a reverse proxy; the client setup page builds every snippet from it; without it, the first name of `tls.names` with `repository.port`; `http` only if `repository.tls` is `"off"` | `public_url = "https://packages.example.com"` |
 | `user.web_ui`, `admin.web_ui` | boolean | `true` | `true`; `false`: the routes of that web UI are not registered | `web_ui = false` |
 | `user.api`, `admin.api` | boolean | `true` | `true`; `false`: the routes of that API are not registered | `api = false` |
 
@@ -228,7 +229,7 @@ Agreed settings.
 | Key | global | package type | mirror | package |
 |---|---|---|---|---|
 | `policy.cooldown` | yes | `go`, `pypi`, `npm`, `cargo`, `maven`, `nuget` | of these types | yes |
-| `policy.dry_run`, `policy.dry_run_until` | yes | yes | yes | no |
+| `policy.dry_run`, `policy.dry_run_until` | yes | `go`, `pypi`, `npm`, `cargo`, `maven`, `nuget` | of these types | no |
 | `policy.reason` | yes | yes | yes | yes |
 | `policy.install_scripts` | no | `npm` | of the type `npm` | no |
 | `policy.allow`, `policy.deny` | no | yes | yes | no |
@@ -236,14 +237,16 @@ Agreed settings.
 | `policy.allow_malware_release`, `policy.approve_own_request` | yes | no | no | no |
 
 - The types `oci`, `rpm`, `apt`, `apk`, and `pacman` have no cooldown
-  ([decision 0005](../decisions/0005-default-cooldown.md)). The global cooldown does not apply to them, and a cooldown
-  key for one of them stops the start: a key that does nothing would look like protection.
+  ([decision 0005](../decisions/0005-default-cooldown.md)). The global cooldown and the global dry run do not apply
+  to them, and a cooldown or dry run key for one of them stops the start: a dry run changes only the publish time
+  check and the cooldown, and a key that does nothing would look like protection.
 - A key at a level where it is not allowed stops the start.
 - A cooldown may be shorter or longer than the one of the level above
   ([decision 0017](../decisions/0017-operators-set-their-policy.md)). A `policy` table that sets a shorter cooldown
-  than the level above, `dry_run = true`, or `serve_private_namespaces` needs `reason`; for `[policy]` the level
-  above is the built-in default. The reason goes into the audit log. Without it the start stops: a relaxed rule must
-  say why it exists.
+  than the level above, or `dry_run = true`, needs `reason`; for `[policy]` the level above is the built-in
+  default. The reason goes into the audit log. Without it the start stops: a relaxed rule must say why it exists. A
+  key that opens a strict default has its own reason and owner instead
+  ([settings that open a strict default](#settings-that-open-a-strict-default)).
 - A dry run has an end: from the time in `dry_run_until` the policy blocks as with `dry_run = false`, and
   `mirror config check` warns about an end that has passed. A forgotten dry run would be a mirror without a cooldown.
   `"never"` is the written choice of a dry run without an end
@@ -271,6 +274,30 @@ cooldown = "14d"
 [mirrors.npmjs.packages."typescript".policy]
 cooldown = "1d"
 reason = "the compiler is pinned by a lockfile and reviewed on update"
+```
+
+### Dependencies from outside the registry
+
+Planned keys: the check ships with the npm and Cargo adapters
+([decision 0044](../decisions/0044-dependencies-outside-the-registry.md)). They are set on a mirror of the type `npm`
+or `cargo` only, in `[mirrors.<name>.policy]`; on another level or another type they stop the start.
+
+| Planned key | Type | Default | Allowed values | Example |
+|---|---|---|---|---|
+| `policy.external_sources` | string | `"block"` | `"block"`; `"allow"`: this mirror serves a version with a dependency from outside the registry | `external_sources = "allow"` |
+| `policy.external_sources_reason` | string | not set | text; required with `"allow"`, refused otherwise. It goes into the audit log | `external_sources_reason = "our tools depend on a pinned git commit"` |
+| `policy.external_sources_owner` | string | not set | the person who answers for the setting; required with `"allow"`, refused otherwise | `external_sources_owner = "alice"` |
+
+- A dependency from outside the registry is a git repository, a URL, a local path, bundled dependencies, or a
+  shrinkwrap file with other sources in npm, and a `git` or `path` dependency in Cargo. The forms are listed in
+  `docs/concepts/03-security-defaults.md`.
+- Allow entries, exemptions, and dry run do not lift the block.
+
+```toml
+[mirrors.npmjs.policy]
+external_sources = "allow"
+external_sources_reason = "our tools depend on a pinned git commit"
+external_sources_owner = "alice"
 ```
 
 ### Allow and deny entries
@@ -364,11 +391,14 @@ upstream = "https://proxy.golang.org/"
 type = "npm"
 upstream = "https://npm.example.com/"
 upstream_private_host = "npm.example.com"
+upstream_private_host_reason = "our own registry inside the network"
+upstream_private_host_owner = "bob"
 upstream_ca_file = "/etc/mirror/tls/internal-ca.crt"
 
 [mirrors.npm-internal.policy]
 serve_private_namespaces = ["@example-corp/*"]
-reason = "our own packages come from the internal registry"
+serve_private_namespaces_reason = "our own packages come from the internal registry"
+serve_private_namespaces_owner = "bob"
 ```
 
 ## Cache
@@ -459,6 +489,8 @@ the hash check stays in force.
 ```toml
 [policy]
 allow_malware_release = true
+allow_malware_release_reason = "the feed reports false positives for our build tools"
+allow_malware_release_owner = "alice"
 
 [[malware_releases]]
 mirror = "pypi"
@@ -549,7 +581,7 @@ Agreed settings.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
-| `feed.max_age` | duration | the value in `docs/concepts/03-security-defaults.md` | longer than `"0"`; global only | `max_age = "12h"` |
+| `feed.max_age` | duration | `"24h"` ([security defaults](../concepts/03-security-defaults.md#defaults)) | longer than `"0"`; global only | `max_age = "12h"` |
 
 With feed data older than `feed.max_age`, a version that the feed does not list is blocked
 (`docs/concepts/04-policy-model.md`).
@@ -568,8 +600,9 @@ installs it with `mirror update` ([decision 0031](../decisions/0031-updates-are-
 
 ## Settings that open a strict default
 
-Each of these is off by default ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). A change
-to one of them is written to the audit log. Every one is of the class live.
+Each of these is off by default ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md),
+[decision 0044](../decisions/0044-dependencies-outside-the-registry.md)). A change to one of them is written to the
+audit log. Every one is of the class live.
 
 | Key | Scope | Opens | What follows |
 |---|---|---|---|
@@ -577,10 +610,31 @@ to one of them is written to the audit log. Every one is of the class live.
 | `mirrors.<name>.upstream_private_host`, `mirrors.<name>.upstream_ca_file` | one mirror | one named upstream host on a private address | an audit log entry |
 | `mirrors.<name>.upstream_plain_http` | one mirror | plain HTTP to that named host | A warning at every start and an audit log entry. Someone in that network can change the metadata that carries the hashes, so the first hash record of a version can be wrong. |
 | `oidc.private_host`, `oidc.ca_file` | the installation | the identity provider on a private address | an audit log entry |
-| `policy.serve_private_namespaces` | one mirror | a private namespace, on the one mirror that serves it | needs `policy.reason`; an audit log entry |
+| `policy.serve_private_namespaces` | one mirror | a private namespace, on the one mirror that serves it | an audit log entry |
 | `policy.allow_malware_release`, `[[malware_releases]]` | the switch: the installation; an entry: one exact version on one mirror | a version that the feed reports as malware | an alert for each release; the entry needs an owner, a reason, and an end |
-| `policy.dry_run_until` with the value `"never"` | global, package type, or mirror | a dry run without an end | needs `policy.reason`; an audit log entry |
+| `policy.dry_run_until` with the value `"never"` | global, package type, or mirror | a dry run without an end | an audit log entry |
 | `policy.approve_own_request` | the installation | the approval of an own request for an exemption | an alert for each such approval |
+| `policy.external_sources` (planned) | one mirror of the type `npm` or `cargo` | versions with a dependency from outside the registry | needs `policy.external_sources_reason` and `policy.external_sources_owner`; an audit log entry. Those dependencies reach the client without the cooldown, the hash check, and the malware check |
+
+Each key in the first column has its own reason and owner, in two keys next to it in the same table:
+`<key>_reason` and `<key>_owner`. The pair is required when the key opens the default and refused otherwise. A pair
+belongs to one key at one place: two opened keys of one table never share a text, and a key opened at the global
+level and for a mirror has a pair at each. For `upstream_ca_file` and `oidc.ca_file` the pair of the host key counts.
+An entry of `[[malware_releases]]` has its own `owner` and `reason` already.
+
+| Key | Type | Default | Allowed values | Example |
+|---|---|---|---|---|
+| `<key>_reason` | string | not set | text; it goes into the audit log and onto the page `security-defaults` | `pull_without_token_reason = "public docs build on the lab network"` |
+| `<key>_owner` | string | not set | the person who answers for the opened default | `pull_without_token_owner = "bob"` |
+
+```toml
+[mirrors.npm-docs]
+type = "npm"
+upstream = "https://registry.npmjs.org/"
+pull_without_token = true
+pull_without_token_reason = "public docs build on the lab network"
+pull_without_token_owner = "bob"
+```
 
 ## Rules without a key
 

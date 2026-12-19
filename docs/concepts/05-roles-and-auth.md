@@ -53,17 +53,18 @@ a route. A security admin or admin who logs in on the user port gets only what t
 | Pull packages, with a pull token of one's own | `pull` | repository | - | yes | yes | yes |
 | Ask for an exemption; see and withdraw one's own requests | `exemptions.request` | user, admin | - | yes | yes | yes |
 | Approve or reject a request of another user, with an expiry; revoke an exemption | `exemptions.approve` | admin | - | - | yes | yes |
-| Block a package or a version | `packages.block` | admin | - | - | yes | yes |
+| Block a package or a version: add or remove a deny entry, from any page and at any level | `packages.block` | admin | - | - | yes | yes |
 | Release one exact version that the feed reports as malware, with an owner, a reason, and an expiry date; only with `policy.allow_malware_release`, and each release raises an alert. The file is fetched again and never comes out of quarantine (`docs/concepts/09-storage-and-cache.md`) | `packages.release` | admin | - | - | yes | yes |
-| Change policy and security defaults: cooldown, allow and deny lists, private namespaces, dry run | `policy.write` | admin | - | - | yes | yes |
+| Change policy and security defaults: cooldown, allow entries, private namespaces, dry run | `policy.write` | admin | - | - | yes | yes |
+| Acknowledge an alert, which hides it for every admin | `alerts.write` | admin | - | - | yes | yes |
 | Read the audit log (who pulled what, who changed what) | `audit.read` | admin | - | - | yes | yes |
 | Read detailed health and the status endpoint with the active alerts | `status.read` | admin | - | - | yes | yes |
 | Read metrics, with a token only ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | `metrics.read` | metrics | - | - | yes | yes |
 | Download a quarantined file for analysis; delete it | `quarantine.read`, `quarantine.write` | admin | - | - | yes | yes |
 | Manage mirrors: add, change, remove, set upstream credentials | `mirrors.write` | admin | - | - | - | yes |
 | Change cache settings; pin and evict | `cache.write` | admin | - | - | - | yes |
-| Manage users and their roles | `users.write` | admin | - | - | - | yes |
-| Manage machine tokens and the tokens of other users | `tokens.write` | admin | - | - | - | yes |
+| Manage users and their roles; end the sessions of another user | `users.write` | admin | - | - | - | yes |
+| Manage machine tokens; list and revoke the tokens of other users, never rotate them | `tokens.write` | admin | - | - | - | yes |
 | Change login settings: local accounts, OIDC, break-glass admin | `auth.write` | admin | - | - | - | yes |
 
 Where least privilege (LP) and separation of duties (SoD) apply:
@@ -73,8 +74,11 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 | The reader changes nothing, has no pull token, and does not see the audit log | LP | a read-only account learns who pulled what |
 | The developer can ask for an exemption but cannot grant one | LP | a developer account lets a new version through |
 | The security admin decides about packages and quarantined files but cannot create users, tokens, or mirrors | LP | a taken-over account makes a second account to hide behind |
-| No token holds `users.write`, `tokens.write`, or `auth.write`; they need a logged-in admin or the command line on the host | LP | a leaked token creates a user, makes another token, or changes how people log in |
+| No token holds `users.write`, `tokens.write`, or `auth.write`; they need a logged-in admin or the command line on the host. Other users and the sessions of a person are managed in the admin web UI only | LP | a leaked token creates a user, makes another token, ends or takes over sessions, or changes how people log in |
 | A request for an exemption is never approved by the user who made it, whatever the role. The setting `policy.approve_own_request`, off by default, lets a security admin or admin approve their own request; each such approval raises an alert ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | SoD | one taken-over or hurried account lets a new version through alone. An installation with one person has no second approver; there the alert is the control that remains |
+| An exemption granted without a request is an own approval of the user who grants it: allowed only with `policy.approve_own_request`, with its alert, and written to the audit log as an own approval | SoD | the grant form becomes a way around the rule above |
+| Every deny entry needs `packages.block`, every allow entry `policy.write` | LP | a token adds through one route an entry that it cannot add through another; blocking stays quick, letting a version through stays harder |
+| An admin rotates machine tokens only; the token of a person can be revoked by an admin, never rotated | LP | a rotation shows the new secret to the person who rotates it, so an admin would hold the credential of another person |
 | No user changes their own role or enables their own disabled account | SoD | an account raises its own rights |
 | The last enabled admin cannot be removed, disabled, or given a lower role | | an installation locks itself out |
 | No role can change or delete an audit log entry | SoD | an admin, who may do everything else, hides what was done |
@@ -101,9 +105,9 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 | Format | `mirror_pull_<id>_<secret>` or `mirror_api_<id>_<secret>`; the secret is 256 random bits from `crypto/rand` | a secret scanner finds a leaked token by its prefix; the id names the token in logs without revealing it |
 | Shown | once, when it is created; never again in a web UI, an API, the command line, or a log | a later reader of a screen or a log gets nothing usable |
 | Stored | id, name, scopes, owner, expiry, and only the SHA-256 hash of the secret, compared in constant time. The last use is not part of the token record: it is state of the node that saw the request (`docs/concepts/06-architecture.md`) | a copied database holds no usable token. A fast hash is enough for a random secret of this length ([OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)); a slow hash would cost CPU on every package request |
-| Sent | in the `Authorization` header, as a bearer token or as the password of HTTP Basic authentication; never as a query parameter. With Basic the user name is not checked; client snippets write `token` | addresses with their query end up in logs and proxies; some package clients only know Basic |
+| Sent | in the `Authorization` header, as a bearer token or as the password of HTTP Basic authentication; never as a query parameter. With Basic the user name is not checked; client snippets write `token`. The repository port also accepts a header that holds the token alone, when the value has the token format above | addresses with their query end up in logs and proxies; some package clients only know Basic, and cargo sends the token as the whole header value |
 | Expiry | every token expires: after 90 days unless a lifetime is given (`auth.token_expiry`), after 365 days at most (`auth.token_max_expiry`). An alert comes 14 days before a machine token expires | a forgotten token stops working by itself; an expired token fails closed and stops the builds that use it |
-| Rotation | creates a successor with the same name, scopes, and owner; the old token works for 24 more hours (`auth.token_rotation_overlap`, 7 days at most), then it is revoked | a pipeline changes its secret without a failed build |
+| Rotation | by the owner, or by an admin for a machine token; creates a successor with the same name, scopes, and owner; the old token works for 24 more hours (`auth.token_rotation_overlap`, 7 days at most), then it is revoked | a pipeline changes its secret without a failed build |
 | Revocation | by the owner or an admin; in effect from the next request. Expired and revoked tokens stay in the list with their id | a leak is closed without a restart, and a later use shows up in the audit log under the right name |
 
 What a leaked token can do at most, until it is revoked or expires (every use is in the audit log with its id):
@@ -116,9 +120,16 @@ What a leaked token can do at most, until it is revoked or expires (every use is
 ## First start
 
 With no user in the database, the admin port serves only the setup wizard, and no other port has it or a login. The
-wizard asks for the setup code: a random value that mirror writes at the first start into a file only the service
-user can read. Without it, another account on the same host could reach the loopback port first and make itself
-admin. The code works once. Without the admin web UI, the command line creates the first admin, a local account.
+wizard asks for the setup code. Without it, another account on the same host could reach the loopback port first and
+make itself admin. Without the admin web UI, the command line creates the first admin, a local account.
+
+| Setup code | Rule |
+|---|---|
+| Value | 128 random bits from `crypto/rand` |
+| File | `setup-code` in the folder of the database, mode 0600, written at a start without users |
+| Lifetime | deleted when setup ends: at `Finish` of the wizard, or when the command line creates the first admin. The code works once |
+| Wrong code | the next try waits as after a failed login ([local accounts](#local-accounts)) |
+| Port | the admin port only |
 
 The wizard and every login run over TLS by default, with a certificate from the CA that mirror creates at the first
 start ([decision 0019](../decisions/0019-tls-on-by-default.md)). The browser does not know that CA and warns once. The
@@ -258,7 +269,7 @@ such a port, and only there, the cookie is `mirror_user` or `mirror_admin`, with
 |---|---|---|
 | Password, break-glass secret, token secret, session id | only a hash in the database, as the sections above say | nobody; a lost one is replaced, not read |
 | OIDC client secret | a reference in the config file, or an encrypted field in the database | the service user; no role and no API returns it |
-| Setup code | a file only the service user can read, until the first admin exists | the operator |
+| Setup code | the file `setup-code`, mode 0600, until setup ends ([first start](#first-start)) | the operator |
 | Key of the CA of mirror | a file only the service user can read, kept like the database key and outside the storage folder | the operator. No role, web UI, API, or command returns it: whoever holds it can issue a certificate that every client of this installation trusts. Whether the CA can be limited to the names of this installation is decided in issue #101 |
 
 ## Settings and fixed values
@@ -330,6 +341,7 @@ The six flows of `docs/concepts/02-user-flows.md`. Every step has a principal th
 | | see why and until when | user, admin | reader and higher |
 | | ask for an exemption | user, admin | developer and higher |
 | | approve it with an expiry | admin | security admin or admin; the user who asked only where the setting for one's own request is on |
+| | grant an exemption without a request | admin | security admin or admin, as an own approval: only where the setting for one's own request is on |
 | 5. Incident response | block a package now | admin | security admin, admin |
 | | see who pulled it | admin | security admin, admin |
 | | revoke a leaked token | user or admin for one's own, admin for any other | its owner, or an admin |

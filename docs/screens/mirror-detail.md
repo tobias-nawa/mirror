@@ -6,7 +6,7 @@ packages. Planned design.
 | | |
 |---|---|
 | Web UI | user web UI, user port 5477, read only; admin web UI, admin port 4477 |
-| Role | reader and higher (`packages.read`). On the admin web UI: `Edit policy` and the entries for a security admin and an admin (`policy.write`); `Edit` and `Remove` for an admin (`mirrors.write`) |
+| Role | reader and higher (`packages.read`). On the admin web UI, for a security admin and an admin: `Edit policy` and allow entries (`policy.write`), deny entries (`packages.block`); `Edit` and `Remove` for an admin (`mirrors.write`) |
 | Flow | [2. Add an upstream as a mirror](../concepts/02-user-flows.md#2-add-an-upstream-as-a-mirror), step 7; [3. Connect a client](../concepts/02-user-flows.md#3-connect-a-client), step 1; [5. Incident response](../concepts/02-user-flows.md#5-incident-response) |
 | Path | `/mirrors/<name>` |
 | Width | web screen, 100 columns at most |
@@ -112,9 +112,10 @@ Mirrors  Exemptions  Tokens  Client setup
   Dry run         off         default    ( ) off  (*) until [2026-12-31 00:00] UTC  ( ) never
   Install scripts flag        default    [block v]
   Serve           @example-corp/*        [x] from this upstream
+                  Reason  [our own packages come from the internal registry___]
+                  Owner   [bob                     v]
   Reason          [_____________________________________________]
-! Reason          required: cooldown 1 day is shorter than 3 days; dry run on;
-                  serves @example-corp/*
+! Reason          required: cooldown 1 day is shorter than 3 days; dry run on
 
                                                                         [ Cancel ]  [ Save ]
 ```
@@ -148,8 +149,9 @@ out can change here ([which value wins](../concepts/07-configuration.md#which-va
 
   Clients         /npm/npm-main/ answers not-found
   Entries         2 deny, 0 allow, 1 exemption, 2 pins: removed with the mirror
-  Cache           17.6 GB: evicted at the next cleanup run
+  Cache           blobs only npm-main uses: evicted at the next cleanup run
   Hash records    kept
+  Audit log       kept
 
   Name again      [________________________]
                                                                       [ Cancel ]  [ Remove ]
@@ -179,14 +181,14 @@ out can change here ([which value wins](../concepts/07-configuration.md#which-va
 | Pull token | `required`, or `not required` with `!` while `pull_without_token` is on and the repository port listens on an address that is not loopback | `mirrors.<name>.pull_without_token`, `repository.addresses` | |
 | Cache | size of the blobs this mirror uses, and the cache mode; admin web UI only | node state, `cache.mode` | `Storage >` opens `storage`, admin only |
 | Policy | each setting of the mirror level, its effective value, and its level: `default`, `global`, the package type, the mirror, and the file name when the file sets it; `muted` for an inherited value | [inheritance](../concepts/04-policy-model.md#inheritance); `policy.cooldown`, `policy.dry_run`, `policy.dry_run_until`, `policy.install_scripts` (npm only) | `Edit policy`: security admin and admin; one operation, one audit log entry with the old and new values and the reason |
-| Edit policy, Serve | the private namespaces of the package type, and whether this mirror serves one from its upstream | `types.<type>.private_namespaces`, `policy.serve_private_namespaces` | needs the reason; opens a strict default |
-| Reason | one field for the policy of the mirror | `mirrors.<name>.policy.reason` | required when a value relaxes the policy |
-| Deny entries, Allow entries | the entries of the package type and of this mirror: package, version or `every`, level, reason; an entry from the file names the file | `policy.deny`, `policy.allow` at both levels | `Add` and `Remove` (`policy.write`) for an entry of this mirror; an entry of the package type changes on `security-defaults`; an entry from the file has no `Remove` |
+| Edit policy, Serve | the private namespaces of the package type, and whether this mirror serves one from its upstream | `types.<type>.private_namespaces`, `policy.serve_private_namespaces` | opens a strict default: its own reason and owner, both required (`serve_private_namespaces_reason`, `serve_private_namespaces_owner`) |
+| Reason | one field for the policy of the mirror | `mirrors.<name>.policy.reason` | required when a value relaxes the policy: a shorter cooldown, dry run on |
+| Deny entries, Allow entries | the entries of the package type and of this mirror: package, version or `every`, level, reason; an entry from the file names the file | `policy.deny`, `policy.allow` at both levels | `Add` and `Remove` for an entry of this mirror: deny entries with `packages.block`, as `Block` on `package-detail`; allow entries with `policy.write`. An entry of the package type changes on `security-defaults`; an entry from the file has no `Remove` |
 | Private namespaces | the namespaces this mirror serves, and those of its package type | `policy.serve_private_namespaces`, `types.<type>.private_namespaces` | |
 | Exemptions | counts of exemptions in force and open requests on this mirror | `[[exemptions]]`, the requests in the store | link to `exemptions`, filtered by this mirror |
 | Package, Find | a field for a package name | | opens [package-detail](package-detail.md) of this mirror; asks no upstream |
 | Edit | admin only | | opens the fields of [mirror-add](mirror-add.md) with type and name fixed; keys from the file are read only |
-| Remove | admin only; not for a mirror from the file | | asks for the name again; one operation that removes the mirror and its entries, exemptions, releases, and pins, and writes the audit log ([open decision 1](#open-decisions)) |
+| Remove | admin only; not for a mirror from the file | | asks for the name again; one operation that removes the mirror with its settings, entries, exemptions, releases, and pins, and writes the audit log. Blobs that only this mirror uses are evicted at the next cleanup run; hash records and the audit log stay ([a removed mirror](../concepts/09-storage-and-cache.md#a-removed-mirror)) |
 
 The user web UI shows the same page without the upstream address, the cache, the levels, and every control. It shows
 no entry of another mirror.
@@ -244,16 +246,12 @@ no entry of another mirror.
 | `mirror-detail.remove-clients-value` | <path> answers not-found |
 | `mirror-detail.remove-entries` | Entries |
 | `mirror-detail.remove-entries-value` | <deny> deny, <allow> allow, <exemptions> exemption, <pins> pins: removed with the mirror |
-| `mirror-detail.remove-cache-value` | <size>: evicted at the next cleanup run |
+| `mirror-detail.remove-cache-value` | blobs only <name> uses: evicted at the next cleanup run |
 | `mirror-detail.hash-records` | Hash records |
+| `mirror-detail.audit-log` | Audit log |
 | `mirror-detail.kept` | kept |
 | `mirror-detail.name-again` | Name again |
 | `mirror-detail.unavailable` | Mirror unavailable |
 | `mirror-detail.no-such-mirror` | no such mirror |
-
-## Open decisions
-
-| Decision | Options | Trade-off | Recommendation |
-|---|---|---|---|
-| 1. What removing a mirror removes | (a) the mirror, its entries, exemptions, releases, and pins; blobs only this mirror uses are evicted; hash records stay; (b) the same, and the hash records of files only this mirror saw | No concept says it. A hash record outlives the cache so that a second fetch cannot bring other content ([storage and cache](../concepts/09-storage-and-cache.md#fixed-rules), rule 6). With (b) a mirror added again under the same name and upstream gets a new "first time" for every file | (a) |
-| 2. Scope of a deny entry | (a) every deny entry needs `packages.block`, from `Block` on `package-detail` and from `Add` here; (b) `Block` needs `packages.block`, and `Add` here needs `policy.write` | [Roles and permissions](../concepts/05-roles-and-auth.md#roles-and-permissions) names both scopes for one kind of entry: `packages.block` for "block a package or a version", `policy.write` for "allow and deny lists". With (b) a token can add through one route what it cannot add through the other | (a); `policy.write` keeps the allow entries |
+| `mirror-detail.opened-reason` | Reason |
+| `mirror-detail.opened-owner` | Owner |

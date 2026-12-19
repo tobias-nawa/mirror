@@ -223,8 +223,8 @@ On the user web UI this page shows `plain-crypto-js   not requested on npm-main`
 | Last served | the last serve of the blob on this node | node state | |
 | Ask for exemption | user web UI, developer and higher; only for `cooldown-active` and `publish-time-missing` | the reason code | opens the request form of `exemptions` for this version; the version stays blocked |
 | Block | admin web UI | | opens the block form |
-| Block form | chosen versions or the whole package; the level: this mirror or the package type; a reason | | one operation that adds one deny entry per version (`policy.deny`) and writes the audit log; in force from the next request |
-| Release | admin web UI, a `malware` row, only with `policy.allow_malware_release` | the setting, `packages.release` | opens a form with owner, reason, and expiry; adds a `[[malware_releases]]` entry; raises an alert |
+| Block form | chosen versions or the whole package; the level: this mirror or the package type; a reason | | one operation that adds one deny entry per version (`policy.deny`), scope `packages.block` at either level, and writes the audit log; in force from the next request |
+| Release | admin web UI, a `malware` row, only with `policy.allow_malware_release` | the setting, `packages.release` | opens the one release form, the same as on [quarantine-queue](quarantine-queue.md#release-form): owner, reason, and expiry; adds a `[[malware_releases]]` entry; raises an alert |
 | Pin | admin web UI, for the package or one version | `[[pins]]` | adds or removes a pin; a pin fetches nothing ([eviction](../concepts/09-storage-and-cache.md#eviction)) |
 | Quarantine | a link to `quarantine-queue` | | |
 
