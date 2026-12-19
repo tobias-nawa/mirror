@@ -17,7 +17,7 @@ import (
 // SQLITE_BUSY at once instead of waiting for the busy timeout
 // (https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions).
 func TestReadThenWriteTransactions(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	defer mustClose(t, s)
 	if _, err := s.db.Exec("CREATE TABLE t (w INTEGER, i INTEGER)"); err != nil {
@@ -70,7 +70,7 @@ func readThenWrite(db *sql.DB, w, i int) error {
 }
 
 func TestPoolIsBounded(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	defer mustClose(t, s)
 	if got := s.db.Stats().MaxOpenConnections; got != maxConns {

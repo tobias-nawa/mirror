@@ -30,7 +30,7 @@ func TestKeyFileRights(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.mode.String(), func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tempDir(t)
 			keyFile := writeKey(t, dir, "database.key")
 			// Chmod, because the umask may clear bits that WriteFile asks for.
 			if err := os.Chmod(keyFile, c.mode); err != nil {
@@ -52,7 +52,7 @@ func TestKeyFileRights(t *testing.T) {
 }
 
 func TestDatabaseFileMode(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	path := filepath.Join(dir, "mirror.db")
 	mustClose(t, mustOpen(t, path, writeKey(t, dir, "database.key")))
 	info, err := os.Stat(path)
@@ -67,7 +67,7 @@ func TestDatabaseFileMode(t *testing.T) {
 // TestKeyFileFIFO puts a FIFO in place of the key file. An open of a FIFO for reading waits for a writer, so Open
 // must refuse it without opening it.
 func TestKeyFileFIFO(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	fifo := filepath.Join(dir, "database.key")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
@@ -108,7 +108,7 @@ func TestDatabaseFileRights(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.mode.String(), func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tempDir(t)
 			keyFile := writeKey(t, dir, "database.key")
 			path := filepath.Join(dir, "mirror.db")
 			mustClose(t, mustOpen(t, path, keyFile))
@@ -134,7 +134,7 @@ func TestDatabaseFileRights(t *testing.T) {
 }
 
 func TestDatabaseFileLink(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	keyFile := writeKey(t, dir, "database.key")
 	target := filepath.Join(dir, "target.db")
 	mustClose(t, mustOpen(t, target, keyFile))
@@ -145,5 +145,35 @@ func TestDatabaseFileLink(t *testing.T) {
 	_, err := Open(link, keyFile, testOptions)
 	if err == nil || !strings.Contains(err.Error(), "database file mirror.db is a symbolic link") {
 		t.Fatalf("Open: %v, want a refusal of the link", err)
+	}
+}
+
+// TestDataFolderRights opens a database in an existing folder that gives rights to the group or others. Open must
+// refuse it before it creates the database file: another user could swap a journal file there.
+func TestDataFolderRights(t *testing.T) {
+	for _, mode := range []os.FileMode{0o750, 0o705, 0o770, 0o755} {
+		t.Run(mode.String(), func(t *testing.T) {
+			base := tempDir(t)
+			keyFile := writeKey(t, base, "database.key")
+			data := filepath.Join(base, "data")
+			if err := os.Mkdir(data, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(data, mode); err != nil {
+				t.Fatal(err)
+			}
+			db := filepath.Join(data, "mirror.db")
+			_, err := Open(db, keyFile, testOptions)
+			if !errors.Is(err, ErrFileRights) || !strings.Contains(err.Error(), "folder of database file mirror.db") ||
+				!strings.Contains(err.Error(), "run chmod 700 on it") {
+				t.Fatalf("Open in a folder with mode %v: %v, want ErrFileRights with the advice", mode, err)
+			}
+			if strings.Contains(err.Error(), base) {
+				t.Errorf("the error %q shows the folder", err)
+			}
+			if _, err := os.Stat(db); !os.IsNotExist(err) {
+				t.Errorf("a database file was created: %v", err)
+			}
+		})
 	}
 }

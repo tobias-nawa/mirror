@@ -24,7 +24,7 @@ func TestKeyFileOpenToEveryone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir := tempDir(t)
 	keyFile := writeKey(t, dir, "database.key")
 	sd, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + user.User.Sid.String() + ")(A;;FR;;;WD)")
 	if err != nil {
@@ -60,7 +60,7 @@ func TestDataFolderPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shared := filepath.Join(t.TempDir(), "shared")
+	shared := filepath.Join(tempDir(t), "shared")
 	if err := os.Mkdir(shared, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestDataFolderPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyFile := writeKey(t, t.TempDir(), "database.key")
+	keyFile := writeKey(t, tempDir(t), "database.key")
 	data := filepath.Join(shared, "mirror-data")
 	db := filepath.Join(data, "mirror.db")
 	mustClose(t, mustOpen(t, db, keyFile))
@@ -103,5 +103,42 @@ func TestDataFolderPrivate(t *testing.T) {
 		if err != nil {
 			t.Errorf("Check of %s: %v", filepath.Base(p), err)
 		}
+	}
+}
+
+// TestDataFolderOpenToUsers opens a database in an existing folder that lets Users read. Open must refuse it before
+// it creates the database file.
+func TestDataFolderOpenToUsers(t *testing.T) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := tempDir(t)
+	keyFile := writeKey(t, base, "database.key")
+	data := filepath.Join(base, "data")
+	if err := os.Mkdir(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" +
+		user.User.Sid.String() + ")(A;OICI;FR;;;BU)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = windows.SetNamedSecurityInfo(data, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(data, "mirror.db")
+	_, err = Open(db, keyFile, testOptions)
+	if !errors.Is(err, ErrFileRights) || !strings.Contains(err.Error(), "folder of database file mirror.db") {
+		t.Fatalf("Open in a folder that Users may read: %v, want ErrFileRights", err)
+	}
+	if _, err := os.Stat(db); !os.IsNotExist(err) {
+		t.Errorf("a database file was created: %v", err)
 	}
 }

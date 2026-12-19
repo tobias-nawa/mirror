@@ -34,7 +34,7 @@ func testMigrations(sqls ...string) []migration {
 // rawStore opens a database without a migration, so a test can run its own.
 func rawStore(t *testing.T) (*Store, string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := tempDir(t)
 	s, err := open(filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -365,7 +365,7 @@ func TestFailedBackupLeavesNoFile(t *testing.T) {
 }
 
 func TestPruneBackups(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	path := filepath.Join(dir, "mirror.db")
 	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
 	write := func(version int, at time.Time) string {

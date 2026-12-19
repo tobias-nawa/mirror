@@ -11,7 +11,7 @@ import (
 )
 
 func TestOpenAppliesTheSchema(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	path := filepath.Join(dir, "mirror.db")
 	key := writeKey(t, dir, "database.key")
 	ms, err := loadMigrations(migrationFiles, "migrations")
@@ -60,7 +60,7 @@ func TestOpenRefuses(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tempDir(t)
 			path := filepath.Join(dir, "mirror.db")
 			key := writeKey(t, dir, "database.key")
 			if c.prepare != nil {

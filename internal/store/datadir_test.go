@@ -15,7 +15,7 @@ import (
 // TestOpenCreatesDataFolder opens a database in a folder that does not exist yet. Open creates it and its parent
 // private, so that the journal files and the backups that SQLite and mirror write next to the database are private.
 func TestOpenCreatesDataFolder(t *testing.T) {
-	base := t.TempDir()
+	base := tempDir(t)
 	keyFile := writeKey(t, base, "database.key")
 	data := filepath.Join(base, "mirror-data", "db")
 	s := mustOpen(t, filepath.Join(data, "mirror.db"), keyFile)
@@ -36,7 +36,7 @@ func TestOpenCreatesDataFolder(t *testing.T) {
 }
 
 func TestOpenDataFolderBelowFile(t *testing.T) {
-	base := t.TempDir()
+	base := tempDir(t)
 	keyFile := writeKey(t, base, "database.key")
 	_, err := Open(filepath.Join(keyFile, "db", "mirror.db"), keyFile, testOptions)
 	if err == nil || !strings.Contains(err.Error(), "create the folder of database file mirror.db") {
