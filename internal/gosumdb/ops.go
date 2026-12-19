@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"golang.org/x/mod/sumdb"
@@ -28,6 +31,12 @@ type ops struct {
 	notFound    atomic.Bool
 	unreachable atomic.Bool
 	misbehavior atomic.Bool
+
+	// written holds the answers the client verified, by cache file name. They are stored only after the whole
+	// lookup succeeded: the tiles of a forked tree are verified against that tree and have the names of the tiles
+	// of the real log.
+	mu      sync.Mutex
+	written map[string][]byte
 }
 
 var _ sumdb.ClientOps = (*ops)(nil)
@@ -51,8 +60,12 @@ func (o *ops) ReadRemote(path string) ([]byte, error) {
 		// (HTTPError.Is in src/cmd/go/internal/web/api.go).
 		o.notFound.Store(true)
 		return nil, errors.New("no record")
-	case resp.StatusCode != http.StatusOK:
+	case resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests:
 		o.unreachable.Store(true)
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	case resp.StatusCode != http.StatusOK:
+		// Any other status, such as a 404 for a tile, is an answer: the client may find the tile under another
+		// name, and if not, the lookup cannot be verified.
 		return nil, fmt.Errorf("status %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
@@ -120,15 +133,38 @@ func (o *ops) WriteConfig(file string, old, next []byte) error {
 	return err
 }
 
-// ReadCache returns a verified answer from the database. Any error counts as not cached.
+// ReadCache returns a verified answer of this lookup or from the database. Any error counts as not cached.
 func (o *ops) ReadCache(file string) ([]byte, error) {
+	o.mu.Lock()
+	data, ok := o.written[file]
+	o.mu.Unlock()
+	if ok {
+		return data, nil
+	}
 	return o.db.state.SumDBCache(o.ctx, file)
 }
 
-// WriteCache stores an answer that the client verified. A failed write costs a request later, nothing else.
+// WriteCache keeps an answer that the client verified until the lookup ends; flush stores it.
 func (o *ops) WriteCache(file string, data []byte) {
-	if err := o.db.state.PutSumDBCache(o.ctx, file, data); err != nil && o.ctx.Err() == nil {
-		o.db.logger.Warn("a verified answer of the Go checksum database cannot be stored")
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.written == nil {
+		o.written = map[string][]byte{}
+	}
+	o.written[file] = data
+}
+
+// flush stores the answers of a lookup that succeeded. A failed write costs a request later, nothing else.
+func (o *ops) flush() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, file := range slices.Sorted(maps.Keys(o.written)) {
+		if err := o.db.state.PutSumDBCache(o.ctx, file, o.written[file]); err != nil {
+			if o.ctx.Err() == nil {
+				o.db.logger.Warn("a verified answer of the Go checksum database cannot be stored")
+			}
+			return
+		}
 	}
 }
 

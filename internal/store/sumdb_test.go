@@ -51,6 +51,30 @@ func TestSumDBLatest(t *testing.T) {
 	}
 }
 
+// TestSumDBLatestNotReplaced checks that an insert cannot replace the stored tree head: REPLACE deletes the row
+// without the delete trigger and inserts a new one without the update trigger.
+func TestSumDBLatestNotReplaced(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	want := []byte("tree 20")
+	if err := s.SwapSumDBLatest(ctx, "n", nil, want, 20); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"INSERT OR REPLACE INTO sumdb_latest (name, size, note) VALUES ('n', 5, X'6f6c64')",
+		"REPLACE INTO sumdb_latest (name, size, note) VALUES ('n', 4, X'6f6c64')",
+		"INSERT INTO sumdb_latest (name, size, note) VALUES ('n', 5, X'6f6c64') " +
+			"ON CONFLICT (name) DO UPDATE SET size = excluded.size, note = excluded.note",
+	} {
+		if _, err := s.db.ExecContext(ctx, q); err == nil {
+			t.Errorf("%.40s: the schema allowed it", q)
+		}
+	}
+	if got, err := s.SumDBLatest(ctx, "n"); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("SumDBLatest = %q, %v; want %q", got, err, want)
+	}
+}
+
 // errAny stands for any error in a table.
 var errAny = errors.New("any error")
 

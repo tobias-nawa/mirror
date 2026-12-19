@@ -12,6 +12,14 @@ CREATE TABLE sumdb_latest (
     note BLOB    NOT NULL CHECK (length(note) > 0)
 ) STRICT;
 
+-- REPLACE deletes the old row without the delete trigger and inserts the new one without the update trigger, so an
+-- insert over a stored tree head is refused too.
+CREATE TRIGGER sumdb_latest_never_replaced BEFORE INSERT ON sumdb_latest
+WHEN EXISTS (SELECT 1 FROM sumdb_latest s WHERE s.name = NEW.name)
+BEGIN
+    SELECT RAISE(ABORT, 'a tree head of the checksum database is never replaced by an insert');
+END;
+
 CREATE TRIGGER sumdb_latest_forward BEFORE UPDATE ON sumdb_latest
 WHEN NEW.name IS NOT OLD.name OR NEW.size <= OLD.size
 BEGIN

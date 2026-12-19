@@ -119,6 +119,12 @@ func TestLookup(t *testing.T) {
 		{name: "tree head without the first signature", prepare: func(_ *testing.T, s setup) {
 			s.f.set(func(f *fakeDB) { f.signers = f.signers[1:] })
 		}, want: ErrUnverifiable},
+		{name: "tile not found", prepare: func(_ *testing.T, s setup) {
+			s.f.set(func(f *fakeDB) { f.tileStatus = 404 })
+		}, want: ErrUnverifiable, log: "fails a signature check"},
+		{name: "tile rate limited", prepare: func(_ *testing.T, s setup) {
+			s.f.set(func(f *fakeDB) { f.tileStatus = 429 })
+		}, want: ErrUnreachable},
 		{name: "wrong tile", prepare: func(_ *testing.T, s setup) {
 			s.f.set(func(f *fakeDB) { f.badTiles = true })
 		}, want: ErrUnverifiable},
@@ -186,6 +192,49 @@ func TestFork(t *testing.T) {
 	after, err := st.SumDBLatest(t.Context(), testName)
 	if err != nil || !bytes.Equal(after, stored) {
 		t.Errorf("the stored tree head changed: %v", err)
+	}
+}
+
+// TestForkLeavesNoTiles checks that the tiles of a forked tree are not stored: they have the names of the tiles of
+// the real log, and would break every later lookup against it.
+func TestForkLeavesNoTiles(t *testing.T) {
+	s := newSetup(t)
+	s.f.add(mod, ver, "demo")
+	dir := t.TempDir()
+	st := openStore(t, dir)
+	if _, err := s.reader(t, st, s.f).Lookup(t.Context(), mod, ver); err != nil {
+		t.Fatal(err)
+	}
+	fork := newFakeDB(t, s.ed, s.ml)
+	fork.add(mod, "v0.1.0", "other")
+	fork.add(mod, "v2.0.0", "evil")
+	if _, err := s.reader(t, st, fork).Lookup(t.Context(), mod, "v2.0.0"); !errors.Is(err, ErrMisbehavior) {
+		t.Fatalf("Lookup in the fork = %v, want ErrMisbehavior", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = openStore(t, dir)
+	t.Cleanup(func() { _ = st.Close() })
+	s.f.add("example.com/new", ver, "new")
+	if _, err := s.reader(t, st, s.f).Lookup(t.Context(), "example.com/new", ver); err != nil {
+		t.Fatalf("Lookup in the real log after the fork: %v", err)
+	}
+}
+
+// TestInvalidPath checks that a module path or version the database cannot name sends no request and is logged as
+// such.
+func TestInvalidPath(t *testing.T) {
+	for _, c := range [][2]string{{"example.com/x?y", ver}, {"../x", ver}, {mod, "v1.0.0/../../tile"}} {
+		s := newSetup(t)
+		_, err := s.reader(t, newStore(t), s.f).Lookup(t.Context(), c[0], c[1])
+		if !errors.Is(err, ErrNoRecord) || s.f.requests.Load() != 0 {
+			t.Errorf("%s@%s: Lookup = %v after %d requests, want ErrNoRecord and none", c[0], c[1], err,
+				s.f.requests.Load())
+		}
+		if !strings.Contains(s.logs.String(), "cannot be looked up") {
+			t.Errorf("%s@%s: log %q does not name the invalid path", c[0], c[1], s.logs.String())
+		}
 	}
 }
 

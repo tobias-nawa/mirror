@@ -91,6 +91,8 @@ type fakeDB struct {
 	override []byte
 	// badTiles makes every tile answer the wrong hashes.
 	badTiles bool
+	// tileStatus, when not zero, is the status of every tile answer.
+	tileStatus int
 
 	requests atomic.Int32
 }
@@ -176,6 +178,10 @@ func (f *fakeDB) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, "/lookup/"); ok {
 		f.lookup(w, rest, size)
+		return
+	}
+	if f.tileStatus != 0 {
+		w.WriteHeader(f.tileStatus)
 		return
 	}
 	tile, err := tlog.ParseTilePath(strings.TrimPrefix(r.URL.Path, "/"))

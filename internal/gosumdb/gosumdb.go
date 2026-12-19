@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/mod/module"
 	"golang.org/x/mod/sumdb"
 	"golang.org/x/mod/sumdb/note"
 
@@ -55,7 +56,8 @@ var (
 	// ErrMisbehavior means the database proved itself wrong: it signed a tree head that conflicts with one it
 	// signed before, or a record for another module version. Every later lookup fails until mirror restarts.
 	ErrMisbehavior = errors.New("the Go checksum database signed conflicting data")
-	// ErrNoRecord means the database has no record of the module version.
+	// ErrNoRecord means the database has no record of the module version, or the path or version cannot be named
+	// in a lookup.
 	ErrNoRecord = errors.New("the Go checksum database has no record of this module version")
 )
 
@@ -169,6 +171,11 @@ func (d *DB) Lookup(ctx context.Context, module, version string) ([]byte, error)
 	}
 	// One client per lookup: the client of x/mod keeps every error it saw for the life of the client, and its
 	// operations take no context. The verified state is in the database, so a new client loses nothing.
+	if !lookupable(module, version) {
+		d.logger.Warn("a module path or version cannot be looked up in the Go checksum database; the module " +
+			"version is blocked with hash-missing")
+		return nil, noRecord(ErrNoRecord)
+	}
 	o := &ops{db: d, ctx: ctx}
 	c := sumdb.NewClient(o)
 	zip, err := c.Lookup(module, version)
@@ -180,11 +187,20 @@ func (d *DB) Lookup(ctx context.Context, module, version string) ([]byte, error)
 	if err != nil {
 		return nil, d.failed(ctx, o)
 	}
+	o.flush()
 	var b strings.Builder
 	for _, line := range append(zip, mod...) {
 		b.WriteString(line + "\n")
 	}
 	return []byte(b.String()), nil
+}
+
+// lookupable reports a module path and version that the client of x/mod can name in a request: it checks them in
+// the same way before it builds the path.
+func lookupable(path, version string) bool {
+	_, errPath := module.EscapePath(path)
+	_, errVersion := module.EscapeVersion(version)
+	return errPath == nil && errVersion == nil
 }
 
 // failed returns the error of a failed lookup, raises the alert of a misbehaving database, and logs the cause as

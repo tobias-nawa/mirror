@@ -32,11 +32,23 @@ func TestStateErrors(t *testing.T) {
 	if _, err := d.Lookup(t.Context(), mod, ver); !errors.Is(err, ErrUnverifiable) {
 		t.Fatalf("Lookup = %v, want ErrUnverifiable", err)
 	}
-	o := &ops{db: d, ctx: t.Context()}
+	ctx, cancel := context.WithCancel(t.Context())
+	o := &ops{db: d, ctx: ctx}
 	o.WriteCache(testName+"/tile/8/0/000", []byte("x"))
+	if got, err := o.ReadCache(testName + "/tile/8/0/000"); err != nil || string(got) != "x" {
+		t.Errorf("ReadCache of an answer of this lookup = %q, %v", got, err)
+	}
+	o.flush()
 	if !strings.Contains(s.logs.String(), "cannot be stored") {
 		t.Errorf("log %q misses the failed write", s.logs.String())
 	}
+	cancel()
+	before := s.logs.String()
+	o.flush()
+	if s.logs.String() != before {
+		t.Errorf("a write that failed with the request logged: %q", s.logs.String())
+	}
+	o.ctx = t.Context()
 	d.state = faultState{store.ErrConflict}
 	if err := o.WriteConfig(testName+"/latest", nil, s.f.treeNote(1)); !errors.Is(err, sumdb.ErrWriteConflict) {
 		t.Errorf("WriteConfig with a conflict = %v, want ErrWriteConflict", err)
