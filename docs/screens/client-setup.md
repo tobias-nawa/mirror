@@ -11,8 +11,8 @@ certificate the client trusts.
 | Width | 100 columns at most |
 | Rules | [certificate verification stays on](../concepts/03-security-defaults.md#defaults), [tokens](../concepts/05-roles-and-auth.md#tokens) |
 
-The frame around the page is the shared layout of the web UIs, issue
-[#19](https://github.com/tobias-nawa/mirror/issues/19). A `!` marks something that is wrong. Every snippet has the
+The frame around the page is the [layout](README.md#layout) of the web UIs.
+A `!` marks something that is wrong. Every snippet has the
 mirror URL pattern `/<type>/<mirror>/` on the repository port and a placeholder for the token, never a token. No
 snippet turns certificate verification off.
 
@@ -21,21 +21,24 @@ snippet turns certificate verification off.
 The developer `carol` chose the mirror `npm-main`. The repository port runs in the mode `mirror-ca`.
 
 ```text
-mirror   Client setup                                                               carol  developer
+mirror                                                                          carol  developer v
+Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
+
+Client setup
+
 Mirror     [npm-main        v]   npm
 Address    https://mirror.example.org:6477/npm/npm-main/
-Token      pull token                                                         [Create pull token]
-CA         e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855       [Download ca.crt]
+Token      pull token                                                       [ Create pull token ]
+CA         e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855     [ Download ca.crt ]
 
-~/.npmrc                                                                                   [Copy]
+~/.npmrc                                                                                 [ Copy ]
   registry=https://mirror.example.org:6477/npm/npm-main/
   //mirror.example.org:6477/npm/npm-main/:_authToken=${MIRROR_TOKEN}
   cafile=<path of ca.crt>
 
-Shell                                                                                      [Copy]
+Shell                                                                                    [ Copy ]
   export MIRROR_TOKEN=<token>
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Reader
@@ -55,7 +58,7 @@ Mirror     [npm-docs        v]   npm
 Address    https://mirror.example.org:6477/npm/npm-docs/
 Token      none   audit log: client address only
 
-~/.npmrc                                                                                   [Copy]
+~/.npmrc                                                                                 [ Copy ]
   registry=https://mirror.example.org:6477/npm/npm-docs/
   cafile=<path of ca.crt>
 ```
@@ -72,13 +75,16 @@ CA         certificate of the operator
 ## Empty
 
 ```text
-mirror   Client setup                                                               carol  developer
+mirror                                                                          carol  developer v
+Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
+
+Client setup
+
 Mirror     0 mirrors
-----------------------------------------------------------------------------------------------------
 ```
 
-An admin sees `[Add mirror]` next to `0 mirrors`, which opens `mirror-add`.
+An admin sees `[ Add mirror ]` next to `0 mirrors`, which opens `mirror-add`.
 
 ## Errors
 

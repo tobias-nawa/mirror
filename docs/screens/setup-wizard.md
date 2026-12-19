@@ -25,7 +25,7 @@ mirror admin                                                                    
   Setup code          [________________________________]
                       file: mirror-data/setup-code
 
-  User name           [alice___________________________]
+  User name           [bob_____________________________]
   Password            [********************____________]   min 15 characters
   Password again      [********************____________]
 
@@ -41,7 +41,7 @@ mirror admin                                                                    
 ! Setup code          wrong
                       file: mirror-data/setup-code
 
-  User name           [alice___________________________]
+  User name           [bob_____________________________]
   Password            [****************________________]   min 15 characters
 ! Password            on the list of common passwords
   Password again      [****************________________]
@@ -80,7 +80,7 @@ config file every value is the built-in default.
 ! user          192.0.2.10    5477   off            mirror.toml
   admin         127.0.0.1     4477   mirror-ca      default
 
-  Names in the server certificate   mirror.example.com, 192.0.2.10   mirror.toml
+  Names in the server certificate   mirror.example.org, 192.0.2.10   mirror.toml
 
   Change in    mirror.toml, then mirror config reload
 
@@ -113,8 +113,8 @@ With `cooldown = "7d"` under `[policy]` in the file, the cooldown row reads `7 d
   Setup      1 Admin  >  2 Network  >  3 Defaults  >  4 Mirror
 
   Type                [npm                          v]
-  Name                [npmjs_______________________]
-  Path                /npm/npmjs/                        repository port 6477
+  Name                [npm-main____________________]
+  Path                /npm/npm-main/                     repository port 6477
   Upstream            [https://registry.npmjs.org/_________________________]
 
                                                                   [ Back ]  [ Skip ]  [ Finish ]
@@ -126,8 +126,8 @@ With `cooldown = "7d"` under `[policy]` in the file, the cooldown row reads `7 d
   Setup      1 Admin  >  2 Network  >  3 Defaults  >  4 Mirror
 
   Type                [pypi                         v]
-  Name                [pypi-org____________________]
-  Path                /pypi/pypi-org/                    repository port 6477
+  Name                [pypi-html___________________]
+  Path                /pypi/pypi-html/                   repository port 6477
   Upstream            [https://pypi.org/simple/____________________________]
 ! Upstream test       upstream-unavailable: no answer from pypi.org
 

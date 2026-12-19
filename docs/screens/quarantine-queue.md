@@ -11,8 +11,8 @@ or delete one.
 | Width | 100 columns at most |
 | Rules | quarantine: [storage and cache](../concepts/09-storage-and-cache.md#fixed-rules), rule 8; releases: [policy model](../concepts/04-policy-model.md#entries-and-exemptions) |
 
-The frame around the page (navigation, user menu) is the shared layout of the web UIs, issue
-[#19](https://github.com/tobias-nawa/mirror/issues/19). A `!` marks something that is wrong.
+The frame around the page is the [layout](README.md#layout) of the web UIs.
+A `!` marks something that is wrong.
 
 ## Normal
 
@@ -20,9 +20,13 @@ The current time in every state is 2026-12-18 12:00 UTC. The feed entry for `cha
 ([policy model, examples](../concepts/04-policy-model.md#examples)).
 
 ```text
-mirror admin   Quarantine                                                  alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
-Mirror [all       v]   Code [all            v]   Package [____________]   [Filter]
+
+Quarantine
+
+Mirror [all       v]   Code [all            v]   Package [____________]   [ Filter ]
 
 3 files   1.9 MB
 
@@ -30,7 +34,6 @@ Quarantined        Mirror     Package          Version  File                    
 2026-12-18 11:02   npm-main   chalk            5.6.1    chalk-5.6.1.tgz          malware
 2026-12-17 08:40   go-main    golang.org/x/net v0.47.0  v0.47.0.zip              blob-damaged
 2026-12-02 16:15   npm-main   debug            4.4.2    debug-4.4.2.tgz          malware
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Details of one file
@@ -39,8 +42,12 @@ The package name opens one file. A release is listed when `policy.allow_malware_
 version on this mirror.
 
 ```text
-mirror admin   Quarantine > chalk 5.6.1                                    alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
+
+Quarantine > chalk 5.6.1
+
 Mirror        npm-main  (npm)
 Package       chalk 5.6.1
 File          chalk-5.6.1.tgz
@@ -53,8 +60,7 @@ This node     copy present
 
 Release       none
 
-[Download]   [Delete...]   [Release version...]   Audit log: this version
-----------------------------------------------------------------------------------------------------
+[ Download ]   [ Delete... ]   [ Release version... ]   Audit log: this version
 ```
 
 ## Release form
@@ -63,8 +69,12 @@ Release       none
 page.
 
 ```text
-mirror admin   Quarantine > chalk 5.6.1 > Release                          alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
+
+Quarantine > chalk 5.6.1 > Release
+
 Release    npm-main   chalk 5.6.1
 Owner      [alice           v]
 Reason     [false report, confirmed by the feed_______________________________]
@@ -72,8 +82,7 @@ Expires    [2026-12-20 00:00] UTC
 Alert      malware-release
 File       new copy from the upstream; quarantined copy stays
 
-[Release]   [Cancel]
-----------------------------------------------------------------------------------------------------
+[ Release ]   [ Cancel ]
 ```
 
 ## A release about to expire
@@ -85,29 +94,35 @@ Release       until 2026-12-18 18:00 UTC   6 hours left
 ```
 
 The release comes from the config file, so the page has no `Remove` and no change of the expiry for it. A release
-made in the admin web UI shows `[Remove release]` in place of the file name.
+made in the admin web UI shows `[ Remove release ]` in place of the file name.
 
 ## Delete
 
 ```text
-mirror admin   Quarantine > chalk 5.6.1 > Delete                           alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
+
+Quarantine > chalk 5.6.1 > Delete
+
 Delete chalk-5.6.1.tgz   sha256 3f1e7a...c09b   41.2 kB
 Confirm version   [5.6.1___]
 
-[Delete]   [Cancel]
-----------------------------------------------------------------------------------------------------
+[ Delete ]   [ Cancel ]
 ```
 
 ## Empty
 
 ```text
-mirror admin   Quarantine                                                  alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
-Mirror [all       v]   Code [all            v]   Package [____________]   [Filter]
+
+Quarantine
+
+Mirror [all       v]   Code [all            v]   Package [____________]   [ Filter ]
 
 0 files
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Errors

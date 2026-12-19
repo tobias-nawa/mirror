@@ -12,9 +12,15 @@ states, and text keys. Planned design: no web UI exists yet; the binary only pri
 | [mirror-add](mirror-add.md) | admin, 4477 | admin | 2 |
 | [mirror-detail](mirror-detail.md) | user, 5477, read only; admin, 4477 | reader and higher; changes by security admin and admin | 2, 3 |
 | [package-detail](package-detail.md) | user, 5477, read only; admin, 4477 | reader and higher; actions by developer and higher | 4, 5 |
-
-Planned screens without a file yet: `blocked-page`, `client-setup`, `exemptions`, `tokens`, `audit-log`,
-`quarantine-queue`, `storage`, `users-roles`, `security-defaults`.
+| [blocked-page](blocked-page.md) | user, 5477, and admin, 4477 | reader and higher; ask for an exemption by developer and higher | 4 |
+| [client-setup](client-setup.md) | user, 5477, and admin, 4477 | reader and higher; pull token by developer and higher | 3 |
+| [exemptions](exemptions.md) | user, 5477, own requests; admin, 4477, every request and exemption | developer and higher; on the admin port security admin and admin | 4 |
+| [tokens](tokens.md) | user, 5477, own tokens; admin, 4477, also machine tokens and the tokens of other users | every role for its own tokens; the others admin only | 3, 5 |
+| [audit-log](audit-log.md) | admin, 4477 | security admin, admin | 5 |
+| [quarantine-queue](quarantine-queue.md) | admin, 4477 | security admin, admin | 5 |
+| [storage](storage.md) | admin, 4477 | admin; security admin read only | none |
+| [users-roles](users-roles.md) | admin, 4477 | admin | none; the web form of `mirror user` of 6 |
+| [security-defaults](security-defaults.md) | admin, 4477 | security admin, admin; login and token rows by admin only | 1 |
 
 ## Rules for every screen
 
@@ -41,7 +47,7 @@ Planned screens without a file yet: `blocked-page`, `client-setup`, `exemptions`
 | Sign | Means |
 |---|---|
 | `[ Save ]` | a button |
-| `[npmjs_______]` | a text field, with its value or empty |
+| `[npm-main____]` | a text field, with its value or empty |
 | `[npm        v]` | a list to choose from |
 | `( )`, `(*)` | one choice of several |
 | `[ ]`, `[x]` | a check box |
@@ -65,15 +71,15 @@ content only.
 Admin web UI, admin port 4477:
 
 ```text
-mirror admin                                                                        alice  admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 1  Audit log  Tokens  Storage  Users  Security
+mirror admin                                                                          bob  admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Users  Security
 ----------------------------------------------------------------------------------------------------
 ```
 
 User web UI, user port 5477:
 
 ```text
-mirror                                                                            bob  developer v
+mirror                                                                          carol  developer v
 Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
 ```
@@ -81,7 +87,7 @@ Mirrors  Exemptions  Tokens  Client setup
 The menu under the user name:
 
 ```text
-                                                                                  bob  developer v
+                                                                                carol  developer v
                                                                            +-----------------------+
                                                                            | Language  [browser v] |
                                                                            | Password >            |
@@ -99,8 +105,10 @@ The menu under the user name:
 | Password, Sessions | links to the screens of one's own account (planned) | | |
 | Log out | | | `POST`; ends the session of this port ([sessions](../concepts/05-roles-and-auth.md#sessions)) |
 
-The admin navigation shows every entry to an admin. A security admin does not see `Storage` and `Users`. `Client
-setup` is a link on [mirror-detail](mirror-detail.md) in the admin web UI.
+The admin navigation shows every entry to an admin. A security admin does not see `Users` and sees `Storage` read
+only. `Client
+setup` is a link on [mirror-detail](mirror-detail.md) in the admin web UI. The user navigation shows every entry to a
+developer and higher; a reader does not see `Exemptions`.
 
 ## Navigation map
 
@@ -109,23 +117,24 @@ admin web UI, port 4477                         user web UI, port 5477
 
 setup-wizard (setup mode only)
    |
-login                                  |        login
-   |                                   |          |
-dashboard (start page)                 |        mirrors-list (start page)
-   |                                   |          |
-   +-- mirrors-list                    |          +-- mirror-detail
-   |      +-- mirror-add               |          |      +-- client-setup
-   |      +-- mirror-detail            |          |      +-- package-detail
-   |             +-- client-setup      |          |             +-- blocked-page
-   |             +-- package-detail    |          |             +-- exemptions (ask)
-   |                    +-- exemptions |          +-- exemptions
-   +-- exemptions                      |          +-- tokens
-   +-- quarantine-queue                |          +-- client-setup
-   +-- audit-log                       |
-   +-- tokens                          |        a link in a client error -> blocked-page
-   +-- storage                         |
-   +-- users-roles                     |
-   +-- security-defaults               |
+login                                    |      login
+   |                                     |        |
+dashboard (start page)                   |      mirrors-list (start page)
+   |                                     |        |
+   +-- mirrors-list                      |        +-- mirror-detail
+   |      +-- mirror-add                 |        |      +-- client-setup
+   |      +-- mirror-detail              |        |      +-- package-detail
+   |             +-- client-setup        |        |             +-- blocked-page
+   |             +-- package-detail      |        |             +-- exemptions (ask)
+   |                    +-- blocked-page |        +-- exemptions
+   |                    +-- exemptions   |        +-- tokens
+   +-- exemptions                        |        +-- client-setup
+   +-- quarantine-queue                  |
+   +-- audit-log                         |      a link in a client error -> blocked-page
+   +-- tokens                            |
+   +-- storage                           |
+   +-- users-roles                       |
+   +-- security-defaults                 |
 ```
 
 The admin web UI also has every page of the user web UI, with the controls of the admin's role
@@ -140,6 +149,15 @@ The admin web UI also has every page of the user web UI, with the controls of th
 | `/mirrors/new` | `mirror-add`, admin port only |
 | `/mirrors/<name>` | `mirror-detail` |
 | `/mirrors/<name>/packages/<package>` | `package-detail`; a `/` in the name is `%2F` |
+| `/mirrors/<name>/packages/<package>/versions/<version>` | `blocked-page`; the link in a client error |
+| `/client-setup` | `client-setup` |
+| `/exemptions` | `exemptions`: one's own requests on the user port, every request on the admin port |
+| `/tokens` | `tokens` |
+| `/audit-log` | `audit-log`, admin port only |
+| `/quarantine` | `quarantine-queue`, admin port only |
+| `/storage` | `storage`, admin port only |
+| `/users` | `users-roles`, admin port only |
+| `/security` | `security-defaults`, admin port only |
 
 Every other path of a web UI answers 404. The paths of the APIs are under `/api/` (`docs/concepts/08-api.md`,
 planned).

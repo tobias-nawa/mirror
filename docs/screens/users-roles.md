@@ -11,35 +11,38 @@ login: local accounts, OIDC with its group mapping, and the break-glass admin.
 | Width | 100 columns at most |
 | Rules | [roles and permissions](../concepts/05-roles-and-auth.md#roles-and-permissions), [local accounts](../concepts/05-roles-and-auth.md#local-accounts), [OIDC login](../concepts/05-roles-and-auth.md#oidc-login), [break-glass admin](../concepts/05-roles-and-auth.md#break-glass-admin), [sessions](../concepts/05-roles-and-auth.md#sessions) |
 
-The frame around the page is the shared layout of the web UIs, issue
-[#19](https://github.com/tobias-nawa/mirror/issues/19). A `!` marks something that is wrong.
+The frame around the page is the [layout](README.md#layout) of the web UIs.
+A `!` marks something that is wrong.
 
 ## Normal
 
 The admin `bob` is logged in. OIDC is set up in `mirror.toml`.
 
 ```text
-mirror admin   Users and roles                                                          bob  admin
+mirror admin                                                                          bob  admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Users  Security
 ----------------------------------------------------------------------------------------------------
-Users   6                                                                          [Add user...]
+
+Users and roles
+
+Users   6                                                                        [ Add user... ]
 Name          Role             Login        State                Last login         Sessions
 bob           admin            local        enabled              2026-12-18 08:02   1         you
-alice         security-admin   oidc         enabled              2026-12-18 09:40   2      [Edit]
-carol         developer        oidc         enabled              2026-12-18 11:15   1      [Edit]
-dave          reader           oidc         enabled              2026-12-11 16:30   0      [Edit]
-erin          developer        local        ! password disabled  2026-12-02 10:05   0      [Edit]
+alice         security-admin   oidc         enabled              2026-12-18 09:40   2    [ Edit ]
+carol         developer        oidc         enabled              2026-12-18 11:15   1    [ Edit ]
+dave          reader           oidc         enabled              2026-12-11 16:30   0    [ Edit ]
+erin          developer        local        ! password disabled  2026-12-02 10:05   0    [ Edit ]
 break-glass   admin            break-glass  enabled              never              0
 
 Login
-  Local accounts   on                                                                    [Change]
+  Local accounts   on                                                                  [ Change ]
   OIDC             https://login.example.org/   client mirror        file mirror.toml:60
   Groups claim     groups                                            file mirror.toml:64
   Group            Role
   mirror-admins    admin                                             file mirror.toml:67
   mirror-security  security-admin                                    file mirror.toml:68
   engineering      developer                                         file mirror.toml:69
-  Break-glass      created 2026-11-02   secret rotated 2026-11-02                  [Rotate...]
-----------------------------------------------------------------------------------------------------
+  Break-glass      created 2026-11-02   secret rotated 2026-11-02                [ Rotate... ]
 ```
 
 ## Edit a user
@@ -47,16 +50,19 @@ Login
 A local account. The role of an OIDC user comes from its groups and has no field here.
 
 ```text
-mirror admin   Users and roles > erin                                                   bob  admin
+mirror admin                                                                          bob  admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Users  Security
 ----------------------------------------------------------------------------------------------------
-Name        erin            local
-Role        [developer      v]                                                             [Save]
-State       ! password disabled: 100 failed logins                       [Set one-time password...]
-Sessions    0
-Tokens      2 active                                                                      [Tokens]
 
-[Mark password compromised]   [End sessions]   [Disable]   [Remove...]
-----------------------------------------------------------------------------------------------------
+Users and roles > erin
+
+Name        erin            local
+Role        [developer      v]                                                           [ Save ]
+State       ! password disabled: 100 failed logins                     [ Set one-time password... ]
+Sessions    0
+Tokens      2 active                                                                    [ Tokens ]
+
+[ Mark password compromised ]   [ End sessions ]   [ Disable ]   [ Remove... ]
 ```
 
 An OIDC user shows `Role  developer  from group engineering` and has no `Set one-time password`.
@@ -66,15 +72,18 @@ An OIDC user shows `Role  developer  from group engineering` and has no `Set one
 A local account. The admin types a one-time password, which the user changes at the first login.
 
 ```text
-mirror admin   Users and roles > Add                                                    bob  admin
+mirror admin                                                                          bob  admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Users  Security
 ----------------------------------------------------------------------------------------------------
+
+Users and roles > Add
+
 Name                 [frank________]
 Role                 [developer      v]
 One-time password    [***************____]   15 to 128 characters
 Repeat               [***************____]
 
-[Add]   [Cancel]
-----------------------------------------------------------------------------------------------------
+[ Add ]   [ Cancel ]
 ```
 
 ## Break-glass secret, shown once
@@ -82,14 +91,17 @@ Repeat               [***************____]
 `Rotate...` asks for a confirmation, then shows the new secret once. The old secret stops working at once.
 
 ```text
-mirror admin   Users and roles > Break-glass                                            bob  admin
+mirror admin                                                                          bob  admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Users  Security
 ----------------------------------------------------------------------------------------------------
-Secret      XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX                                     [Copy]
+
+Users and roles > Break-glass
+
+Secret      XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX                                   [ Copy ]
             shown once; keep it offline
 Rotated     2026-12-18 12:00 UTC   bob
 
-[Done]
-----------------------------------------------------------------------------------------------------
+[ Done ]
 ```
 
 After `Done`, or when the page is left, the secret is gone from the page and cannot be shown again.
@@ -99,14 +111,14 @@ After `Done`, or when the page is left, the secret is gone from the page and can
 The state right after the setup wizard: one admin, no OIDC, no break-glass admin.
 
 ```text
-Users   1                                                                          [Add user...]
+Users   1                                                                        [ Add user... ]
 Name          Role             Login        State                Last login         Sessions
 bob           admin            local        enabled              2026-12-18 08:02   1         you
 
 Login
-  Local accounts   on                                                                    [Change]
-  OIDC             off                                                                    [Set up]
-  Break-glass      none                                                                   [Create]
+  Local accounts   on                                                                  [ Change ]
+  OIDC             off                                                                  [ Set up ]
+  Break-glass      none                                                                 [ Create ]
 ```
 
 ## Errors

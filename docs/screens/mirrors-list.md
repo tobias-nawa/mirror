@@ -14,39 +14,41 @@ design.
 ## Normal, admin web UI
 
 ```text
-mirror admin                                                                        alice  admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 1  Audit log  Tokens  Storage  Users  Security
+mirror admin                                                                          bob  admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Users  Security
 ----------------------------------------------------------------------------------------------------
 
-  Mirrors 5                                                                     [ Add mirror ]
+  Mirrors 6                                                                     [ Add mirror ]
 
   Package  [________________________]  [ Find ]
 
   Name           Type   Upstream                  Cooldown   Cache      State
-  docker-hub     oci    registry-1.docker.io      none       0.5 GB     ok
-  golang         go     proxy.golang.org          3 days     4.1 GB     ok
-  npm-internal   npm    npm.example.com           3 days     0.8 GB     dry run until 2026-12-31
-  npmjs          npm    registry.npmjs.org        3 days     18.6 GB    ok
-! pypi-org       pypi   pypi.org                  7 days     7.2 GB     upstream-unavailable 12 min
+  go-main        go     proxy.golang.org          3 days     9.1 GB     ok
+  npm-docs       npm    registry.npmjs.org        3 days     0.5 GB     ok
+  npm-internal   npm    npm.example.org           3 days     0.3 GB     dry run until 2026-12-31
+  npm-main       npm    registry.npmjs.org        3 days     17.6 GB    ok
+  oci-main       oci    registry-1.docker.io      none       0 B        ok
+! pypi-html      pypi   pypi.org                  7 days     3.7 GB     upstream-unavailable 12 min
 ```
 
 ## Normal, user web UI
 
 ```text
-mirror                                                                            bob  developer v
+mirror                                                                          carol  developer v
 Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
 
-  Mirrors 5
+  Mirrors 6
 
   Package  [________________________]  [ Find ]
 
   Name           Type   Cooldown   State
-  docker-hub     oci    none       ok
-  golang         go     3 days     ok
+  go-main        go     3 days     ok
+  npm-docs       npm    3 days     ok
   npm-internal   npm    3 days     dry run until 2026-12-31
-  npmjs          npm    3 days     ok
-! pypi-org       pypi   7 days     upstream-unavailable 12 min
+  npm-main       npm    3 days     ok
+  oci-main       oci    none       ok
+! pypi-html      pypi   7 days     upstream-unavailable 12 min
 ```
 
 ## Package search
@@ -54,15 +56,15 @@ Mirrors  Exemptions  Tokens  Client setup
 ```text
   Package  [axios___________________]  [ Find ]
 
-  Package   Mirror   Type   Newest served   Blocked   Last request
-  axios     npmjs    npm    1.22.0          0         2026-12-18 11:52 UTC
+  Package   Mirror     Type   Newest served   Blocked   Last request
+  axios     npm-main   npm    1.22.0          0         2026-12-18 11:52 UTC
 ```
 
 ```text
   Package  [plain-crypto-js_________]  [ Find ]
 
   plain-crypto-js   not requested on any mirror
-  Block on    [npmjs                 v]   [ Block ]
+  Block on    [npm-main              v]   [ Block ]
 ```
 
 ## Empty
@@ -79,7 +81,7 @@ With `ignore_settings = true` under `[database]`, every setting comes from the f
 the web UI:
 
 ```text
-  Mirrors 5                     database.ignore_settings   mirror.toml        [ Add mirror ] off
+  Mirrors 6                     database.ignore_settings   mirror.toml        [ Add mirror ] off
 ```
 
 A mirror that the file defines shows in the list like any other; [mirror-detail](mirror-detail.md) names the file.

@@ -11,8 +11,8 @@ opened, with its reason and the person who opened it.
 | Width | 100 columns at most |
 | Rules | [security defaults](../concepts/03-security-defaults.md#defaults), [which value wins](../concepts/07-configuration.md#which-value-wins), [settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default) |
 
-The frame around the page is the shared layout of the web UIs, issue
-[#19](https://github.com/tobias-nawa/mirror/issues/19). A `!` marks something that is wrong.
+The frame around the page is the [layout](README.md#layout) of the web UIs.
+A `!` marks something that is wrong.
 
 Where a value comes from, as [configuration](../concepts/07-configuration.md#which-value-wins) defines it:
 
@@ -24,30 +24,34 @@ Where a value comes from, as [configuration](../concepts/07-configuration.md#whi
 
 ## Normal
 
-The file `mirror.toml` sets the global cooldown to 7 days. An admin turned on pulls without a token for the mirror
+The file `mirror.toml` sets the global cooldown to 3 days. An admin turned on pulls without a token for the mirror
 `npm-docs` and named an internal upstream for `npm-internal`.
 
 ```text
-mirror admin   Security defaults                                           alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
+
+Security defaults
+
 Opened   3
-  Pulls without a token      npm-docs       2026-12-01 10:12 UTC   bob    [Mirror]
+  Pulls without a token      npm-docs       2026-12-01 10:12 UTC   bob  [ Mirror ]
                              "public docs build on the lab network"
-  Upstream on private host   npm-internal   2026-11-20 08:30 UTC   bob    [Mirror]
+  Upstream on private host   npm-internal   2026-11-20 08:30 UTC   bob  [ Mirror ]
                              "our own registry, npm.example.org"
-  Private namespace served   npm-internal   2026-11-20 08:31 UTC   bob    [Mirror]
+  Private namespace served   npm-internal   2026-11-20 08:31 UTC   bob  [ Mirror ]
                              "@example-corp/* from the internal registry"
   Plain HTTP upstream        off
   OIDC on private host       off
-  Malware release            off                                                         [Change]
+  Malware release            off                                                       [ Change ]
   Dry run without an end     off
-  Own approval               off                                                         [Change]
+  Own approval               off                                                       [ Change ]
 
 Policy
-  Cooldown                   7 days      file mirror.toml:14
-  Dry run                    off         default                                         [Change]
-  Install scripts (npm)      flag        default                                         [Change]
-  Maximum feed age           24 hours    default                                         [Change]
+  Cooldown                   3 days      file mirror.toml:14
+  Dry run                    off         default                                       [ Change ]
+  Install scripts (npm)      flag        default                                       [ Change ]
+  Maximum feed age           24 hours    default                                       [ Change ]
   Stale metadata if down     off         default
 
 Login and tokens
@@ -70,10 +74,9 @@ Ports                                    file mirror.toml, restart or reload
 Fixed   login required, hash check before every serve, changed hash blocks, no publish time
         blocks, malware blocks, HTTPS to public upstreams, settings on the admin port only,
         database encrypted, audit log append only
-----------------------------------------------------------------------------------------------------
 ```
 
-`Stale metadata if down` is a cache setting; it is changed on `storage`. An admin sees `[Change]` on every row of
+`Stale metadata if down` is a cache setting; it is changed on `storage`. An admin sees `[ Change ]` on every row of
 "Login and tokens".
 
 ## Change a value
@@ -81,16 +84,19 @@ Fixed   login required, hash check before every serve, changed hash blocks, no p
 `Change` opens the row. A value that relaxes the policy needs a reason.
 
 ```text
-mirror admin   Security defaults > Dry run                                 alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
+
+Security defaults > Dry run
+
 Dry run          (x) on   ( ) off
 Level            global
 Until            [2026-12-31 00:00] UTC    [ ] never
 Reason           [see what the new cooldown would block before builds fail__________]
 Serves           versions that cooldown-active or publish-time-missing would block
 
-[Save]   [Cancel]
-----------------------------------------------------------------------------------------------------
+[ Save ]   [ Cancel ]
 ```
 
 ## Open a strict default
@@ -99,15 +105,18 @@ The six settings of [decision 0029](../decisions/0029-settings-that-open-a-stric
 follows when the setting is on.
 
 ```text
-mirror admin   Security defaults > Own approval                            alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
+
+Security defaults > Own approval
+
 Own approval     (x) on   ( ) off          policy.approve_own_request
 Who              security admin, admin
 Alert            own-approval, per approval
 Reason           [one security admin in this team___________________________________]
 
-[Save]   [Cancel]
-----------------------------------------------------------------------------------------------------
+[ Save ]   [ Cancel ]
 ```
 
 ## Fixed by the config file
@@ -115,16 +124,19 @@ Reason           [one security admin in this team_______________________________
 `database.ignore_settings = true` makes the file the whole truth. No row has `Change`.
 
 ```text
-mirror admin   Security defaults                                           alice  security-admin
+mirror admin                                                               alice  security-admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Security
 ----------------------------------------------------------------------------------------------------
+
+Security defaults
+
 Read only   database.ignore_settings   file mirror.toml:9
 
 Opened   0
 Policy
-  Cooldown                   7 days      file mirror.toml:14
+  Cooldown                   3 days      file mirror.toml:14
   Dry run                    off         default
   ...
-----------------------------------------------------------------------------------------------------
 ```
 
 ## Nothing opened
@@ -157,7 +169,7 @@ Opened   0
 
 | Element | Shows | Value from | Action |
 |---|---|---|---|
-| Opened | the settings of [settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default), `off` or each place where one is on: mirror or level, time, user, and reason | the effective settings; time and user from the audit log entry of the change, the reason from `policy.reason` of that level or from the audit log entry | `[Mirror]` opens `mirror-detail`, where per-mirror keys change |
+| Opened | the settings of [settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default), `off` or each place where one is on: mirror or level, time, user, and reason | the effective settings; time and user from the audit log entry of the change, the reason from `policy.reason` of that level or from the audit log entry | `[ Mirror ]` opens `mirror-detail`, where per-mirror keys change |
 | Malware release | `policy.allow_malware_release` | the settings | `updateSettings`, scope `policy.write`; writes the audit log |
 | Own approval | `policy.approve_own_request` | the settings | `updateSettings`, scope `policy.write`; writes the audit log |
 | Policy rows | the global value of `policy.cooldown`, `policy.dry_run` with `policy.dry_run_until`, `types.npm.policy.install_scripts`, `feed.max_age`, `cache.stale_if_down`, and the mark of their source | `listSettings`: value and source | `updateSettings`, scope `policy.write`; writes the audit log with old and new value and the reason |

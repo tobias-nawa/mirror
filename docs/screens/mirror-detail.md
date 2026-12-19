@@ -14,18 +14,18 @@ packages. Planned design.
 ## Normal, admin web UI
 
 ```text
-mirror admin                                                                        alice  admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 1  Audit log  Tokens  Storage  Users  Security
+mirror admin                                                                          bob  admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Users  Security
 ----------------------------------------------------------------------------------------------------
 
-  Mirrors > npmjs                                                         [ Edit ]  [ Remove ]
+  Mirrors > npm-main                                                      [ Edit ]  [ Remove ]
 
   Type            npm
-  Path            /npm/npmjs/                  repository port 6477          Client setup >
+  Path            /npm/npm-main/               repository port 6477          Client setup >
   Upstream        https://registry.npmjs.org/
   Upstream state  ok                           last fetch 11:58 UTC
   Pull token      required
-  Cache           18.6 GB                      mode on                       Storage >
+  Cache           17.6 GB                      mode on                       Storage >
 
   Policy                                                                       [ Edit policy ]
   Cooldown        3 days                       global
@@ -33,16 +33,16 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 1  Audit log  Tokens  Storage  User
   Install scripts flag                         default
 
   Deny entries 3                                                                       [ Add ]
-  Package         Version   Level    Reason
-  event-stream    3.3.6     npm      GHSA-mh6f-8j2x-4483                        mirror.toml
-  axios           1.14.1    npmjs    malicious dependency plain-crypto-js       [ Remove ]
-  axios           0.30.4    npmjs    malicious dependency plain-crypto-js       [ Remove ]
+  Package         Version   Level       Reason
+  event-stream    3.3.6     npm         GHSA-mh6f-8j2x-4483                     mirror.toml
+  axios           1.14.1    npm-main    malicious dependency plain-crypto-js    [ Remove ]
+  axios           0.30.4    npm-main    malicious dependency plain-crypto-js    [ Remove ]
 
   Allow entries 1                                                                      [ Add ]
-  Package         Version   Level    Reason
-  typescript      every     npm      built by our own pipeline                  [ Remove ]
+  Package         Version   Level       Reason
+  typescript      every     npm         built by our own pipeline               [ Remove ]
 
-  Private namespaces   none served                                 npm: @acme/*
+  Private namespaces   none served                                 npm: @example-corp/*
 
   Exemptions      1 in force, 1 request open                                    Exemptions >
 
@@ -52,14 +52,14 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 1  Audit log  Tokens  Storage  User
 ## Normal, user web UI
 
 ```text
-mirror                                                                            bob  developer v
+mirror                                                                          carol  developer v
 Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
 
-  Mirrors > npmjs
+  Mirrors > npm-main
 
   Type            npm
-  Path            /npm/npmjs/                  repository port 6477          Client setup >
+  Path            /npm/npm-main/               repository port 6477          Client setup >
   Upstream state  ok                           last fetch 11:58 UTC
   Pull token      required
 
@@ -84,10 +84,10 @@ Mirrors  Exemptions  Tokens  Client setup
 ## Empty: a new mirror
 
 ```text
-  Mirrors > golang                                                        [ Edit ]  [ Remove ]
+  Mirrors > go-main                                                       [ Edit ]  [ Remove ]
 
   Type            go
-  Path            /go/golang/                  repository port 6477          Client setup >
+  Path            /go/go-main/                 repository port 6477          Client setup >
   Upstream        https://proxy.golang.org/
   Upstream state  no request yet
   Pull token      required
@@ -111,30 +111,31 @@ Mirrors  Exemptions  Tokens  Client setup
   Cooldown        3 days      global     [1__] [days v]
   Dry run         off         default    ( ) off  (*) until [2026-12-31 00:00] UTC  ( ) never
   Install scripts flag        default    [block v]
-  Serve           @acme/*                [x] from this upstream
+  Serve           @example-corp/*        [x] from this upstream
   Reason          [_____________________________________________]
-! Reason          required: cooldown 1 day is shorter than 3 days; dry run on; serves @acme/*
+! Reason          required: cooldown 1 day is shorter than 3 days; dry run on;
+                  serves @example-corp/*
 
                                                                         [ Cancel ]  [ Save ]
 ```
 
 ## From the config file
 
-The mirror `pypi-org` is a table of the config file. Its keys from the file are read only; the keys the file leaves
+The mirror `pypi-html` is a table of the config file. Its keys from the file are read only; the keys the file leaves
 out can change here ([which value wins](../concepts/07-configuration.md#which-value-wins)).
 
 ```text
-  Mirrors > pypi-org                                                                 mirror.toml
+  Mirrors > pypi-html                                                                mirror.toml
 
   Type            pypi                                                               mirror.toml
-  Path            /pypi/pypi-org/              repository port 6477          Client setup >
+  Path            /pypi/pypi-html/             repository port 6477          Client setup >
   Upstream        https://pypi.org/simple/                                           mirror.toml
 ! Upstream state  upstream-unavailable         since 11:48 UTC, 12 min
   Pull token      required                     default
-  Cache           7.2 GB                       mode on                       Storage >
+  Cache           3.7 GB                       mode on                       Storage >
 
   Policy                                                                       [ Edit policy ]
-  Cooldown        7 days                       pypi-org                          mirror.toml
+  Cooldown        7 days                       pypi-html                         mirror.toml
   Dry run         off                          default
 ```
 
@@ -143,11 +144,11 @@ out can change here ([which value wins](../concepts/07-configuration.md#which-va
 ## Remove
 
 ```text
-  Mirrors > npmjs > Remove
+  Mirrors > npm-main > Remove
 
-  Clients         /npm/npmjs/ answers not-found
-  Entries         2 deny, 0 allow, 1 exemption, 0 pins: removed with the mirror
-  Cache           18.6 GB: evicted at the next cleanup run
+  Clients         /npm/npm-main/ answers not-found
+  Entries         2 deny, 0 allow, 1 exemption, 2 pins: removed with the mirror
+  Cache           17.6 GB: evicted at the next cleanup run
   Hash records    kept
 
   Name again      [________________________]
@@ -157,7 +158,7 @@ out can change here ([which value wins](../concepts/07-configuration.md#which-va
 ## Error
 
 ```text
-  Mirrors > npmjs
+  Mirrors > npm-main
 
 ! Mirror unavailable   the database cannot be read; see the log of mirror
 ```

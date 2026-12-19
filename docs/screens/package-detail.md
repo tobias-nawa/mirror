@@ -17,11 +17,11 @@ The example time is 2026-12-18 12:00 UTC, as in the examples of
 ## Normal, admin web UI
 
 ```text
-mirror admin                                                                        alice  admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 1  Audit log  Tokens  Storage  Users  Security
+mirror admin                                                                          bob  admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Users  Security
 ----------------------------------------------------------------------------------------------------
 
-  Mirrors > npmjs > next                                                   [ Block ]  [ Pin ]
+  Mirrors > npm-main > next                                                [ Block ]  [ Pin ]
 
   Type            npm                          metadata fetched 11:58 UTC
   Cooldown        3 days                       global                       [ Edit cooldown ]
@@ -46,11 +46,11 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 1  Audit log  Tokens  Storage  User
 The developer opens 16.5.2. A row opens below itself.
 
 ```text
-mirror                                                                            bob  developer v
+mirror                                                                          carol  developer v
 Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
 
-  Mirrors > npmjs > next > 16.5.2
+  Mirrors > npm-main > next > 16.5.2
 
   Decision        blocked   cooldown-active   until 2026-12-18 18:55:01 UTC
                   too new: 2 of 3 days
@@ -69,7 +69,7 @@ Mirrors  Exemptions  Tokens  Client setup
 ## A served version, admin web UI
 
 ```text
-  Mirrors > npmjs > next > 16.5.1                                                    [ Pin ]
+  Mirrors > npm-main > next > 16.5.1                                                 [ Pin ]
 
   Decision        served    ok
   Published       2026-12-07 13:04:29 UTC
@@ -85,7 +85,7 @@ Mirrors  Exemptions  Tokens  Client setup
 ## Blocked by a check that no exemption lifts
 
 ```text
-  Mirrors > npmjs > chalk                                                  [ Block ]  [ Pin ]
+  Mirrors > npm-main > chalk                                               [ Block ]  [ Pin ]
 
   Type            npm                          metadata fetched 11:41 UTC
   Cooldown        3 days                       global                       [ Edit cooldown ]
@@ -109,14 +109,14 @@ control is on the row. On the user web UI the row is the same, without the link 
   Version    Published              Age         Decision   Code              Until
   16.5.3     2026-12-17 05:48 UTC   1 d 6 h     blocked    cooldown-active   2026-12-20 05:48 UTC
                                                 too new: 1 of 3 days
-  16.5.2     2026-12-15 18:55 UTC   2 d 17 h    served     exemption         2026-12-22 00:00 UTC
-                                                owner bob: fixes a bug in the app router
+  16.5.2     2026-12-15 18:55 UTC   2 d 17 h    served     exemption         2026-12-18 18:55 UTC
+                                                owner carol: needed for the release of 2026-12-19
 ```
 
 ## From the config file
 
 ```text
-  Mirrors > npmjs > left-pad                                               [ Block ]  [ Pin ]
+  Mirrors > npm-main > left-pad                                            [ Block ]  [ Pin ]
 
   Type            npm                          metadata fetched 10:02 UTC
   Cooldown        14 days                      left-pad                          mirror.toml
@@ -127,17 +127,17 @@ control is on the row. On the user web UI the row is the same, without the link 
   1.1.3      2016-10-01 08:01 UTC   3730 d 3 h  served     ok
 ```
 
-The file sets the cooldown of the package (`[mirrors.npmjs.packages."left-pad".policy]`), so `Edit cooldown` is off.
+The file sets the cooldown of the package (`[mirrors.npm-main.packages."left-pad".policy]`), so `Edit cooldown` is off.
 A deny entry, an allow entry, or an exemption from the file shows the file name on its row and has no `Remove`.
 
 ## Block
 
 ```text
-  Mirrors > npmjs > next > Block
+  Mirrors > npm-main > next > Block
 
   Versions        (*) chosen   [x] 16.5.3   [ ] 16.5.2   [ ] 16.5.1   [ ] 16.5.0   more >
                   ( ) whole package
-  Level           (*) mirror npmjs
+  Level           (*) mirror npm-main
                   ( ) package type npm: every npm mirror
   Reason          [_____________________________________________]
 
@@ -147,35 +147,35 @@ A deny entry, an allow entry, or an exemption from the file shows the file name 
 ## Block a package mirror has not seen
 
 ```text
-  Mirrors > npmjs > plain-crypto-js
+  Mirrors > npm-main > plain-crypto-js
 
-  plain-crypto-js   not requested on npmjs
+  plain-crypto-js   not requested on npm-main
 
   Versions        (*) version  [4.2.1________]
                   ( ) whole package
-  Level           (*) mirror npmjs
+  Level           (*) mirror npm-main
                   ( ) package type npm: every npm mirror
   Reason          [_____________________________________________]
 
                                                                        [ Cancel ]  [ Block ]
 ```
 
-On the user web UI this page shows `plain-crypto-js   not requested on npmjs` alone.
+On the user web UI this page shows `plain-crypto-js   not requested on npm-main` alone.
 
 ## Private namespace
 
 ```text
-  Mirrors > npmjs > @acme/billing-client
+  Mirrors > npm-main > @example-corp/billing-client
 
   Decision        blocked   private-namespace
-                  private namespace: @acme/*
+                  private namespace: @example-corp/*
   Upstream        not asked
 ```
 
 ## Errors
 
 ```text
-  Mirrors > npmjs > next                                                   [ Block ]  [ Pin ]
+  Mirrors > npm-main > next                                                [ Block ]  [ Pin ]
 
 ! Metadata        upstream-unavailable since 11:48 UTC         stored copy from 11:30 UTC
                   version lists fail; cached files of a known version are served
@@ -190,13 +190,13 @@ On the user web UI this page shows `plain-crypto-js   not requested on npmjs` al
 ```
 
 ```text
-  Mirrors > pypi-org > requests
+  Mirrors > pypi-html > requests
 
 ! Metadata        upstream-unavailable; no stored copy
 ```
 
 ```text
-  Mirrors > npmjs > next > Block
+  Mirrors > npm-main > next > Block
 
   Reason          [_____________________________________________]
 ! Reason          required
