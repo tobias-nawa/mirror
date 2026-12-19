@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -34,12 +33,12 @@ func TestWrongModes(t *testing.T) {
 		mode fs.FileMode
 		want string
 	}{
-		{"key readable by group", keyFileName, 0o640, "ca.key: mode 0640 gives rights to group or others"},
+		{"key readable by group", keyFileName, 0o640, "ca.key: mode 0640 gives rights to the group or others"},
 		{"key readable by others", keyFileName, 0o604, "ca.key: mode 0604"},
 		{"key writable by group", keyFileName, 0o620, "ca.key: mode 0620"},
-		{"key open to all", keyFileName, 0o666, "set the mode to 0600"},
-		{"folder readable by others", ".", 0o755, "CA folder: mode 0755 gives rights to group or others"},
-		{"folder writable by group", ".", 0o770, "set the mode to 0700"},
+		{"key open to all", keyFileName, 0o666, "run chmod 600 on it"},
+		{"folder readable by others", ".", 0o755, "CA folder: mode 0755 gives rights to the group or others"},
+		{"folder writable by group", ".", 0o770, "run chmod 700 on it"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -85,27 +84,6 @@ func TestLinksAreRefused(t *testing.T) {
 	}
 	_, err = Load(link, Options{Now: clock.now})
 	wantErr(t, err, "the CA folder is not a folder")
-}
-
-// fakeInfo is a FileInfo with a chosen owner.
-type fakeInfo struct {
-	fs.FileInfo
-	sys any
-}
-
-func (f fakeInfo) Sys() any { return f.sys }
-
-func TestOwner(t *testing.T) {
-	info, err := os.Stat(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := uint32(os.Geteuid() + 1)
-	wantErr(t, checkOwner("ca.key", fakeInfo{info, &syscall.Stat_t{Uid: other}}), "ca.key: owned by user id")
-	wantErr(t, checkOwner("ca.key", fakeInfo{info, nil}), "cannot read the owner")
-	if err := checkOwner("ca.key", info); err != nil {
-		t.Errorf("own file: %v", err)
-	}
 }
 
 func TestCreateInReadOnlyFolder(t *testing.T) {

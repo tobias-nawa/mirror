@@ -66,12 +66,24 @@ Start settings of the node: they exist only in the file of that node.
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
 | `storage.dir` | path | `"mirror-data/storage"` | the storage folder; only the service user may read or write it | `dir = "/var/lib/mirror/storage"` |
-| `database.path` | path | `"mirror-data/mirror.db"` | a file outside the storage folder | `path = "/var/lib/mirror/mirror.db"` |
+| `database.path` | path | `"mirror-data/mirror.db"` | a file outside the storage folder, in a folder that only the service user can open | `path = "/var/lib/mirror/mirror.db"` |
 | `database.key_file` | path | `"mirror-data/database.key"` | a file outside the storage folder that only the service user can read | `key_file = "/etc/mirror/database.key"` |
 | `database.ignore_settings` | boolean | `false` | `false`; `true`: mirror ignores every setting and every list entry in the database, and the file is the whole truth | `ignore_settings = true` |
 | `database.migrate_at_start` | boolean | `true` | `true`: mirror applies pending migrations at the start, after a backup; `false`: mirror refuses to start while a migration is pending | `migrate_at_start = false` |
 
 - The storage folder holds only `blobs/`, `tmp/`, and `quarantine/` (`docs/concepts/09-storage-and-cache.md`).
+- The folder of `database.path` holds the journal files of the database and the backups before a migration. mirror
+  creates a missing folder private: mode 0700 on Linux and macOS, and on Windows an access list for the service
+  account, SYSTEM, and Administrators that files in it inherit. mirror refuses to start when an existing folder is
+  open to anyone else. The fix, on Linux and macOS, then on Windows
+  ([icacls](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/icacls); `*S-1-5-18` is
+  SYSTEM and `*S-1-5-32-544` is Administrators):
+
+  ```sh
+  chmod 700 <folder>
+  icacls <folder> /inheritance:r /grant:r "<service account>:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+  icacls <folder> /remove:g <any other account>
+  ```
 - mirror stores its state only in the built-in database
   ([decision 0032](../decisions/0032-built-in-database-only.md)). No key names a database server. The file is always
   encrypted; no key turns that off. When `mirror serve` creates the key file is in

@@ -86,7 +86,32 @@ func (s *Store) openShard(a Area, d Digest, create bool) (*os.Root, error) {
 		_ = sr.Close()
 		return nil, fmt.Errorf("%w: %s folder %s changed while it was opened", ErrLayout, a, name)
 	}
+	if err := s.checkShard(a, name, sr); err != nil {
+		_ = sr.Close()
+		return nil, err
+	}
 	return sr, nil
+}
+
+// shardKey names a shard folder in Store.shards.
+type shardKey struct {
+	area Area
+	name string
+}
+
+// checkShard checks the rights of a shard folder on its first use. A folder that mirror created inherits the rights
+// of the area folder, but one that was there before, for example from a restore, may be open to other accounts, and
+// a file written into it on Windows would inherit that.
+func (s *Store) checkShard(a Area, name string, sr *os.Root) error {
+	key := shardKey{a, name}
+	if _, ok := s.shards.Load(key); ok {
+		return nil
+	}
+	if err := checkMode(sr, ".", fmt.Sprintf("%s folder %s", a, name)); err != nil {
+		return err
+	}
+	s.shards.Store(key, true)
+	return nil
 }
 
 // rootDirIs checks that name, seen through the main root, is a chain of real folders that ends in the folder r is

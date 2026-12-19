@@ -24,6 +24,17 @@ const marker = "plain text that must not reach the disk"
 // testOptions are the options of Open in the tests: the migrations run at start.
 var testOptions = Options{Version: "test"}
 
+// tempDir returns a new folder that only the user who runs the test can open, as Open requires of the folder of the
+// database. The folder of t.TempDir has the mode that the umask leaves, often 0755.
+func tempDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := fileperm.Mkdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // writeKey writes a new random key file and returns its path.
 func writeKey(t *testing.T, dir, name string) string {
 	t.Helper()
@@ -69,7 +80,7 @@ func mustClose(t *testing.T, s *Store) {
 }
 
 func TestCreateAndReopen(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	key := writeKey(t, dir, "database.key")
 	path := filepath.Join(dir, "mirror.db")
 
@@ -105,7 +116,7 @@ func TestCreateAndReopen(t *testing.T) {
 }
 
 func TestSettings(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	defer mustClose(t, s)
 	for _, c := range []struct{ pragma, want string }{
@@ -128,7 +139,7 @@ func TestSettings(t *testing.T) {
 }
 
 func TestWrongKey(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	path := filepath.Join(dir, "mirror.db")
 	s := mustOpen(t, path, writeKey(t, dir, "database.key"))
 	if _, err := s.db.Exec("CREATE TABLE t (v TEXT)"); err != nil {
@@ -160,7 +171,7 @@ func TestWrongKey(t *testing.T) {
 }
 
 func TestForeignDatabase(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	keyFile := writeKey(t, dir, "database.key")
 	path := filepath.Join(dir, "other.db")
 	key, err := os.ReadFile(keyFile)
@@ -192,7 +203,7 @@ func TestForeignDatabase(t *testing.T) {
 }
 
 func TestRefusedKeyFile(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	short := filepath.Join(dir, "short.key")
 	long := filepath.Join(dir, "long.key")
 	for path, size := range map[string]int{short: xts.KeySize - 1, long: xts.KeySize + 1} {
@@ -217,7 +228,7 @@ func TestRefusedKeyFile(t *testing.T) {
 			if c.keyFile == "" {
 				t.Skip("no symbolic link")
 			}
-			db := filepath.Join(t.TempDir(), "mirror.db")
+			db := filepath.Join(tempDir(t), "mirror.db")
 			_, err := Open(db, c.keyFile, testOptions)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("Open: %v, want an error with %q", err, c.want)
@@ -233,7 +244,7 @@ func TestRefusedKeyFile(t *testing.T) {
 }
 
 func TestPathWithQuestionMark(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	_, err := Open(filepath.Join(dir, "a?vfs=unix"), writeKey(t, dir, "database.key"), testOptions)
 	if err == nil || !strings.Contains(err.Error(), "'?'") {
 		t.Fatalf("Open: %v, want a refusal of '?'", err)
@@ -243,7 +254,7 @@ func TestPathWithQuestionMark(t *testing.T) {
 // TestDatabaseFileIsPrivate checks the database file that Open creates as Open checks an existing one: on Windows it
 // has an access list for the user, SYSTEM, and Administrators only, whatever the temp folder gives.
 func TestDatabaseFileIsPrivate(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	path := filepath.Join(dir, "mirror.db")
 	mustClose(t, mustOpen(t, path, writeKey(t, dir, "database.key")))
 	f, err := os.Open(path)
@@ -257,18 +268,19 @@ func TestDatabaseFileIsPrivate(t *testing.T) {
 }
 
 func TestCreateFileError(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	key := writeKey(t, dir, "database.key")
-	_, err := Open(filepath.Join(dir, "missing", "mirror.db"), key, testOptions)
-	if !errors.Is(err, fs.ErrNotExist) || strings.Contains(err.Error(), dir) {
-		t.Fatalf("Open in a missing folder: %v", err)
+	// A NUL byte is refused by the call that creates the file, after the folder exists.
+	_, err := Open(filepath.Join(dir, "mirror\x00.db"), key, testOptions)
+	if err == nil || !strings.Contains(err.Error(), "create database file") || strings.Contains(err.Error(), dir) {
+		t.Fatalf("Open of a name with a NUL byte: %v", err)
 	}
 }
 
 // TestParallelWrites writes from several goroutines through the pool of database/sql; the busy timeout lets each
 // writer wait for the lock of the others.
 func TestParallelWrites(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	defer mustClose(t, s)
 	if _, err := s.db.Exec("CREATE TABLE t (w INTEGER, i INTEGER)"); err != nil {
