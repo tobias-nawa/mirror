@@ -245,6 +245,14 @@ Pins:
 - Pinned blobs count for `cache.max_size`.
 - A pin does not change a decision: a blocked version is not served, and a version reported as malware is quarantined.
 
+### A removed mirror
+
+Removing a mirror is one operation. It removes the settings of the mirror, its allow and deny entries, exemptions,
+releases, and pins. Its uses of blobs end with it: a blob that no other mirror uses is evicted at the next cleanup
+run, and a blob that another mirror uses stays. The hash records and the audit log stay
+([fixed rules](#fixed-rules), rules 6 and 7): a mirror added again under the same name gets no new first download
+for a file that was seen before.
+
 ### When the limits cannot be met
 
 This is the full disk: a file must be stored, and a limit would still be broken after the cleanup run evicted
@@ -274,8 +282,8 @@ everything it may evict, or the write fails for lack of space. A start in this s
 
 The same steps apply when the scrub or step 4 of the read path finds a blob whose hash is wrong.
 
-1. Block. The file moves to `quarantine/` under the hash of the bytes found, and the database records the blob as
-   absent. It is not served again.
+1. Block. The file moves to `quarantine/` under the hash of the bytes found, with the code `blob-damaged`, and the
+   database records the blob as absent. It is not served again.
 2. Alert. It names the file, the expected hash, the hash found, and whether the scrub or a serve found it.
 3. Fetch again. mirror fetches the file once through the write path, with no client request behind it (rule 11).
 4. Compare with the hash record. A match stores the file, and the alert is marked as repaired. A different hash means

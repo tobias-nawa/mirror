@@ -12,7 +12,7 @@ The four steps that create the first admin of a new installation. Planned design
 
 The wizard stores nothing before `Finish`. `Finish` checks the setup code again and runs one operation: it creates the
 admin and, if step 4 has one, the mirror. Then setup mode ends, mirror deletes the setup code, and the browser goes
-to [login](login.md). See [open decision 2](#open-decisions).
+to [login](login.md). Steps 2 to 4 run without a session.
 
 ## Step 1: admin
 
@@ -52,8 +52,8 @@ mirror admin                                                                    
 ## Step 2: network
 
 The ports, addresses, and TLS modes are start settings of the node: they exist only in the config file
-([where a setting lives](../concepts/07-configuration.md#where-a-setting-lives)). This step shows them. Without a
-config file every value is the built-in default.
+([where a setting lives](../concepts/07-configuration.md#where-a-setting-lives)). This step shows them read only, each
+with its source; the wizard never changes them. Without a config file every value is the built-in default.
 
 ```text
   Setup      1 Admin  >  2 Network  >  3 Defaults  >  4 Mirror
@@ -139,7 +139,7 @@ With `cooldown = "7d"` under `[policy]` in the file, the cooldown row reads `7 d
 | Element | Shows | Value from | Action |
 |---|---|---|---|
 | Step bar | the four steps; the current one is the `primary` color role | | a done step is a link back; nothing is lost |
-| Setup code | an empty field, never a value | the file that mirror wrote at the first start | checked at `Next` and again at `Finish`; it works once |
+| Setup code | an empty field, never a value | the file `setup-code` next to the database, mode 0600, 128 random bits, written at the first start without users ([first start](../concepts/05-roles-and-auth.md#first-start)) | checked at `Next` and again at `Finish`; it works once. A wrong code waits like a failed login of [local accounts](../concepts/05-roles-and-auth.md#local-accounts) |
 | `file:` | the path of the file with the setup code, as mirror printed it at the start | the start of mirror | none; the operator reads the file on the host |
 | User name, password, password again | the first admin, a local account | | checked by the rules of [local accounts](../concepts/05-roles-and-auth.md#local-accounts): length (`auth.password_min_length`), the list of common passwords, the user name |
 | Port table | address, port, and TLS mode of each port; `default` or the file name | `<port>.addresses`, `<port>.port`, `<port>.tls` | read only |
@@ -210,11 +210,3 @@ With `cooldown = "7d"` under `[policy]` in the file, the cooldown row reads `7 d
 | `setup-wizard.finish` | Finish |
 
 The fields of step 4 use the keys of [mirror-add](mirror-add.md#text-keys).
-
-## Open decisions
-
-| Decision | Options | Trade-off | Recommendation |
-|---|---|---|---|
-| 1. Network and TLS in the wizard | (a) step 2 shows the start settings read only, as above; (b) the wizard chooses `tls.names` and `<port>.tls` and stores them in the database; (c) the wizard writes a config file | Flow 1, step 6, and the table of web UI actions in the configuration concept let the wizard choose them. The same concept keeps start settings in the file only. (a) keeps that rule and changes no port under the open browser; an address for other machines needs the file anyway. (b) makes the database a second place for start settings. (c) breaks the rule that only `mirror config init` writes the file | (a); flow 1 step 6 and the row of the actions table change with it |
-| 2. When the admin is created | (a) at `Finish`, with the mirror, in one operation; (b) at step 1, with a session for steps 2 to 4 | Flow 1 ends the wizard on `login`, so steps 2 to 4 run without a session. (a) needs no session in setup mode and keeps the setup code valid until the end. (b) ends setup mode at step 1 and needs a session that no login created | (a) |
-| 3. The setup code | its file, its length, and a limit on wrong codes | No concept names them. Another account on the host can reach the loopback port and guess | the file `setup-code` next to the database, 128 random bits, and the waits of failed logins of [local accounts](../concepts/05-roles-and-auth.md#local-accounts) |

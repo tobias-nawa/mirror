@@ -147,7 +147,7 @@ Mirror [all       v]   Code [all            v]   Package [____________]   [ Filt
 | Filters | mirror, code, package name | the request | `listQuarantinedFiles` with the filters; changes nothing |
 | Count and size | files and bytes in quarantine on this node | the quarantine marks and the files under `quarantine/` | |
 | Row | time, mirror, package, version, file name, code | the quarantine mark (agreed state) | the package name opens the details of the file |
-| Code | `malware` for a version the feed reports; `blob-damaged` for a stored file whose bytes no longer match its name | the quarantine mark | |
+| Code | `malware` for a version the feed reports; `blob-damaged` for a stored file whose bytes no longer match its hash, which mirror fetches again ([on a mismatch](../concepts/09-storage-and-cache.md#on-a-mismatch)) | the quarantine mark | |
 | Feed entry | the ids of the feed entries | the feed entries of the version | |
 | sha256, size | the hash of the bytes found and their size | the file under `quarantine/` | |
 | This node | whether this node holds a copy | the node state | |
@@ -164,10 +164,5 @@ Mirror [all       v]   Code [all            v]   Package [____________]   [ Filt
 - The download sends the bytes as they are. The page never opens or shows the content of a file.
 - The scrub also reads files under `quarantine/` and compares their hash with their name
   ([scrub](../concepts/09-storage-and-cache.md#scrub)).
-
-## Open decisions
-
-| Decision | Options | Recommendation |
-|---|---|---|
-| Code of a damaged blob in quarantine | a. `hash-mismatch`, the code of a file whose upstream content changed; b. a code of its own, `blob-damaged`, named like the alert | b: the upstream did nothing wrong, and the fetch again can repair the file. The code is then added to the errors of [the policy model](../concepts/04-policy-model.md#errors-that-are-not-decisions). The mockup shows b |
-| Where the release form lives | a. here, on a quarantined file; b. on `package-detail` only, which also covers a reported version that was never cached; c. both, one form | c: the form needs mirror, package, and version, which both pages have |
+- The release form is one form. It opens from here and from `Release` on
+  [package-detail](package-detail.md), which also covers a reported version that was never cached.

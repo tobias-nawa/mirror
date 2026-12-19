@@ -90,13 +90,13 @@ An admin sees `[ Add mirror ]` next to `0 mirrors`, which opens `mirror-add`.
 
 ```text
 ! repository port: plain HTTP; go sends no token over HTTP
-! address unknown: no name in tls.names for other machines
+! address: localhost, loopback only; set repository.public_url or tls.names
 ```
 
 | Line | When |
 |---|---|
 | `plain HTTP` | `repository.tls = "off"`. For a Go mirror every request gets 401, because `go` sends credentials over HTTPS only. The other clients send the token in clear text |
-| `address unknown` | `tls.names` holds loopback names only, so a client on another machine has no name to use ([open decisions](#open-decisions)) |
+| `loopback only` | `repository.public_url` is not set and the first name of `tls.names` is a loopback name, so a client on another machine has no address to use |
 
 ## Snippets per package type
 
@@ -107,7 +107,14 @@ repository port 6477. `<path of ca.crt>` is where the user saved the file of `Do
 
 ```sh
 go env -w GOPROXY=https://mirror.example.org:6477/go/go-main
+go env -w GONOSUMDB=example.com/corp/*   # only with a private namespace on this mirror
 ```
+
+`GONOSUMDB` names the private namespaces of the mirror and nothing else: every other module is checked by `go`
+against sum.golang.org, and mirror checks the same records. A module in a private namespace is not in the checksum
+database; mirror keeps the hash of its first download and blocks any later change. Without a private namespace the
+line is not in the snippet. The snippet does not use `GOPRIVATE`: it is also the default of `GONOPROXY`, and `go`
+then fetches those modules directly, past mirror ([Go 1.13 release notes](https://go.dev/doc/go1.13#modules)).
 
 `~/.netrc`, on Windows `%USERPROFILE%\_netrc`. The `go` command looks the entry up by host and port when the URL has
 a port, so the file has both entries ([flow 3](../concepts/02-user-flows.md#3-connect-a-client)):
@@ -122,8 +129,8 @@ login token
 password <token>
 ```
 
-CA: add `ca.crt` to the certificate store of the system. `SSL_CERT_FILE=<file>` replaces that store for `go`, so the
-file then needs every other CA the `go` command uses too.
+CA: add `ca.crt` to the certificate store of the system. Do not set `SSL_CERT_FILE`: it replaces that store, and `go`
+also reaches sum.golang.org, which a file with the CA of mirror alone does not cover.
 
 ### npm
 
@@ -167,11 +174,12 @@ cainfo = "<path of ca.crt>"
 ```
 
 ```sh
-export CARGO_REGISTRIES_MIRROR_TOKEN="Bearer <token>"
+export CARGO_REGISTRIES_MIRROR_TOKEN=<token>
 ```
 
-cargo puts the token into the `Authorization` header as it is, and mirror reads a bearer token or HTTP Basic
-([tokens](../concepts/05-roles-and-auth.md#tokens)), so the value starts with `Bearer `.
+cargo sends the token as the whole value of the `Authorization` header. The repository port accepts that bare value
+when it has the mirror token format, as well as `Bearer <token>` and HTTP Basic
+([tokens](../concepts/05-roles-and-auth.md#tokens)).
 
 ### NuGet
 
@@ -232,10 +240,10 @@ export MAVEN_OPTS="-Djavax.net.ssl.trustStore=<path of mirror-trust.jks>"
 
 | Package type | Client reads | Token sent as | CA trusted through | Source |
 |---|---|---|---|---|
-| Go modules | `GOPROXY`; `.netrc`, or `_netrc` on Windows, through `GOAUTH`, whose default is `netrc` | HTTP Basic, over HTTPS only | the certificate store of the system; `SSL_CERT_FILE` replaces it | [Go modules reference: private proxies](https://go.dev/ref/mod#private-module-proxy-auth), [crypto/x509](https://pkg.go.dev/crypto/x509#SystemCertPool) |
+| Go modules | `GOPROXY`; `GONOSUMDB` for private namespaces; `.netrc`, or `_netrc` on Windows, through `GOAUTH`, whose default is `netrc` | HTTP Basic, over HTTPS only | the certificate store of the system; `SSL_CERT_FILE` replaces it | [Go modules reference: private proxies](https://go.dev/ref/mod#private-module-proxy-auth), [crypto/x509](https://pkg.go.dev/crypto/x509#SystemCertPool) |
 | npm | `.npmrc`; `${VAR}` is replaced from the environment; an auth key scoped to the path of the registry | bearer token | `cafile` | [npmrc](https://docs.npmjs.com/cli/v11/configuring-npm/npmrc), [config: cafile](https://docs.npmjs.com/cli/v11/using-npm/config#cafile) |
 | PyPI | `pip.conf` or `pip.ini`; `.netrc`, looked up by the host name of the URL | HTTP Basic | `cert` | [pip configuration](https://pip.pypa.io/en/stable/topics/configuration/), [pip authentication](https://pip.pypa.io/en/stable/topics/authentication/#netrc-support), [pip HTTPS certificates](https://pip.pypa.io/en/stable/topics/https-certificates/) |
-| Cargo | `[registries.<name>]` with a `sparse+` index; `replace-with` may name a registry of `[registries]`; `CARGO_REGISTRIES_<NAME>_TOKEN` through the default provider `cargo:token`; the token is sent because mirror's `config.json` has `auth-required` | the value of the variable, as the `Authorization` header | `http.cainfo` | [source replacement](https://doc.rust-lang.org/cargo/reference/source-replacement.html), [config](https://doc.rust-lang.org/cargo/reference/config.html), [registry authentication](https://doc.rust-lang.org/cargo/reference/registry-authentication.html), [registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html), [web API: authorization](https://doc.rust-lang.org/cargo/reference/registry-web-api.html) |
+| Cargo | `[registries.<name>]` with a `sparse+` index; `replace-with` may name a registry of `[registries]`; `CARGO_REGISTRIES_<NAME>_TOKEN` through the default provider `cargo:token`; the token is sent because mirror's `config.json` has `auth-required` | the value of the variable, as the whole `Authorization` header | `http.cainfo` | [source replacement](https://doc.rust-lang.org/cargo/reference/source-replacement.html), [config](https://doc.rust-lang.org/cargo/reference/config.html), [registry authentication](https://doc.rust-lang.org/cargo/reference/registry-authentication.html), [registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html), [web API: authorization](https://doc.rust-lang.org/cargo/reference/registry-web-api.html) |
 | NuGet | `nuget.config`; `ClearTextPassword` with `%VAR%` from the environment, also on Linux and macOS; the credential element is named by the key of the source | HTTP Basic, after the `401` with `WWW-Authenticate: Basic` | the certificate store of the system | [nuget.config reference](https://learn.microsoft.com/en-us/nuget/reference/nuget-config-file), [.NET TLS troubleshooting](https://learn.microsoft.com/en-us/dotnet/core/extensions/sslstream-troubleshooting) |
 | Maven, planned | `settings.xml`; the `server` whose `id` equals the `mirror` id gives the credentials; `${env.VAR}` from the environment | HTTP Basic | a trust store in `javax.net.ssl.trustStore` | [settings reference](https://maven.apache.org/settings.html), [guide to mirror settings](https://maven.apache.org/guides/mini/guide-mirror-settings.html), [repository over SSL](https://maven.apache.org/guides/mini/guide-repository-ssl.html) |
 
@@ -250,7 +258,7 @@ export MAVEN_OPTS="-Djavax.net.ssl.trustStore=<path of mirror-trust.jks>"
 | Element | Shows | Value from | Action |
 |---|---|---|---|
 | Mirror | the mirrors the user may see, with their package type | the mirrors | `getClientSetup` for the chosen mirror, scope `packages.read` |
-| Address | `https://<name>:<port>/<type>/<mirror>/` on the repository port | `tls.names` and `repository.port` ([open decisions](#open-decisions)) | |
+| Address | the address of the repository port with `/<type>/<mirror>/` | `repository.public_url`; without it the first name of `tls.names` with `repository.port` ([config reference](../use/config-reference.md#the-three-servers)) | |
 | Token | `pull token`, or `none` for a mirror with `pull_without_token` | the mirror | `Create pull token` opens `tokens` with kind pull and this mirror, developer and higher |
 | CA | the SHA-256 fingerprint of the CA certificate, or `certificate of the operator` | `tls.ca_dir`; `repository.tls` | `Download ca.crt`: `getCaCertificate`; the CA key never leaves the host |
 | Snippet | the file name and its text for the package client of the type | built from the address and the type; a placeholder for the token | `Copy` copies the text |
@@ -258,10 +266,3 @@ export MAVEN_OPTS="-Djavax.net.ssl.trustStore=<path of mirror-trust.jks>"
 - The page changes nothing and writes no audit log entry.
 - The same snippets are in [flow 3](../concepts/02-user-flows.md#3-connect-a-client), with the mirror names of
   that flow.
-
-## Open decisions
-
-| Decision | Options | Recommendation |
-|---|---|---|
-| The address that clients use for the repository port | a. the first entry of `tls.names` that is not loopback, with `repository.port`; b. a new key `repository.public_url`, as the user port and the admin port have | b: behind a reverse proxy (`tls = "proxy"`) or a load balancer the name and port of the client differ from the listener, and no rule can guess them |
-| Token for Cargo | a. the snippet writes `Bearer <token>`; b. mirror also reads an `Authorization` header that holds the token alone | a, after a test with cargo: it keeps one rule for the header on every port |
