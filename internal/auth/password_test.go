@@ -89,6 +89,7 @@ func TestDecodeHashRefuses(t *testing.T) {
 		strings.Replace(good, "m=64", "m=262145", 1),
 		strings.Replace(good, "t=1", "t=17", 1),
 		strings.Replace(good, "p=1", "p=17", 1),
+		strings.Replace(good, "p=1", "p=256", 1),
 		strings.Replace(good, "p=1", "p=9", 1),
 		strings.Replace(good, "m=64", "m=99999999999", 1),
 		strings.Replace(good, "AQEBAQEBAQEBAQEBAQEBAQ", "AQEB", 1),

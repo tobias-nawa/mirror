@@ -114,29 +114,33 @@ func decodeHash(s string) (encodedHash, error) {
 // decodeParams reads "m=<KiB>,t=<iterations>,p=<threads>" in this order.
 func decodeParams(s string, p *HashParams) error {
 	fields := strings.Split(s, ",")
-	names := []string{"m=", "t=", "p="}
-	limits := []uint64{maxMemory, maxTime, maxThreads}
-	var v [3]uint64
-	if len(fields) != len(names) {
+	if len(fields) != 3 {
 		return errHashFormat
 	}
-	for i, f := range fields {
-		num, ok := strings.CutPrefix(f, names[i])
-		n, err := strconv.ParseUint(num, 10, 32)
-		if !ok || err != nil || n == 0 || n > limits[i] || num != strconv.FormatUint(n, 10) {
-			return errHashFormat
-		}
-		v[i] = n
+	// Each value is parsed with the bit size of its field, so the conversions below cannot overflow.
+	m, errM := hashParam(fields[0], "m=", 32, maxMemory)
+	t, errT := hashParam(fields[1], "t=", 32, maxTime)
+	threads, errP := hashParam(fields[2], "p=", 8, maxThreads)
+	if errM != nil || errT != nil || errP != nil {
+		return errHashFormat
 	}
 	// RFC 9106, section 3.1: the memory is at least 8 KiB per thread.
-	if v[0] < 8*v[2] {
+	if m < 8*threads {
 		return errHashFormat
 	}
-	if v[0] > maxMemory || v[1] > maxTime || v[2] > maxThreads {
-		return errHashFormat
-	}
-	p.Memory, p.Time, p.Threads = uint32(v[0]), uint32(v[1]), uint8(v[2])
+	p.Memory, p.Time, p.Threads = uint32(m), uint32(t), uint8(threads)
 	return nil
+}
+
+// hashParam reads one value "<name><number>" of an encoded hash: a number from 1 to most, in bits bits, written
+// without a sign or leading zeros.
+func hashParam(field, name string, bits int, most uint64) (uint64, error) {
+	num, ok := strings.CutPrefix(field, name)
+	n, err := strconv.ParseUint(num, 10, bits)
+	if !ok || err != nil || n == 0 || n > most || num != strconv.FormatUint(n, 10) {
+		return 0, errHashFormat
+	}
+	return n, nil
 }
 
 // equal compares two byte strings in time that depends only on their lengths. It is a variable so that a test can

@@ -124,3 +124,32 @@ func TestAgreedCanceled(t *testing.T) {
 		t.Errorf("the user after the canceled writes: %+v, %v", u, err)
 	}
 }
+
+// TestDamagedTokenLists checks that a scope or mirror list that the database cannot read makes the read of the
+// token fail, instead of returning a token with fewer limits.
+func TestDamagedTokenLists(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	owner := createUser(t, s, localUser("alice", "developer"))
+	tk := sampleToken("t1", owner, "pull", "pull")
+	tk.Mirrors = []string{"npm"}
+	if err := write(s, func(ctx context.Context, a *Agreed) error { return a.CreateToken(ctx, tk) }); err != nil {
+		t.Fatal(err)
+	}
+	// A table without the checks of the schema stands in for a damaged file: it holds a mirror that is NULL.
+	for _, q := range []string{
+		"DROP TABLE token_mirrors",
+		"CREATE TABLE token_mirrors (token_id TEXT, mirror ANY)",
+		"INSERT INTO token_mirrors VALUES ('t1', NULL)",
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Token(ctx, "t1"); err == nil {
+		t.Error("Token with a damaged mirror list passed")
+	}
+	if _, err := s.Tokens(ctx); err == nil {
+		t.Error("Tokens with a damaged mirror list passed")
+	}
+}
