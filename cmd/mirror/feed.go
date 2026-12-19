@@ -45,7 +45,7 @@ func (n *node) openFeed(log *audit.Log, opts startOptions) (*feed.Feed, error) {
 		types = append(types, s.Mirrors[name].Type)
 	}
 	return feed.New(context.Background(), feed.Options{Store: n.st, Client: client, BaseURL: opts.feedURL,
-		Types: types, MaxAge: s.Feed.MaxAge, Audit: service.FeedAudit(n.st, log, time.Now), TempDir: dir,
+		Types: types, MaxAge: s.Feed.MaxAge, Audit: service.FeedAudit(log, time.Now), TempDir: dir,
 		Logger: n.log, MaxArchiveSize: int64(s.Feed.MaxArchiveSize), MaxChanged: s.Feed.MaxChangedRecords})
 }
 
@@ -63,14 +63,26 @@ func (n *node) startFeed() {
 	n.updater = r
 }
 
-// stopFeed stops the updater and waits for it until ctx ends.
-func (n *node) stopFeed(ctx context.Context) error {
+// cancelFeed tells the updater to stop. A stop calls it first, so the update ends while the ports drain.
+func (n *node) cancelFeed() {
+	if n.updater != nil {
+		n.updater.cancel()
+	}
+}
+
+// waitFeed waits for the updater that cancelFeed stopped, until ctx ends.
+func (n *node) waitFeed(ctx context.Context) error {
 	r := n.updater
 	if r == nil {
 		return nil
 	}
 	n.updater = nil
-	r.cancel()
+	// An updater that ended is never reported as late, also when ctx ended as well: select picks at random.
+	select {
+	case <-r.done:
+		return nil
+	default:
+	}
 	select {
 	case <-r.done:
 		return nil

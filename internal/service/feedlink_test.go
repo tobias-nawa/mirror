@@ -44,7 +44,7 @@ func TestFeedLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, err := feed.New(ctx, feed.Options{Store: st, Client: noExport{}, Types: []string{"npm"}, MaxAge: 24 * time.Hour,
-		Audit: FeedAudit(st, log, func() time.Time { return testNow }), TempDir: dir,
+		Audit: FeedAudit(log, func() time.Time { return testNow }), TempDir: dir,
 		Now: func() time.Time { return testNow }})
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func TestFeedAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := FeedAudit(st, log, func() time.Time { return testNow })
+	a := FeedAudit(log, func() time.Time { return testNow })
 	m := store.QuarantineMark{SHA256: [32]byte{1}, Type: "npm", Package: "chalk", Version: "5.6.1",
 		Report: "MAL-2025-46969", MarkedAt: testNow}
 	err = st.WriteAgreed(ctx, func(ag *store.Agreed) error {
@@ -96,11 +96,11 @@ func TestFeedAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	ok := feed.Result{Type: "npm", Ecosystem: "npm", Start: testNow, Archive: true, Stored: 3,
-		Unreadable: []string{"MAL-1"}, Skipped: 1}
+		Unreadable: []string{"MAL-1"}, Skipped: 1, Removed: []string{"MAL-7"}}
 	failed := feed.Result{Type: "pypi", Ecosystem: "PyPI", Start: testNow,
 		Err: errors.New("feed: the list of PyPI:\x1b[31m status 500 \u00e9")}
 	for _, r := range []feed.Result{ok, failed} {
-		if err := a.Updated(ctx, r); err != nil {
+		if err := st.WriteAgreed(ctx, func(ag *store.Agreed) error { return a.Updated(ctx, ag, r) }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -115,7 +115,7 @@ func TestFeedAudit(t *testing.T) {
 		}
 	}
 	if d := string(list[1].Details); !strings.Contains(d, `"unreadable_records"`) || !strings.Contains(d, "MAL-1") ||
-		!strings.Contains(d, `"skipped"`) {
+		!strings.Contains(d, `"skipped"`) || !strings.Contains(d, "MAL-7") {
 		t.Errorf("details of the update = %s", d)
 	}
 	if d := string(list[2].Details); !strings.Contains(d, "PyPI:?[31m status 500 ?") {

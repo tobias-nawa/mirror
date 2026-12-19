@@ -205,11 +205,13 @@ func (n *node) openCore(opts startOptions) error {
 	return nil
 }
 
-// shutdown closes the ports and lets the requests in progress finish, then stops the feed updater and lets the
-// downloads of the core finish, all until ctx ends, and then closes the database and the storage folder. The ports stop together, so no port
+// shutdown cancels the feed updater, closes the ports and lets the requests in progress finish, then waits for the
+// updater and lets the downloads of the core finish, all until ctx ends, and then closes the database and the
+// storage folder. The ports stop together, so no port
 // takes new requests while another one drains. A download runs detached from its request, so the store stays open
 // until it ended.
 func (n *node) shutdown(ctx context.Context) error {
+	n.cancelFeed()
 	errs := make([]error, len(n.servers))
 	var wg sync.WaitGroup
 	for i, p := range n.servers {
@@ -221,7 +223,7 @@ func (n *node) shutdown(ctx context.Context) error {
 	}
 	wg.Wait()
 	n.servers = nil
-	if err := n.stopFeed(ctx); err != nil {
+	if err := n.waitFeed(ctx); err != nil {
 		errs = append(errs, err)
 	}
 	if n.core != nil {

@@ -47,7 +47,7 @@ type Auditor interface {
 	Marked(ctx context.Context, a *store.Agreed, m store.QuarantineMark) error
 	// Updated writes the entry feed.update of the update of one package type. An error fails the update: its read
 	// time does not move.
-	Updated(ctx context.Context, r Result) error
+	Updated(ctx context.Context, a *store.Agreed, r Result) error
 }
 
 // Result is what one update of one package type did.
@@ -58,8 +58,11 @@ type Result struct {
 	Start time.Time
 	// Archive is set when the update downloaded the archive of the package type.
 	Archive bool
-	// Stored, Removed, and Marked count the records stored or removed and the quarantine marks written.
-	Stored, Removed, Marked int
+	// Stored and Marked count the records stored and the quarantine marks written.
+	Stored, Marked int
+	// Removed are the ids of the records removed: the list no longer names them, and the export answers 404. The
+	// removal commits with the audit log entry of the update, and only when the update succeeded.
+	Removed []string
 	// Skipped counts the ids left out because they have the form of a token of mirror (tokenLike).
 	Skipped int
 	// Unreadable are the ids of the records that did not parse and block every version of the packages they name.

@@ -149,17 +149,17 @@ func putFeedRecord(ctx context.Context, tx *sql.Tx, r FeedRecord) error {
 	return nil
 }
 
-// DeleteFeedRecords removes the records ids of the directory ecosystem, with their entries, in one transaction.
-func (s *Store) DeleteFeedRecords(ctx context.Context, ecosystem string, ids []string) error {
-	return s.inTx(ctx, "the removal of feed records", func(tx *sql.Tx) error {
-		for _, id := range ids {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM feed_records WHERE ecosystem = ? AND id = ?",
-				ecosystem, id); err != nil {
-				return fmt.Errorf("remove the feed record %s of %s: %w", id, ecosystem, err)
-			}
+// DeleteFeedRecords removes the records ids of the directory ecosystem, with their entries, in the transaction of
+// a, so the removal and the audit log entry that lists it commit together. The feed tables are node state; the
+// transaction of WriteAgreed is the one that carries an audit log entry with a change.
+func (a *Agreed) DeleteFeedRecords(ctx context.Context, ecosystem string, ids []string) error {
+	for _, id := range ids {
+		if _, err := a.tx.ExecContext(ctx, "DELETE FROM feed_records WHERE ecosystem = ? AND id = ?",
+			ecosystem, id); err != nil {
+			return fmt.Errorf("remove the feed record %s of %s: %w", id, ecosystem, err)
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // FeedEntries returns the entries of the package type typ whose name is one of names, from every directory.

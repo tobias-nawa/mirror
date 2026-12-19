@@ -261,7 +261,7 @@ func (e *env) advance(d time.Duration) {
 }
 
 // Updated records the result of an update, as the core writes its audit log entry.
-func (e *env) Updated(_ context.Context, r Result) error {
+func (e *env) Updated(_ context.Context, _ *store.Agreed, r Result) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.runs = append(e.runs, r)

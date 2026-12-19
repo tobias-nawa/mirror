@@ -19,8 +19,9 @@ func (f *Feed) removeBound(stored int) int {
 	return min(f.opts.MaxChanged, (stored+99)/100)
 }
 
-// removeGone removes the stored records of ids, which the list no longer names, whose file the export answers with
-// 404. A record whose file is still there stays. Any other answer stops the update.
+// removeGone sets res.Removed to the stored records of ids, which the list no longer names, whose file the export
+// answers with 404; updateType removes them. A record whose file is still there stays. Any other answer stops the
+// update.
 func (f *Feed) removeGone(ctx context.Context, res *Result, ids []string) error {
 	if len(ids) == 0 {
 		return nil
@@ -55,16 +56,11 @@ send:
 	if err := context.Cause(fctx); err != nil {
 		return fmt.Errorf("feed: the update of %s stopped: %w", res.Ecosystem, err)
 	}
-	var remove []string
 	for i, id := range ids {
 		if gone[i] {
-			remove = append(remove, id)
+			res.Removed = append(res.Removed, id)
 		}
 	}
-	if err := f.opts.Store.DeleteFeedRecords(ctx, res.Ecosystem, remove); err != nil {
-		return fmt.Errorf("feed: %w", err)
-	}
-	res.Removed = len(remove)
 	return nil
 }
 

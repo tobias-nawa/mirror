@@ -116,3 +116,17 @@ func TestStopFeedDeadline(t *testing.T) {
 		t.Errorf("openCore with a bad temp folder: %v", err)
 	}
 }
+
+// TestShutdownStopsTheFeedFirst: the stop cancels the updater before the ports drain, so an updater that ended by
+// then is never reported as late, even when the deadline passed while the ports drained.
+func TestShutdownStopsTheFeedFirst(t *testing.T) {
+	for range 50 {
+		done := make(chan struct{})
+		n := &node{updater: &feedRunner{cancel: func() { close(done) }, done: done}}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := n.shutdown(ctx); err != nil {
+			t.Fatalf("shutdown = %v", err)
+		}
+	}
+}

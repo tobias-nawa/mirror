@@ -89,7 +89,9 @@ func TestFeedRecordsReplaced(t *testing.T) {
 	if err := s.PutFeedRecords(ctx, []FeedRecord{again}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteFeedRecords(ctx, "npm", []string{"MAL-2025-2", "MAL-9"}); err != nil {
+	if err := s.WriteAgreed(ctx, func(a *Agreed) error {
+		return a.DeleteFeedRecords(ctx, "npm", []string{"MAL-2025-2", "MAL-9"})
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.FeedEntries(ctx, "npm", "chalk", "*"); err != nil || len(got) != 1 || got[0].ID != "MAL-2025-1" {
@@ -104,7 +106,7 @@ func TestFeedRecordsReplaced(t *testing.T) {
 	sweep(t, "FeedRecordTimes", func(ctx context.Context) error { _, err := s.FeedRecordTimes(ctx, "npm"); return err })
 	sweep(t, "FeedEntries", func(ctx context.Context) error { _, err := s.FeedEntries(ctx, "npm", "chalk"); return err })
 	sweep(t, "DeleteFeedRecords", func(ctx context.Context) error {
-		return s.DeleteFeedRecords(ctx, "npm", []string{"MAL-2025-2"})
+		return s.WriteAgreed(ctx, func(a *Agreed) error { return a.DeleteFeedRecords(ctx, "npm", []string{"MAL-2025-2"}) })
 	})
 }
 
@@ -184,6 +186,11 @@ func TestQuarantineMarks(t *testing.T) {
 		}
 	}
 	sweep(t, "QuarantineMark", func(ctx context.Context) error { _, err := s.QuarantineMark(ctx, m.SHA256); return err })
+	fresh := m
+	fresh.SHA256 = [32]byte{9}
+	sweep(t, "PutQuarantineMark", func(ctx context.Context) error {
+		return s.WriteAgreed(ctx, func(a *Agreed) error { _, err := a.PutQuarantineMark(ctx, fresh); return err })
+	})
 }
 
 func TestFeedCandidates(t *testing.T) {

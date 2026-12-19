@@ -48,13 +48,14 @@ const (
 )
 
 // FeedAudit writes the audit log entries of the feed: malware.mark with each new quarantine mark, in its
-// transaction, and feed.update after each update of a package type. now is the clock of feed.update.
-func FeedAudit(st *store.Store, log *audit.Log, now func() time.Time) feed.Auditor {
-	return feedAudit{st: st, log: log, now: now}
+// transaction, and feed.update after each update of a package type, in the transaction that removes the records
+// that are gone. now is the clock of feed.update. The note removed_records lists at most maxNotedRecords ids;
+// removed counts them all.
+func FeedAudit(log *audit.Log, now func() time.Time) feed.Auditor {
+	return feedAudit{log: log, now: now}
 }
 
 type feedAudit struct {
-	st  *store.Store
 	log *audit.Log
 	now func() time.Time
 }
@@ -67,11 +68,15 @@ func (a feedAudit) Marked(ctx context.Context, ag *store.Agreed, m store.Quarant
 	return err
 }
 
-func (a feedAudit) Updated(ctx context.Context, r feed.Result) error {
+func (a feedAudit) Updated(ctx context.Context, ag *store.Agreed, r feed.Result) error {
 	notes := []audit.Note{
 		{Name: "type", Value: r.Type}, {Name: "ecosystem", Value: r.Ecosystem},
 		{Name: "archive", Value: strconv.FormatBool(r.Archive)}, {Name: "stored", Value: strconv.Itoa(r.Stored)},
-		{Name: "removed", Value: strconv.Itoa(r.Removed)}, {Name: "marked", Value: strconv.Itoa(r.Marked)},
+		{Name: "removed", Value: strconv.Itoa(len(r.Removed))}, {Name: "marked", Value: strconv.Itoa(r.Marked)},
+	}
+	if n := len(r.Removed); n > 0 {
+		notes = append(notes, audit.Note{Name: "removed_records",
+			Value: strings.Join(r.Removed[:min(n, maxNotedRecords)], " ")})
 	}
 	if r.Skipped > 0 {
 		notes = append(notes, audit.Note{Name: "skipped", Value: strconv.Itoa(r.Skipped)})
@@ -85,11 +90,9 @@ func (a feedAudit) Updated(ctx context.Context, r feed.Result) error {
 		code = string(policy.CodeFeedUnavailable)
 		notes = append(notes, audit.Note{Name: "error", Value: printable(r.Err.Error(), maxNotedError)})
 	}
-	return a.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
-		_, err := a.log.Append(ctx, w, audit.Event{Time: a.now(), Kind: audit.FeedUpdate, Actor: audit.System,
-			Code: code, Notes: notes})
-		return err
-	})
+	_, err := a.log.Append(ctx, ag.AuditLog(), audit.Event{Time: a.now(), Kind: audit.FeedUpdate,
+		Actor: audit.System, Code: code, Notes: notes})
+	return err
 }
 
 // printable keeps the printable ASCII of s, at most limit bytes, so an error text never makes the audit log refuse

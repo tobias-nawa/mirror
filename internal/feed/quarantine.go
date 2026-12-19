@@ -6,21 +6,23 @@ package feed
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // quarantine marks every cached file whose version a stored entry reports or cannot rule out, at the time at, and
-// returns the number of new marks. Each new mark and its audit log entry commit together.
-func (f *Feed) quarantine(ctx context.Context, typ string, at time.Time) (int, error) {
+// returns the number of new marks. An entry of a record in removed, which the update removes, marks nothing. Each
+// new mark and its audit log entry commit together.
+func (f *Feed) quarantine(ctx context.Context, typ string, at time.Time, removed []string) (int, error) {
 	cands, err := f.opts.Store.FeedCandidates(ctx, typ)
 	if err != nil {
 		return 0, fmt.Errorf("feed: %w", err)
 	}
 	var marks []store.QuarantineMark
 	for _, c := range cands {
-		if !c.Withdrawn.IsZero() && !at.Before(c.Withdrawn) {
+		if (!c.Withdrawn.IsZero() && !at.Before(c.Withdrawn)) || slices.Contains(removed, c.ID) {
 			continue
 		}
 		e, _, err := decodeEntry(typ, c.FeedMatch)

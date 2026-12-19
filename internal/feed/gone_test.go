@@ -5,6 +5,7 @@ package feed
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -57,6 +58,15 @@ func TestListLeavesOutTooMany(t *testing.T) {
 	e.bucket.answer("/npm/modified_id.csv", http.StatusOK, listOf(t1, append(ids[5:], "MAL-2025-1")...))
 	wantKept(t, e, e.update(), "leaves out 5 stored records, the limit is 4", testNow)
 	wantStatus(t, e.lookup("npm", "p0", "1.0.0"), Reported, "MAL-2025-10")
+
+	// Four left out are checked by three workers; the first error stops the check of the rest.
+	e.feed.opts.Workers = 3
+	e.bucket.answer("/npm/modified_id.csv", http.StatusOK, listOf(t1, append(ids[4:], "MAL-2025-1")...))
+	for _, id := range ids[:4] {
+		e.bucket.answer("/npm/"+id+".json", http.StatusInternalServerError, "")
+	}
+	wantKept(t, e, e.update(), "status 500", testNow)
+	wantStatus(t, e.lookup("npm", "p0", "1.0.0"), Reported, "MAL-2025-10")
 }
 
 func TestRecordLeftOutButThere(t *testing.T) {
@@ -68,7 +78,7 @@ func TestRecordLeftOutButThere(t *testing.T) {
 	e.bucket.answer("/npm/modified_id.csv", http.StatusOK, listOf(t1, "MAL-2025-1", "MAL-2025-3"))
 	e.mustUpdate()
 	wantStatus(t, e.lookup("npm", "debug", "4.4.2"), Reported, "MAL-2025-2")
-	if r := e.lastRun(); r.Removed != 0 {
+	if r := e.lastRun(); len(r.Removed) != 0 {
 		t.Errorf("result %+v, want nothing removed", r)
 	}
 	// An answer other than 200 or 404 stops the update.
@@ -114,4 +124,42 @@ func TestTokenLikeIDSkipped(t *testing.T) {
 	if r := e.lastRun(); r.Skipped != 1 || r.Stored != 0 {
 		t.Errorf("result %+v", r)
 	}
+}
+
+func TestRemovalNeedsTheAuditEntry(t *testing.T) {
+	e := newEnv(t, "npm")
+	loadNPM(e)
+	e.mustUpdate()
+	e.advance(time.Hour)
+	e.bucket.remove("npm", "MAL-2025-2")
+	// A file cached after the last update, of a record that this update removes, is not marked.
+	e.cache("npm", "debug", "4.4.2", 7)
+	e.auditErr = errors.New("audit down")
+	wantKept(t, e, e.update(), "audit down", testNow)
+	wantStatus(t, e.lookup("npm", "debug", "4.4.2"), Reported, "MAL-2025-2")
+
+	e.auditErr = nil
+	e.mustUpdate()
+	wantStatus(t, e.lookup("npm", "debug", "4.4.2"), NotReported)
+	if r := e.lastRun(); len(r.Removed) != 1 || r.Removed[0] != "MAL-2025-2" {
+		t.Errorf("result %+v, want MAL-2025-2 removed", r)
+	}
+	if m := e.mark(7); m.Report != "" {
+		t.Errorf("a removed record marked a file: %+v", m)
+	}
+}
+
+func TestArchiveWithRecordsTheListLeavesOut(t *testing.T) {
+	e := newEnv(t, "npm")
+	loadNPM(e)
+	e.mustUpdate()
+	e.advance(time.Hour)
+	e.feed.opts.MaxChanged = 2
+	for _, id := range []string{"MAL-2025-4", "MAL-2025-5", "MAL-2025-6", "MAL-2025-7", "MAL-2025-8"} {
+		e.bucket.put("npm", id, t3, "npm", "n"+id, `"versions":["1.0.0"]`)
+	}
+	// Three changes take the archive, which holds two records that the list leaves out.
+	e.bucket.answer("/npm/modified_id.csv", http.StatusOK, listOf(t3, "MAL-2025-4", "MAL-2025-5", "MAL-2025-6")+
+		listOf(t2, "MAL-2025-2")+listOf(t1, "MAL-2025-1", "MAL-2025-3"))
+	wantKept(t, e, e.update(), "leaves out 2 stored records", testNow)
 }

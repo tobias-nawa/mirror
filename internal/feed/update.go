@@ -32,15 +32,25 @@ const recordTimeout = time.Minute
 var errTooLarge = errors.New("the response is larger than its limit")
 
 // updateType updates one package type, checks the cached files against the stored entries, and writes the audit
-// log entry. The read time moves only when all three succeeded.
+// log entry, in one transaction with the removal of the records that are gone. The read time moves only when all
+// three succeeded.
 func (f *Feed) updateType(ctx context.Context, typ string) error {
 	res := Result{Type: typ, Ecosystem: directories[typ], Start: f.opts.Now()}
 	modified, err := f.refresh(ctx, &res)
-	marked, markErr := f.quarantine(ctx, typ, res.Start)
+	marked, markErr := f.quarantine(ctx, typ, res.Start, res.Removed)
 	res.Marked = marked
 	res.Err = errors.Join(err, markErr)
+	if res.Err != nil {
+		res.Removed = nil
+	}
 	err = res.Err
-	if auditErr := f.opts.Audit.Updated(ctx, res); auditErr != nil {
+	auditErr := f.opts.Store.WriteAgreed(ctx, func(a *store.Agreed) error {
+		if err := a.DeleteFeedRecords(ctx, res.Ecosystem, res.Removed); err != nil {
+			return err
+		}
+		return f.opts.Audit.Updated(ctx, a, res)
+	})
+	if auditErr != nil {
 		err = errors.Join(err, fmt.Errorf("feed: the audit log entry of the update of %s: %w", res.Ecosystem, auditErr))
 	}
 	if err != nil {

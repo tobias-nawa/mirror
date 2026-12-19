@@ -105,7 +105,7 @@ func TestIncrementalUpdate(t *testing.T) {
 	e.bucket.put("npm", "MAL-2025-4", t3, "npm", "@scope/left", `"versions":["1.0.0"]`)
 	e.bucket.remove("npm", "MAL-2025-2")
 	e.mustUpdate()
-	if r := e.lastRun(); r.Archive || r.Stored != 2 || r.Removed != 1 {
+	if r := e.lastRun(); r.Archive || r.Stored != 2 || !slices.Equal(r.Removed, []string{"MAL-2025-2"}) {
 		t.Errorf("result of the increment: %+v", r)
 	}
 	for path, want := range map[string]int{"/npm/MAL-2025-1.json": 1, "/npm/MAL-2025-2.json": 1,
