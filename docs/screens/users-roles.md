@@ -25,24 +25,24 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  User
 
 Users and roles
 
-Users   6                                                                          [Add user...]
+Users   6                                                                        [ Add user... ]
 Name          Role             Login        State                Last login         Sessions
 bob           admin            local        enabled              2026-12-18 08:02   1         you
-alice         security-admin   oidc         enabled              2026-12-18 09:40   2      [Edit]
-carol         developer        oidc         enabled              2026-12-18 11:15   1      [Edit]
-dave          reader           oidc         enabled              2026-12-11 16:30   0      [Edit]
-erin          developer        local        ! password disabled  2026-12-02 10:05   0      [Edit]
+alice         security-admin   oidc         enabled              2026-12-18 09:40   2    [ Edit ]
+carol         developer        oidc         enabled              2026-12-18 11:15   1    [ Edit ]
+dave          reader           oidc         enabled              2026-12-11 16:30   0    [ Edit ]
+erin          developer        local        ! password disabled  2026-12-02 10:05   0    [ Edit ]
 break-glass   admin            break-glass  enabled              never              0
 
 Login
-  Local accounts   on                                                                    [Change]
+  Local accounts   on                                                                  [ Change ]
   OIDC             https://login.example.org/   client mirror        file mirror.toml:60
   Groups claim     groups                                            file mirror.toml:64
   Group            Role
   mirror-admins    admin                                             file mirror.toml:67
   mirror-security  security-admin                                    file mirror.toml:68
   engineering      developer                                         file mirror.toml:69
-  Break-glass      created 2026-11-02   secret rotated 2026-11-02                  [Rotate...]
+  Break-glass      created 2026-11-02   secret rotated 2026-11-02                [ Rotate... ]
 ```
 
 ## Edit a user
@@ -57,12 +57,12 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  User
 Users and roles > erin
 
 Name        erin            local
-Role        [developer      v]                                                             [Save]
-State       ! password disabled: 100 failed logins                       [Set one-time password...]
+Role        [developer      v]                                                           [ Save ]
+State       ! password disabled: 100 failed logins                     [ Set one-time password... ]
 Sessions    0
-Tokens      2 active                                                                      [Tokens]
+Tokens      2 active                                                                    [ Tokens ]
 
-[Mark password compromised]   [End sessions]   [Disable]   [Remove...]
+[ Mark password compromised ]   [ End sessions ]   [ Disable ]   [ Remove... ]
 ```
 
 An OIDC user shows `Role  developer  from group engineering` and has no `Set one-time password`.
@@ -83,7 +83,7 @@ Role                 [developer      v]
 One-time password    [***************____]   15 to 128 characters
 Repeat               [***************____]
 
-[Add]   [Cancel]
+[ Add ]   [ Cancel ]
 ```
 
 ## Break-glass secret, shown once
@@ -97,11 +97,11 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  User
 
 Users and roles > Break-glass
 
-Secret      XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX                                     [Copy]
+Secret      XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX                                   [ Copy ]
             shown once; keep it offline
 Rotated     2026-12-18 12:00 UTC   bob
 
-[Done]
+[ Done ]
 ```
 
 After `Done`, or when the page is left, the secret is gone from the page and cannot be shown again.
@@ -111,14 +111,14 @@ After `Done`, or when the page is left, the secret is gone from the page and can
 The state right after the setup wizard: one admin, no OIDC, no break-glass admin.
 
 ```text
-Users   1                                                                          [Add user...]
+Users   1                                                                        [ Add user... ]
 Name          Role             Login        State                Last login         Sessions
 bob           admin            local        enabled              2026-12-18 08:02   1         you
 
 Login
-  Local accounts   on                                                                    [Change]
-  OIDC             off                                                                    [Set up]
-  Break-glass      none                                                                   [Create]
+  Local accounts   on                                                                  [ Change ]
+  OIDC             off                                                                  [ Set up ]
+  Break-glass      none                                                                 [ Create ]
 ```
 
 ## Errors

@@ -29,7 +29,7 @@ Audit log
 
 From [2026-12-18 00:00]  To [__________]  Kind [all          v]  Code [all              v]
 Mirror [all      v]  Package [____________]  Version [_______]  User [______]  Token [______]
-Address [_______________]                                                                [Filter]
+Address [_______________]                                                              [ Filter ]
 
 Time                 Kind            Actor               Mirror    Package  Version  Code
 2026-12-18 11:58:02  package.serve   token ci-runner-1   npm-main  vite     8.4.4    ok
@@ -40,7 +40,7 @@ Time                 Kind            Actor               Mirror    Package  Vers
 2026-12-18 08:14:31  package.serve   198.51.100.7        npm-docs  react    19.2.3   ok
 2026-12-18 03:00:00  feed.update     system
 
-[Older]
+[ Older ]
 ```
 
 ## Incident: who asked for axios 1.14.1
@@ -56,7 +56,7 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
 Audit log
 
 From [2026-03-31 00:00]  To [2026-04-02 00:00]  Kind [all  v]  Code [all  v]
-Mirror [npm-main v]  Package [axios_______]  Version [1.14.1_]                           [Filter]
+Mirror [npm-main v]  Package [axios_______]  Version [1.14.1_]                         [ Filter ]
 
 Time                Kind            Actor               Address         Version  Code
 2026-03-31 06:02:31 policy.deny     alice                               1.14.1
@@ -81,8 +81,8 @@ Audit log > 2026-12-18 10:31:55
 
 Kind          setting.change
 Actor         bob   admin web UI   192.0.2.15
-Reason        "7 days for every npm mirror, after the incident review"
-Changes       types.npm.policy.cooldown   3d -> 7d
+Reason        "7 days for every PyPI mirror, after the incident review"
+Changes       types.pypi.policy.cooldown  3d -> 7d
               mirrors.npm-internal.upstream_secret   (secret) -> (secret)
 Node          node-1   sequence 48,211
 Previous      sha256 5be1...e2a0

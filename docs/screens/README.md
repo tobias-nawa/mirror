@@ -47,7 +47,7 @@ states, and text keys. Planned design: no web UI exists yet; the binary only pri
 | Sign | Means |
 |---|---|
 | `[ Save ]` | a button |
-| `[npmjs_______]` | a text field, with its value or empty |
+| `[npm-main____]` | a text field, with its value or empty |
 | `[npm        v]` | a list to choose from |
 | `( )`, `(*)` | one choice of several |
 | `[ ]`, `[x]` | a check box |
@@ -71,15 +71,15 @@ content only.
 Admin web UI, admin port 4477:
 
 ```text
-mirror admin                                                                        alice  admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 1  Audit log  Tokens  Storage  Users  Security
+mirror admin                                                                          bob  admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Users  Security
 ----------------------------------------------------------------------------------------------------
 ```
 
 User web UI, user port 5477:
 
 ```text
-mirror                                                                            bob  developer v
+mirror                                                                          carol  developer v
 Mirrors  Exemptions  Tokens  Client setup
 ----------------------------------------------------------------------------------------------------
 ```
@@ -87,7 +87,7 @@ Mirrors  Exemptions  Tokens  Client setup
 The menu under the user name:
 
 ```text
-                                                                                  bob  developer v
+                                                                                carol  developer v
                                                                            +-----------------------+
                                                                            | Language  [browser v] |
                                                                            | Password >            |
@@ -108,6 +108,9 @@ The menu under the user name:
 The admin navigation shows every entry to an admin. A security admin does not see `Storage` and `Users`. `Client
 setup` is a link on [mirror-detail](mirror-detail.md) in the admin web UI. The user navigation shows every entry to a
 developer and higher; a reader does not see `Exemptions`.
+
+Open: who sees `storage`. This navigation hides `Storage` from a security admin, and [dashboard](dashboard.md) links to
+it for an admin only; [storage](storage.md) shows the page to a security admin read only.
 
 ## Navigation map
 
@@ -148,6 +151,15 @@ The admin web UI also has every page of the user web UI, with the controls of th
 | `/mirrors/new` | `mirror-add`, admin port only |
 | `/mirrors/<name>` | `mirror-detail` |
 | `/mirrors/<name>/packages/<package>` | `package-detail`; a `/` in the name is `%2F` |
+| `/mirrors/<name>/packages/<package>/versions/<version>` | `blocked-page`; the link in a client error |
+| `/client-setup` | `client-setup` |
+| `/exemptions` | `exemptions`: one's own requests on the user port, every request on the admin port |
+| `/tokens` | `tokens` |
+| `/audit-log` | `audit-log`, admin port only |
+| `/quarantine` | `quarantine-queue`, admin port only |
+| `/storage` | `storage`, admin port only |
+| `/users` | `users-roles`, admin port only |
+| `/security` | `security-defaults`, admin port only |
 
 Every other path of a web UI answers 404. The paths of the APIs are under `/api/` (`docs/concepts/08-api.md`,
 planned).

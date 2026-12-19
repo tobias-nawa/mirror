@@ -14,12 +14,12 @@ mirror. Planned design.
 ## Normal
 
 ```text
-mirror admin                                                                        alice  admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 1  Audit log  Tokens  Storage  Users  Security
+mirror admin                                                                          bob  admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Users  Security
 ----------------------------------------------------------------------------------------------------
 
   Alerts 2
-! hash-mismatch    npmjs  lodash 4.18.1                    2026-12-18 09:14 UTC   [ Acknowledge ]
+! hash-mismatch    npm-main  lodash 4.18.1                 2026-12-18 09:14 UTC   [ Acknowledge ]
   update           0.5.0 available                         2026-12-18 03:00 UTC   [ Acknowledge ]
 
   Requests         2 open                                                           Exemptions >
@@ -28,9 +28,9 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 1  Audit log  Tokens  Storage  User
 
   Feed             read 11:00 UTC        max age 24 h
 
-  Mirrors          5                     upstream-unavailable 0    dry run 1          Mirrors >
+  Mirrors          6                     upstream-unavailable 0    dry run 1          Mirrors >
 
-  Storage          31.2 GB of 50 GB      free disk 38%                               Storage >
+  Storage          31.2 GB of 50 GB      free disk 42%                               Storage >
 
   mirror           0.4.0                 0.5.0 available
 ```
@@ -48,7 +48,7 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 1  Audit log  Tokens  Storage  User
 
   Mirrors          0                                                            [ Add mirror ]
 
-  Storage          0 B of 50 GB          free disk 81%
+  Storage          0 B of 50 GB          free disk 98%
 
   mirror           0.4.0
 ```
@@ -58,8 +58,8 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 1  Audit log  Tokens  Storage  User
 ```text
   Alerts 3
 ! feed-unavailable feed 26 h old, max 24 h                 2026-12-18 10:00 UTC   [ Acknowledge ]
-! storage-full     free disk 9%, min 10%                   2026-12-18 10:40 UTC   [ Acknowledge ]
-! upstream         pypi-org: upstream-unavailable          2026-12-18 11:48 UTC   [ Acknowledge ]
+! storage-full     free disk 9.8%, min 10%                 2026-12-18 10:42 UTC   [ Acknowledge ]
+! upstream         pypi-html: upstream-unavailable         2026-12-18 11:48 UTC   [ Acknowledge ]
 
   Requests         2 open                                                           Exemptions >
 
@@ -67,9 +67,9 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 1  Audit log  Tokens  Storage  User
 
 ! Feed             read 2026-12-17 10:00 UTC, 26 h ago     max age 24 h
 
-  Mirrors          5                     upstream-unavailable 1    dry run 1          Mirrors >
+  Mirrors          6                     upstream-unavailable 1    dry run 1          Mirrors >
 
-! Storage          45.5 GB of 50 GB      free disk 9%, min 10%                       Storage >
+! Storage          50 GB of 50 GB        free disk 9.8%, min 10%                     Storage >
 
   mirror           0.4.0
 ```

@@ -13,15 +13,15 @@ The form that adds a mirror: package type, name, upstream, and the policy it sta
 ## Normal
 
 ```text
-mirror admin                                                                        alice  admin v
-Dashboard  Mirrors  Exemptions 2  Quarantine 1  Audit log  Tokens  Storage  Users  Security
+mirror admin                                                                          bob  admin v
+Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  Users  Security
 ----------------------------------------------------------------------------------------------------
 
   Mirrors > Add mirror
 
   Type            [npm                     v]
-  Name            [npmjs___________________]   a-z 0-9 -, 1 to 63
-  Path            /npm/npmjs/                  repository port 6477
+  Name            [npm-main________________]   a-z 0-9 -, 1 to 63
+  Path            /npm/npm-main/               repository port 6477
   Upstream        [https://registry.npmjs.org/_____________________________]
 
   Upstream on a private address
@@ -58,8 +58,8 @@ The form opens with no type chosen. The rows that depend on the type stay hidden
 
 ```text
   Type            [oci                     v]
-  Name            [docker-hub______________]   a-z 0-9 -, 1 to 63
-  Path            /oci/docker-hub/             repository port 6477
+  Name            [oci-main________________]   a-z 0-9 -, 1 to 63
+  Path            /oci/oci-main/               repository port 6477
   Upstream        [https://registry-1.docker.io/___________________________]
 
   Policy          Effective
@@ -80,15 +80,15 @@ The form opens with no type chosen. The rows that depend on the type stay hidden
 ## Errors
 
 ```text
-  Name            [npmjs___________________]   a-z 0-9 -, 1 to 63
-! Name            taken by the mirror npmjs, mirror.toml
+  Name            [npm-main________________]   a-z 0-9 -, 1 to 63
+! Name            taken by the mirror npm-main, mirror.toml
   Upstream        [http://registry.npmjs.org/______________________________]
 ! Upstream        http only for a private host
 ```
 
 ```text
-  Upstream        [https://npm.example.com/________________________________]
-! Upstream        npm.example.com is on a private address; name it under Private host
+  Upstream        [https://npm.example.org/________________________________]
+! Upstream        npm.example.org is on a private address; name it under Private host
 ```
 
 ```text

@@ -26,7 +26,7 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
 
 Quarantine
 
-Mirror [all       v]   Code [all            v]   Package [____________]   [Filter]
+Mirror [all       v]   Code [all            v]   Package [____________]   [ Filter ]
 
 3 files   1.9 MB
 
@@ -60,7 +60,7 @@ This node     copy present
 
 Release       none
 
-[Download]   [Delete...]   [Release version...]   Audit log: this version
+[ Download ]   [ Delete... ]   [ Release version... ]   Audit log: this version
 ```
 
 ## Release form
@@ -82,7 +82,7 @@ Expires    [2026-12-20 00:00] UTC
 Alert      malware-release
 File       new copy from the upstream; quarantined copy stays
 
-[Release]   [Cancel]
+[ Release ]   [ Cancel ]
 ```
 
 ## A release about to expire
@@ -94,7 +94,7 @@ Release       until 2026-12-18 18:00 UTC   6 hours left
 ```
 
 The release comes from the config file, so the page has no `Remove` and no change of the expiry for it. A release
-made in the admin web UI shows `[Remove release]` in place of the file name.
+made in the admin web UI shows `[ Remove release ]` in place of the file name.
 
 ## Delete
 
@@ -108,7 +108,7 @@ Quarantine > chalk 5.6.1 > Delete
 Delete chalk-5.6.1.tgz   sha256 3f1e7a...c09b   41.2 kB
 Confirm version   [5.6.1___]
 
-[Delete]   [Cancel]
+[ Delete ]   [ Cancel ]
 ```
 
 ## Empty
@@ -120,7 +120,7 @@ Dashboard  Mirrors  Exemptions 2  Quarantine  Audit log  Tokens  Security
 
 Quarantine
 
-Mirror [all       v]   Code [all            v]   Package [____________]   [Filter]
+Mirror [all       v]   Code [all            v]   Package [____________]   [ Filter ]
 
 0 files
 ```

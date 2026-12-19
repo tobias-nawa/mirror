@@ -29,15 +29,15 @@ Client setup
 
 Mirror     [npm-main        v]   npm
 Address    https://mirror.example.org:6477/npm/npm-main/
-Token      pull token                                                         [Create pull token]
-CA         e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855       [Download ca.crt]
+Token      pull token                                                       [ Create pull token ]
+CA         e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855     [ Download ca.crt ]
 
-~/.npmrc                                                                                   [Copy]
+~/.npmrc                                                                                 [ Copy ]
   registry=https://mirror.example.org:6477/npm/npm-main/
   //mirror.example.org:6477/npm/npm-main/:_authToken=${MIRROR_TOKEN}
   cafile=<path of ca.crt>
 
-Shell                                                                                      [Copy]
+Shell                                                                                    [ Copy ]
   export MIRROR_TOKEN=<token>
 ```
 
@@ -58,7 +58,7 @@ Mirror     [npm-docs        v]   npm
 Address    https://mirror.example.org:6477/npm/npm-docs/
 Token      none   audit log: client address only
 
-~/.npmrc                                                                                   [Copy]
+~/.npmrc                                                                                 [ Copy ]
   registry=https://mirror.example.org:6477/npm/npm-docs/
   cafile=<path of ca.crt>
 ```
@@ -84,7 +84,7 @@ Client setup
 Mirror     0 mirrors
 ```
 
-An admin sees `[Add mirror]` next to `0 mirrors`, which opens `mirror-add`.
+An admin sees `[ Add mirror ]` next to `0 mirrors`, which opens `mirror-add`.
 
 ## Errors
 

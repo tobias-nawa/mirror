@@ -24,12 +24,12 @@ Mirrors  Exemptions  Tokens  Client setup
 
 Tokens
 
-My tokens   3                                                                    [Create token...]
+My tokens   3                                                                  [ Create token... ]
 Name          Kind   Scope                  Created      Expires      Last used          State
 laptop        pull   all mirrors            2026-11-03   2027-02-01   2026-12-18 11:52   active
-                                                                                [Rotate] [Revoke]
+                                                                            [ Rotate ] [ Revoke ]
 build-box     pull   npm-main, go-main      2026-12-10   2027-03-10   never              active
-                                                                                [Rotate] [Revoke]
+                                                                            [ Rotate ] [ Revoke ]
 exemptions    api    exemptions.request     2026-09-01   2026-11-30   2026-11-28 17:40   expired
 ```
 
@@ -50,7 +50,7 @@ Kind       (x) pull   ( ) api
 Mirrors    ( ) all   (x) named   [x] npm-main   [x] go-main   [ ] pypi-html
 Expires    [90___] days   at most 365
 
-[Create]   [Cancel]
+[ Create ]   [ Cancel ]
 ```
 
 ## Token value, shown once
@@ -62,13 +62,13 @@ Mirrors  Exemptions  Tokens  Client setup
 
 Tokens > build-box
 
-Token      mirror_pull_k7q2m9_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX                [Copy]
+Token      mirror_pull_k7q2m9_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX              [ Copy ]
            shown once
 Id         k7q2m9
 Scope      pull   npm-main, go-main
 Expires    2027-03-10 12:00 UTC
 
-[Done]   Client setup
+[ Done ]   Client setup
 ```
 
 After `Done`, or when the page is left, the value is gone. The list shows the id and the name, never the value.
@@ -96,29 +96,29 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  User
 
 Tokens
 
-My tokens   1                                                                    [Create token...]
+My tokens   1                                                                  [ Create token... ]
 Name          Kind   Scope                  Created      Expires      Last used          State
 bob-laptop    pull   all mirrors            2026-11-02   2027-01-31   2026-12-18 08:10   active
 
-Machine tokens   2                                                       [Create machine token...]
+Machine tokens   2                                                     [ Create machine token... ]
 Name          Kind   Scope                  Created      Expires      Last used          State
 ci-runner-1   pull   all mirrors            2026-09-28   2026-12-27   2026-12-18 11:58   active
-              ! expires in 9 days                                               [Rotate] [Revoke]
+              ! expires in 9 days                                           [ Rotate ] [ Revoke ]
 siem-export   api    audit.read             2026-10-15   2027-10-15   2026-12-18 11:00   active
-                                                                                [Rotate] [Revoke]
+                                                                            [ Rotate ] [ Revoke ]
 
 Tokens of users   User [all       v]   State [active   v]
 Name          Owner   Kind   Scope              Created      Expires      Last used        State
 laptop        carol   pull   all mirrors        2026-11-03   2027-02-01   2026-12-18 11:52 active
-                                                                                         [Revoke]
+                                                                                       [ Revoke ]
 build-box     carol   pull   npm-main, go-main  2026-12-10   2027-03-10   never            active
-                                                                                         [Revoke]
+                                                                                       [ Revoke ]
 ```
 
 ## Empty
 
 ```text
-My tokens   0                                                                    [Create token...]
+My tokens   0                                                                  [ Create token... ]
 ```
 
 ## Errors

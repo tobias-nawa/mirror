@@ -27,10 +27,10 @@ Mirrors  Exemptions  Tokens  Client setup
 
 Exemptions
 
-My requests   3                                                                 [Ask for one...]
+My requests   3                                                               [ Ask for one... ]
 
 Asked             Mirror     Package   Version  Code                  State     Until
-2026-12-18 11:20  npm-main   next      16.5.2   cooldown-active       open      [Withdraw]
+2026-12-18 11:20  npm-main   next      16.5.2   cooldown-active       open      [ Withdraw ]
                   "needed for the release of 2026-12-19"
 2026-12-16 09:05  pypi-html  requests  2.34.2   publish-time-missing  approved  2026-12-31 00:00
                   "release build pins this version"                   by alice
@@ -56,7 +56,7 @@ Version    [16.5.2_____]
 Block      cooldown-active   too new: 2 of 3 days   ends 2026-12-18 18:55 UTC
 Reason     [needed for the release of 2026-12-19__________________________________]
 
-[Ask]   [Cancel]
+[ Ask ]   [ Cancel ]
 ```
 
 ## User web UI: empty
@@ -68,7 +68,7 @@ Mirrors  Exemptions  Tokens  Client setup
 
 Exemptions
 
-My requests   0                                                                 [Ask for one...]
+My requests   0                                                               [ Ask for one... ]
 ```
 
 ## Admin web UI: requests and exemptions
@@ -82,19 +82,19 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Security
 
 Exemptions
 
-Open requests   2                                                              [Add exemption...]
+Open requests   2                                                            [ Add exemption... ]
 Asked              By      Mirror      Package    Version  Code
-2026-12-18 11:20   carol   npm-main    next       16.5.2   cooldown-active            [Decide...]
+2026-12-18 11:20   carol   npm-main    next       16.5.2   cooldown-active          [ Decide... ]
                    "needed for the release of 2026-12-19"
 2026-12-18 10:02   alice   npm-main    vite       8.4.5    cooldown-active            own request
                    "dev server fix for the build on Windows"
 
 In force   2
 Mirror     Package   Version  Owner  Expires                          From
-pypi-html  requests  2.34.2   erin   2026-12-31 00:00 UTC             web UI  [Shorten] [Revoke]
+pypi-html  requests  2.34.2   erin   2026-12-31 00:00 UTC             web UI  [ Shorten ] [ Revoke ]
 pypi-html  urllib3   2.8.1    alice  2026-12-19 00:00 UTC  12 h left  file mirror.toml
 
-Closed, last 30 days   4                                                                 [Show]
+Closed, last 30 days   4                                                               [ Show ]
 ```
 
 ## Admin web UI: decide
@@ -116,8 +116,8 @@ Cooldown     3 days   ends 2026-12-18 18:55 UTC
 Feed         not listed   read 2026-12-18 11:00 UTC
 Files        1   hashes on package-detail
 
-Expires      [2026-12-18 18:55] UTC                                                       [Approve]
-Reject       [__________________________________________________________]                  [Reject]
+Expires      [2026-12-18 18:55] UTC                                                     [ Approve ]
+Reject       [__________________________________________________________]                [ Reject ]
 ```
 
 A request for a version without a publish time (`publish-time-missing`) has no cooldown end, so `Expires` starts
@@ -130,14 +130,14 @@ The default: the user who asked cannot approve.
 ```text
 Asked by     alice   2026-12-18 10:02 UTC
 Expires      approval by another security admin or admin
-Reject       [__________________________________________________________]                  [Reject]
+Reject       [__________________________________________________________]                [ Reject ]
 ```
 
 With `policy.approve_own_request` on:
 
 ```text
 Asked by     alice   2026-12-18 10:02 UTC
-Expires      [2026-12-18 21:40] UTC   alert own-approval                                  [Approve]
+Expires      [2026-12-18 21:40] UTC   alert own-approval                                [ Approve ]
 ```
 
 ## Admin web UI: add an exemption
@@ -158,7 +158,7 @@ Owner      [carol         v]
 Reason     [needed for the release of 2026-12-19__________________________________]
 Expires    [2026-12-18 18:55] UTC
 
-[Add]   [Cancel]
+[ Add ]   [ Cancel ]
 ```
 
 ## Errors

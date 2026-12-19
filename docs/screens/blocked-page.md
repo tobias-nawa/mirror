@@ -39,7 +39,7 @@ Cooldown      3 days
 Served from   2026-12-18 18:55 UTC   in 6 hours
 Lifted by     exemption, allow entry
 
-[Ask for an exemption...]
+[ Ask for an exemption... ]
 ```
 
 ## Cooldown, request open
@@ -51,7 +51,7 @@ Mirror        npm-main   npm
 Published     2026-12-15 18:55 UTC
 Cooldown      3 days
 Served from   2026-12-18 18:55 UTC   in 6 hours
-Request       open   carol   2026-12-18 11:20 UTC                                     [Exemptions]
+Request       open   carol   2026-12-18 11:20 UTC                                   [ Exemptions ]
 ```
 
 ## Cooldown, reader
@@ -90,7 +90,7 @@ Published     none
 Served from   never
 Lifted by     exemption, allow entry
 
-[Ask for an exemption...]
+[ Ask for an exemption... ]
 ```
 
 ## Deny entry
