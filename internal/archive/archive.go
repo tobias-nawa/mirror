@@ -7,6 +7,13 @@
 //
 // The package never writes a file, never builds a path or a command from an entry name, and never runs what it
 // reads. An entry name is returned as data, after it passed the name rules of this package.
+//
+// The rules are stricter than those of the go command for a module zip, on purpose: a name with a trailing space
+// or a Windows device name, two names that collide only under simple upper case folding (U+0131 "le" next to
+// "file"), an entry with the mode of a symbolic link or another special file, and a directory entry with a
+// method other than store or deflate are refused, although the go command accepts them. Each of these makes one
+// archive mean different files on Linux, macOS, and Windows, and mirror fails closed rather than follow the most
+// lenient client.
 package archive
 
 import (
