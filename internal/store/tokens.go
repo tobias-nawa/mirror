@@ -128,6 +128,19 @@ func (a *Agreed) RevokeToken(ctx context.Context, id string, at time.Time) error
 	return nil
 }
 
+// RevokeTokensOf revokes every token of user owner that is not revoked yet. A token created after at, such as by a
+// clock that ran ahead, counts as revoked at its creation, as in RevokeToken.
+func (a *Agreed) RevokeTokensOf(ctx context.Context, owner int64, at time.Time) error {
+	if err := checkTime(fmt.Sprintf("the tokens of user %d: the revocation", owner), at); err != nil {
+		return err
+	}
+	if _, err := a.tx.ExecContext(ctx, `UPDATE tokens SET revoked_at = MAX(?, created_at)
+		WHERE owner_id = ? AND revoked_at IS NULL`, micros(at), owner); err != nil {
+		return fmt.Errorf("revoke the tokens of user %d: %w", owner, err)
+	}
+	return nil
+}
+
 // MarkRotated writes the rotation of token id: its successor next, which exists already, and the end of its
 // overlap. It returns an error that wraps ErrRotated when the token was rotated, and ErrNotFound when it does not
 // exist.

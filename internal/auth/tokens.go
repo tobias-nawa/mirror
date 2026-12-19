@@ -66,7 +66,31 @@ func (m *Manager) CreateToken(ctx context.Context, by Actor, req TokenRequest) (
 	}
 	t := store.Token{Kind: string(req.Kind), Name: req.Name, OwnerID: owner.ID, Scopes: scopeNames(scopes),
 		Mirrors: mirrors, CreatedBy: by.Name()}
-	return m.issue(ctx, t, life, nil)
+	if req.Machine {
+		return m.issue(ctx, t, life, nil)
+	}
+	return m.issue(ctx, t, life, func(a *store.Agreed, _ string, _ time.Time) error {
+		_, err := ownerMayHoldToken(ctx, a, owner.ID, t.Name)
+		return err
+	})
+}
+
+// ownerMayHoldToken refuses a new personal token, also by rotation, while its owner is disabled or must first
+// change the password an admin set. It reads the owner in the transaction of the token, so a change of the owner
+// cannot slip in between. It returns the owner.
+func ownerMayHoldToken(ctx context.Context, a *store.Agreed, ownerID int64, name string) (store.User, error) {
+	u, err := a.User(ctx, ownerID)
+	if err != nil {
+		return store.User{}, err
+	}
+	switch {
+	case u.Disabled:
+		return store.User{}, fmt.Errorf("%w: the owner of token %s is disabled", ErrForbidden, name)
+	case u.MustChangePassword:
+		return store.User{}, fmt.Errorf("%w: user %s must change the password an admin set before creating a "+
+			"token", ErrForbidden, u.Name)
+	}
+	return u, nil
 }
 
 // tokenMirrors checks the mirrors of req: only a pull token has them, each once, each with the form of a mirror
@@ -104,6 +128,9 @@ func validMirrorName(s string) bool {
 
 // tokenCreator returns the owner of a new token: the person of the session, or nobody for a machine token.
 func tokenCreator(by Actor, machine bool) (Person, error) {
+	if err := noBreakGlass(by); err != nil {
+		return Person{}, err
+	}
 	if machine {
 		return Person{}, Allow(by, TokensWrite, "")
 	}
@@ -189,7 +216,8 @@ func (m *Manager) issue(ctx context.Context, t store.Token, life time.Duration,
 	return IssuedToken{ID: id, Name: t.Name, Secret: secret, ExpiresAt: t.ExpiresAt}, nil
 }
 
-// RevokeToken revokes token id from now on. The owner of a personal token, a logged-in admin, and an operator on
+// RevokeToken revokes token id from now on, and with it every token before it in its rotation chain that still
+// works in the overlap of its rotation. The owner of a personal token, a logged-in admin, and an operator on
 // the host may revoke it; a token cannot.
 func (m *Manager) RevokeToken(ctx context.Context, by Actor, id string) error {
 	return m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
@@ -202,8 +230,40 @@ func (m *Manager) RevokeToken(ctx context.Context, by Actor, id string) error {
 				return err
 			}
 		}
-		return a.RevokeToken(ctx, id, m.now())
+		now := m.now()
+		if err := a.RevokeToken(ctx, id, now); err != nil {
+			return err
+		}
+		return revokeInGrace(ctx, a, t.RotatedFrom, now)
 	})
+}
+
+// revokeInGrace follows the rotation chain back from token id and revokes each token that still works in the
+// overlap of its rotation. A revocation stops every secret of the token: the stolen secret may be the older one.
+func revokeInGrace(ctx context.Context, a *store.Agreed, id string, now time.Time) error {
+	// The chain has no loop: rotated_from names a token that existed before and never changes.
+	for id != "" {
+		t, err := a.Token(ctx, id)
+		if err != nil {
+			return err
+		}
+		if t.RevokedAt.IsZero() && now.Before(t.GraceUntil) {
+			if err := a.RevokeToken(ctx, id, now); err != nil {
+				return err
+			}
+		}
+		id = t.RotatedFrom
+	}
+	return nil
+}
+
+// noBreakGlass refuses the break-glass admin: the account is for an emergency session of at most 1 hour, and a
+// token it made would outlive the rotation of its secret (docs/concepts/05-roles-and-auth.md).
+func noBreakGlass(by Actor) error {
+	if by.person != nil && by.person.BreakGlass {
+		return fmt.Errorf("%w: the break-glass admin creates no token; log in with a personal account", ErrForbidden)
+	}
+	return nil
 }
 
 // ownsToken reports whether by is the person who owns the personal token t.
@@ -216,6 +276,9 @@ func ownsToken(by Actor, t store.Token) bool {
 // machine token needs tokens.write. An admin never rotates the token of another person, because the rotation shows
 // the new secret to whoever rotates.
 func (m *Manager) RotateToken(ctx context.Context, by Actor, id string) (IssuedToken, error) {
+	if err := noBreakGlass(by); err != nil {
+		return IssuedToken{}, err
+	}
 	old, err := m.st.Token(ctx, id)
 	if err != nil {
 		return IssuedToken{}, err
@@ -255,15 +318,12 @@ func (m *Manager) endRotated(ctx context.Context, a *store.Agreed, id, nextID st
 	return a.MarkRotated(ctx, id, nextID, now.Add(m.set.TokenRotationOverlap))
 }
 
-// ownerKeepsScopes refuses the rotation of the personal token t when its owner is disabled or the owner's role, as
-// stored now, no longer grants every scope of t: the successor would hold more than its owner may do.
+// ownerKeepsScopes refuses the rotation of the personal token t when its owner may hold no new token or the owner's
+// role, as stored now, no longer grants every scope of t: the successor would hold more than its owner may do.
 func ownerKeepsScopes(ctx context.Context, a *store.Agreed, t store.Token) error {
-	u, err := a.User(ctx, t.OwnerID)
+	u, err := ownerMayHoldToken(ctx, a, t.OwnerID, t.Name)
 	if err != nil {
 		return err
-	}
-	if u.Disabled {
-		return fmt.Errorf("%w: the owner of token %s is disabled", ErrForbidden, t.Name)
 	}
 	role, err := ParseRole(u.Role)
 	if err != nil {

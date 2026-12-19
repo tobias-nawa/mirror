@@ -31,12 +31,13 @@ type HashParams struct {
 // section 4 uses in its recommended options.
 var defaultParams = HashParams{Memory: 19 * 1024, Time: 2, Threads: 1, SaltLen: 16, KeyLen: 32}
 
-// Bounds of a stored hash. The values come from the database, so a damaged field must not make one check use
-// unbounded memory or time. They are far above any value mirror writes.
+// Upper bounds of a stored hash. The values come from the database, so a damaged field must not make one check use
+// unbounded memory or time: 256 MiB, 16 iterations, and 16 threads are far above any value mirror writes. The lower
+// bounds of a stored hash are the values of decision 0024 (see verifyPassword).
 const (
-	maxMemory  = 1 << 20 // 1 GiB in KiB
-	maxTime    = 64
-	maxThreads = 64
+	maxMemory  = 256 * 1024 // KiB
+	maxTime    = 16
+	maxThreads = 16
 	minSalt    = 16
 	maxSalt    = 64
 	minKey     = 16
@@ -84,6 +85,10 @@ type encodedHash struct {
 }
 
 var errHashFormat = errors.New("the stored password hash has an unknown format")
+
+// errHashWeak means a stored hash uses values below the lower bounds. mirror never writes one, so the record is
+// damaged or was put there, and the login fails.
+var errHashWeak = errors.New("the stored password hash is weaker than decision 0024 allows")
 
 // decodeHash reads a hash of hashPassword. It accepts only argon2id of version 19 within the bounds above.
 func decodeHash(s string) (encodedHash, error) {
@@ -140,11 +145,15 @@ func decodeParams(s string, p *HashParams) error {
 var equal = func(a, b []byte) bool { return subtle.ConstantTimeCompare(a, b) == 1 }
 
 // verifyPassword reports whether pw matches the encoded hash, and whether the hash should be made again because its
-// values differ from want. A hash it cannot read is an error and never a match.
-func verifyPassword(encoded, pw string, want HashParams) (ok, rehash bool, err error) {
+// values differ from want. A hash it cannot read, or one with a value below floor, is an error and never a match.
+func verifyPassword(encoded, pw string, want, floor HashParams) (ok, rehash bool, err error) {
 	h, err := decodeHash(encoded)
 	if err != nil {
 		return false, false, err
+	}
+	if h.p.Memory < floor.Memory || h.p.Time < floor.Time || h.p.Threads < floor.Threads ||
+		h.p.SaltLen < floor.SaltLen || h.p.KeyLen < floor.KeyLen {
+		return false, false, errHashWeak
 	}
 	if len(h.key) > maxKey {
 		return false, false, errHashFormat

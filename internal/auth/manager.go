@@ -63,9 +63,12 @@ func (s Settings) check() error {
 // TODO(#27): its writes become commands with an audit log entry once the command package exists
 // (docs/concepts/06-architecture.md); the service calls them after its own permission check.
 type Manager struct {
-	st     *store.Store
-	set    Settings
+	st  *store.Store
+	set Settings
+	// params are the values of new hashes, and floor the lowest values a stored hash may have; both are the values
+	// of decision 0024.
 	params HashParams
+	floor  HashParams
 	// now and random are the clock and crypto/rand; tests replace them.
 	now    func() time.Time
 	random io.Reader
@@ -83,7 +86,7 @@ func NewManager(st *store.Store, set Settings) (*Manager, error) {
 	if err := set.check(); err != nil {
 		return nil, err
 	}
-	return &Manager{st: st, set: set, params: defaultParams, now: time.Now, random: rand.Reader}, nil
+	return &Manager{st: st, set: set, params: defaultParams, floor: defaultParams, now: time.Now, random: rand.Reader}, nil
 }
 
 // burn runs one password check against a hash of no account, so that a login for an unknown user or a user who
@@ -93,7 +96,7 @@ func (m *Manager) burn(pw string) {
 		m.dummy, m.dummyErr = hashPassword(m.random, "mirror has no account with this password", m.params)
 	})
 	if m.dummyErr == nil {
-		_, _, _ = verifyPassword(m.dummy, pw, m.params)
+		_, _, _ = verifyPassword(m.dummy, pw, m.params, m.floor)
 	}
 }
 

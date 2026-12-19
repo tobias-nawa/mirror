@@ -34,7 +34,7 @@ func (m *Manager) Login(ctx context.Context, port Port, name, password string) (
 		m.burn(password)
 		return Person{}, ErrUnauthenticated
 	}
-	ok, rehash, err := verifyPassword(string(u.PasswordHash), password, m.params)
+	ok, rehash, err := verifyPassword(string(u.PasswordHash), password, m.params, m.floor)
 	if err != nil {
 		return Person{}, fmt.Errorf("user %s: %w", u.Name, err)
 	}
@@ -103,7 +103,7 @@ func (m *Manager) ChangePassword(ctx context.Context, by Actor, current, next st
 	if u.Kind != store.UserLocal {
 		return fmt.Errorf("user %s has no password that a person picks", u.Name)
 	}
-	ok, _, err := verifyPassword(string(u.PasswordHash), current, m.params)
+	ok, _, err := verifyPassword(string(u.PasswordHash), current, m.params, m.floor)
 	if err != nil {
 		return fmt.Errorf("user %s: %w", u.Name, err)
 	}

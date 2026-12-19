@@ -52,7 +52,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	c := &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
-	m.now, m.params = c.now, fastParams
+	m.now, m.params, m.floor = c.now, fastParams, fastParams
 	return &fixture{m: m, st: st, clock: c, ctx: context.Background(), root: LocalActor("root")}
 }
 

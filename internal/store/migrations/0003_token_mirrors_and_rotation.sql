@@ -121,3 +121,12 @@ WHEN NEW.must_change_password = 1 AND NEW.kind <> 'local'
 BEGIN
     SELECT RAISE(ABORT, 'only a local account changes a password that an admin set');
 END;
+
+-- The break-glass admin owns and creates no token: the account is for an emergency session of at most 1 hour, and a
+-- token would outlive the rotation of its secret. created_by names a user as user:<id>.
+CREATE TRIGGER tokens_not_break_glass BEFORE INSERT ON tokens
+WHEN EXISTS (SELECT 1 FROM users u
+             WHERE u.kind = 'break-glass' AND (u.id = NEW.owner_id OR NEW.created_by = 'user:' || u.id))
+BEGIN
+    SELECT RAISE(ABORT, 'the break-glass admin owns and creates no token');
+END;

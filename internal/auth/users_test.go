@@ -337,7 +337,7 @@ func TestStoreClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.params = fastParams
+	m.params, m.floor = fastParams, fastParams
 	f := &fixture{m: m, st: st, ctx: context.Background(), root: LocalActor("root")}
 	dev := f.user(t, "dev", Developer)
 	tk := f.token(t, PersonActor(dev), TokenRequest{Kind: PullToken})

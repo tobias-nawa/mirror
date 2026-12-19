@@ -167,8 +167,9 @@ func (m *Manager) newBreakGlassSecret() (Secret, string, error) {
 	return Secret{v: s}, hash, nil
 }
 
-// SetDisabled disables or enables user id and ends the sessions of a disabled user. It needs users.write. No user
-// enables their own account, and the last enabled admin stays enabled.
+// SetDisabled disables or enables user id. Disabling revokes every token of the user and ends the user's sessions;
+// enabling restores none of them. It needs users.write. No user enables their own account, and the last enabled
+// admin stays enabled.
 func (m *Manager) SetDisabled(ctx context.Context, by Actor, id int64, disabled bool) error {
 	if err := Allow(by, UsersWrite, ""); err != nil {
 		return err
@@ -191,6 +192,9 @@ func (m *Manager) SetDisabled(ctx context.Context, by Actor, id int64, disabled 
 		}
 		if !disabled {
 			return nil
+		}
+		if err := a.RevokeTokensOf(ctx, id, m.now()); err != nil {
+			return err
 		}
 		_, err = a.EndSessions(ctx, id)
 		return err

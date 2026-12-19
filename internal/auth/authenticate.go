@@ -58,10 +58,11 @@ func (m *Manager) Authenticate(ctx context.Context, raw string) (Actor, error) {
 	return tokenActor(c), nil
 }
 
-// ended returns an *EndedError when t is revoked, past the overlap of its rotation, or expired at now.
+// ended returns an *EndedError when t is revoked, past the overlap of its rotation, or expired at now. A revocation
+// is in effect at once, also when its time lies after now: the clock of this node can step back after the revocation.
 func ended(t store.Token, now time.Time) error {
 	switch {
-	case !t.RevokedAt.IsZero() && !now.Before(t.RevokedAt):
+	case !t.RevokedAt.IsZero():
 		return &EndedError{Name: t.Name, At: t.RevokedAt, End: Revoked}
 	case !t.GraceUntil.IsZero() && !now.Before(t.GraceUntil) && now.Before(t.ExpiresAt):
 		return &EndedError{Name: t.Name, At: t.GraceUntil, End: Rotated}

@@ -25,7 +25,7 @@ func TestDefaultParams(t *testing.T) {
 	if !strings.HasPrefix(h, "$argon2id$v=19$m=19456,t=2,p=1$") {
 		t.Errorf("hash %q does not name its values", h)
 	}
-	ok, rehash, err := verifyPassword(h, strongPassword, defaultParams)
+	ok, rehash, err := verifyPassword(h, strongPassword, defaultParams, defaultParams)
 	if !ok || rehash || err != nil {
 		t.Errorf("verify = %v, %v, %v", ok, rehash, err)
 	}
@@ -64,7 +64,7 @@ func TestVerifyPassword(t *testing.T) {
 		{"right with new values", strongPassword, stronger, true, true},
 		{"wrong with new values", "nope", stronger, false, false},
 	} {
-		ok, rehash, err := verifyPassword(h, c.pw, c.want)
+		ok, rehash, err := verifyPassword(h, c.pw, c.want, fastParams)
 		if ok != c.ok || rehash != c.rehash || err != nil {
 			t.Errorf("%s: %v, %v, %v; want %v, %v", c.name, ok, rehash, err, c.ok, c.rehash)
 		}
@@ -86,9 +86,9 @@ func TestDecodeHashRefuses(t *testing.T) {
 		strings.Replace(good, "m=64", "m=0", 1),
 		strings.Replace(good, "m=64", "m=064", 1),
 		strings.Replace(good, "m=64", "m=+64", 1),
-		strings.Replace(good, "m=64", "m=1048577", 1),
-		strings.Replace(good, "t=1", "t=65", 1),
-		strings.Replace(good, "p=1", "p=65", 1),
+		strings.Replace(good, "m=64", "m=262145", 1),
+		strings.Replace(good, "t=1", "t=17", 1),
+		strings.Replace(good, "p=1", "p=17", 1),
 		strings.Replace(good, "p=1", "p=9", 1),
 		strings.Replace(good, "m=64", "m=99999999999", 1),
 		strings.Replace(good, "AQEBAQEBAQEBAQEBAQEBAQ", "AQEB", 1),
@@ -102,7 +102,7 @@ func TestDecodeHashRefuses(t *testing.T) {
 		if _, err := decodeHash(bad); !errors.Is(err, errHashFormat) {
 			t.Errorf("decodeHash(%q) = %v, want errHashFormat", bad, err)
 		}
-		if ok, _, err := verifyPassword(bad, "x", fastParams); ok || err == nil {
+		if ok, _, err := verifyPassword(bad, "x", fastParams, fastParams); ok || err == nil {
 			t.Errorf("verifyPassword(%q) = %v, %v", bad, ok, err)
 		}
 	}
@@ -196,4 +196,34 @@ func FuzzDecodeHash(f *testing.F) {
 			t.Fatalf("decodeHash(%q) accepted values out of bounds: %+v", s, h.p)
 		}
 	})
+}
+
+// TestStoredHashBounds checks the bounds of a stored hash: a hash below the values of decision 0024 is a damaged
+// record and never a match, and the upper bounds are 256 MiB, 16 iterations, 16 threads, and a 64-byte key.
+func TestStoredHashBounds(t *testing.T) {
+	salt := bytes.NewReader(bytes.Repeat([]byte{1}, 64))
+	for _, weaker := range []HashParams{
+		{Memory: 19*1024 - 1, Time: 2, Threads: 1, SaltLen: 16, KeyLen: 32},
+		{Memory: 19 * 1024, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32},
+		{Memory: 19 * 1024, Time: 2, Threads: 1, SaltLen: 16, KeyLen: 31},
+	} {
+		h, err := hashPassword(salt, strongPassword, weaker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ok, _, err := verifyPassword(h, strongPassword, defaultParams, defaultParams)
+		if ok || !errors.Is(err, errHashWeak) {
+			t.Errorf("%+v: %v, %v; want errHashWeak", weaker, ok, err)
+		}
+	}
+	key := b64.EncodeToString(make([]byte, 64))
+	salt16 := b64.EncodeToString(make([]byte, 16))
+	if _, err := decodeHash("$argon2id$v=19$m=262144,t=16,p=16$" + salt16 + "$" + key); err != nil {
+		t.Errorf("the upper bounds: %v", err)
+	}
+	for _, p := range []string{"m=262145,t=16,p=16", "m=262144,t=17,p=16", "m=262144,t=16,p=17"} {
+		if _, err := decodeHash("$argon2id$v=19$" + p + "$" + salt16 + "$" + key); !errors.Is(err, errHashFormat) {
+			t.Errorf("%s: %v, want errHashFormat", p, err)
+		}
+	}
 }

@@ -45,6 +45,11 @@ func TestRandomFails(t *testing.T) {
 	if _, err := f.m.RotateBreakGlass(f.ctx, f.root); err == nil {
 		t.Error("RotateBreakGlass without a salt passed")
 	}
+	fresh := newFixture(t)
+	fresh.m.random = iotest.ErrReader(errors.New("no entropy"))
+	if _, err := fresh.m.CreateBreakGlass(fresh.ctx, fresh.root); err == nil {
+		t.Error("CreateBreakGlass without random numbers passed")
+	}
 }
 
 func TestDamagedHash(t *testing.T) {
@@ -101,15 +106,37 @@ func TestBreakGlassChangesNoPassword(t *testing.T) {
 	}
 }
 
-func TestRotateDisabledOwner(t *testing.T) {
+// TestDisableRevokesTokens checks that disabling a user revokes every token of the user, and that enabling the user
+// again restores none.
+func TestDisableRevokesTokens(t *testing.T) {
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
-	tk := f.token(t, PersonActor(dev), TokenRequest{Kind: PullToken})
+	tokens := []IssuedToken{
+		f.token(t, PersonActor(dev), TokenRequest{Kind: PullToken}),
+		f.token(t, PersonActor(dev), TokenRequest{Kind: APIToken, Name: "ci", Scopes: []Scope{PackagesRead}}),
+	}
+	other := f.token(t, PersonActor(f.user(t, "other", Developer)), TokenRequest{Kind: PullToken})
 	if err := f.m.SetDisabled(f.ctx, f.root, dev.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	// The session of the disabled user ended; a stale actor still cannot rotate.
-	if _, err := f.m.RotateToken(f.ctx, PersonActor(dev), tk.ID); !errors.Is(err, ErrForbidden) {
-		t.Errorf("rotation by a disabled owner: %v", err)
+	// The session of the disabled user ended; a stale actor still cannot create or rotate a token.
+	_, err := f.m.CreateToken(f.ctx, PersonActor(dev), TokenRequest{Kind: PullToken, Name: "new"})
+	if !errors.Is(err, ErrForbidden) {
+		t.Errorf("token of a disabled owner: %v", err)
+	}
+	if _, err := f.m.RotateToken(f.ctx, PersonActor(dev), tokens[0].ID); err == nil {
+		t.Error("rotation by a disabled owner")
+	}
+	if err := f.m.SetDisabled(f.ctx, f.root, dev.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, tk := range tokens {
+		var ended *EndedError
+		if _, err := f.m.Authenticate(f.ctx, tk.Secret.Reveal()); !errors.As(err, &ended) || ended.End != Revoked {
+			t.Errorf("token %s after disable and enable: %v, want revoked", tk.Name, err)
+		}
+	}
+	if _, err := f.m.Authenticate(f.ctx, other.Secret.Reveal()); err != nil {
+		t.Errorf("the token of another user: %v", err)
 	}
 }

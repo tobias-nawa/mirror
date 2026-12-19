@@ -109,6 +109,28 @@ func TestPasswordHashSealed(t *testing.T) {
 	}
 }
 
+// TestPasswordHashBindsID checks that a sealed hash belongs to the id of its row, not to the user name: a rename
+// keeps the hash readable, and a hash moved to another row under the old name does not open.
+func TestPasswordHashBindsID(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	a := createUser(t, s, localUser("alice", "admin"))
+	createUser(t, s, localUser("bob", "reader"))
+	if _, err := s.db.Exec("UPDATE users SET name = 'carol' WHERE id = ?", a); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := s.UserByName(ctx, "carol"); err != nil || u.PasswordHash != "$hash$of$alice" {
+		t.Fatalf("a renamed user: %v", err)
+	}
+	if _, err := s.db.Exec(`UPDATE users SET name = 'alice',
+		password_hash = (SELECT password_hash FROM users WHERE id = ?) WHERE name = 'bob'`, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UserByName(ctx, "alice"); !errors.Is(err, ErrSealedField) {
+		t.Errorf("a hash moved to another row under its old name: %v, want ErrSealedField", err)
+	}
+}
+
 func TestUserCheck(t *testing.T) {
 	s := newStore(t)
 	for _, c := range []struct {

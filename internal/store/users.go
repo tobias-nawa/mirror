@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 )
 
@@ -79,8 +80,9 @@ func (u User) check() error {
 	return checkTime("user "+u.Name+": the creation time", u.CreatedAt)
 }
 
-// passwordField is the additional data of a sealed password hash: the hash opens only in the row of its user name.
-func passwordField(name string) string { return "users.password_hash:" + name }
+// passwordField is the additional data of a sealed password hash: the hash opens only in the row of user id. The id
+// never changes, unlike the name, so a rename cannot move a sealed hash to another user.
+func passwordField(id int64) string { return "users.password_hash:" + strconv.FormatInt(id, 10) }
 
 // CreateUser stores u and returns its id. u.ID and u.Disabled are ignored: a new user is enabled.
 // u.MustChangePassword is stored for a local account whose first password an admin set. The database
@@ -89,19 +91,20 @@ func (a *Agreed) CreateUser(ctx context.Context, u User) (int64, error) {
 	if err := u.check(); err != nil {
 		return 0, err
 	}
-	var hash []byte
-	if u.PasswordHash != "" {
-		hash = sealField(a.seal, []byte(u.PasswordHash), passwordField(u.Name))
-	}
-	res, err := a.tx.ExecContext(ctx, `INSERT INTO users
-		(name, role, kind, password_hash, oidc_issuer, oidc_subject, disabled, must_change_password, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-		u.Name, u.Role, u.Kind, hash, nullString(u.OIDCIssuer), nullString(u.OIDCSubject), u.MustChangePassword,
-		micros(u.CreatedAt))
-	if err != nil {
+	// The sealed hash binds the id of its row, so the id is picked before the insert, in the same transaction.
+	var id int64
+	if err := a.tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(id), 0) + 1 FROM users").Scan(&id); err != nil {
 		return 0, fmt.Errorf("store user %s: %w", u.Name, err)
 	}
-	id, err := res.LastInsertId()
+	var hash []byte
+	if u.PasswordHash != "" {
+		hash = sealField(a.seal, []byte(u.PasswordHash), passwordField(id))
+	}
+	_, err := a.tx.ExecContext(ctx, `INSERT INTO users
+		(id, name, role, kind, password_hash, oidc_issuer, oidc_subject, disabled, must_change_password, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+		id, u.Name, u.Role, u.Kind, hash, nullString(u.OIDCIssuer), nullString(u.OIDCSubject), u.MustChangePassword,
+		micros(u.CreatedAt))
 	if err != nil {
 		return 0, fmt.Errorf("store user %s: %w", u.Name, err)
 	}
@@ -135,7 +138,7 @@ func (a *Agreed) SetPasswordHash(ctx context.Context, id int64, hash PasswordHas
 	if u.Kind == UserOIDC {
 		return fmt.Errorf("user %s logs in with OIDC and has no password in mirror", u.Name)
 	}
-	sealed := sealField(a.seal, []byte(hash), passwordField(u.Name))
+	sealed := sealField(a.seal, []byte(hash), passwordField(id))
 	return a.updateUser(ctx, id, "password",
 		"UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?", sealed, mustChange)
 }
@@ -244,7 +247,7 @@ func scanUser(row interface{ Scan(...any) error }, seal cipher.AEAD) (User, erro
 		return User{}, err
 	}
 	if hash != nil {
-		plain, err := openField(seal, hash, passwordField(u.Name))
+		plain, err := openField(seal, hash, passwordField(u.ID))
 		if err != nil {
 			return User{}, err
 		}
