@@ -23,7 +23,7 @@ func serveOnce(t *testing.T, path string) (int, string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var stderr syncBuffer
-	code := serve(ctx, path, &stderr, startOptions{anyPort: true})
+	code := serve(ctx, path, &stderr, startOptions{anyPort: true, feedClient: offline{}})
 	return code, stderr.String()
 }
 
@@ -148,7 +148,8 @@ func TestServeNotReadyWithoutFeed(t *testing.T) {
 	started, code := make(chan *node, 1), make(chan int, 1)
 	var stderr syncBuffer
 	go func() {
-		code <- serve(ctx, path, &stderr, startOptions{anyPort: true, started: func(n *node) { started <- n }})
+		code <- serve(ctx, path, &stderr, startOptions{anyPort: true, feedClient: offline{},
+			started: func(n *node) { started <- n }})
 	}()
 	var n *node
 	select {

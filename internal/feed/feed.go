@@ -186,9 +186,11 @@ func (f *Feed) Update(ctx context.Context) error {
 	var errs []error
 	for _, typ := range f.types {
 		if err := f.updateType(ctx, typ); err != nil {
+			// The error text can hold text from the export, so the log leaves it out; the feed.update audit log
+			// entry has it.
 			f.opts.Logger.Error("alert: the malware feed cannot be updated; mirror blocks every version of the "+
-				"package type once its feed data is older than feed.max_age", "alert", "feed-update-failed",
-				"type", typ, "error", err)
+				"package type once its feed data is older than feed.max_age. The feed.update entry of the audit "+
+				"log has the reason", "alert", "feed-update-failed", "type", typ)
 			errs = append(errs, err)
 		}
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/certs"
 	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/feed"
 	"github.com/tobias-nawa/mirror/internal/server"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -34,6 +35,8 @@ type node struct {
 	blobs    *blob.Store
 	accounts *auth.Manager
 	core     *service.Core
+	feed     *feed.Feed
+	updater  *feedRunner
 	ca       *certs.CA
 	certs    *certs.Server
 	// repository is the handler of the repository port.
@@ -121,7 +124,11 @@ func (n *node) open(opts startOptions) error {
 	if err := n.firstStart(); err != nil {
 		return err
 	}
-	return n.openPorts(opts.anyPort)
+	if err := n.openPorts(opts.anyPort); err != nil {
+		return err
+	}
+	n.startFeed()
+	return nil
 }
 
 // openData opens the key file, the storage folder, the database, and the node id. The storage folder comes before
@@ -182,11 +189,15 @@ func (n *node) openCore(opts startOptions) error {
 			return err
 		}
 	}
-	if opts.feed == nil {
-		n.log.Warn("no malware feed data yet: every version is blocked with feed-unavailable")
+	coreFeed := opts.feed
+	if coreFeed == nil {
+		if n.feed, err = n.openFeed(log, opts); err != nil {
+			return err
+		}
+		coreFeed = service.FeedOf(n.feed)
 	}
 	n.core, err = service.New(service.Options{Settings: n.settings, Store: n.st, Blobs: n.blobs, Audit: log,
-		Auth: service.NewTokens(n.accounts), Feed: opts.feed, Upstreams: doers, Logger: n.log})
+		Auth: service.NewTokens(n.accounts), Feed: coreFeed, Upstreams: doers, Logger: n.log})
 	if err != nil {
 		return err
 	}
@@ -194,8 +205,8 @@ func (n *node) openCore(opts startOptions) error {
 	return nil
 }
 
-// shutdown closes the ports and lets the requests in progress finish, then lets the downloads of the core finish,
-// both until ctx ends, and then closes the database and the storage folder. The ports stop together, so no port
+// shutdown closes the ports and lets the requests in progress finish, then stops the feed updater and lets the
+// downloads of the core finish, all until ctx ends, and then closes the database and the storage folder. The ports stop together, so no port
 // takes new requests while another one drains. A download runs detached from its request, so the store stays open
 // until it ended.
 func (n *node) shutdown(ctx context.Context) error {
@@ -210,6 +221,9 @@ func (n *node) shutdown(ctx context.Context) error {
 	}
 	wg.Wait()
 	n.servers = nil
+	if err := n.stopFeed(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	if n.core != nil {
 		if err := n.core.Close(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("downloads: %w", err))
