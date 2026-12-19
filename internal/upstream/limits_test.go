@@ -159,3 +159,18 @@ func TestGetBadURL(t *testing.T) {
 		t.Fatal("want an error for a bad URL")
 	}
 }
+
+func TestTooLargeErrorText(t *testing.T) {
+	if got := (&TooLargeError{Limit: 5}).Error(); got != "upstream response is larger than the limit of 5 bytes" {
+		t.Errorf("Error() = %q", got)
+	}
+}
+
+// TestLimitedBodyAtTheLimit reads a body of exactly the limit: the probe past the limit finds the end, not more.
+func TestLimitedBodyAtTheLimit(t *testing.T) {
+	b := newLimitedBody(io.NopCloser(strings.NewReader("abc")), 3)
+	got, err := io.ReadAll(b)
+	if err != nil || string(got) != "abc" {
+		t.Errorf("ReadAll = %q, %v", got, err)
+	}
+}
