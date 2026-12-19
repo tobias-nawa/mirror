@@ -296,6 +296,11 @@ func (r tbl) upstreamURL(m *Mirror) {
 			"upstream_private_host.")
 	case u.Scheme == "https" && m.UpstreamPlainHTTP:
 		r.fail("upstream_plain_http", "is true and upstream is an https URL. Remove the key, or write the http URL.")
+	case m.Type == "pypi" && strings.Trim(u.Path, "/") == "":
+		// The adapter reads the project pages below the upstream URL, as pip does below --index-url (PEP 503). The
+		// root of pypi.org is its web site, so the old form "https://pypi.org/" would fetch pages that do not exist.
+		r.fail("upstream", `is the root of a host. Write the simple index URL that pip takes as --index-url, `+
+			`such as "https://pypi.org/simple/".`)
 	}
 	if m.UpstreamPrivateHost != "" && m.UpstreamPrivateHost != u.Hostname() {
 		r.fail("upstream_private_host", "must be the host of upstream, written again exactly, without a port.")

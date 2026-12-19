@@ -63,7 +63,7 @@ func TestServiceWithPyPI(t *testing.T) {
 // (decision 0045). The fake upstream answers for every host, as files.pythonhosted.org would.
 func TestServiceWithPyPIFileHosts(t *testing.T) {
 	w := pypiWorld{t}
-	e := newE2E(t, "pypi", w, func(s *config.Settings) { s.Mirrors["main"].Upstream = "https://pypi.org/" })
+	e := newE2E(t, "pypi", w, func(s *config.Settings) { s.Mirrors["main"].Upstream = "https://pypi.org/simple/" })
 	old := e2eNow.Add(-30 * 24 * time.Hour)
 	good, bad := []byte("from the file host"), []byte("from elsewhere")
 	doc, err := json.Marshal(map[string]any{"meta": map[string]string{"api-version": "1.1"}, "name": "demo",

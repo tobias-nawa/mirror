@@ -140,6 +140,12 @@ version = 1
 # pull_without_token_reason and pull_without_token_owner.
 # mirror then warns at every start when the mirror is served on an address that is not loopback.
 #
+# A PyPI mirror names the simple index, the URL that pip takes as --index-url, not the root of the host.
+# example:
+# [mirrors.pypi]
+# type = "pypi"
+# upstream = "https://pypi.org/simple/"
+#
 # A mirror for an upstream inside the network that needs a login. The secret is a reference, never the value.
 # upstream_private_host names the one host that mirror may reach at a private address.
 # The CA file is for a host with a certificate from an internal certificate authority.

@@ -165,7 +165,19 @@ func readLimited(path string, limit int64, private bool) ([]byte, error) {
 
 // repositoryHandler is the router of the repository port: the routes of repoapi for every package type.
 func repositoryHandler(core *service.Core, ads []ecosystem.Adapter, log *slog.Logger) http.Handler {
-	return repoapi.New(core, repoapi.Options{Adapters: ads, Logger: log})
+	return withClientAddress(repoapi.New(core, repoapi.Options{Adapters: ads, Logger: log}))
+}
+
+// withClientAddress hands the client address that server took from the connection or from a trusted proxy to the
+// core. repoapi imports only ecosystem (docs/concepts/06-architecture.md), so cmd/mirror, which imports both, joins
+// them. Without the address the core refuses a pull without a token, and the audit log could not name the client.
+func withClientAddress(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if addr, ok := server.ClientAddr(r.Context()); ok {
+			r = r.WithContext(service.WithClientAddress(r.Context(), addr))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // webHandler is the router of the user port and the admin port. Their web UIs and APIs are not built yet, so it

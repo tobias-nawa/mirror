@@ -366,7 +366,7 @@ One table per mirror. The built-in defaults contain no mirror.
 |---|---|---|---|---|
 | `mirrors.<name>` | table name | | 1 to 63 characters: `a` to `z`, `0` to `9`, and `-`, not at the start or end; unique among all mirrors | `[mirrors.npmjs]` |
 | `mirrors.<name>.type` | string | required | a package type | `type = "npm"` |
-| `mirrors.<name>.upstream` | URL | required | the base address of the upstream | `upstream = "https://registry.npmjs.org/"` |
+| `mirrors.<name>.upstream` | URL | required | the base address of the upstream. For `pypi` the simple index, the URL that pip takes as `--index-url` ([PEP 503](https://peps.python.org/pep-0503/)); the root of a host is refused | `upstream = "https://registry.npmjs.org/"`, `upstream = "https://pypi.org/simple/"` |
 | `mirrors.<name>.upstream_auth` | string | `"none"` | `"none"`, `"basic"`, `"bearer"` | `upstream_auth = "basic"` |
 | `mirrors.<name>.upstream_user` | string | not set | required with `"basic"`, refused otherwise | `upstream_user = "mirror-reader"` |
 | `mirrors.<name>.upstream_secret` | secret reference | not set | required with `"basic"` (the password) and `"bearer"` (the token), refused with `"none"` | `upstream_secret = "file:/etc/mirror/secrets/npm-internal"` |
@@ -647,7 +647,7 @@ audit log. Every one is of the class live.
 
 | Key | Scope | Opens | What follows |
 |---|---|---|---|
-| `mirrors.<name>.pull_without_token` | one mirror | pulls without a token | The audit log names the address in place of a token. mirror warns at every start when the mirror is served on an address that is not loopback. The cache limits and the request limits bound the use of the disk. |
+| `mirrors.<name>.pull_without_token` | one mirror | pulls without a token | The audit log names the address in place of a token, and every start writes an audit log entry with the reason and the owner. mirror warns at every start when the mirror is served on an address that is not loopback. The cache limits and the request limits bound the use of the disk. |
 | `mirrors.<name>.upstream_private_host`, `mirrors.<name>.upstream_ca_file` | one mirror | one named upstream host on a private address | an audit log entry |
 | `mirrors.<name>.upstream_plain_http` | one mirror | plain HTTP to that named host | A warning at every start and an audit log entry. Someone in that network can change the metadata that carries the hashes, so the first hash record of a version can be wrong. |
 | `mirrors.<name>.upstream_file_hosts` | one mirror | files that the metadata names on the listed hosts | an audit log entry. The hash checks stay in force for these files. |
@@ -833,6 +833,12 @@ version = 1
 # To let clients fetch from a mirror without a token, add "pull_without_token = true" to its table, with
 # pull_without_token_reason and pull_without_token_owner.
 # mirror then warns at every start when the mirror is served on an address that is not loopback.
+#
+# A PyPI mirror names the simple index, the URL that pip takes as --index-url, not the root of the host.
+# example:
+# [mirrors.pypi]
+# type = "pypi"
+# upstream = "https://pypi.org/simple/"
 #
 # A mirror for an upstream inside the network that needs a login. The secret is a reference, never the value.
 # upstream_private_host names the one host that mirror may reach at a private address.

@@ -32,6 +32,11 @@ func TestLoadMirrors(t *testing.T) {
 		{"upstream bad port", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https://a:99999/\"", "has a port outside"},
 		{"upstream bad host", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https://a_b/\"", "has a host that is"},
 		{"upstream opaque", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https:a\"", "must be a URL such as"},
+		{"pypi upstream at the host root", "[mirrors.p]\ntype = \"pypi\"\nupstream = \"https://pypi.org/\"",
+			`m.toml:4:12: mirrors.p.upstream is the root of a host. Write the simple index URL that pip takes as ` +
+				`--index-url, such as "https://pypi.org/simple/".`},
+		{"pypi upstream without a path", "[mirrors.p]\ntype = \"pypi\"\nupstream = \"https://pypi.example.com\"",
+			"mirrors.p.upstream is the root of a host."},
 		{"plain http on https", privateMirror + "upstream_plain_http = true",
 			"m.toml:8:23: mirrors.p.upstream_plain_http is true and upstream is an https URL."},
 		{"plain http without host", "[mirrors.m]\ntype = \"npm\"\nupstream = \"http://npm.example.com/\"\n" +
@@ -179,5 +184,15 @@ func TestLoadNoFindingRepeatsASecret(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), secret) {
 			t.Errorf("findings repeat the value or are missing: %v", err)
 		}
+	}
+}
+
+// TestLoadDocumentedPyPIUpstream loads the PyPI mirror of the config reference (docs/use/config-reference.md,
+// Mirrors): it names the simple index, the URL pip takes as --index-url, and the check accepts it.
+func TestLoadDocumentedPyPIUpstream(t *testing.T) {
+	s := mustLoad(t, "[mirrors.pypi]\ntype = \"pypi\"\nupstream = \"https://pypi.org/simple/\"\n\n"+
+		"[mirrors.pypi.policy]\ncooldown = \"7d\"\n")
+	if got := s.Mirrors["pypi"].Upstream; got != "https://pypi.org/simple/" {
+		t.Errorf("mirrors.pypi.upstream = %q, want the simple index of pypi.org", got)
 	}
 }

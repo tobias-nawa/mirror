@@ -54,10 +54,11 @@ func metadataName(ep endpoint) string {
 	return ""
 }
 
-// fetchPage reads and parses the project page of project.
+// fetchPage reads and parses the project page of project. The upstream URL is the simple root, the URL pip takes as
+// --index-url, and the project page is <root>/<project>/ (PEP 503).
 func (a *Adapter) fetchPage(ctx context.Context, f ecosystem.Fetcher,
 	project string) ([]byte, []distFile, error) {
-	source := simplePrefix + project + "/"
+	source := project + "/"
 	rc, err := f.Get(ctx, source, MediaJSON)
 	if errors.Is(err, ecosystem.ErrNotFound) {
 		e := ecosystem.Errorf(ecosystem.CodeNotFound, "the upstream has no project %s", project)

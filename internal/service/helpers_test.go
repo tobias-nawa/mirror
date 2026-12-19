@@ -359,15 +359,22 @@ func (e *env) do(method, path, token string) (int, string) {
 	return send(e.t, e.core, e.adapter, ecosystem.Pull{Mirror: parts[1], Method: method, Path: parts[2]}, token)
 }
 
-// send hands one request to the core and returns the status and the body the repository port writes for its
-// answer.
+// send hands one request to the core from the loopback address and returns the status and the body the repository
+// port writes for its answer.
 func send(t *testing.T, c *Core, a ecosystem.Adapter, p ecosystem.Pull, token string) (int, string) {
+	t.Helper()
+	return sendFrom(t, c, a, p, token, netip.MustParseAddr("127.0.0.1"))
+}
+
+// sendFrom is send from the client address addr.
+func sendFrom(t *testing.T, c *Core, a ecosystem.Adapter, p ecosystem.Pull, token string,
+	addr netip.Addr) (int, string) {
 	t.Helper()
 	p.Adapter = a
 	if token != "" {
 		p.Token = ecosystem.NewToken(token)
 	}
-	ctx := WithClientAddress(context.Background(), netip.MustParseAddr("127.0.0.1"))
+	ctx := WithClientAddress(context.Background(), addr)
 	ans := c.Serve(ctx, p)
 	if ans.Body != nil {
 		defer func() { _ = ans.Body.Close() }()

@@ -52,9 +52,10 @@ type addrKey struct{}
 
 // WithClientAddress returns ctx with the address of the client, as internal/server took it from the connection or
 // from a trusted proxy. The audit log names a pull without a token by this address, so such a pull is refused
-// without one.
+// without one. The zone of a link-local peer ("fe80::1%eth0") names an interface of this host, not the client, and
+// the audit log refuses it, so it is dropped.
 func WithClientAddress(ctx context.Context, addr netip.Addr) context.Context {
-	return context.WithValue(ctx, addrKey{}, addr.Unmap())
+	return context.WithValue(ctx, addrKey{}, addr.Unmap().WithZone(""))
 }
 
 func clientAddress(ctx context.Context) netip.Addr {
