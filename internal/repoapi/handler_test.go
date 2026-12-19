@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -126,8 +127,10 @@ func TestAuthorizationHeader(t *testing.T) {
 				if w.Code != 401 || core.count() != 0 {
 					t.Fatalf("status %d, core calls %d; want 401 and none", w.Code, core.count())
 				}
-				if w.Header().Get("WWW-Authenticate") != `Basic realm="mirror"` {
-					t.Fatalf("challenge %q", w.Header().Get("WWW-Authenticate"))
+				got := w.Header().Values("WWW-Authenticate")
+				if !slices.Equal(got, []string{`Bearer realm="mirror"`, `Basic realm="mirror"`}) ||
+					!strings.HasPrefix(w.Body.String(), "unauthenticated: ") {
+					t.Fatalf("challenges %q, body %q", got, w.Body.String())
 				}
 				checkCommon(t, w)
 				return

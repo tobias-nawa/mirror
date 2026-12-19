@@ -97,3 +97,8 @@ func (a *Adapter) sameID(id, want string) bool {
 func notFound(format string, args ...any) error {
 	return ecosystem.Errorf(ecosystem.CodeNotFound, format, args...)
 }
+
+// MediaJSON is the media type of every metadata answer, in ecosystem.Request.Form. Every resource of the NuGet V3
+// API is a JSON document (https://learn.microsoft.com/nuget/api/overview#resources-and-schema), and nuget.org sends
+// the service index, the version list, and the registration as application/json.
+const MediaJSON = "application/json"

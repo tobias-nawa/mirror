@@ -185,7 +185,7 @@ mirror requires one, and the policy decided to serve (`docs/concepts/04-policy-m
 
 | Step | Action | A crash here leaves | Removed by |
 |---|---|---|---|
-| 1 | Wait if another request already fetches the same file. One download runs per file. | nothing | |
+| 1 | Wait if another request already fetches the same file. One download runs per file, and a limited number run at once. A download that no request waits for any more stops after a grace time. | nothing | |
 | 2 | Compare the size the upstream announces, if any, with `cache.max_artifact_size`. Run cleanup if the file does not fit within the limits. | nothing; evicted blobs keep their hash records | |
 | 3 | Create `tmp/<random name>` with mode 0600. The call fails if the name exists. | an empty temp file | the next start |
 | 4 | Download through the SSRF-safe client into the temp file and hash the bytes as they arrive. Stop at the size limit (`size-limit`) or the time limit (`upstream-unavailable`). | a partial temp file | the next start |
@@ -200,6 +200,9 @@ mirror requires one, and the policy decided to serve (`docs/concepts/04-policy-m
   gets its name under `blobs/`. It reads the temp file through the one package of rule 10 and writes nothing. A file
   over a limit is blocked with a reason code. Which package types have such a check is decided per package type. The
   check covers what mirror read; a client can read the same archive differently.
+- A request that waited for a download another request started compares the blob with the hashes of its own
+  metadata before step 9, as a serve from the cache does: the sha256 and the type hash with the hash record, and any
+  other stated algorithm computed from the blob. A difference is a `hash-mismatch`.
 - `hash-mismatch` raises an alert with the expected and the received hash. What the block means for later requests is
   in `docs/concepts/04-policy-model.md`.
 - At start, before a port opens, mirror removes every file in `tmp/`. No download runs at that time.
@@ -211,9 +214,9 @@ mirror requires one, and the policy decided to serve (`docs/concepts/04-policy-m
 | Step | Action | If it fails |
 |---|---|---|
 | 1 | Check the token, where the mirror requires one. The policy decides again. | block with the reason |
-| 2 | Look up the hash for mirror, package, version, and file in the database. | no blob: write path; the file is in quarantine and the version is released: write path, see [quarantine and a released version](#quarantine-and-a-released-version) |
+| 2 | Look up the hash for mirror, package, version, and file in the database. | no blob: write path; the file is in quarantine and the version is released: write path, see [quarantine and a released version](#quarantine-and-a-released-version); the file is in quarantine otherwise: `quarantined`, and nothing is fetched |
 | 3 | Open the blob through the cage. | file missing: record it as absent, raise an alert, write path |
-| 4 | Hash the whole file and compare with the name and the hash record. | [mismatch](#on-a-mismatch); the request waits for the repair |
+| 4 | Hash the whole file and compare with the name and the hash record. Compare every hash the upstream metadata of this request states: the sha256 and the type hash with the hash record, and an algorithm the record does not hold computed from the file. | [mismatch](#on-a-mismatch); the request waits for the repair. A stated hash that differs: `hash-mismatch` |
 | 5 | Write the audit log entry. | the request fails with `audit-unavailable`; nothing is sent |
 | 6 | Send the bytes from the open file of step 4 and store the time of this serve. A range request gets its range after the whole file was verified. | the client gets a short response |
 

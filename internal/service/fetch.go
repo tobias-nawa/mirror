@@ -1,0 +1,136 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/tobias-nawa/mirror/internal/ecosystem"
+	"github.com/tobias-nawa/mirror/internal/upstream"
+)
+
+// Doer sends one request to an upstream. *upstream.Client implements it: it checks every address and redirect and
+// limits the size and the time of each response. The core reaches an upstream through nothing else.
+type Doer interface {
+	Do(req *http.Request) (*http.Response, error)
+}
+
+// maxSourceLen bounds a source an adapter names, which comes from upstream metadata. Starting value: twice the
+// 2048 bytes the adapters allow for a URL they read.
+const maxSourceLen = 4096
+
+// userAgent names mirror to the upstream, without its version: the version tells an attacker which flaws to try.
+const userAgent = "mirror"
+
+// fetcher is the ecosystem.Fetcher of one mirror. A source is relative to the upstream URL or absolute; the
+// upstream client refuses an absolute source on an origin that is not one of its targets.
+//
+// TODO(#30): the metadata cache with cache.metadata_ttl and cache.stale_if_down, which keeps a fetched document as
+// a blob.
+type fetcher struct {
+	base *url.URL
+	doer Doer
+}
+
+// Get fetches source and returns the body of a 200 answer. 404 and 410 are ecosystem.ErrNotFound; every other
+// answer and every failure is an *ecosystem.Error with its code.
+func (f fetcher) Get(ctx context.Context, source, accept string) (io.ReadCloser, error) {
+	resp, err := f.do(ctx, http.MethodGet, source, accept)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}
+
+// ModTime returns the Last-Modified time of a 200 answer to a HEAD request for source, or zero when the answer has
+// none that parses (RFC 9110, section 8.8.2). The Maven adapter reads the publish time of a file this way.
+func (f fetcher) ModTime(ctx context.Context, source string) (time.Time, error) {
+	resp, err := f.do(ctx, http.MethodHead, source, "")
+	if err != nil {
+		return time.Time{}, err
+	}
+	_ = resp.Body.Close()
+	t, err := http.ParseTime(resp.Header.Get("Last-Modified"))
+	if err != nil {
+		return time.Time{}, nil
+	}
+	return t.UTC(), nil
+}
+
+func (f fetcher) do(ctx context.Context, method, source, accept string) (*http.Response, error) {
+	u, err := resolve(f.base, source)
+	if err != nil {
+		return nil, &ecosystem.Error{Code: ecosystem.CodeUpstreamUnavailable,
+			Msg: "the upstream metadata names a source that is not a URL mirror fetches", Err: err}
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
+	if err != nil {
+		return nil, &ecosystem.Error{Code: ecosystem.CodeUpstreamUnavailable, Msg: "cannot build the request",
+			Err: err}
+	}
+	req.Header.Set("User-Agent", userAgent)
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	resp, err := f.doer.Do(req)
+	if err != nil {
+		return nil, fetchError(err)
+	}
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return resp, nil
+	case http.StatusNotFound, http.StatusGone:
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("%s %s: %w", method, u.Redacted(), ecosystem.ErrNotFound)
+	}
+	_ = resp.Body.Close()
+	return nil, ecosystem.Errorf(ecosystem.CodeUpstreamUnavailable, "the upstream answered with status %d",
+		resp.StatusCode)
+}
+
+// resolve returns the URL of source: relative to base, or absolute. Only http and https URLs with a host and
+// without user information pass; the fragment is dropped, as a client never sends it.
+func resolve(base *url.URL, source string) (*url.URL, error) {
+	if source == "" || len(source) > maxSourceLen {
+		return nil, errors.New("the source is empty or too long")
+	}
+	ref, err := url.Parse(source)
+	if err != nil {
+		return nil, err
+	}
+	u := ref
+	if !ref.IsAbs() && ref.Host == "" {
+		u = base.ResolveReference(ref)
+	}
+	if (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.Opaque != "" {
+		return nil, errors.New("the source is not an http or https URL with a host and without user information")
+	}
+	u.Fragment, u.RawFragment = "", ""
+	return u, nil
+}
+
+// fetchError maps a failure of the upstream client to an error with a code. The cause stays in Err for the log; the
+// message names no host and no upstream text.
+func fetchError(err error) error {
+	var tooLarge *upstream.TooLargeError
+	var ee *ecosystem.Error
+	switch {
+	case errors.As(err, &ee):
+		return ee
+	case errors.As(err, &tooLarge):
+		return &ecosystem.Error{Code: ecosystem.CodeSizeLimit,
+			Msg: fmt.Sprintf("the upstream answer is larger than %d bytes", tooLarge.Limit), Err: err}
+	case errors.Is(err, context.DeadlineExceeded):
+		return &ecosystem.Error{Code: ecosystem.CodeUpstreamUnavailable,
+			Msg: "the upstream did not answer in time", Err: err}
+	}
+	return &ecosystem.Error{Code: ecosystem.CodeUpstreamUnavailable, Msg: "the upstream cannot be reached",
+		Err: err}
+}

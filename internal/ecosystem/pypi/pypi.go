@@ -70,6 +70,15 @@ func New(opts Options) (*Adapter, error) {
 // Type returns "pypi".
 func (a *Adapter) Type() string { return Type }
 
+// FileHosts names the host of the files of pypi.org: files.pythonhosted.org
+// (https://docs.pypi.org/api/#predictable-urls). Any other index serves its files from hosts mirror does not know.
+func (a *Adapter) FileHosts(host string) []string {
+	if host == "pypi.org" {
+		return []string{"files.pythonhosted.org"}
+	}
+	return nil
+}
+
 // Rewrites is true: the simple API has no signed metadata, and mirror points every file URL to itself.
 func (a *Adapter) Rewrites() bool { return true }
 

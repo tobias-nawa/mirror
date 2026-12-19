@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 )
 
@@ -109,4 +110,18 @@ func (s *Store) remove(a Area, d Digest) error {
 		return fmt.Errorf("remove %s file %s: %w", a, d, err)
 	}
 	return syncDir(sr, ".")
+}
+
+// InQuarantine reports whether quarantine holds a file under d. It reads no content: a serve asks only to refuse the
+// file, and no serve reads from quarantine.
+func (s *Store) InQuarantine(d Digest) (bool, error) {
+	f, _, err := s.openRegular(AreaQuarantine, d)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	_ = f.Close()
+	return true, nil
 }

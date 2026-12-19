@@ -77,8 +77,8 @@ func TestRepoapiWithGomod(t *testing.T) {
 			"text/plain", "not-found: "},
 		{"unknown mirror", "GET", "/go/other/" + zip, "mirror_pull_1_good", 404, "text/plain", "not-found: "},
 		{"bad mirror name", "GET", "/go/Main/" + zip, "", 404, "text/plain", "not-found: the path has no valid"},
-		{"no token", "GET", "/go/main/" + zip, "", 401, "text/plain", "authentication required"},
-		{"wrong token", "GET", "/go/main/" + zip, "mirror_pull_1_bad", 401, "text/plain", "authentication"},
+		{"no token", "GET", "/go/main/" + zip, "", 401, "text/plain", "unauthenticated: "},
+		{"wrong token", "GET", "/go/main/" + zip, "mirror_pull_1_bad", 401, "text/plain", "unauthenticated: "},
 		{"post", "POST", "/go/main/" + zip, "mirror_pull_1_good", 405, "text/plain", "method not allowed"},
 		{"admin path", "GET", "/admin/main/x", "mirror_pull_1_good", 404, "text/plain", "not found"},
 	}

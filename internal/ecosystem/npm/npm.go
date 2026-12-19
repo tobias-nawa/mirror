@@ -31,10 +31,12 @@ const Type = "npm"
 // dist.shasum, or a sha1 integrity, has no hash: SHA-1 has known collisions (https://shattered.io).
 const HashSHA512 = "sha512"
 
-// The forms of a package document, in ecosystem.Request.Form. A tarball request has no form.
+// The forms of a package document, in ecosystem.Request.Form: the media types the registry answers with, which the
+// core sends as the Content-Type (https://github.com/npm/registry/blob/main/docs/responses/package-metadata.md). A
+// tarball request has no form.
 const (
-	FormFull        = "full"
-	FormAbbreviated = "abbreviated"
+	FormFull        = "application/json"
+	FormAbbreviated = "application/vnd.npm.install-v1+json"
 )
 
 // Adapter is the npm adapter. It has no state and is safe for concurrent use.

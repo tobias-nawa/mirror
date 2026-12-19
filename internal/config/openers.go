@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// The keys that open a strict default, per table (decision 0029, decision 0044). Each has its own <key>_reason and
+// The keys that open a strict default, per table (decisions 0029, 0044, and 0045). Each has its own <key>_reason and
 // <key>_owner next to it, required while the key opens the default and refused otherwise
 // (docs/use/config-reference.md, Settings that open a strict default). upstream_ca_file and oidc.ca_file have no
 // pair: the pair of their host key counts.
@@ -17,8 +17,10 @@ var (
 	policyOpeners = []string{
 		"dry_run_until", "serve_private_namespaces", "allow_malware_release", "approve_own_request", "external_sources",
 	}
-	mirrorOpeners = []string{"pull_without_token", "upstream_private_host", "upstream_plain_http"}
-	oidcOpeners   = []string{"private_host"}
+	mirrorOpeners = []string{
+		"pull_without_token", "upstream_private_host", "upstream_plain_http", "upstream_file_hosts",
+	}
+	oidcOpeners = []string{"private_host"}
 )
 
 // pairSuffixes are the endings of the two keys next to a key that opens a strict default.
