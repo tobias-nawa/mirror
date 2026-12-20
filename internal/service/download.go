@@ -63,6 +63,7 @@ func (r *request) download(ctx context.Context, vf *versionFacts, ff *fileFacts)
 	}
 	body, err := r.fetcher().Get(ctx, ff.f.Source, "")
 	if err != nil {
+		r.logUpstreamRefusal(err)
 		ans := refuseError(r.req, err, ecosystem.CodeUpstreamUnavailable)
 		return fail(ans.Code, ans.Message)
 	}
