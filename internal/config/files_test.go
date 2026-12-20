@@ -4,21 +4,17 @@
 package config
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
-)
 
-// noACL is the finding for a private file on Windows until issue #121, and empty on other systems, where the
-// files that the tests write as private are private.
-func noACL() string {
-	if runtime.GOOS == "windows" {
-		return "file rights cannot be checked on Windows yet; see issue #121."
-	}
-	return ""
-}
+	"github.com/tobias-nawa/mirror/internal/fileperm"
+)
 
 // lit writes a path as a TOML literal string, so a Windows path needs no escapes.
 func lit(p string) string { return "'" + p + "'" }
@@ -39,7 +35,19 @@ func (f fileSetup) write(name, content string, mode os.FileMode) string {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		f.t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte(content), mode); err != nil {
+	// A file from fileperm.Create is private on every system: on Windows it gets an access list for the user,
+	// SYSTEM, and Administrators only, whatever the temp folder gives. Chmod sets the mode of the case.
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		f.t.Fatal(err)
+	}
+	w, err := fileperm.Create(p)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := w.WriteString(content); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
 		f.t.Fatal(err)
 	}
 	if err := os.Chmod(p, mode); err != nil {
@@ -72,11 +80,11 @@ func TestCheckFilesDatabaseAndCA(t *testing.T) {
 	f.write("mirror.db", "x", 0o600)
 	checkFiles(t, s, true, "m.toml:6:12: database.key_file: the database exists and the key file does not.")
 	f.write("database.key", "k", 0o600)
-	checkFiles(t, s, true, noACL())
+	checkFiles(t, s, true, "")
 	f.write("ca/ca.crt", "c", 0o644)
 	checkFiles(t, s, true, "m.toml:8:10: tls.ca_dir: the folder holds one of ca.crt and ca.key without the other.")
 	f.write("ca/ca.key", "k", 0o600)
-	checkFiles(t, s, true, noACL())
+	checkFiles(t, s, true, "")
 	if err := os.Remove(f.path("database.key")); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +96,7 @@ func TestCheckFilesDatabaseAndCA(t *testing.T) {
 
 func TestCheckFilesPermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the mode bits do not say who can read a file on Windows (issue #121)")
+		t.Skip("the mode bits do not say who can read a file on Windows; the fileperm tests check the access list")
 	}
 	f := newFileSetup(t)
 	s := mustLoad(t, f.base())
@@ -129,10 +137,11 @@ func TestCheckFilesTLSAndCAFiles(t *testing.T) {
 	f.write("user.crt", "c", 0o644)
 	f.write("user.key", "k", 0o600)
 	f.write("ca.pem", "c", 0o644)
-	checkFiles(t, s, true, noACL())
+	checkFiles(t, s, true, "")
 
 	s = mustLoad(t, oidcFile(f, "env:X")[:len(oidcFile(f, "env:X"))-len("[oidc.role_map]\nadmins = \"admin\"\n")]+
-		"private_host = \"login.example.com\"\nca_file = "+lit(f.path("oidc.pem"))+"\n[oidc.role_map]\na = \"admin\"\n")
+		"private_host = \"login.example.com\"\nprivate_host_reason = \"internal\"\nprivate_host_owner = \"bob\"\n"+
+		"ca_file = "+lit(f.path("oidc.pem"))+"\n[oidc.role_map]\na = \"admin\"\n")
 	t.Setenv("X", "set")
 	checkFiles(t, s, true, "oidc.ca_file: the file does not exist.")
 }
@@ -158,9 +167,6 @@ func TestCheckFilesSecrets(t *testing.T) {
 				f.write(strings.TrimPrefix(c.ref, "file:"+f.dir+string(filepath.Separator)), c.content, 0o600)
 			}
 			s := mustLoad(t, oidcFile(f, c.ref))
-			if strings.HasPrefix(c.ref, "file:") && c.name != "file missing" && noACL() != "" {
-				c.want = noACL()
-			}
 			checkFiles(t, s, true, c.want)
 			checkFiles(t, s, false, "")
 			if err := s.CheckFiles(true); err != nil && strings.Contains(err.Error(), "s3cret") {
@@ -203,16 +209,22 @@ func TestPathRulesResolveLinks(t *testing.T) {
 	}
 }
 
-// TestCheckFilesFailClosedOnWindows runs on Windows only: every private file is a finding until mirror reads the
-// access control list (issue #121), so a key that others can read never passes the check.
-func TestCheckFilesFailClosedOnWindows(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("Windows only")
+// TestPrivateMode maps each result of fileperm.Check to its finding: on Linux and macOS the tests above make the
+// refusals, and on Windows the tests of fileperm do.
+func TestPrivateMode(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"private", nil, ""},
+		{"open to others", fmt.Errorf("x: %w", &fileperm.Error{}), msgOpen},
+		{"another owner", &fileperm.Error{Owner: true}, msgOwner},
+		{"unreadable", errors.New("cannot read the owner of the file"), msgUnchecked},
 	}
-	f := newFileSetup(t)
-	s := mustLoad(t, f.base())
-	f.write("database.key", "k", 0o600)
-	checkFiles(t, s, true, "m.toml:6:12: database.key_file: file rights cannot be checked on Windows yet; see issue #121.")
-	f.write("secret", "s", 0o600)
-	checkFiles(t, mustLoad(t, oidcFile(f, "file:"+f.path("secret"))), true, "oidc.client_secret: file rights cannot")
+	for _, c := range cases {
+		if got := privateMode(c.err); got != c.want {
+			t.Errorf("%s: privateMode = %q, want %q", c.name, got, c.want)
+		}
+	}
 }

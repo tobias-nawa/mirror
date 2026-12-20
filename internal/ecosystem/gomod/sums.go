@@ -19,23 +19,25 @@ const maxRecordBytes = 16 << 10
 // sha256Size is the length of an h1 hash before base64: h1 is SHA-256 (https://go.dev/ref/mod#go-sum-files).
 const sha256Size = 32
 
-// Sums reads the checksum database (https://go.dev/ref/mod#checksum-database). The core implements it on
+// Sums reads the checksum database (https://go.dev/ref/mod#checksum-database). internal/gosumdb implements it on
 // internal/upstream: it fetches $base/lookup/$module@$version, with module and version case-encoded, verifies
 // the signed tree head and the proof that the record is in the log, and only then returns the record.
 type Sums interface {
 	// Lookup returns the record data of one module version: its go.sum lines, one for the zip and one for
-	// the go.mod file. When the database has no record of the version, the error wraps ecosystem.ErrNotFound,
-	// and the files of the version get no hash.
+	// the go.mod file. When there is no verified record of the version, because the database has none, cannot be
+	// reached, or sent one that fails a check, the error wraps ecosystem.ErrNotFound, and the files of the version
+	// get no hash (decision 0042).
 	Lookup(ctx context.Context, module, version string) ([]byte, error)
 }
 
 // files returns the .mod and .zip of the version of t, with the hashes from the checksum database when the
-// adapter has one and the database knows the version.
-func (a *Adapter) files(ctx context.Context, t target) ([]ecosystem.File, error) {
+// adapter has one and the database knows the version. A private module is never looked up: the public database
+// does not have it, and the lookup would tell the database its path (decision 0042).
+func (a *Adapter) files(ctx context.Context, t target, private bool) ([]ecosystem.File, error) {
 	mod := t.with(epMod, t.version).source()
 	zip := t.with(epZip, t.version).source()
 	files := []ecosystem.File{{Path: mod, Source: mod}, {Path: zip, Source: zip}}
-	if a.sums == nil {
+	if a.sums == nil || private {
 		return files, nil
 	}
 	rec, err := a.sums.Lookup(ctx, t.module, t.version)

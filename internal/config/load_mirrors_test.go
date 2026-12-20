@@ -9,7 +9,8 @@ import (
 )
 
 const privateMirror = "[mirrors.p]\ntype = \"npm\"\nupstream = \"https://npm.example.com/\"\n" +
-	"upstream_private_host = \"npm.example.com\"\n"
+	"upstream_private_host = \"npm.example.com\"\nupstream_private_host_reason = \"our registry\"\n" +
+	"upstream_private_host_owner = \"bob\"\n"
 
 func TestLoadMirrors(t *testing.T) {
 	runLoadCases(t, []loadCase{
@@ -31,8 +32,13 @@ func TestLoadMirrors(t *testing.T) {
 		{"upstream bad port", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https://a:99999/\"", "has a port outside"},
 		{"upstream bad host", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https://a_b/\"", "has a host that is"},
 		{"upstream opaque", "[mirrors.m]\ntype = \"npm\"\nupstream = \"https:a\"", "must be a URL such as"},
+		{"pypi upstream at the host root", "[mirrors.p]\ntype = \"pypi\"\nupstream = \"https://pypi.org/\"",
+			`m.toml:4:12: mirrors.p.upstream is the root of a host. Write the simple index URL that pip takes as ` +
+				`--index-url, such as "https://pypi.org/simple/".`},
+		{"pypi upstream without a path", "[mirrors.p]\ntype = \"pypi\"\nupstream = \"https://pypi.example.com\"",
+			"mirrors.p.upstream is the root of a host."},
 		{"plain http on https", privateMirror + "upstream_plain_http = true",
-			"m.toml:6:23: mirrors.p.upstream_plain_http is true and upstream is an https URL."},
+			"m.toml:8:23: mirrors.p.upstream_plain_http is true and upstream is an https URL."},
 		{"plain http without host", "[mirrors.m]\ntype = \"npm\"\nupstream = \"http://npm.example.com/\"\n" +
 			"upstream_plain_http = true", "mirrors.m.upstream_plain_http needs upstream_private_host"},
 		{"ca file without host", npmMirror + "upstream_ca_file = \"/etc/ca.pem\"",
@@ -65,21 +71,25 @@ func TestLoadMirrors(t *testing.T) {
 	})
 }
 
+// servePair is the reason and the owner of serve_private_namespaces.
+const servePair = "serve_private_namespaces_reason = \"internal\"\nserve_private_namespaces_owner = \"bob\"\n"
+
 func TestLoadMirrorPolicies(t *testing.T) {
 	runLoadCases(t, []loadCase{
-		{"namespace not declared", npmMirror + "[mirrors.m.policy]\nserve_private_namespaces = [\"@x/*\"]\nreason = \"r\"",
+		{"namespace not declared", npmMirror + "[mirrors.m.policy]\nserve_private_namespaces = [\"@x/*\"]\n" + servePair,
 			"mirrors.m.policy.serve_private_namespaces names an entry that types.npm.private_namespaces does not hold."},
 		{"namespace written differently", "[types.npm]\nprivate_namespaces = [\"@x/*\"]\n" + npmMirror +
-			"[mirrors.m.policy]\nserve_private_namespaces = [\"@x/a*\"]\nreason = \"r\"", "does not hold."},
+			"[mirrors.m.policy]\nserve_private_namespaces = [\"@x/a*\"]\n" + servePair, "does not hold."},
 		{"namespace of another type", "[types.pypi]\nprivate_namespaces = [\"x\"]\n" + npmMirror +
-			"[mirrors.m.policy]\nserve_private_namespaces = [\"x\"]\nreason = \"r\"", "types.npm.private_namespaces"},
+			"[mirrors.m.policy]\nserve_private_namespaces = [\"x\"]\n" + servePair, "types.npm.private_namespaces"},
 		{"namespace served twice", "[types.npm]\nprivate_namespaces = [\"@x/*\"]\n" + npmMirror +
-			"[mirrors.m.policy]\nserve_private_namespaces = [\"@x/*\"]\nreason = \"r\"\n" + privateMirror +
-			"[mirrors.p.policy]\nserve_private_namespaces = [\"@x/*\"]\nreason = \"r\"",
+			"[mirrors.m.policy]\nserve_private_namespaces = [\"@x/*\"]\n" + servePair + privateMirror +
+			"[mirrors.p.policy]\nserve_private_namespaces = [\"@x/*\"]\n" + servePair,
 			"mirrors.p.policy.serve_private_namespaces names an entry that the mirror m serves too."},
-		{"namespace without reason", "[types.npm]\nprivate_namespaces = [\"@x/*\"]\n" + npmMirror +
-			"[mirrors.m.policy]\nserve_private_namespaces = [\"@x/*\"]",
-			"mirrors.m.policy.serve_private_namespaces is set and the table has no reason."},
+		{"namespace with the reason of the table only", "[types.npm]\nprivate_namespaces = [\"@x/*\"]\n" + npmMirror +
+			"[mirrors.m.policy]\nserve_private_namespaces = [\"@x/*\"]\nreason = \"r\"",
+			"m.toml:8:28: mirrors.m.policy.serve_private_namespaces opens a strict default without " +
+				"serve_private_namespaces_reason and serve_private_namespaces_owner."},
 		{"oci mirror cooldown", "[mirrors.d]\ntype = \"oci\"\nupstream = \"https://registry-1.docker.io/\"\n" +
 			"[mirrors.d.policy]\ncooldown = \"3d\"",
 			"m.toml:6:12: mirrors.d.policy.cooldown is not allowed: the package type oci has no cooldown."},
@@ -114,17 +124,24 @@ private_namespaces = ["@example-corp/*"]
 type = "npm"
 upstream = "https://registry.npmjs.org/"
 pull_without_token = true
+pull_without_token_reason = "public docs build"
+pull_without_token_owner = "bob"
 
 [mirrors.npm-internal]
 type = "npm"
 upstream = "http://npm.example.com:8080/npm/"
 upstream_private_host = "npm.example.com"
+upstream_private_host_reason = "our own registry inside the network"
+upstream_private_host_owner = "bob"
 upstream_ca_file = "/etc/mirror/tls/internal-ca.crt"
 upstream_plain_http = true
+upstream_plain_http_reason = "the registry has no TLS yet"
+upstream_plain_http_owner = "carol"
 
 [mirrors.npm-internal.policy]
 serve_private_namespaces = ["@example-corp/*"]
-reason = "our own packages come from the internal registry"
+serve_private_namespaces_reason = "our own packages come from the internal registry"
+serve_private_namespaces_owner = "bob"
 
 [mirrors.npm-internal.cache]
 mode = "keep"
@@ -139,8 +156,12 @@ reason = "pinned by a lockfile"
 		m.Policy.ServePrivateNamespaces[0] != "@example-corp/*" {
 		t.Errorf("npm-internal = %+v", m)
 	}
+	if m.UpstreamPrivateHostOwner != "bob" || m.UpstreamPlainHTTPReason != "the registry has no TLS yet" ||
+		m.Policy.ServePrivateNamespacesOwner != "bob" || m.Policy.ExternalSources != "block" {
+		t.Errorf("npm-internal pairs = %+v", m)
+	}
 	n := s.Mirrors["npmjs"]
-	if !n.PullWithoutToken || *n.Packages["typescript"].Cooldown != day || n.Policy.Cooldown != nil {
+	if !n.PullWithoutToken || n.PullWithoutTokenOwner != "bob" || *n.Packages["typescript"].Cooldown != day || n.Policy.Cooldown != nil {
 		t.Errorf("npmjs = %+v", n)
 	}
 	if s.artifactLimit("npm", m) != 500*mB {
@@ -163,5 +184,15 @@ func TestLoadNoFindingRepeatsASecret(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), secret) {
 			t.Errorf("findings repeat the value or are missing: %v", err)
 		}
+	}
+}
+
+// TestLoadDocumentedPyPIUpstream loads the PyPI mirror of the config reference (docs/use/config-reference.md,
+// Mirrors): it names the simple index, the URL pip takes as --index-url, and the check accepts it.
+func TestLoadDocumentedPyPIUpstream(t *testing.T) {
+	s := mustLoad(t, "[mirrors.pypi]\ntype = \"pypi\"\nupstream = \"https://pypi.org/simple/\"\n\n"+
+		"[mirrors.pypi.policy]\ncooldown = \"7d\"\n")
+	if got := s.Mirrors["pypi"].Upstream; got != "https://pypi.org/simple/" {
+		t.Errorf("mirrors.pypi.upstream = %q, want the simple index of pypi.org", got)
 	}
 }

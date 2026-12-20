@@ -1,0 +1,115 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// ErrPublishTimeChanged means the upstream now states another publish time than the one stored: the alert
+// publish-time-changed (decision 0043). PutPublishTime leaves the stored time as it was.
+var ErrPublishTimeChanged = errors.New("the publish time differs from the stored one")
+
+// PublishKey names the version whose publish time is stored, the same on every mirror and every upstream of the
+// package type. File is empty for the time of the whole version, or names the file where the package type gives a
+// time per file, as PyPI does with upload-time.
+type PublishKey struct {
+	Type    string
+	Package string
+	Version string
+	File    string
+}
+
+// String names the version for errors and logs. The names come from an upstream, so they are quoted.
+func (k PublishKey) String() string {
+	if k.File == "" {
+		return fmt.Sprintf("%s package %q version %q", k.Type, k.Package, k.Version)
+	}
+	return fmt.Sprintf("%s package %q version %q file %q", k.Type, k.Package, k.Version, k.File)
+}
+
+// PublishTime is the first publish time mirror saw for a version or a file. It never changes.
+type PublishTime struct {
+	PublishKey
+	// Published is the time the upstream stated. The store keeps microseconds.
+	Published time.Time
+	// FirstSeen is the time mirror first read it. It comes from the command, not from the clock of a node.
+	FirstSeen time.Time
+}
+
+func (p PublishTime) check() error {
+	switch {
+	case p.Type == "" || p.Package == "" || p.Version == "":
+		return errors.New("a publish time needs a package type, a package, and a version")
+	case p.Published.IsZero():
+		// A version without a time stores nothing and is blocked with publish-time-missing (decision 0043).
+		return fmt.Errorf("publish time of %s: the time is missing", p.PublishKey)
+	case p.FirstSeen.IsZero():
+		return fmt.Errorf("publish time of %s: the time it was first seen is missing", p.PublishKey)
+	}
+	return errors.Join(checkTime("the publish time", p.Published), checkTime("the first-seen time", p.FirstSeen))
+}
+
+// PutPublishTime stores p if no time for its key exists, when mirror first reads the metadata of the version and
+// before any download. The same time again is no change, and PutPublishTime returns nil; FirstSeen of a later put
+// does not count. Another time returns a *PublishTimeConflict with the stored time, which wraps
+// ErrPublishTimeChanged, and changes nothing.
+func (a *Agreed) PutPublishTime(ctx context.Context, p PublishTime) error {
+	if err := p.check(); err != nil {
+		return err
+	}
+	stored, err := publishTime(ctx, a.tx, p.PublishKey)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		_, err = a.tx.ExecContext(ctx, `INSERT INTO publish_times
+			(type, package, version, file, published_at, first_seen_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			p.Type, p.Package, p.Version, p.File, micros(p.Published), micros(p.FirstSeen))
+		if err != nil {
+			return fmt.Errorf("store the publish time of %s: %w", p.PublishKey, err)
+		}
+		return nil
+	case err != nil:
+		return err
+	case micros(stored.Published) != micros(p.Published):
+		return &PublishTimeConflict{Stored: stored}
+	}
+	return nil
+}
+
+// PublishTimeConflict is the error of PutPublishTime for a time that differs from the stored one.
+type PublishTimeConflict struct {
+	// Stored is the time in the database, which stays as it is.
+	Stored PublishTime
+}
+
+func (e *PublishTimeConflict) Error() string {
+	return fmt.Sprintf("publish time of %s: %v (%s); a publish time is never replaced", e.Stored.PublishKey,
+		ErrPublishTimeChanged, e.Stored.Published.Format(time.RFC3339Nano))
+}
+
+// Unwrap returns ErrPublishTimeChanged.
+func (e *PublishTimeConflict) Unwrap() error { return ErrPublishTimeChanged }
+
+// PublishTime returns the stored time of key, or an error that wraps ErrNotFound.
+func (s *Store) PublishTime(ctx context.Context, key PublishKey) (PublishTime, error) {
+	return publishTime(ctx, s.db, key)
+}
+
+func publishTime(ctx context.Context, q querier, key PublishKey) (PublishTime, error) {
+	var published, firstSeen int64
+	err := q.QueryRowContext(ctx, `SELECT published_at, first_seen_at FROM publish_times
+		WHERE type = ? AND package = ? AND version = ? AND file = ?`,
+		key.Type, key.Package, key.Version, key.File).Scan(&published, &firstSeen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PublishTime{}, fmt.Errorf("publish time of %s: %w", key, ErrNotFound)
+	}
+	if err != nil {
+		return PublishTime{}, fmt.Errorf("read the publish time of %s: %w", key, err)
+	}
+	return PublishTime{PublishKey: key, Published: fromMicros(published), FirstSeen: fromMicros(firstSeen)}, nil
+}

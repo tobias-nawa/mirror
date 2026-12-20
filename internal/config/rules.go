@@ -5,6 +5,8 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -17,13 +19,14 @@ const clusterPort = 10477
 // finding, so each value has its type and its range.
 func (l *loader) rules() {
 	l.portRules()
-	l.listenerRules("repository", &l.s.Repository)
+	l.listenerRules("repository", &l.s.Repository.Listener)
+	l.publicURLRule("repository", l.s.Repository.TLS, l.s.Repository.PublicURL, "a package client")
 	for _, p := range []struct {
 		name string
 		w    *WebListener
 	}{{"user", &l.s.User}, {"admin", &l.s.Admin}} {
 		l.listenerRules(p.name, &p.w.Listener)
-		l.publicURLRule(p.name, p.w)
+		l.publicURLRule(p.name, p.w.TLS, p.w.PublicURL, "a browser")
 	}
 	l.pathRules()
 	l.cacheRules()
@@ -77,22 +80,43 @@ func (l *loader) listenerRules(name string, ln *Listener) {
 	}
 }
 
-// publicURLRule checks public_url: a URL whose scheme matches the TLS mode of the port, http only with tls = "off".
-func (l *loader) publicURLRule(name string, w *WebListener) {
+// publicURLRule checks public_url: a URL without a query or a fragment whose scheme matches the TLS mode of the
+// port, http only with tls = "off". client names who uses the address.
+func (l *loader) publicURLRule(name string, tls TLSMode, publicURL, client string) {
 	key := name + ".public_url"
-	if w.PublicURL == "" && !l.s.FromFile(key) {
+	if publicURL == "" && !l.s.FromFile(key) {
 		return
 	}
-	u, msg := parseURL(w.PublicURL)
+	u, msg := parseURL(publicURL)
+	if msg == "" {
+		msg = serverAddress(u)
+	}
 	switch {
 	case msg != "":
 		l.at(key+" "+msg, key)
-	case u.Scheme == "http" && w.TLS != TLSOff:
-		l.at(fmt.Sprintf(`%s is an http URL and %s.tls is %q. Write https, the scheme a browser uses for the port.`,
-			key, name, w.TLS), key)
-	case u.Scheme == "https" && w.TLS == TLSOff:
+	case u.Scheme == "http" && tls != TLSOff:
+		l.at(fmt.Sprintf(`%s is an http URL and %s.tls is %q. Write https, the scheme %s uses for the port.`,
+			key, name, tls, client), key)
+	case u.Scheme == "https" && tls == TLSOff:
 		l.at(fmt.Sprintf(`%s is an https URL and %s.tls is "off". Write http, or turn TLS on.`, key, name), key)
 	}
+}
+
+// serverAddress returns the message for a public address that no client can reach a server at: an unspecified,
+// broadcast, or multicast IP address, or a path with a "." or ".." segment, which a client resolves away
+// (RFC 3986, section 5.2.4), so the links built from it would point elsewhere.
+func serverAddress(u *url.URL) string {
+	if a, err := netip.ParseAddr(u.Hostname()); err == nil &&
+		(a.IsUnspecified() || a.IsMulticast() || a == netip.AddrFrom4([4]byte{255, 255, 255, 255})) {
+		return "has an IP address that is no server: unspecified, broadcast, or multicast. Write the address " +
+			"or the name clients connect to."
+	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg == "." || seg == ".." {
+			return `has a "." or ".." segment in its path. Write the path without them.`
+		}
+	}
+	return ""
 }
 
 // pathRules checks that the database, its key, and the CA are outside the storage folder: the storage folder holds

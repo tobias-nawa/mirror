@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 )
@@ -17,7 +18,7 @@ const (
 	msgMethod     = "method not allowed: the repository port answers GET and HEAD only\n"
 	msgMirrorName = "the path has no valid mirror name: a mirror name has 1 to 63 characters a-z, 0-9, and -, " +
 		"not at the start or the end"
-	msgUnauthenticated = "authentication required: send a pull token in the Authorization header, as a bearer " +
+	msgUnauthenticated = "unauthenticated: send a valid pull token in the Authorization header, as a bearer " +
 		"token or as the password of Basic authentication\n"
 	msgDenied   = "forbidden: this pull token may not read this mirror; ask an admin for a token that may\n"
 	msgInternal = "internal error: mirror cannot answer this request; retry, or tell the operator\n"
@@ -93,10 +94,11 @@ func writeStream(w http.ResponseWriter, r *http.Request, ans Answer) {
 	}
 }
 
-// writeReply sends a reply of Adapter.Refuse. A reply that replyAllowed refuses is a bug in the adapter and
-// becomes 500.
+// writeReply sends a reply of Adapter.Refuse. A reply that replyAllowed refuses, or that names a notice header
+// outside noticeHeaders, is a bug in the adapter and becomes 500.
 func writeReply(w http.ResponseWriter, r *http.Request, reply ecosystem.Reply, code string) {
-	if !replyAllowed(reply.Status, code) {
+	name := http.CanonicalHeaderKey(reply.NoticeHeader)
+	if !replyAllowed(reply.Status, code) || reply.NoticeHeader != "" && !noticeHeaders[name] {
 		writeText(w, r, http.StatusInternalServerError, msgInternal)
 		return
 	}
@@ -104,7 +106,26 @@ func writeReply(w http.ResponseWriter, r *http.Request, reply ecosystem.Reply, c
 	if ct == "" {
 		ct = octetStream
 	}
+	if reply.NoticeHeader != "" && noticeAllowed(reply.Notice) {
+		w.Header().Set(name, reply.Notice)
+	}
 	writeBody(w, r, reply.Status, ct, reply.Body)
+}
+
+// noticeHeaders is every header an adapter may name for a notice, in canonical form. A fixed list keeps an adapter
+// from setting a header that a proxy in front of mirror acts on, such as X-Accel-Redirect. NuGet logs
+// X-NuGet-Warning as a warning (ProtocolConstants.ServerWarningHeader in NuGet.Client).
+var noticeHeaders = map[string]bool{"X-Nuget-Warning": true}
+
+// maxNotice bounds the value of a notice header. Starting value.
+const maxNotice = 2048
+
+// noticeAllowed reports whether a notice may be sent: one line of printable ASCII, so no value can end the header
+// or reach a terminal as a control character. writeBody sets the headers of every answer after it, so a notice
+// cannot replace one of them.
+func noticeAllowed(value string) bool {
+	return value != "" && len(value) <= maxNotice &&
+		!strings.ContainsFunc(value, func(r rune) bool { return r < ' ' || r > '~' })
 }
 
 // replyAllowed reports whether a refusal may have status. It must be an error status (RFC 9110, section 15). It
@@ -122,10 +143,13 @@ func replyAllowed(status int, code string) bool {
 	return 400 <= status && status <= 599
 }
 
-// writeUnauthenticated sends 401 with the Basic challenge, which every package client answers
-// (RFC 9110, section 11.6.1, requires a challenge; RFC 7617, section 2).
+// writeUnauthenticated sends 401 with the problem type unauthenticated and a Bearer and a Basic challenge, the two
+// schemes the port reads (RFC 9110, section 11.6.1, requires a challenge; RFC 6750, section 3; RFC 7617, section
+// 2). The answer is the same for a missing, unknown, wrong, expired, and revoked token, so it tells nobody which
+// token exists (docs/concepts/05-roles-and-auth.md, "Fail closed").
 func writeUnauthenticated(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("WWW-Authenticate", `Basic realm="mirror"`)
+	w.Header().Add("WWW-Authenticate", `Bearer realm="mirror"`)
+	w.Header().Add("WWW-Authenticate", `Basic realm="mirror"`)
 	writeText(w, r, http.StatusUnauthorized, msgUnauthenticated)
 }
 

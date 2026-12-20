@@ -12,7 +12,7 @@ import (
 
 // pypiLayers sets the rules of PyPI on the layers of the examples.
 func pypiLayers(l *Layers) {
-	l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizePyPI, VersionKey: version.PEP440Key}
+	l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizePyPI, DenyKey: version.PEP440Key, ExactKey: version.PEP440Key}
 }
 
 // TestVersionKeys decides versions of requests whose spelling differs from the entry. The core passes the normal
@@ -144,10 +144,15 @@ func TestMergeRefusesLooseVersions(t *testing.T) {
 }
 
 func TestMergeVersionKeys(t *testing.T) {
-	l, _ := baseCase()
-	l.Type.VersionKey = nil
-	if _, err := Merge(l); !errors.Is(err, errNoVersionKey) {
-		t.Errorf("Merge without a version key: error = %v, want %v", err, errNoVersionKey)
+	for _, drop := range []func(*TypeLayer){
+		func(t *TypeLayer) { t.DenyKey = nil },
+		func(t *TypeLayer) { t.ExactKey = nil },
+	} {
+		l, _ := baseCase()
+		drop(&l.Type)
+		if _, err := Merge(l); !errors.Is(err, errNoVersionKey) {
+			t.Errorf("Merge without a version key: error = %v, want %v", err, errNoVersionKey)
+		}
 	}
 	for _, change := range []func(*Layers){
 		func(l *Layers) { l.Mirror.Deny = []Entry{{Package: "requests", Version: "latest", Reason: "r"}} },
@@ -163,7 +168,7 @@ func TestMergeVersionKeys(t *testing.T) {
 			t.Errorf("Merge error = %v, want %v", err, version.ErrPEP440)
 		}
 	}
-	l, _ = baseCase()
+	l, _ := baseCase()
 	pypiLayers(&l)
 	l.Mirror.Deny = []Entry{{Package: "Requests", Version: "1.0.0", Reason: "r"}}
 	p, err := Merge(l)
@@ -173,10 +178,14 @@ func TestMergeVersionKeys(t *testing.T) {
 }
 
 func TestDecideEmptyVersionKey(t *testing.T) {
-	got := decideWith(t, func(l *Layers) {
-		l.Type.VersionKey = func(string) (string, error) { return "", nil }
-	}, nil)
-	if got.Code != CodePolicyUnavailable {
-		t.Fatalf("Decide = %+v, want code %q", got, CodePolicyUnavailable)
+	empty := func(string) (string, error) { return "", nil }
+	for _, set := range []func(*TypeLayer){
+		func(t *TypeLayer) { t.DenyKey = empty },
+		func(t *TypeLayer) { t.ExactKey = empty },
+	} {
+		got := decideWith(t, func(l *Layers) { set(&l.Type) }, nil)
+		if got.Code != CodePolicyUnavailable {
+			t.Fatalf("Decide = %+v, want code %q", got, CodePolicyUnavailable)
+		}
 	}
 }

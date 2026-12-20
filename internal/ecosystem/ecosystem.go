@@ -43,6 +43,15 @@ type Adapter interface {
 	Refuse(req Request, code, message string) Reply
 }
 
+// FileHoster is an Adapter whose known public upstream serves its files from other hosts than its metadata. The
+// core fetches a file that the metadata names only from the host of the upstream, from these hosts, and from the
+// hosts the mirror lists in upstream_file_hosts (decision 0045).
+type FileHoster interface {
+	// FileHosts returns the hosts, in lower case, from which the public upstream on host serves its files over
+	// https. It returns nil for any other upstream. Each host has a source in the adapter.
+	FileHosts(host string) []string
+}
+
 // Kind says whether a request asks for metadata or for a package file.
 type Kind int
 
@@ -62,6 +71,15 @@ type Request struct {
 	// that serves several media types sets it to the media type of the answer, which the core sends as the
 	// Content-Type.
 	Form string
+	// AnonymousPull is true when the mirror serves pulls without a token (mirrors.<name>.pull_without_token). The
+	// core sets it after Parse; Parse leaves it false. An adapter whose client must be told to send a token reads
+	// it. The core checks the token on every request either way.
+	AnonymousPull bool
+	// Private is true when the package is private to this installation: its name is in a private namespace this
+	// mirror serves, or the mirror reaches its upstream with credentials. The core sets it after Parse; Parse leaves
+	// it false. An adapter sends nothing about a private package to a public service, such as the Go checksum
+	// database (decision 0042).
+	Private bool
 }
 
 // Metadata is what an adapter read from the upstream for one request.
@@ -108,11 +126,17 @@ type Reply struct {
 	Status      int
 	ContentType string
 	Body        []byte
+	// Notice is one line of printable ASCII that the client prints to its user when it finds it in the response
+	// header NoticeHeader, for a client that ignores the body of an error answer, as NuGet prints X-NuGet-Warning.
+	// The core sends only the headers on its fixed list, today X-NuGet-Warning; any other name is a bug in the
+	// adapter, and the client gets 500. It leaves the header out when Notice is empty or not one line of ASCII.
+	NoticeHeader, Notice string
 }
 
 // Fetcher is the only way an adapter reaches an upstream. The core implements it on internal/upstream and adds the
 // metadata cache, the limits, the credentials, and, where the adapter asks for it, decompression through
-// internal/archive. It must be safe for concurrent use: an adapter may fetch several documents at once.
+// internal/archive. It must be safe for concurrent use: an adapter may fetch several documents at once. An
+// absolute source on another origin than the upstream URL gets no upstream credentials.
 //
 // When the upstream answers that the document does not exist, Get returns an error for which
 // errors.Is(err, ErrNotFound) is true. Every other failure is an error of the core, which the adapter returns

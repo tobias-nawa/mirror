@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -126,8 +127,10 @@ func TestAuthorizationHeader(t *testing.T) {
 				if w.Code != 401 || core.count() != 0 {
 					t.Fatalf("status %d, core calls %d; want 401 and none", w.Code, core.count())
 				}
-				if w.Header().Get("WWW-Authenticate") != `Basic realm="mirror"` {
-					t.Fatalf("challenge %q", w.Header().Get("WWW-Authenticate"))
+				got := w.Header().Values("WWW-Authenticate")
+				if !slices.Equal(got, []string{`Bearer realm="mirror"`, `Basic realm="mirror"`}) ||
+					!strings.HasPrefix(w.Body.String(), "unauthenticated: ") {
+					t.Fatalf("challenges %q, body %q", got, w.Body.String())
 				}
 				checkCommon(t, w)
 				return
@@ -290,6 +293,47 @@ func TestNewPanics(t *testing.T) {
 				}
 			}()
 			New(tc.core, Options{Adapters: tc.ads})
+		})
+	}
+}
+
+// A refusal sends the notice header of the adapter when its name and value are safe, and never lets it replace a
+// header that every answer has.
+func TestRefuseNotice(t *testing.T) {
+	cases := []struct {
+		name, header, value, want string
+		status                    int
+	}{
+		{"sent", "X-NuGet-Warning", "mirror: cooldown-active: wait 2 days", "mirror: cooldown-active: wait 2 days",
+			403},
+		{"lower-case name", "x-nuget-warning", "w", "w", 403},
+		{"no notice", "", "w", "", 403},
+		{"line feed in value", "X-NuGet-Warning", "a\nSet-Cookie: x", "", 403},
+		{"non-ASCII value", "X-NuGet-Warning", "caf\u00e9", "", 403},
+		{"empty value", "X-NuGet-Warning", "", "", 403},
+		{"too long", "X-NuGet-Warning", strings.Repeat("a", maxNotice+1), "", 403},
+		{"proxy header", "X-Accel-Redirect", "/internal/secret", "", 500},
+		{"another X- header", "X-Sendfile", "w", "", 500},
+		{"common header", "X-Content-Type-Options", "sniff", "", 500},
+		{"not X-", "Warning", "w", "", 500},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := ecosystem.Reply{Status: 403, Body: []byte("x"), NoticeHeader: tc.header, Notice: tc.value}
+			core := &fakeCore{answer: func(Request) Answer {
+				return Answer{Outcome: OutcomeRefuse, Code: "cooldown-active", Message: "m"}
+			}}
+			h := New(core, Options{Adapters: []ecosystem.Adapter{&fakeAdapter{typ: "go", reply: &reply}}})
+			w := do(h, "GET", "/go/main/x")
+			if w.Code != tc.status {
+				t.Fatalf("status %d, want %d", w.Code, tc.status)
+			}
+			for _, name := range []string{"X-NuGet-Warning", tc.header} {
+				if got := w.Header().Get(name); name != "" && got != tc.want && name != "X-Content-Type-Options" {
+					t.Errorf("header %s = %q, want %q", name, got, tc.want)
+				}
+			}
+			checkCommon(t, w)
 		})
 	}
 }

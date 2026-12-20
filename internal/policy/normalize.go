@@ -21,6 +21,7 @@ var (
 	errNPMName      = errors.New("not an npm package name")
 	errPrefixEnd    = errors.New("the normalizer changed the end of a name prefix")
 	errPyPIChar     = errors.New("a PyPI name holds only ASCII letters, digits, and the characters . _ -")
+	errCargoName    = errors.New("a crate name has 1 to 64 ASCII letters, digits, - and _, with a letter first")
 )
 
 // NormalizeExact keeps the name as it is. Go module paths are case-sensitive: the module proxy protocol encodes an
@@ -78,6 +79,38 @@ func NormalizePyPI(name string) (string, error) {
 	return b.String(), nil
 }
 
+// maxCargoName is the longest crate name crates.io takes: "max 64"
+// (https://doc.rust-lang.org/cargo/reference/registry-index.html, "Name restrictions").
+const maxCargoName = 64
+
+// NormalizeCargo lowercases a crate name and writes every "_" as "-". The folding follows the name rules of
+// crates.io, which has "case-insensitive collision detection" and "prevent[s] differences of - vs _"
+// (registry-index.html, "Name restrictions"); cargo asks for the index file of the lower-case name. It refuses a
+// name that crates.io refuses: only ASCII, only alphanumeric, "-", and "_", the first character alphabetic, and at
+// most 64 characters. Another registry may hold two crates that fold to one name, such as foo_bar and foo-bar.
+// They are never merged: the Cargo adapter refuses an index file that names its crate in two spellings, and two
+// crates with one name and version end in a hash mismatch in the core.
+func NormalizeCargo(name string) (string, error) {
+	if name == "" || len(name) > maxCargoName || !isASCIILetter(name[0]) {
+		return "", errCargoName
+	}
+	b := []byte(name)
+	for i, c := range b {
+		switch {
+		case 'A' <= c && c <= 'Z':
+			b[i] = c + 'a' - 'A'
+		case c == '_':
+			b[i] = '-'
+		case 'a' <= c && c <= 'z', '0' <= c && c <= '9', c == '-':
+		default:
+			return "", errCargoName
+		}
+	}
+	return string(b), nil
+}
+
+func isASCIILetter(c byte) bool { return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' }
+
 func hasSpaceOrControl(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
 }
@@ -118,17 +151,18 @@ func (p *Policy) isNormalized(name string) bool {
 	return err == nil && out == name
 }
 
-// normalizeLayers returns a copy of the layers with every name normalized and every version turned into its key.
+// normalizeLayers returns a copy of the layers with every name normalized and every version turned into its key:
+// the deny key in a deny entry, the exact key everywhere else.
 func normalizeLayers(l Layers) (Layers, error) {
-	norm, key := l.Type.Normalize, l.Type.VersionKey
+	norm, denyKey, exactKey := l.Type.Normalize, l.Type.DenyKey, l.Type.ExactKey
 	if norm == nil {
 		return l, errNoNormalizer
 	}
-	if key == nil {
+	if denyKey == nil || exactKey == nil {
 		return l, errNoVersionKey
 	}
 	var errs []error
-	entries := func(in []Entry) []Entry {
+	entries := func(in []Entry, key VersionKey) []Entry {
 		out := make([]Entry, len(in))
 		for i, e := range in {
 			out[i] = e
@@ -142,7 +176,7 @@ func normalizeLayers(l Layers) (Layers, error) {
 		for i, g := range in {
 			out[i] = g
 			out[i].Package, errs = collect(errs, norm, g.Package)
-			out[i].Version, errs = collectVersion(errs, key, g.Version)
+			out[i].Version, errs = collectVersion(errs, exactKey, g.Version)
 		}
 		return out
 	}
@@ -153,8 +187,8 @@ func normalizeLayers(l Layers) (Layers, error) {
 		}
 		return out
 	}
-	l.Type.Deny, l.Type.Allow = entries(l.Type.Deny), entries(l.Type.Allow)
-	l.Mirror.Deny, l.Mirror.Allow = entries(l.Mirror.Deny), entries(l.Mirror.Allow)
+	l.Type.Deny, l.Type.Allow = entries(l.Type.Deny, denyKey), entries(l.Type.Allow, exactKey)
+	l.Mirror.Deny, l.Mirror.Allow = entries(l.Mirror.Deny, denyKey), entries(l.Mirror.Allow, exactKey)
 	l.Mirror.Exemptions, l.Mirror.MalwareReleases = grants(l.Mirror.Exemptions), grants(l.Mirror.MalwareReleases)
 	l.Type.PrivateNamespaces = names(l.Type.PrivateNamespaces)
 	l.Mirror.ServePrivateNamespaces = names(l.Mirror.ServePrivateNamespaces)

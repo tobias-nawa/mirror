@@ -54,6 +54,7 @@ const (
 	CodeHashMissing        Code = "hash-missing"
 	CodeHashMismatch       Code = "hash-mismatch"
 	CodeInstallScript      Code = "install-script"
+	CodeExternalSource     Code = "external-source"
 	CodePublishTimeMissing Code = "publish-time-missing"
 	CodeCooldownActive     Code = "cooldown-active"
 )
@@ -63,7 +64,7 @@ func Codes() []Code {
 	return []Code{
 		CodeOK, CodeAllowList, CodeExemption, CodeMalwareRelease, CodeDryRun, CodeNoQuorum, CodePolicyUnavailable,
 		CodePrivateNamespace, CodeDenyList, CodeMalware, CodeFeedUnavailable, CodeHashMissing, CodeHashMismatch,
-		CodeInstallScript, CodePublishTimeMissing, CodeCooldownActive,
+		CodeInstallScript, CodeExternalSource, CodePublishTimeMissing, CodeCooldownActive,
 	}
 }
 
@@ -158,7 +159,8 @@ const (
 
 // Version holds the facts of one version, or of one file where the package type gives the publish time per file.
 // Package is the normalized name: a name that the normalizer of the package type would change or refuse blocks.
-// Version is compared by its key (see VersionKey): a version the key of the package type refuses blocks.
+// Version is compared by its keys (see TypeLayer.DenyKey and TypeLayer.ExactKey): a version a rule of the package
+// type refuses blocks.
 type Version struct {
 	Package string
 	Version string
@@ -169,4 +171,8 @@ type Version struct {
 	Hash           HashState
 	// InstallScript is the install script flag of the npm metadata. Other package types ignore it.
 	InstallScript bool
+	// ExternalSources is true when the metadata names a dependency that the client fetches past mirror (decision
+	// 0044). It blocks on every package type unless the mirror allows external sources, which only npm and Cargo
+	// can.
+	ExternalSources bool
 }

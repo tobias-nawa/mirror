@@ -155,3 +155,22 @@ func TestOpenRootRefusesEscape(t *testing.T) {
 		t.Fatal("os.Root followed a link out of the folder")
 	}
 }
+
+// A hard link from outside the storage folder is refused on every system.
+func TestHardLinkRefused(t *testing.T) {
+	s, dir := newStore(t)
+	data := []byte("linked")
+	d := sum(data)
+	outside := filepath.Join(t.TempDir(), "outside")
+	writeFile(t, outside, string(data))
+	p := diskPath(dir, AreaBlobs, d)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(outside, p); err != nil {
+		t.Skipf("no hard link here: %v", err)
+	}
+	if got, err := readAll(t, s, d); !errors.Is(err, ErrLayout) {
+		t.Fatalf("Open of a hard link: %q, %v; want ErrLayout", got, err)
+	}
+}

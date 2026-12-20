@@ -63,7 +63,7 @@ func TestPyPIWithPolicyRules(t *testing.T) {
 func TestPyPIDenyEntryMeetsEverySpelling(t *testing.T) {
 	a := newPyPI(t)
 	l := policy.Layers{Global: policy.DefaultGlobal(), Type: policy.TypeLayer{Kind: policy.TypeWithCooldown,
-		Normalize: policy.NormalizePyPI, VersionKey: version.PEP440Key,
+		Normalize: policy.NormalizePyPI, DenyKey: version.PEP440Key, ExactKey: version.PEP440Key,
 		Deny: []policy.Entry{{Package: "Foo", Version: "1.0", Reason: "incident"}}}}
 	p, err := policy.Merge(l)
 	if err != nil {

@@ -46,6 +46,8 @@ func (l *loader) loadExemptions(root tbl, key string, dst *[]Exemption) {
 				r.fail("expires", `must be a time with a zone, such as "2026-12-19T00:00:00Z".`)
 			}
 		}
+		r.auditText("owner", e.Owner)
+		r.auditText("reason", e.Reason)
 		r.unique(seen, e.Mirror, e.Package, e.Version)
 		*dst = append(*dst, e)
 	}

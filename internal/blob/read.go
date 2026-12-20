@@ -161,7 +161,7 @@ func (s *Store) openRegular(a Area, d Digest) (*os.File, fs.FileInfo, error) {
 		err = fmt.Errorf("%w: changed while it was opened", ErrLayout)
 	}
 	if err == nil {
-		err = checkFile(fi)
+		err = checkFile(f)
 	}
 	if err != nil {
 		_ = f.Close()

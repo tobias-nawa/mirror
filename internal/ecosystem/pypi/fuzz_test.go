@@ -83,7 +83,9 @@ func FuzzPage(f *testing.F) {
 			if key, _ := testKey(file.version); err != nil || v.key != file.key || key != file.key {
 				t.Fatalf("accepted file %q as version %q", file.filename, file.version)
 			}
-			if file.source == "" || strings.Contains(file.source, "#") || strings.HasPrefix(file.source, "../") {
+			// A relative source reaches at most the folder that holds the simple root.
+			inside := strings.TrimPrefix(file.source, "../")
+			if file.source == "" || strings.Contains(file.source, "#") || strings.HasPrefix(inside, "../") {
 				t.Fatalf("accepted source %q", file.source)
 			}
 		}
@@ -130,7 +132,7 @@ func checkHTMLPage(t *testing.T, a *Adapter, data []byte, files int) {
 }
 
 // FuzzResolveSource feeds file URLs to resolveSource. An accepted source is an http or https URL or a path that
-// stays below the upstream URL.
+// stays below the folder that holds the upstream URL, the simple root.
 func FuzzResolveSource(f *testing.F) {
 	for _, s := range []string{filesURL + "x.whl", "../../x.whl", "/x", "//h/x", "../../../x", "https://u@h/x", "x?y#z",
 		"%2e%2e/%2e%2e/%2e%2e/x"} {
@@ -146,7 +148,8 @@ func FuzzResolveSource(f *testing.F) {
 		// A query may hold any text, "://" included; the path decides where the core goes.
 		p, _, _ := strings.Cut(src, "?")
 		decoded, err := url.PathUnescape(p)
-		climbs := strings.HasPrefix(decoded, "/") || strings.Contains("/"+decoded+"/", "/../")
+		inside := strings.TrimPrefix(decoded, "../")
+		climbs := strings.HasPrefix(inside, "/") || strings.Contains("/"+inside+"/", "/../")
 		if !abs && (err != nil || climbs || strings.Contains(decoded, "://") || strings.Contains(decoded, "\\")) {
 			t.Fatalf("resolveSource(%q) = %q", raw, src)
 		}

@@ -31,6 +31,8 @@ cooldown = "14d"
 [mirrors.m.policy]
 dry_run = true
 dry_run_until = "never"
+dry_run_until_reason = "measure"
+dry_run_until_owner = "bob"
 reason = "measure"
 [user]
 public_url = "https://a"
@@ -58,6 +60,10 @@ client_secret = "env:MIRROR_OIDC_CLIENT_SECRET"
 		"mirrors.m.upstream_auth":                     `"none" default`,
 		"mirrors.m.pull_without_token":                "false default",
 		"mirrors.m.policy.dry_run_until":              `"never" file`,
+		"mirrors.m.policy.dry_run_until_owner":        `"bob" file`,
+		"mirrors.m.policy.external_sources":           `"block" default`,
+		"policy.allow_malware_release_reason":         "not set default",
+		"repository.public_url":                       `"https://localhost:6477" default`,
 		`mirrors.m.packages.left-pad.policy.cooldown`: `"14d" file`,
 		"oidc.client_secret":                          `"env:MIRROR_OIDC_CLIENT_SECRET" file`,
 		`oidc.role_map."mirror admins"`:               `"admin" file`,
@@ -120,11 +126,17 @@ reason = "measure"
 [types.npm]
 private_namespaces = ["`+cyrillic+`"]
 `+npmMirror+`pull_without_token = true
+pull_without_token_reason = "lab"
+pull_without_token_owner = "bob"
 [mirrors.p]
 type = "npm"
 upstream = "http://npm.example.com/"
 upstream_private_host = "npm.example.com"
+upstream_private_host_reason = "internal"
+upstream_private_host_owner = "bob"
 upstream_plain_http = true
+upstream_plain_http_reason = "no TLS"
+upstream_plain_http_owner = "bob"
 [[mirrors.p.policy.deny]]
 package = "`+cyrillic+`"
 reason = "look-alike"
@@ -144,9 +156,9 @@ expires = "2026-12-07T00:00:00Z"
 		"m.toml:15:17: warning: the dry run of policy ended at 2026-12-01T00:00:00Z",
 		"m.toml:18:22: warning: the package name has a character outside ASCII.",
 		"m.toml:22:22: warning: the mirror m serves pulls without a token on an address that is not loopback.",
-		"m.toml:27:23: warning: the mirror p reaches its upstream over plain HTTP.",
-		"m.toml:28:1: warning: the package name has a character outside ASCII.",
-		"m.toml:31:1: warning: the exemption expired at 2026-12-07T00:00:00Z and has no effect.",
+		"m.toml:31:23: warning: the mirror p reaches its upstream over plain HTTP.",
+		"m.toml:34:1: warning: the package name has a character outside ASCII.",
+		"m.toml:37:1: warning: the exemption expired at 2026-12-07T00:00:00Z and has no effect.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("warnings:\n%s\nwant %q", got, want)

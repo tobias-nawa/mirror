@@ -49,7 +49,7 @@ func (a *Adapter) Metadata(ctx context.Context, f ecosystem.Fetcher,
 	case epList, epLatest:
 		return a.listMetadata(ctx, f, t)
 	}
-	return a.versionMetadata(ctx, f, t)
+	return a.versionMetadata(ctx, f, t, req.Private)
 }
 
 // listMetadata reads @v/list and the .info of every listed version. For @latest with an empty list it reads the
@@ -94,8 +94,9 @@ func latestMetadata(ctx context.Context, f ecosystem.Fetcher, t target) (ecosyst
 
 // versionMetadata reads the .info of one version. For a .mod or .zip request it adds both files of the version
 // with their hashes. For a .info request the version has no files, as in a list: the checksum database is asked
-// only when a file is asked for.
-func (a *Adapter) versionMetadata(ctx context.Context, f ecosystem.Fetcher, t target) (ecosystem.Metadata, error) {
+// only when a file is asked for, and never for a private module.
+func (a *Adapter) versionMetadata(ctx context.Context, f ecosystem.Fetcher, t target,
+	private bool) (ecosystem.Metadata, error) {
 	raw, err := fetch(ctx, f, t.with(epInfo, t.version), maxInfoBytes)
 	if err != nil {
 		return ecosystem.Metadata{}, upstreamErr(err, "version %s of module %s", t.version, t.module)
@@ -106,7 +107,7 @@ func (a *Adapter) versionMetadata(ctx context.Context, f ecosystem.Fetcher, t ta
 	}
 	var files []ecosystem.File
 	if t.ep == epMod || t.ep == epZip {
-		if files, err = a.files(ctx, t); err != nil {
+		if files, err = a.files(ctx, t, private); err != nil {
 			return ecosystem.Metadata{}, err
 		}
 	}

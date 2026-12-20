@@ -58,7 +58,7 @@ func FuzzServe(f *testing.F) {
 			"/"+typ+"/"+mirror+"/"+req.Path != u.Path || req.RawQuery != u.RawQuery {
 			t.Fatalf("core got %+v for target %q", req, target)
 		}
-		if !req.Token.Empty() && req.Token.String() != redacted {
+		if !req.Token.Empty() && req.Token.String() != "[redacted]" {
 			t.Fatalf("token prints %q", req.Token.String())
 		}
 	})

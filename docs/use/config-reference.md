@@ -66,12 +66,27 @@ Start settings of the node: they exist only in the file of that node.
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
 | `storage.dir` | path | `"mirror-data/storage"` | the storage folder; only the service user may read or write it | `dir = "/var/lib/mirror/storage"` |
-| `database.path` | path | `"mirror-data/mirror.db"` | a file outside the storage folder | `path = "/var/lib/mirror/mirror.db"` |
+| `database.path` | path | `"mirror-data/mirror.db"` | a file outside the storage folder, in a folder that only the service user can open | `path = "/var/lib/mirror/mirror.db"` |
 | `database.key_file` | path | `"mirror-data/database.key"` | a file outside the storage folder that only the service user can read | `key_file = "/etc/mirror/database.key"` |
 | `database.ignore_settings` | boolean | `false` | `false`; `true`: mirror ignores every setting and every list entry in the database, and the file is the whole truth | `ignore_settings = true` |
 | `database.migrate_at_start` | boolean | `true` | `true`: mirror applies pending migrations at the start, after a backup; `false`: mirror refuses to start while a migration is pending | `migrate_at_start = false` |
 
 - The storage folder holds only `blobs/`, `tmp/`, and `quarantine/` (`docs/concepts/09-storage-and-cache.md`).
+- Only the storage folder, the folder of `database.path`, the folder of `tls.ca_dir`, and the folders mirror creates
+  must be private. mirror creates a missing parent folder private and does not check one that exists, so
+  `dir = "/srv/cache"` works with `/srv` at mode 0755 and owner root. An error names the folder with its full path.
+- The folder of `database.path` holds the journal files of the database and the backups before a migration. mirror
+  creates a missing folder private: mode 0700 on Linux and macOS, and on Windows an access list for the service
+  account, SYSTEM, and Administrators that files in it inherit. mirror refuses to start when an existing folder is
+  open to anyone else. The fix, on Linux and macOS, then on Windows
+  ([icacls](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/icacls); `*S-1-5-18` is
+  SYSTEM and `*S-1-5-32-544` is Administrators):
+
+  ```sh
+  chmod 700 <folder>
+  icacls <folder> /inheritance:r /grant:r "<service account>:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+  icacls <folder> /remove:g <any other account>
+  ```
 - mirror stores its state only in the built-in database
   ([decision 0032](../decisions/0032-built-in-database-only.md)). No key names a database server. The file is always
   encrypted; no key turns that off. When `mirror serve` creates the key file is in
@@ -99,6 +114,7 @@ admin port ([decision 0015](../decisions/0015-three-ports.md)). Each has a table
 | `<port>.tls_key_file` | path | not set | a private key in PEM that only the service user can read; required with `"certificate"`, refused otherwise | `tls_key_file = "/etc/mirror/tls/user.key"` |
 | `<port>.trusted_proxies` | list of strings | empty | IP addresses, or prefixes such as `"192.0.2.0/28"`, no wider than `/8` for IPv4 and `/32` for IPv6: a client inside a prefix writes its own address into the audit log; required with `"proxy"`, refused otherwise | `trusted_proxies = ["192.0.2.5"]` |
 | `user.public_url`, `admin.public_url` | URL | not set | the address of that port as a browser reaches it; `http` only if the `tls` of that port is `"off"` | `public_url = "https://mirror.example.com"` |
+| `repository.public_url` | URL | not set | the address of the repository port as package clients reach it, such as through a load balancer or a reverse proxy; the client setup page builds every snippet from it; without it, the first name of `tls.names` with `repository.port`; `http` only if `repository.tls` is `"off"` | `public_url = "https://packages.example.com"` |
 | `user.web_ui`, `admin.web_ui` | boolean | `true` | `true`; `false`: the routes of that web UI are not registered | `web_ui = false` |
 | `user.api`, `admin.api` | boolean | `true` | `true`; `false`: the routes of that API are not registered | `api = false` |
 
@@ -108,8 +124,8 @@ The TLS mode of a port ([decision 0019](../decisions/0019-tls-on-by-default.md))
 |---|---|---|
 | `"mirror-ca"` | mirror ends TLS with a server certificate that it issues from its own CA | nothing; the names come from `tls.names` |
 | `"certificate"` | mirror ends TLS with a certificate of the operator | `tls_cert_file` and `tls_key_file` |
-| `"proxy"` | a reverse proxy in front of mirror ends TLS | `trusted_proxies`. mirror accepts connections on that port only from these addresses, and takes the client address from the last entry of the `X-Forwarded-For` header, which the proxy wrote. A client cannot write its own address into the audit log. |
-| `"off"` | plain HTTP | nothing. mirror logs a warning for that port at every start and reload, and the choice is in the audit log. |
+| `"proxy"` | a reverse proxy in front of mirror ends TLS | `trusted_proxies`. mirror accepts connections on that port only from these addresses, and takes the client address from the last entry of the `X-Forwarded-For` header, which the proxy wrote. A client cannot write its own address into the audit log. Every start writes the choice to the audit log. |
+| `"off"` | plain HTTP | nothing. mirror logs a warning for that port at every start and reload, and every start writes the choice to the audit log. |
 
 - A port without a `tls` key uses `"mirror-ca"`, on every address and also without a config file. Nothing falls back
   to plain HTTP by itself.
@@ -228,22 +244,26 @@ Agreed settings.
 | Key | global | package type | mirror | package |
 |---|---|---|---|---|
 | `policy.cooldown` | yes | `go`, `pypi`, `npm`, `cargo`, `maven`, `nuget` | of these types | yes |
-| `policy.dry_run`, `policy.dry_run_until` | yes | yes | yes | no |
+| `policy.dry_run`, `policy.dry_run_until` | yes | `go`, `pypi`, `npm`, `cargo`, `maven`, `nuget` | of these types | no |
 | `policy.reason` | yes | yes | yes | yes |
 | `policy.install_scripts` | no | `npm` | of the type `npm` | no |
 | `policy.allow`, `policy.deny` | no | yes | yes | no |
 | `policy.serve_private_namespaces` | no | no | yes | no |
 | `policy.allow_malware_release`, `policy.approve_own_request` | yes | no | no | no |
+| `policy.external_sources` | no | no | of the types `npm` and `cargo` | no |
 
 - The types `oci`, `rpm`, `apt`, `apk`, and `pacman` have no cooldown
-  ([decision 0005](../decisions/0005-default-cooldown.md)). The global cooldown does not apply to them, and a cooldown
-  key for one of them stops the start: a key that does nothing would look like protection.
+  ([decision 0005](../decisions/0005-default-cooldown.md)). The global cooldown and the global dry run do not apply
+  to them, and a cooldown or dry run key for one of them stops the start: a dry run changes only the publish time
+  check and the cooldown, and a key that does nothing would look like protection.
 - A key at a level where it is not allowed stops the start.
 - A cooldown may be shorter or longer than the one of the level above
   ([decision 0017](../decisions/0017-operators-set-their-policy.md)). A `policy` table that sets a shorter cooldown
-  than the level above, `dry_run = true`, or `serve_private_namespaces` needs `reason`; for `[policy]` the level
-  above is the built-in default. The reason goes into the audit log. Without it the start stops: a relaxed rule must
-  say why it exists.
+  than the level above, or `dry_run = true`, needs `reason`; for `[policy]` the level above is the built-in
+  default. The reason goes into the audit log. Without it the start stops: a relaxed rule must say why it exists. A
+  key that opens a strict default has its own reason and owner instead
+  ([settings that open a strict default](#settings-that-open-a-strict-default)). They stand at the levels of their
+  key.
 - A dry run has an end: from the time in `dry_run_until` the policy blocks as with `dry_run = false`, and
   `mirror config check` warns about an end that has passed. A forgotten dry run would be a mirror without a cooldown.
   `"never"` is the written choice of a dry run without an end
@@ -271,6 +291,34 @@ cooldown = "14d"
 [mirrors.npmjs.packages."typescript".policy]
 cooldown = "1d"
 reason = "the compiler is pinned by a lockfile and reviewed on update"
+```
+
+### Dependencies from outside the registry
+
+The npm and Cargo adapters check the dependencies of a version
+([decision 0044](../decisions/0044-dependencies-outside-the-registry.md)). The keys are set on a mirror of the type
+`npm` or `cargo` only, in `[mirrors.<name>.policy]`; on another level or another type they stop the start.
+
+| Key | Type | Default | Allowed values | Example |
+|---|---|---|---|---|
+| `policy.external_sources` | string | `"block"` | `"block"`; `"allow"`: this mirror serves a version with a dependency from outside the registry | `external_sources = "allow"` |
+| `policy.external_sources_reason` | string | not set | text; required with `"allow"`, refused otherwise. It goes into the audit log | `external_sources_reason = "our tools depend on a pinned git commit"` |
+| `policy.external_sources_owner` | string | not set | the person who answers for the setting; required with `"allow"`, refused otherwise | `external_sources_owner = "alice"` |
+
+- A dependency from outside the registry is a git repository, a URL, a local path, bundled dependencies, or a
+  shrinkwrap file in npm, and a dependency from another registry in Cargo. The forms are listed in
+  `docs/concepts/03-security-defaults.md`.
+- The Cargo index cannot carry a `git` or `path` dependency: its `deps` entries name a registry only
+  ([index format](https://doc.rust-lang.org/cargo/reference/registry-index.html#json-schema)), and cargo publishes such a dependency with its registry
+  version ([multiple locations](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#multiple-locations)). For Cargo the check therefore covers
+  dependencies from another registry only.
+- Allow entries, exemptions, and dry run do not lift the block.
+
+```toml
+[mirrors.npmjs.policy]
+external_sources = "allow"
+external_sources_reason = "our tools depend on a pinned git commit"
+external_sources_owner = "alice"
 ```
 
 ### Allow and deny entries
@@ -318,13 +366,14 @@ One table per mirror. The built-in defaults contain no mirror.
 |---|---|---|---|---|
 | `mirrors.<name>` | table name | | 1 to 63 characters: `a` to `z`, `0` to `9`, and `-`, not at the start or end; unique among all mirrors | `[mirrors.npmjs]` |
 | `mirrors.<name>.type` | string | required | a package type | `type = "npm"` |
-| `mirrors.<name>.upstream` | URL | required | the base address of the upstream | `upstream = "https://registry.npmjs.org/"` |
+| `mirrors.<name>.upstream` | URL | required | the base address of the upstream. For `pypi` the simple index, the URL that pip takes as `--index-url` ([PEP 503](https://peps.python.org/pep-0503/)); the root of a host is refused | `upstream = "https://registry.npmjs.org/"`, `upstream = "https://pypi.org/simple/"` |
 | `mirrors.<name>.upstream_auth` | string | `"none"` | `"none"`, `"basic"`, `"bearer"` | `upstream_auth = "basic"` |
 | `mirrors.<name>.upstream_user` | string | not set | required with `"basic"`, refused otherwise | `upstream_user = "mirror-reader"` |
 | `mirrors.<name>.upstream_secret` | secret reference | not set | required with `"basic"` (the password) and `"bearer"` (the token), refused with `"none"` | `upstream_secret = "file:/etc/mirror/secrets/npm-internal"` |
 | `mirrors.<name>.upstream_private_host` | string | not set | the host of `upstream`, written again exactly, without a port: mirror reaches this one host also at a private address | `upstream_private_host = "npm.example.com"` |
 | `mirrors.<name>.upstream_ca_file` | path | not set | certificates of a certificate authority in PEM; only with `upstream_private_host` | `upstream_ca_file = "/etc/mirror/tls/internal-ca.crt"` |
 | `mirrors.<name>.upstream_plain_http` | boolean | `false` | `false`; `true`: `upstream` is an `http` URL; only with `upstream_private_host` | `upstream_plain_http = true` |
+| `mirrors.<name>.upstream_file_hosts` | list of strings | empty | host names in lower case, without a scheme, a port, or a path: mirror also fetches the files that the metadata names from these hosts, over `https` | `upstream_file_hosts = ["files.example.com"]` |
 | `mirrors.<name>.pull_without_token` | boolean | `false` | `false`; `true`: clients fetch from this mirror without a token | `pull_without_token = true` |
 | `mirrors.<name>.policy` | table | see [Policy](#policy) | | `[mirrors.npmjs.policy]` |
 | `mirrors.<name>.cache` | table | see [Cache](#cache) | | `[mirrors.npmjs.cache]` |
@@ -339,10 +388,25 @@ The name is part of the package path: clients reach the mirror `npmjs` at `/npm/
   certificates of the system are not used for this host. Verification is never off.
 - `upstream_plain_http = true` and an `http` URL go together: one without the other stops the start. Plain HTTP to a
   public address has no setting.
+- mirror fetches a file that the metadata names only from the host of `upstream`, from the file hosts that the
+  package type declares for a known public upstream (table below), and from `upstream_file_hosts`. A file on any
+  other host is refused with `file-host-refused` and left out of the version list
+  ([decision 0045](../decisions/0045-file-hosts-of-an-upstream.md)). The hosts of `upstream_file_hosts` must be
+  public, like every host but `upstream_private_host`.
 - With `pull_without_token = true`, a request without a token gets every file the mirror serves, also a file that
   mirror has to fetch first. Every check stays in force.
 - The three `upstream_auth` keys ship together with the encryption of the files of such an upstream
   ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)). A version before that refuses them.
+
+File hosts that a package type declares for a known public upstream. Every other upstream has none:
+
+| Package type | Upstream host | File hosts | Source |
+|---|---|---|---|
+| `pypi` | `pypi.org` | `files.pythonhosted.org` | [PyPI API, Predictable URLs](https://docs.pypi.org/api/#predictable-urls) |
+| `cargo` | `index.crates.io` | `static.crates.io` | the `dl` field of [index.crates.io/config.json](https://index.crates.io/config.json) ([registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html#index-configuration)) |
+
+npm (`registry.npmjs.org`), the Go module proxy (`proxy.golang.org`), Maven Central (`repo1.maven.org`,
+`repo.maven.apache.org`), and NuGet (`api.nuget.org`) serve their files from the host of the metadata.
 
 ```toml
 [mirrors.npmjs]
@@ -364,11 +428,14 @@ upstream = "https://proxy.golang.org/"
 type = "npm"
 upstream = "https://npm.example.com/"
 upstream_private_host = "npm.example.com"
+upstream_private_host_reason = "our own registry inside the network"
+upstream_private_host_owner = "bob"
 upstream_ca_file = "/etc/mirror/tls/internal-ca.crt"
 
 [mirrors.npm-internal.policy]
 serve_private_namespaces = ["@example-corp/*"]
-reason = "our own packages come from the internal registry"
+serve_private_namespaces_reason = "our own packages come from the internal registry"
+serve_private_namespaces_owner = "bob"
 ```
 
 ## Cache
@@ -459,6 +526,8 @@ the hash check stays in force.
 ```toml
 [policy]
 allow_malware_release = true
+allow_malware_release_reason = "the feed reports false positives for our build tools"
+allow_malware_release_owner = "alice"
 
 [[malware_releases]]
 mirror = "pypi"
@@ -549,10 +618,13 @@ Agreed settings.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
-| `feed.max_age` | duration | the value in `docs/concepts/03-security-defaults.md` | longer than `"0"`; global only | `max_age = "12h"` |
+| `feed.max_age` | duration | `"24h"` ([security defaults](../concepts/03-security-defaults.md#defaults)) | longer than `"0"`; global only | `max_age = "12h"` |
+| `feed.max_archive_size` | size | `"1GiB"` | `"100MB"` or more; global only | `max_archive_size = "2GiB"` |
+| `feed.max_changed_records` | integer | `5000` | `1` to `1000000`; global only | `max_changed_records = 20000` |
 
 With feed data older than `feed.max_age`, a version that the feed does not list is blocked
-(`docs/concepts/04-policy-model.md`).
+(`docs/concepts/04-policy-model.md`). The first update of a package type downloads the archive of all its records
+from the [OSV export](https://google.github.io/osv.dev/data/); later updates fetch the changed records one by one.
 
 ## Updates of mirror
 
@@ -568,19 +640,45 @@ installs it with `mirror update` ([decision 0031](../decisions/0031-updates-are-
 
 ## Settings that open a strict default
 
-Each of these is off by default ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). A change
-to one of them is written to the audit log. Every one is of the class live.
+Each of these is off by default ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md),
+[decision 0044](../decisions/0044-dependencies-outside-the-registry.md),
+[decision 0045](../decisions/0045-file-hosts-of-an-upstream.md)). A change to one of them is written to the
+audit log, and every start writes a `config.start` entry for each one in force, with its value, reason, and owner,
+as it does for each `[[malware_releases]]` entry and for a port with `tls = "off"` or `tls = "proxy"`. A start whose entries cannot be written stops. Every one is of the class
+live.
 
 | Key | Scope | Opens | What follows |
 |---|---|---|---|
-| `mirrors.<name>.pull_without_token` | one mirror | pulls without a token | The audit log names the address in place of a token. mirror warns at every start when the mirror is served on an address that is not loopback. The cache limits and the request limits bound the use of the disk. |
+| `mirrors.<name>.pull_without_token` | one mirror | pulls without a token | The audit log names the address in place of a token, and every start writes an audit log entry with the reason and the owner. mirror warns at every start when the mirror is served on an address that is not loopback. The cache limits and the request limits bound the use of the disk. |
 | `mirrors.<name>.upstream_private_host`, `mirrors.<name>.upstream_ca_file` | one mirror | one named upstream host on a private address | an audit log entry |
 | `mirrors.<name>.upstream_plain_http` | one mirror | plain HTTP to that named host | A warning at every start and an audit log entry. Someone in that network can change the metadata that carries the hashes, so the first hash record of a version can be wrong. |
+| `mirrors.<name>.upstream_file_hosts` | one mirror | files that the metadata names on the listed hosts | an audit log entry. The hash checks stay in force for these files. |
 | `oidc.private_host`, `oidc.ca_file` | the installation | the identity provider on a private address | an audit log entry |
-| `policy.serve_private_namespaces` | one mirror | a private namespace, on the one mirror that serves it | needs `policy.reason`; an audit log entry |
+| `policy.serve_private_namespaces` | one mirror | a private namespace, on the one mirror that serves it | an audit log entry |
 | `policy.allow_malware_release`, `[[malware_releases]]` | the switch: the installation; an entry: one exact version on one mirror | a version that the feed reports as malware | an alert for each release; the entry needs an owner, a reason, and an end |
-| `policy.dry_run_until` with the value `"never"` | global, package type, or mirror | a dry run without an end | needs `policy.reason`; an audit log entry |
+| `policy.dry_run_until` with the value `"never"` | global, package type, or mirror | a dry run without an end | an audit log entry |
 | `policy.approve_own_request` | the installation | the approval of an own request for an exemption | an alert for each such approval |
+| `policy.external_sources` | one mirror of the type `npm` or `cargo` | versions with a dependency from outside the registry | needs `policy.external_sources_reason` and `policy.external_sources_owner`; an audit log entry. Those dependencies reach the client without the cooldown, the hash check, and the malware check |
+
+Each key in the first column has its own reason and owner, in two keys next to it in the same table:
+`<key>_reason` and `<key>_owner`. The pair is required when the key opens the default and refused otherwise. A pair
+belongs to one key at one place: two opened keys of one table never share a text, and a key opened at the global
+level and for a mirror has a pair at each. For `upstream_ca_file` and `oidc.ca_file` the pair of the host key counts.
+An entry of `[[malware_releases]]` has its own `owner` and `reason` already.
+
+| Key | Type | Default | Allowed values | Example |
+|---|---|---|---|---|
+| `<key>_reason` | string | not set | text; it goes into the audit log and onto the page `security-defaults` | `pull_without_token_reason = "public docs build on the lab network"` |
+| `<key>_owner` | string | not set | the person who answers for the opened default | `pull_without_token_owner = "bob"` |
+
+```toml
+[mirrors.npm-docs]
+type = "npm"
+upstream = "https://registry.npmjs.org/"
+pull_without_token = true
+pull_without_token_reason = "public docs build on the lab network"
+pull_without_token_owner = "bob"
+```
 
 ## Rules without a key
 
@@ -609,6 +707,7 @@ built-in default as a comment. A value that is set here is read-only in the admi
 # A commented line with a key shows the built-in default. Remove the "#" to set the value in this file.
 # A value set in this file is read-only in the admin web UI. A value not set here can be changed there.
 # Lines and blocks marked "example" have no default.
+# A key that opens a strict default needs its own <key>_reason and <key>_owner next to it.
 # Check a changed file with "mirror config check" and apply it with "mirror config reload".
 
 version = 1
@@ -733,8 +832,15 @@ version = 1
 # [mirrors.npmjs]
 # type = "npm"
 # upstream = "https://registry.npmjs.org/"
-# To let clients fetch from a mirror without a token, add "pull_without_token = true" to its table.
+# To let clients fetch from a mirror without a token, add "pull_without_token = true" to its table, with
+# pull_without_token_reason and pull_without_token_owner.
 # mirror then warns at every start when the mirror is served on an address that is not loopback.
+#
+# A PyPI mirror names the simple index, the URL that pip takes as --index-url, not the root of the host.
+# example:
+# [mirrors.pypi]
+# type = "pypi"
+# upstream = "https://pypi.org/simple/"
 #
 # A mirror for an upstream inside the network that needs a login. The secret is a reference, never the value.
 # upstream_private_host names the one host that mirror may reach at a private address.
@@ -744,6 +850,8 @@ version = 1
 # type = "npm"
 # upstream = "https://npm.example.com/"
 # upstream_private_host = "npm.example.com"
+# upstream_private_host_reason = "our own registry inside the network"
+# upstream_private_host_owner = "bob"
 # upstream_ca_file = "/etc/mirror/tls/internal-ca.crt"
 # upstream_auth = "bearer"
 # upstream_secret = "file:/etc/mirror/secrets/npm-internal"
@@ -752,7 +860,8 @@ version = 1
 # example:
 # [mirrors.npm-internal.policy]
 # serve_private_namespaces = ["@example-corp/*"]
-# reason = "our own packages come from the internal registry"
+# serve_private_namespaces_reason = "our own packages come from the internal registry"
+# serve_private_namespaces_owner = "bob"
 
 # Block a package, one version, or every name with a prefix ("example-*") in a mirror or in a package type.
 # example:
@@ -806,8 +915,11 @@ version = 1
 
 # The malware feed. With older feed data, a version that the feed does not list is blocked.
 [feed]
-# max_age: the default is not set yet
-# example: max_age = "12h"
+# max_age = "24h"
+# The first update of a package type downloads its whole archive, at most this large.
+# max_archive_size = "1GiB"
+# An update that finds more changed records than this downloads the archive again.
+# max_changed_records = 5000
 
 # mirror asks once a day whether a new version exists and reports it. It never installs one.
 [update]
