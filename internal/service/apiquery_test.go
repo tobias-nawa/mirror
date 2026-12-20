@@ -4,12 +4,15 @@
 package service
 
 import (
+	"errors"
 	"log/slog"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestParseQuery(t *testing.T) {
@@ -44,6 +47,34 @@ func TestParseQuery(t *testing.T) {
 	}
 	if v, _ := q.Text("name", 64, nil); v != "@s/p" || !q.Has("name") || q.Has("limit") {
 		t.Errorf("name %q", v)
+	}
+}
+
+// TestUnknownParameterEcho: the name of an unknown parameter goes back only when it has the form of a parameter
+// of the API; the detail of a bad value never holds the value.
+func TestUnknownParameterEcho(t *testing.T) {
+	for raw, echo := range map[string]bool{
+		"unknown_name=1":               true,
+		"Unknown=1":                    false,
+		"%3Cscript%3E=1":               false,
+		strings.Repeat("a", 33) + "=1": false,
+		"name%20x=1":                   false,
+		"\u00e9t\u00e9=1":              false,
+		"name=%3Cscript%3E%0a":         true,
+		"name=%ff":                     true,
+		"name=%3Cscript%3E%zz":         true,
+	} {
+		_, err := ParseQuery(raw, "name")
+		var p *Problem
+		if !errors.As(err, &p) || p.Code != ProblemInvalidRequest {
+			t.Fatalf("%q: %v", raw, err)
+		}
+		key, _, _ := strings.Cut(raw, "=")
+		if strings.Contains(p.Detail, "script") || strings.Contains(p.Detail, "%3C") ||
+			strings.Contains(p.Detail, "%ff") || strings.Contains(p.Detail, "\u00e9") ||
+			strings.Contains(p.Detail, key) != echo {
+			t.Errorf("%q: %q", raw, p.Detail)
+		}
 	}
 }
 
@@ -240,6 +271,9 @@ func TestCursorRefused(t *testing.T) {
 		"no id":         encodeCursor(b, "k", ""),
 		"long key":      encodeCursor(b, long, "i"),
 		"trailing":      encodeCursor(b, "k", "i") + "AA",
+		"control key":   encodeCursor(b, "k\n", "i"),
+		"control id":    encodeCursor(b, "k", "i\x7f"),
+		"not UTF-8":     encodeCursor(b, "\xff", "i"),
 		"cut":           good[:len(good)-2],
 	} {
 		if _, err := decodeCursor(c, b); codeOf(err) != ProblemInvalidRequest {
@@ -263,8 +297,10 @@ func TestSortKeys(t *testing.T) {
 }
 
 // FuzzParseQuery reads any query without a panic; every value it returns is UTF-8 without control characters.
+// FuzzParseQuery reads any query without a panic. A query it accepts has known names only, each once, and every
+// value is text that url.PathUnescape gives too, with "+" kept as a plus sign.
 func FuzzParseQuery(f *testing.F) {
-	for _, s := range []string{"a=1&b=2", "a=%41", "a=v1+x", "a=%", "a", "b=1&b=2", "a=%c3%a9"} {
+	for _, s := range []string{"a=1&b=2", "a=%41", "a=v1+x", "a=%", "a", "b=1&b=2", "a=%c3%a9", "a=1&a=2", "c=1"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
@@ -272,15 +308,31 @@ func FuzzParseQuery(f *testing.F) {
 		if err != nil {
 			return
 		}
+		seen := map[string]bool{}
+		for part := range strings.SplitSeq(raw, "&") {
+			if raw == "" {
+				break
+			}
+			k, v, _ := strings.Cut(part, "=")
+			key, kerr := url.PathUnescape(k)
+			val, verr := url.PathUnescape(v)
+			if kerr != nil || verr != nil || (key != "a" && key != "b") || seen[key] || q.v[key] != val {
+				t.Fatalf("%q: %q=%q gave %q", raw, key, val, q.v[key])
+			}
+			seen[key] = true
+		}
+		if len(seen) != len(q.v) {
+			t.Errorf("%q: %d values for %d names", raw, len(q.v), len(seen))
+		}
 		for _, v := range q.v {
-			if strings.IndexFunc(v, isControl) >= 0 {
+			if !utf8.ValidString(v) || strings.IndexFunc(v, isControl) >= 0 {
 				t.Errorf("%q gave %q", raw, v)
 			}
 		}
 	})
 }
 
-// FuzzDecodeCursor reads any cursor without a panic; one it accepts encodes back to itself.
+// FuzzDecodeCursor reads any cursor without a panic; one it accepts encodes back to itself and holds text only.
 func FuzzDecodeCursor(f *testing.F) {
 	var b [8]byte
 	f.Add(encodeCursor(b, "00000000000000000001", "x"))
@@ -289,6 +341,9 @@ func FuzzDecodeCursor(f *testing.F) {
 		pos, err := decodeCursor(s, b)
 		if err != nil {
 			return
+		}
+		if !isText(pos.key) || !isText(pos.id) {
+			t.Errorf("%q decodes to %+v", s, pos)
 		}
 		if again := encodeCursor(b, pos.key, pos.id); again != s {
 			t.Errorf("%q decodes to %+v, which encodes to %q", s, pos, again)

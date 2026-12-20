@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -118,13 +119,21 @@ func Serve(w http.ResponseWriter, r *http.Request, c Call, fn func(ctx context.C
 	WriteJSON(w, res.Status, res.Body)
 }
 
-// CookieNames returns the names of the cookies of r; their values are never read.
-func CookieNames(r *http.Request) []string {
-	var out []string
-	for _, c := range r.Cookies() {
-		out = append(out, c.Name)
+// CookieNames returns the names of the cookies in the Cookie headers of r, and whether r has a Cookie header at
+// all; the values are never read. It splits the headers itself: http.Request.Cookies stops after a fixed number
+// of parts and skips a pair it cannot parse, so a check that relies on it can miss a cookie. Every part that is not
+// empty gives the text before its first "=" as a name.
+func CookieNames(r *http.Request) (names []string, present bool) {
+	values := r.Header.Values("Cookie")
+	for _, v := range values {
+		for part := range strings.SplitSeq(v, ";") {
+			name, _, _ := strings.Cut(part, "=")
+			if name = strings.Trim(name, " \t"); name != "" {
+				names = append(names, name)
+			}
+		}
 	}
-	return out
+	return names, len(values) > 0
 }
 
 // TimeText writes t in RFC 3339 in UTC with Z, or "" for the zero time, which omitempty leaves out.

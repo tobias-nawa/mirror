@@ -76,8 +76,9 @@ func (a *api) handler(op string, params []string, fn operation) http.Handler {
 	spec := apihttp.Call{Operation: op, Timeout: admin.CallTimeout, Problem: problemOf, Log: a.log}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		apihttp.Serve(w, r, spec, func(ctx context.Context) (apihttp.Answer, error) {
+			cookies, cookieHeader := apihttp.CookieNames(r)
 			cred := admin.Credentials{Port: admin.AdminPort, Authorization: r.Header.Values("Authorization"),
-				Cookies: apihttp.CookieNames(r)}
+				Cookies: cookies, CookieHeader: cookieHeader}
 			var c call
 			var err error
 			if c.who, err = a.core.Authenticate(ctx, cred); err != nil {

@@ -6,6 +6,9 @@ package service
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 )
@@ -45,14 +48,16 @@ type jobs struct {
 	order   []string // ids, the oldest first
 	running map[string]string
 	now     func() time.Time
+	log     *slog.Logger
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 }
 
-func newJobs(now func() time.Time) *jobs {
+func newJobs(now func() time.Time, log *slog.Logger) *jobs {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &jobs{byID: map[string]*Job{}, running: map[string]string{}, now: now, ctx: ctx, cancel: cancel}
+	return &jobs{byID: map[string]*Job{}, running: map[string]string{}, now: now, log: log, ctx: ctx,
+		cancel: cancel}
 }
 
 // errJobRunning returns job-running with the id of the running job of the kind; path makes its path.
@@ -83,7 +88,7 @@ func (j *jobs) start(kind, by string, path func(id string) string, fn func(ctx c
 	j.order = append(j.order, id)
 	j.running[kind] = id
 	j.wg.Go(func() {
-		result, err := fn(j.ctx)
+		result, err := j.run(fn)
 		j.mu.Lock()
 		defer j.mu.Unlock()
 		delete(j.running, kind)
@@ -96,6 +101,22 @@ func (j *jobs) start(kind, by string, path func(id string) string, fn func(ctx c
 	})
 	return *job, nil
 }
+
+// run calls fn and turns a panic into a failed job: a job runs outside any request, so nothing else would recover
+// it, and a panic would stop the node. Only the stack is logged; the panic value may hold text from a client or
+// an upstream.
+func (j *jobs) run(fn func(ctx context.Context) (any, error)) (result any, err error) {
+	defer func() {
+		if recover() != nil {
+			j.log.Error("an API job panicked; it is marked failed", "stack", string(debug.Stack()))
+			result, err = nil, errJobPanic
+		}
+	}()
+	return fn(j.ctx)
+}
+
+// errJobPanic is the error of a job that panicked.
+var errJobPanic = errors.New("the job panicked")
 
 // get returns the job with id as it is now, or false when this node has no such job.
 func (j *jobs) get(id string) (Job, bool) {

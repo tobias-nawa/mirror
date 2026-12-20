@@ -128,6 +128,8 @@ func TestLockoutWindow(t *testing.T) {
 }
 
 // TestLockoutTable keeps at most 10,000 addresses and drops the one that failed longest ago.
+// TestLockoutTable: a full table drops an address that is not locked first, so a flood of single failures from
+// many addresses does not free a locked one; it drops a lock only when it has ended or every entry is locked.
 func TestLockoutTable(t *testing.T) {
 	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 	l := newLockout()
@@ -136,20 +138,51 @@ func TestLockoutTable(t *testing.T) {
 		l.fail(first, now)
 	}
 	addr := first
-	for range maxLockEntries - 1 {
+	for range 2 * maxLockEntries {
 		addr = addr.Next()
 		l.fail(addr, now)
 	}
-	// The first address failed again, so the second is now the oldest.
-	l.fail(first, now)
-	l.fail(addr.Next(), now)
-	if l.order.Len() != maxLockEntries || len(l.m) != maxLockEntries {
-		t.Fatalf("%d entries", l.order.Len())
-	}
-	if _, ok := l.m[lockKey(first.Next())]; ok {
-		t.Error("the oldest entry was kept")
+	if len(l.m) != maxLockEntries || l.open.Len()+l.held.Len() != maxLockEntries {
+		t.Fatalf("%d entries", len(l.m))
 	}
 	if l.locked(first, now) == 0 {
-		t.Error("the locked address was dropped")
+		t.Fatal("a flood of single failures freed the locked address")
+	}
+	if _, ok := l.m[lockKey(first.Next())]; ok {
+		t.Error("the oldest open entry was kept")
+	}
+	// The last address of the flood is the newest open entry and stays.
+	if _, ok := l.m[lockKey(addr)]; !ok {
+		t.Error("the newest open entry was dropped")
+	}
+	// A lock that has ended goes before an open address.
+	later := now.Add(lockTime)
+	l.fail(addr.Next(), later)
+	if _, ok := l.m[lockKey(first)]; ok {
+		t.Error("the ended lock was kept")
+	}
+}
+
+// TestLockoutAllLocked: when every entry is locked, the lock that ends first is dropped.
+func TestLockoutAllLocked(t *testing.T) {
+	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	l := newLockout()
+	addr := netip.MustParseAddr("198.18.0.0")
+	first := addr
+	for i := range maxLockEntries + 1 {
+		at := now.Add(time.Duration(i) * time.Microsecond)
+		for range failLimit {
+			l.fail(addr, at)
+		}
+		addr = addr.Next()
+	}
+	if len(l.m) != maxLockEntries || l.open.Len() != 0 {
+		t.Fatalf("%d entries, %d open", len(l.m), l.open.Len())
+	}
+	if _, ok := l.m[lockKey(first)]; ok {
+		t.Error("the lock that ends first was kept")
+	}
+	if l.locked(first.Next(), now) == 0 {
+		t.Error("the second lock was dropped")
 	}
 }

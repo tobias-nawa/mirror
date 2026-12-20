@@ -50,29 +50,43 @@ func ParseQuery(raw string, known ...string) (Query, error) {
 	}
 	for _, part := range strings.Split(raw, "&") {
 		k, v, ok := strings.Cut(part, "=")
-		key, kerr := unescape(k)
-		if !ok || kerr != nil || key == "" {
+		key, bad := unescape(k)
+		if !ok || bad != "" || key == "" {
 			return Query{}, NewProblem(ProblemInvalidRequest, "the query has a part that is not name=value; "+
 				"write each parameter once as name=value")
 		}
 		if !slices.Contains(known, key) {
+			// The name goes back to the client only when it has the form of a parameter of the API.
+			if !paramName.MatchString(key) {
+				return Query{}, NewProblem(ProblemInvalidRequest, "the query has a parameter that is not known for "+
+					"this operation; check the names")
+			}
 			return Query{}, invalid(key, "the parameter is not known for this operation; check its spelling")
 		}
 		if _, dup := q.v[key]; dup {
 			return Query{}, invalid(key, "the parameter is there twice; send it once")
 		}
-		val, err := unescape(v)
-		if err != nil {
-			return Query{}, invalid(key, err.Error())
+		val, bad := unescape(v)
+		if bad != "" {
+			return Query{}, invalid(key, bad)
 		}
 		q.v[key] = val
 	}
 	return q, nil
 }
 
+// paramName is the form of every query parameter of api/openapi.yaml.
+var paramName = regexp.MustCompile(`^[a-z_]{1,32}$`)
+
+// Why a query value is refused; fixed texts, so no text of the client goes back in a detail.
+const (
+	msgBadEscape = "a % is not followed by two hex digits"
+	msgNotText   = "the value is not UTF-8 text without control characters"
+)
+
 // unescape decodes the %XX escapes of s. It leaves "+" as it is: form encoding would turn it into a space and
-// change a version such as v2.0.0+incompatible.
-func unescape(s string) (string, error) {
+// change a version such as v2.0.0+incompatible. bad is "" for a value that decodes, and the reason otherwise.
+func unescape(s string) (out, bad string) {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -81,18 +95,21 @@ func unescape(s string) (string, error) {
 			continue
 		}
 		if i+2 >= len(s) || !isHexDigit(s[i+1]) || !isHexDigit(s[i+2]) {
-			return "", NewProblem(ProblemInvalidRequest, "a % is not followed by two hex digits")
+			return "", msgBadEscape
 		}
 		n, _ := strconv.ParseUint(s[i+1:i+3], 16, 8)
 		b.WriteByte(byte(n))
 		i += 2
 	}
-	out := b.String()
-	if !utf8.ValidString(out) || strings.IndexFunc(out, isControl) >= 0 {
-		return "", NewProblem(ProblemInvalidRequest, "the value is not UTF-8 text without control characters")
+	out = b.String()
+	if !isText(out) {
+		return "", msgNotText
 	}
-	return out, nil
+	return out, ""
 }
+
+// isText reports whether s is UTF-8 without control characters.
+func isText(s string) bool { return utf8.ValidString(s) && strings.IndexFunc(s, isControl) < 0 }
 
 func isHexDigit(c byte) bool {
 	return ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
@@ -256,12 +273,19 @@ func decodeCursor(s string, binding [8]byte) (cursorPos, error) {
 	return cursorPos{set: true, key: key, id: id}, nil
 }
 
+// cursorPart reads one length-prefixed text of a cursor. A cursor is not signed: it is a position in a list,
+// bound to the filters and the sort by its binding, which a client can forge like any query value
+// (docs/concepts/08-api.md, "Lists"). So its texts get the same check as a query value.
 func cursorPart(b []byte) (string, []byte, bool) {
 	n, used := binary.Uvarint(b)
 	if used <= 0 || n > maxCursorPart || uint64(len(b)-used) < n {
 		return "", nil, false
 	}
-	return string(b[used : used+int(n)]), b[used+int(n):], true
+	s := string(b[used : used+int(n)])
+	if !isText(s) {
+		return "", nil, false
+	}
+	return s, b[used+int(n):], true
 }
 
 // Page is one page of a list, and the cursor of the next page; Next is empty on the last page.

@@ -65,6 +65,10 @@ func TestRouter(t *testing.T) {
 		"get":             {method: "GET", target: "/api/v1/things", status: 200},
 		"post":            {method: "POST", target: "/api/v1/things", status: 200},
 		"not found":       {method: "GET", target: "/api/v1/nothing", status: 404, code: "not-found"},
+		"double slash":    {method: "GET", target: "/api//v1/things", status: 404, code: "not-found"},
+		"dot":             {method: "GET", target: "/api/v1/./things", status: 404, code: "not-found"},
+		"dot dot":         {method: "POST", target: "/api/v1/x/../things", status: 404, code: "not-found"},
+		"trailing slash":  {method: "GET", target: "/api/v1/things/", status: 404, code: "not-found"},
 		"other method":    {method: "DELETE", target: "/api/v1/things", status: 405, code: "method-not-allowed", allow: "GET, POST"},
 		"head":            {method: "HEAD", target: "/api/v1/things", status: 405, code: "method-not-allowed", allow: "GET, POST"},
 		"unknown method":  {method: "BREW", target: "/api/v1/things", status: 405, code: "method-not-allowed"},
@@ -164,6 +168,15 @@ func TestWriteBodyFailure(t *testing.T) {
 	}
 	if !json.Valid(w.Body.Bytes()) {
 		t.Error("the fixed answer is not JSON")
+	}
+}
+
+func TestCleanPath(t *testing.T) {
+	for in, want := range map[string]string{"": "/", "a": "/a", "/a//b/": "/a/b/", "/a/./b": "/a/b", "/": "/",
+		"/a/../b": "/b"} {
+		if got := cleanPath(in); got != want {
+			t.Errorf("cleanPath(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
