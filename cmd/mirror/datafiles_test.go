@@ -35,7 +35,10 @@ func TestServeSetupCode(t *testing.T) {
 	if info, err := os.Stat(code); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("setup code file: %v, %v", info, err)
 	}
-	_, err = r.n.accounts.CreateUser(context.Background(), auth.LocalActor("test"), auth.NewUser{Name: "alice",
+	// An operator on the host, as the local socket names one: the account and the process.
+	operator := auth.LocalActor("test").From(auth.Origin{Notes: []auth.Note{{Name: "uid", Value: "0"},
+		{Name: "pid", Value: "1"}}})
+	_, err = r.n.accounts.CreateUser(context.Background(), operator, auth.NewUser{Name: "alice",
 		Role: auth.Admin, Password: randomHex()})
 	if err != nil {
 		t.Fatal(err)

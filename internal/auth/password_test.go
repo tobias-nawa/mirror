@@ -176,6 +176,9 @@ func TestCheckName(t *testing.T) {
 		{"line\nbreak", false},
 		{"colon:x", false},
 		{"\u00e4", false},
+		{"mirror_pull_x", false},
+		{"ci-MIRROR_API_1", false},
+		{"mirror_pull", true},
 	} {
 		if err := checkName("user", c.name); (err == nil) != c.ok {
 			t.Errorf("checkName(%q) = %v, want ok %v", c.name, err, c.ok)

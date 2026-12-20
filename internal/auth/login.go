@@ -11,14 +11,15 @@ import (
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
-// Login checks the name and password of a local account or the break-glass admin for a login on port, the user
-// port or the admin port, and returns the person. A wrong name, a wrong password, an OIDC account, a disabled
+// Login checks the name and password of a local account or the break-glass admin for a login from, on the user
+// port or the admin port, and returns the person. from also goes on the audit log entry of a new hash. A wrong name, a wrong password, an OIDC account, a disabled
 // account, and a local account while auth.local_accounts is off all get ErrUnauthenticated after the same work. A
 // hash made with other values than the current ones is made again.
 //
 // TODO(#27): the wait after failed logins and the limit of 100, and the session that the login page starts.
 // TODO(#96): the OIDC login finds or creates its user by issuer and subject and sets the role from the groups.
-func (m *Manager) Login(ctx context.Context, port Port, name, password string) (Person, error) {
+func (m *Manager) Login(ctx context.Context, from Origin, name, password string) (Person, error) {
+	port := from.Port
 	if port != UserPort && port != AdminPort {
 		return Person{}, fmt.Errorf("%w: no login on the %s port", ErrForbidden, port)
 	}
@@ -45,8 +46,10 @@ func (m *Manager) Login(ctx context.Context, port Port, name, password string) (
 	if err != nil {
 		return Person{}, err
 	}
+	// A new hash that cannot be stored with its audit log entry fails the login, as every write without its entry
+	// fails (decision 0027): the login is refused rather than let a password hash change without a record.
 	if rehash {
-		if err := m.rehash(ctx, u, password); err != nil {
+		if err := m.rehash(ctx, PersonActor(p).From(from), u, password); err != nil {
 			return Person{}, err
 		}
 	}
@@ -71,9 +74,9 @@ func loginPerson(u store.User, port Port) (Person, error) {
 	return p, nil
 }
 
-// rehash stores a hash of password with the current values. It writes only when the stored hash is still the one
-// that was checked, so a password change at the same time is not undone.
-func (m *Manager) rehash(ctx context.Context, u store.User, password string) error {
+// rehash stores a hash of password with the current values, for by, the user who logs in. It writes only when the
+// stored hash is still the one that was checked, so a password change at the same time is not undone.
+func (m *Manager) rehash(ctx context.Context, by Actor, u store.User, password string) error {
 	hash, err := hashPassword(m.random, password, m.params)
 	if err != nil {
 		return err
@@ -86,7 +89,11 @@ func (m *Manager) rehash(ctx context.Context, u store.User, password string) err
 		if now.PasswordHash != u.PasswordHash {
 			return nil
 		}
-		return a.SetPasswordHash(ctx, u.ID, store.PasswordHash(hash), now.MustChangePassword)
+		if err := a.SetPasswordHash(ctx, u.ID, store.PasswordHash(hash), now.MustChangePassword); err != nil {
+			return err
+		}
+		return m.record(ctx, a, by, KindUserSignInChange, nil, append(userNotes(u.ID, u.Name),
+			Note{Name: "password", Value: "rehashed"})...)
 	})
 }
 
@@ -121,7 +128,12 @@ func (m *Manager) ChangePassword(ctx context.Context, by Actor, current, next st
 		if err := a.SetPasswordHash(ctx, u.ID, store.PasswordHash(hash), false); err != nil {
 			return err
 		}
-		_, err := a.EndSessions(ctx, u.ID)
-		return err
+		n, err := a.EndSessions(ctx, u.ID)
+		if err != nil {
+			return err
+		}
+		return m.record(ctx, a, by, KindUserSignInChange, nil, append(userNotes(u.ID, u.Name),
+			Note{Name: "password", Value: "changed"}, Note{Name: "must_change_password", Value: "false"},
+			sessionsNote(n))...)
 	})
 }

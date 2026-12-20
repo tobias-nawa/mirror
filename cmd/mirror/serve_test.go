@@ -246,7 +246,10 @@ func (r *running) want(url, token string, status int, text string) string {
 // pullToken creates a machine pull token for the mirror npmjs, as the operator on the host does.
 func (r *running) pullToken() string {
 	r.t.Helper()
-	tk, err := r.n.accounts.CreateToken(context.Background(), auth.LocalActor("test"), auth.TokenRequest{
+	// An operator on the host, as the local socket names one: the account and the process.
+	operator := auth.LocalActor("test").From(auth.Origin{Notes: []auth.Note{{Name: "uid", Value: "0"},
+		{Name: "pid", Value: "1"}}})
+	tk, err := r.n.accounts.CreateToken(context.Background(), operator, auth.TokenRequest{
 		Kind: auth.PullToken, Name: "ci", Machine: true, Mirrors: []string{"npmjs"}})
 	if err != nil {
 		r.t.Fatal(err)

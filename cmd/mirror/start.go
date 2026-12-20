@@ -178,7 +178,7 @@ func (n *node) openCore(opts startOptions) error {
 	a := n.settings.Auth
 	n.accounts, err = auth.NewManager(n.st, auth.Settings{LocalAccounts: a.LocalAccounts, TokenExpiry: a.TokenExpiry,
 		TokenMaxExpiry: a.TokenMaxExpiry, TokenRotationOverlap: a.TokenRotationOverlap,
-		PasswordMinLength: a.PasswordMinLength})
+		PasswordMinLength: a.PasswordMinLength}, service.AuthAudit(log))
 	if err != nil {
 		return err
 	}

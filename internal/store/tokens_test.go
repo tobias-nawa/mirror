@@ -220,11 +220,20 @@ func TestTokenMirrors(t *testing.T) {
 	}
 }
 
+// TestTokenAlertsWriteScope checks that the database refuses a token with alerts.write, machine or personal, and
+// keeps nothing of it (decision 0051).
 func TestTokenAlertsWriteScope(t *testing.T) {
 	s := newStore(t)
-	tk := sampleToken("m1", 0, "api", "alerts.write")
-	if err := write(s, func(ctx context.Context, a *Agreed) error { return a.CreateToken(ctx, tk) }); err != nil {
-		t.Errorf("a machine token with alerts.write: %v", err)
+	owner := createUser(t, s, localUser("alice", "admin"))
+	for _, tk := range []Token{sampleToken("m1", 0, "api", "alerts.write"),
+		sampleToken("p1", owner, "api", "status.read", "alerts.write")} {
+		err := write(s, func(ctx context.Context, a *Agreed) error { return a.CreateToken(ctx, tk) })
+		if err == nil || !strings.Contains(err.Error(), "no token holds alerts.write") {
+			t.Errorf("token %s with alerts.write: %v", tk.ID, err)
+		}
+		if _, err := s.Token(context.Background(), tk.ID); !errors.Is(err, ErrNotFound) {
+			t.Errorf("token %s after the refusal: %v, want ErrNotFound", tk.ID, err)
+		}
 	}
 }
 
