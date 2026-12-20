@@ -37,7 +37,7 @@ An alert is a record of a condition that needs a person. Each one has these fiel
 | raised | the time it was raised |
 | last seen | the time the condition was last seen, and the count of events that were folded into the alert |
 | state | `active`; `acknowledged` by a person; or `cleared` when its condition ended, with the time of the end. Who acknowledged and the note are shown only to a security admin or admin in the admin web UI and through the local socket, see [who sees an acknowledgment](#who-sees-an-acknowledgment). |
-| audit entry | the id of the audit log entry of the event that raised it, where there is one |
+| audit entry | the node and the sequence number of the audit log entry of the event that raised it, where there is one; they name the entry on every node (`getAuditEntry`, `docs/concepts/08-api.md`) |
 | message | one line in English: what happened, why, and what to do ([style](../contribute/style.md#error-messages-and-screen-text)). The web UIs build their own text from the kind and the subject, in the language of the user ([decision 0028](../decisions/0028-web-ui-languages.md)). |
 
 - Each raise and each change of severity writes the audit log entry `alert.raise`, each clear `alert.clear`, and each
@@ -121,7 +121,7 @@ Who may acknowledge ([decision 0051](../decisions/0051-alerts-are-acknowledged-b
 
 | Rule | Value |
 |---|---|
-| Tables | `alerts`: `id`, `kind`, `severity`, `scope`, `node`, `subject_key`, `subject`, `count`, `raised_at`, `last_seen_at`, `state`, `ended_at`, `acknowledged_by`, `note`, `raise_entry`. `alert_events`: `alert_id`, `audit_entry`, at most 100 rows per alert. Planned with a migration of the database ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)). |
+| Tables | `alerts`: `id`, `kind`, `severity`, `scope`, `node`, `subject_key`, `subject`, `count`, `raised_at`, `last_seen_at`, `state`, `ended_at`, `acknowledged_by`, `note`, `raise_entry_node`, `raise_entry_seq`. `alert_events`: `alert_id`, `audit_entry_node`, `audit_entry_seq`, at most 100 rows per alert. Node and sequence number name an audit log entry on every node. Planned with a migration of the database ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)). |
 | Which state | a cluster alert and every acknowledgment are agreed state, written by the apply function; a node alert is state of its node ([architecture](06-architecture.md)) |
 | Restart | the alerts survive it. A measured alert is checked again after the start; an alert that needs an acknowledgment ends only with one. |
 | Database unavailable | an alert that mirror cannot write, such as `audit-unavailable` or `auth-unavailable`, is held in memory, logged, shown in the terminal UI, and written with its `alert.raise` entry when the database answers again. The status endpoint and the metrics port show it as long as they can check a token. When the database cannot be read at all, both answer `503` with the code `unavailable`. The failed scrape is then the alert: the rule `MirrorDown` of [the metrics port](#the-metrics-port). |
@@ -291,7 +291,7 @@ The admin API also lists the alerts that ended, newest first, page by page with 
   "alerts": [
     {"id": "a8c41f0e2b77", "kind": "hash-mismatch", "severity": "critical", "scope": "cluster", "state": "active",
      "node": "mirror-1", "needs_ack": true, "count": 2,
-     "raised_at": "2026-12-18T13:58:40Z", "last_seen_at": "2026-12-18T14:01:02Z", "audit_entry": "48213",
+     "raised_at": "2026-12-18T13:58:40Z", "last_seen_at": "2026-12-18T14:01:02Z", "audit_entry": {"node": "mirror-1", "seq": 48213},
      "subject": {"mirror": "npm-main", "type": "npm", "package": "lodash", "version": "4.18.1",
                  "file": "lodash-4.18.1.tgz"},
      "message": "lodash 4.18.1 on npm-main has another hash than its record and stays blocked. Compare the hashes in the audit entry, then ack."}
