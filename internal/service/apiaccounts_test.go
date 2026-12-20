@@ -90,6 +90,11 @@ func TestListUsers(t *testing.T) {
 	if u := p.Items[0]; u.Role != "developer" || u.State != UserEnabled || u.Sessions != 0 || u.CreatedAt.IsZero() {
 		t.Errorf("user %+v", u)
 	}
+}
+
+func TestListUsersRefuses(t *testing.T) {
+	x := newAccountsTest(t)
+	ctx := context.Background()
 	for _, raw := range []string{"role=root", "state=x", "kind=x", "sort=x", "prefix=" + strings.Repeat("a", 301)} {
 		if _, err := x.api.ListUsers(ctx, x.who, query(t, raw, UserListParams)); codeOf(err) != ProblemInvalidRequest {
 			t.Errorf("%.20q: %v", raw, err)
