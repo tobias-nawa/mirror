@@ -34,19 +34,14 @@ func TestQueryFullPage(t *testing.T) {
 	const full = store.MaxAuditPage
 	total := full + 2
 	appendEntries(t, l, total, serve)
-	for _, c := range []struct {
-		name         string
-		cursor       Cursor
-		newest, last int64
-		more         bool
-	}{
-		{"newest page", Cursor{}, int64(total), 3, true},
-		{"older page, exactly full", Cursor{Before: int64(total) - 1}, int64(total) - 2, 1, false},
-		{"older page, not full", Cursor{Before: 3}, 2, 1, false},
-		{"newer page", Cursor{After: 1}, int64(full) + 1, 2, true},
-		{"newer page, exactly full", Cursor{After: 2}, int64(total), 3, false},
+	for _, c := range []pageCase{
+		{"newest page", Filter{}, Cursor{}, int64(total), 3, true},
+		{"older page, exactly full", Filter{}, Cursor{Before: int64(total) - 1}, int64(total) - 2, 1, false},
+		{"older page, not full", Filter{}, Cursor{Before: 3}, 2, 1, false},
+		{"newer page", Filter{}, Cursor{After: 1}, int64(full) + 1, 2, true},
+		{"newer page, exactly full", Filter{}, Cursor{After: 2}, int64(total), 3, false},
 	} {
-		checkPage(t, l, c.name, Filter{}, c.cursor, c.newest, c.last, c.more)
+		c.check(t, l)
 	}
 }
 
@@ -67,22 +62,35 @@ func TestQueryFullPageFiltered(t *testing.T) {
 		return serve(i)
 	})
 	f := Filter{Mirror: "npm-main"}
-	checkPage(t, l, "newest page", f, Cursor{}, int64(full)+1, 2, false)
-	checkPage(t, l, "newer page", f, Cursor{After: 1}, int64(full)+1, 2, false)
+	for _, c := range []pageCase{
+		{"newest page", f, Cursor{}, int64(full) + 1, 2, false},
+		{"newer page", f, Cursor{After: 1}, int64(full) + 1, 2, false},
+	} {
+		c.check(t, l)
+	}
 }
 
-// checkPage queries a full page and checks that it holds the ids newest down to last without a gap, and More.
-func checkPage(t *testing.T, l *Log, name string, f Filter, c Cursor, newest, last int64, more bool) {
+// pageCase is a query of a full page and the page it must return: the ids newest down to last without a gap, and
+// More.
+type pageCase struct {
+	name         string
+	filter       Filter
+	cursor       Cursor
+	newest, last int64
+	more         bool
+}
+
+func (c pageCase) check(t *testing.T, l *Log) {
 	t.Helper()
-	p, err := l.Query(context.Background(), f, c, store.MaxAuditPage)
+	p, err := l.Query(context.Background(), c.filter, c.cursor, store.MaxAuditPage)
 	if err != nil {
-		t.Fatalf("%s: %v", name, err)
+		t.Fatalf("%s: %v", c.name, err)
 	}
 	got := ids(p)
-	if len(got) == 0 || got[0] != newest || got[len(got)-1] != last || int64(len(got)) != newest-last+1 ||
-		p.More != more {
-		t.Errorf("%s: entries %v..., more %v; want %d to %d, more %v", name, got[:min(len(got), 3)], p.More,
-			newest, last, more)
+	if len(got) == 0 || got[0] != c.newest || got[len(got)-1] != c.last || int64(len(got)) != c.newest-c.last+1 ||
+		p.More != c.more {
+		t.Errorf("%s: entries %v..., more %v; want %d to %d, more %v", c.name, got[:min(len(got), 3)], p.More,
+			c.newest, c.last, c.more)
 	}
 }
 
