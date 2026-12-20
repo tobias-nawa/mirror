@@ -34,7 +34,7 @@ func TestRandomFails(t *testing.T) {
 		"ChangePassword":   func() error { return f.m.ChangePassword(f.ctx, dev, strongPassword, strongPassword+"!") },
 		"RotateBreakGlass": func() error { _, err := f.m.RotateBreakGlass(f.ctx, f.root); return err },
 		"ResetPassword":    func() error { return f.m.ResetPassword(f.ctx, f.root, other.ID, strongPassword) },
-		"rehash at login":  func() error { _, err := f.m.Login(f.ctx, UserPort, "dev", strongPassword); return err },
+		"rehash at login":  func() error { _, err := f.m.Login(f.ctx, Origin{Port: UserPort}, "dev", strongPassword); return err },
 	} {
 		if err := fn(); err == nil || !strings.Contains(err.Error(), "no entropy") {
 			t.Errorf("%s: %v, want the error of crypto/rand", name, err)
@@ -59,7 +59,7 @@ func TestDamagedHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.m.Login(f.ctx, UserPort, "dev", strongPassword); !errors.Is(err, errHashFormat) {
+	if _, err := f.m.Login(f.ctx, Origin{Port: UserPort}, "dev", strongPassword); !errors.Is(err, errHashFormat) {
 		t.Errorf("Login with a damaged hash: %v", err)
 	}
 	if err := f.m.ChangePassword(f.ctx, PersonActor(dev), strongPassword, strongPassword+"!"); !errors.Is(err,
@@ -97,7 +97,7 @@ func TestBreakGlassChangesNoPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := f.m.Login(f.ctx, AdminPort, breakGlassName, secret.Reveal())
+	p, err := f.m.Login(f.ctx, Origin{Port: AdminPort}, breakGlassName, secret.Reveal())
 	if err != nil {
 		t.Fatal(err)
 	}

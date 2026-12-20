@@ -301,6 +301,9 @@ func (m *Manager) RotateToken(ctx context.Context, by Actor, id string) (IssuedT
 	if err != nil {
 		return IssuedToken{}, err
 	}
+	if err := heldByNoToken(old); err != nil {
+		return IssuedToken{}, err
+	}
 	switch {
 	case old.OwnerID != 0 && !ownsToken(by, old):
 		return IssuedToken{}, fmt.Errorf("%w: only the owner rotates a personal token; an admin can revoke it",
@@ -355,6 +358,18 @@ func ownerKeepsScopes(ctx context.Context, a *store.Agreed, t store.Token) error
 	for _, s := range t.Scopes {
 		if !role.Has(Scope(s)) {
 			return fmt.Errorf("%w: the role %s no longer grants %s; create a new token", ErrForbidden, role, s)
+		}
+	}
+	return nil
+}
+
+// heldByNoToken refuses the rotation of token t when it holds a scope that no token may hold, such as alerts.write
+// in a row an older build wrote: its successor would carry the scope on, and the database refuses it.
+func heldByNoToken(t store.Token) error {
+	for _, s := range t.Scopes {
+		if personOnly(Scope(s)) {
+			return fmt.Errorf("%w: token %s holds %s, which no token may hold; revoke it and create a new token",
+				ErrForbidden, t.Name, s)
 		}
 	}
 	return nil

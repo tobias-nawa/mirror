@@ -11,14 +11,15 @@ import (
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
-// Login checks the name and password of a local account or the break-glass admin for a login on port, the user
-// port or the admin port, and returns the person. A wrong name, a wrong password, an OIDC account, a disabled
+// Login checks the name and password of a local account or the break-glass admin for a login from, on the user
+// port or the admin port, and returns the person. from also goes on the audit log entry of a new hash. A wrong name, a wrong password, an OIDC account, a disabled
 // account, and a local account while auth.local_accounts is off all get ErrUnauthenticated after the same work. A
 // hash made with other values than the current ones is made again.
 //
 // TODO(#27): the wait after failed logins and the limit of 100, and the session that the login page starts.
 // TODO(#96): the OIDC login finds or creates its user by issuer and subject and sets the role from the groups.
-func (m *Manager) Login(ctx context.Context, port Port, name, password string) (Person, error) {
+func (m *Manager) Login(ctx context.Context, from Origin, name, password string) (Person, error) {
+	port := from.Port
 	if port != UserPort && port != AdminPort {
 		return Person{}, fmt.Errorf("%w: no login on the %s port", ErrForbidden, port)
 	}
@@ -45,8 +46,10 @@ func (m *Manager) Login(ctx context.Context, port Port, name, password string) (
 	if err != nil {
 		return Person{}, err
 	}
+	// A new hash that cannot be stored with its audit log entry fails the login, as every write without its entry
+	// fails (decision 0027): the login is refused rather than let a password hash change without a record.
 	if rehash {
-		if err := m.rehash(ctx, PersonActor(p).From(Origin{Port: port}), u, password); err != nil {
+		if err := m.rehash(ctx, PersonActor(p).From(from), u, password); err != nil {
 			return Person{}, err
 		}
 	}

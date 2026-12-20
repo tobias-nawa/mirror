@@ -6,6 +6,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -18,6 +19,14 @@ import (
 )
 
 const testPassword = "correct horse battery staple"
+
+// operator is an operator on the host as the local socket names it: the account and the process of the caller.
+func operator(name string, notes ...auth.Note) auth.Actor {
+	if notes == nil {
+		notes = []auth.Note{{Name: "uid", Value: "0"}, {Name: "pid", Value: "77"}}
+	}
+	return auth.LocalActor(name).From(auth.Origin{Notes: notes})
+}
 
 // accounts returns the accounts of st, which write their entries to the audit log of node-1 through AuthAudit.
 func accounts(t *testing.T, st *store.Store) (*auth.Manager, *audit.Log) {
@@ -61,8 +70,7 @@ func TestAuthAuditEntries(t *testing.T) {
 	st, _, _ := openStores(t)
 	m, log := accounts(t, st)
 	ctx := context.Background()
-	origin := []auth.Note{{Name: "uid", Value: "0"}, {Name: "pid", Value: "77"}}
-	root := auth.LocalActor("root").From(auth.Origin{Notes: origin})
+	root := operator("root")
 	id, err := m.CreateUser(ctx, root, auth.NewUser{Name: "alice", Role: auth.Admin, Password: testPassword})
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +141,7 @@ func TestAuthAuditRefusedRollsBack(t *testing.T) {
 	st, _, _ := openStores(t)
 	m, log := accounts(t, st)
 	ctx := context.Background()
-	root := auth.LocalActor("root")
+	root := operator("root")
 	id, err := m.CreateUser(ctx, root, auth.NewUser{Name: "alice", Role: auth.Admin, Password: testPassword})
 	if err != nil {
 		t.Fatal(err)
@@ -143,17 +151,29 @@ func TestAuthAuditRefusedRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	alice := auth.PersonActor(auth.Person{ID: id, Name: "alice", Role: auth.Admin})
+	addr := netip.MustParseAddr("192.0.2.1")
+	uid, sid, pid := auth.Note{Name: "uid", Value: "0"}, auth.Note{Name: "sid", Value: "S-1-5-18"},
+		auth.Note{Name: "pid", Value: "77"}
 	before := len(allEntries(t, log))
 	for _, c := range []struct {
 		name string
 		by   auth.Actor
 		want string
 	}{
-		{"operator name with a control character", auth.LocalActor("ro\x01ot"), "control character"},
-		{"local socket with an address", root.From(auth.Origin{Address: netip.MustParseAddr("192.0.2.1")}),
-			"no client address"},
-		{"person without a port", alice, "names no port"},
-		{"person on the metrics port", alice.From(auth.Origin{Port: auth.MetricsPort}), "metrics port"},
+		{"operator name with a control character", operator("ro\x01ot"), "control character"},
+		{"local socket without origin", auth.LocalActor("root"), "names the pid"},
+		{"local socket without pid", operator("root", uid), "names the pid"},
+		{"local socket without uid or sid", operator("root", pid), "names the pid"},
+		{"local socket with uid and sid", operator("root", uid, sid, pid), "names the pid"},
+		{"local socket with two pids", operator("root", uid, pid, pid), "names the pid"},
+		{"local socket with an address", auth.LocalActor("root").From(auth.Origin{Address: addr,
+			Notes: []auth.Note{uid, pid}}), "no client address"},
+		{"local socket with a port", auth.LocalActor("root").From(auth.Origin{Port: auth.AdminPort,
+			Notes: []auth.Note{uid, pid}}), "no client address and no port"},
+		{"person without an address", alice.From(auth.Origin{Port: auth.AdminPort}), "no client address"},
+		{"person without a port", alice.From(auth.Origin{Address: addr}), "names no port"},
+		{"person on the metrics port", alice.From(auth.Origin{Port: auth.MetricsPort, Address: addr}),
+			"metrics port"},
 	} {
 		_, err := m.CreateToken(ctx, c.by, auth.TokenRequest{Kind: auth.PullToken, Name: "ci", Machine: true})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -181,5 +201,48 @@ func TestAuthKindsAreAuditKinds(t *testing.T) {
 		if !audit.Kind(k).Known() {
 			t.Errorf("auth writes the kind %s, which the audit log does not know", k)
 		}
+	}
+}
+
+// passAudit is an Auditor that writes nothing, to set up a token whose entry the audit log refuses.
+type passAudit struct{}
+
+func (passAudit) Record(context.Context, *store.Agreed, auth.Record) error { return nil }
+
+// TestAuthAuditLaterEntryFails disables a user whose token has a name the audit log refuses, because it has the
+// form of a token. The entry user.disable is appended first; the token.revoke after it fails, and the whole change
+// goes, with the entry already appended.
+func TestAuthAuditLaterEntryFails(t *testing.T) {
+	st, _, _ := openStores(t)
+	m, log := accounts(t, st)
+	ctx := context.Background()
+	root := operator("root")
+	dev, err := m.CreateUser(ctx, root, auth.NewUser{Name: "dev", Role: auth.Developer, Password: testPassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup, err := auth.NewManager(st, auth.DefaultSettings(), passAudit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	devActor := auth.PersonActor(auth.Person{ID: dev, Name: "dev", Role: auth.Developer})
+	tk, err := setup.CreateToken(ctx, devActor, auth.TokenRequest{Kind: auth.PullToken, Name: "mirror_pull_x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(allEntries(t, log))
+	if err := m.SetDisabled(ctx, root, dev, true); !errors.Is(err, audit.ErrSecret) {
+		t.Fatalf("SetDisabled: %v, want the refusal of the token.revoke entry", err)
+	}
+	if n := len(allEntries(t, log)); n != before {
+		t.Errorf("%d entries after the failed change, want %d", n, before)
+	}
+	u, err := st.User(ctx, dev)
+	if err != nil || u.Disabled {
+		t.Errorf("user disabled %v after the failed change, %v", u.Disabled, err)
+	}
+	got, err := st.Token(ctx, tk.ID)
+	if err != nil || !got.RevokedAt.IsZero() {
+		t.Errorf("token revoked at %v after the failed change, %v", got.RevokedAt, err)
 	}
 }

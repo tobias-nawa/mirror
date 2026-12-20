@@ -179,9 +179,10 @@ func TestEveryWriteRecords(t *testing.T) {
 
 	// A login with a hash of older values stores a new hash, as the user who logs in.
 	f.m.params.Time++
-	runStep(t, f, recordStep{name: "Login with a rehash", by: PersonActor(carol).From(Origin{Port: UserPort}),
+	from := Origin{Port: UserPort, Address: netip.MustParseAddr("198.51.100.7")}
+	runStep(t, f, recordStep{name: "Login with a rehash", by: PersonActor(carol).From(from),
 		kinds: []string{KindUserPassword}, op: func() error {
-			_, err := f.m.Login(ctx, UserPort, "carol", strongPassword)
+			_, err := f.m.Login(ctx, from, "carol", strongPassword)
 			return err
 		}, notes: []Note{userNote(carol), {"password", "rehashed"}}})
 }
@@ -322,5 +323,57 @@ func TestOriginIsCopied(t *testing.T) {
 	}
 	if len(RecordKinds()) != 8 {
 		t.Errorf("RecordKinds() = %v", RecordKinds())
+	}
+}
+
+// TestNoOpWritesNothing checks that a call that changes nothing succeeds without a write and without an entry:
+// disabling a disabled user, enabling an enabled one, and setting the role a user has.
+func TestNoOpWritesNothing(t *testing.T) {
+	f := newFixture(t)
+	dev := f.user(t, "dev", Developer)
+	carol := f.user(t, "carol", Reader)
+	admin := PersonActor(f.user(t, "admin", Admin))
+	if err := f.m.SetDisabled(f.ctx, admin, dev.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		op   func() error
+	}{
+		{"disable a disabled user", func() error { return f.m.SetDisabled(f.ctx, admin, dev.ID, true) }},
+		{"same role", func() error { return f.m.SetRole(f.ctx, admin, dev.ID, Developer) }},
+		{"enable an enabled user", func() error { return f.m.SetDisabled(f.ctx, admin, carol.ID, false) }},
+	} {
+		users, tokens := snapshot(t, f.st)
+		f.rec.start(1)
+		if err := c.op(); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if f.rec.calls != 0 {
+			t.Errorf("%s wrote %d entries", c.name, f.rec.calls)
+		}
+		if u, tk := snapshot(t, f.st); !reflect.DeepEqual(u, users) || !reflect.DeepEqual(tk, tokens) {
+			t.Errorf("%s changed the users or tokens", c.name)
+		}
+	}
+}
+
+// TestRotateRefusesPersonOnlyScope checks that a token which holds a scope no token may hold, as a row of an older
+// build can, is not rotated: the successor would carry the scope on. The database refuses to store such a token
+// now, so the check runs on the row as the store returns it.
+func TestRotateRefusesPersonOnlyScope(t *testing.T) {
+	for _, scopes := range [][]string{{"alerts.write"}, {"status.read", "alerts.write"}, {"users.write"}} {
+		err := heldByNoToken(store.Token{Name: "acker", Scopes: scopes})
+		if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "revoke it and create a new token") {
+			t.Errorf("rotate a token with %v: %v", scopes, err)
+		}
+	}
+	if err := heldByNoToken(store.Token{Name: "siem", Scopes: []string{"status.read"}}); err != nil {
+		t.Errorf("rotate a token with status.read: %v", err)
+	}
+	f := newFixture(t)
+	tk := f.token(t, f.root, TokenRequest{Kind: APIToken, Machine: true, Scopes: []Scope{StatusRead}})
+	if _, err := f.m.RotateToken(f.ctx, f.root, tk.ID); err != nil {
+		t.Errorf("rotate a machine token with status.read: %v", err)
 	}
 }

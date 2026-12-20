@@ -18,7 +18,7 @@ import (
 func issue(t *testing.T, m *auth.Manager, req auth.TokenRequest) string {
 	t.Helper()
 	req.Machine = true
-	tk, err := m.CreateToken(context.Background(), auth.LocalActor("root"), req)
+	tk, err := m.CreateToken(context.Background(), operator("root"), req)
 	if err != nil {
 		t.Fatalf("CreateToken %s: %v", req.Name, err)
 	}

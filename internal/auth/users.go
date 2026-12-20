@@ -191,7 +191,7 @@ func (m *Manager) newBreakGlassSecret() (Secret, string, error) {
 
 // SetDisabled disables or enables user id. Disabling revokes every token of the user and ends the user's sessions;
 // enabling restores none of them. It needs users.write. No user enables their own account, and the last enabled
-// admin stays enabled.
+// admin stays enabled. A call that changes nothing writes nothing, also no audit log entry.
 func (m *Manager) SetDisabled(ctx context.Context, by Actor, id int64, disabled bool) error {
 	if err := Allow(by, UsersWrite, ""); err != nil {
 		return err
@@ -209,7 +209,11 @@ func (m *Manager) setDisabled(ctx context.Context, a *store.Agreed, by Actor, id
 	if err != nil {
 		return err
 	}
-	if disabled && u.Role == string(Admin) && !u.Disabled && u.Kind != store.UserBreakGlass {
+	if u.Disabled == disabled {
+		// Nothing changes: a disabled user holds no working token and no session, so there is nothing to write.
+		return nil
+	}
+	if disabled && u.Role == string(Admin) && u.Kind != store.UserBreakGlass {
 		if err := lastAdminCheck(ctx, a, u.Name); err != nil {
 			return err
 		}
@@ -242,7 +246,8 @@ func (m *Manager) setDisabled(ctx context.Context, a *store.Agreed, by Actor, id
 }
 
 // SetRole gives user id a new role and ends the user's sessions. It needs users.write. No user changes their own
-// role; the role of an OIDC user comes from the provider's groups, and the break-glass admin stays admin.
+// role; the role of an OIDC user comes from the provider's groups, and the break-glass admin stays admin. The same
+// role again changes nothing and writes nothing.
 func (m *Manager) SetRole(ctx context.Context, by Actor, id int64, role Role) error {
 	if err := Allow(by, UsersWrite, ""); err != nil {
 		return err
@@ -263,6 +268,9 @@ func (m *Manager) SetRole(ctx context.Context, by Actor, id int64, role Role) er
 			return fmt.Errorf("user %s logs in with OIDC; the role comes from the groups at each login", u.Name)
 		case store.UserBreakGlass:
 			return fmt.Errorf("user %s is the break-glass admin and keeps the role admin", u.Name)
+		}
+		if u.Role == string(role) {
+			return nil
 		}
 		if u.Role == string(Admin) && role != Admin && !u.Disabled {
 			if err := lastAdminCheck(ctx, a, u.Name); err != nil {
