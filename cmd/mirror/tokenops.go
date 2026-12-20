@@ -14,6 +14,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/hostapi"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -189,6 +190,11 @@ func created(tk auth.IssuedToken) hostcall.TokenCreated {
 // rules forbid, get the message of auth, which holds no secret. Any other error is a failure of the server: the
 // log gets its category, never its text, which can carry the arguments of the call.
 func (o tokenOps) refusal(call string, err error) *hostcall.Error {
+	var le *auth.LifetimeError
+	if errors.As(err, &le) {
+		return invalid(fmt.Sprintf("token %s: a lifetime of %s is longer than auth.token_max_expiry, %s", le.Name,
+			config.FormatDuration(le.Lifetime), config.FormatDuration(le.Max)))
+	}
 	if errors.Is(err, auth.ErrInvalid) || errors.Is(err, auth.ErrForbidden) {
 		return invalid(err.Error())
 	}

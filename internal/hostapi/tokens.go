@@ -54,7 +54,9 @@ func TokenCalls(ops TokenOps) map[string]Call {
 			}
 			return one[hostcall.TokenCreated](out)(ops.RotateToken(ctx, req.Caller, args.ID))
 		}},
-		hostcall.CallTokenRevoke: {Run: func(ctx context.Context, req Request, out *Out) (int, *hostcall.Error) {
+		// A revocation destroys a credential: it runs only with the confirmation of the operator.
+		hostcall.CallTokenRevoke: {Confirm: true, Run: func(ctx context.Context, req Request, out *Out) (int,
+			*hostcall.Error) {
 			var args hostcall.TokenIDArgs
 			if err := hostcall.DecodeArgs(req.Args, &args); err != nil {
 				return 0, err

@@ -386,7 +386,7 @@ host, which may create, list, rotate, and revoke machine tokens and list and rev
 | `mirror token create --kind api --name <name> --scope <scope>... [--expires <duration>]` | `token.create` | as above, with `scopes` | as above, with the scopes |
 | `mirror token rotate <id>` | `token.rotate` | the new token on stdout, as `create`. Exit code 1 for a personal token: only its owner rotates it. | `token.rotate`, with both ids |
 | `mirror token list` | `token.list` | one line per token, also expired, revoked, and rotated ones: id, name, kind, owner (`machine` or the user name), created by (`local:<name>`, or for `user:<id>` the user name), scopes, mirrors, created, expires, last used, state (`active`, `expired`, `revoked`, `rotated`) | none |
-| `mirror token revoke <id>` | `token.revoke` | `revoked <id>`; for a token that is revoked already, `revoked <id> on <date>`, exit code 0, and no entry | `token.revoke` |
+| `mirror token revoke <id> [--yes]` | `token.revoke`, with `"confirmed": true` | on a terminal first the question `Revoke token <id>? Builds that use it stop. [y/N]` on stderr, and only `y` goes on; `--yes` skips the question; without a terminal and without `--yes`, exit code 1 and nothing changes. Then `revoked <id>`; for a token that is revoked already, `revoked <id> on <date>`, exit code 0, and no entry | `token.revoke` |
 
 - The list shows a stored `user:<id>` as the current name of that user; the record keeps the id, so a renamed user
   stays the creator. With `--json` the object has both, `created_by` and `created_by_name`, and the other fields
@@ -396,7 +396,9 @@ host, which may create, list, rotate, and revoke machine tokens and list and rev
 - `<duration>` has the form of the config file (`"90d"`, `"12h"`) and must be at most `auth.token_max_expiry`;
   without it the token expires after `auth.token_expiry` ([config reference](../use/config-reference.md)).
 - A mirror that does not exist, an unknown scope, a scope that no token may hold, and a name that breaks the rules of
-  `docs/concepts/05-roles-and-auth.md` are refused with exit code 1 and the value in the message.
+  `docs/concepts/05-roles-and-auth.md` are refused with exit code 1 and the value in the message. A lifetime is
+  named in the form of the config file, such as `400d` or `30h`.
+- A revocation destroys a credential, so the server refuses `token.revoke` without `"confirmed": true`.
 - The token is written once, to stdout, and never to stderr, the log, or the audit log. stdout that is a terminal
   gets the token and a line break; a pipe gets the same.
 

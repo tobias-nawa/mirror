@@ -100,7 +100,7 @@ func TestTokenOddAnswers(t *testing.T) {
 		want string
 	}{
 		{[]string{"rotate", "0123456789abcdef"}, "mirror sent no answer"},
-		{[]string{"revoke", "0123456789abcdef"}, "more than one answer"},
+		{[]string{"revoke", "--yes", "0123456789abcdef"}, "more than one answer"},
 		{[]string{"list"}, "not valid"},
 		{[]string{"create", "--kind", "pull", "--name", "x"}, "a token that is not valid"},
 	} {

@@ -49,7 +49,8 @@ func refusals(path, personal, tok string) []refusal {
 			"cannot hold exemptions.approve"},
 		{"unknown scope", c("--kind", "api", "--name", "x", "--scope", "root"), fail, `unknown scope "root"`},
 		{"no scope", c("--kind", "api", "--name", "x"), fail, "needs at least one scope"},
-		{"too long", c("--kind", "pull", "--name", "x", "--expires", "400d"), fail, "is not allowed"},
+		{"too long", c("--kind", "pull", "--name", "x", "--expires", "400d"), fail,
+			"a lifetime of 400d is longer than auth.token_max_expiry, 365d"},
 		{"form of the lifetime", c("--kind", "pull", "--name", "x", "--expires", "5x"), fail, `--expires "5x"`},
 		{"no lifetime", c("--kind", "pull", "--name", "x", "--expires", "0"), fail, "needs a lifetime"},
 		{"token as name", c("--kind", "pull", "--name", tok), fail, "--name: the value"},
@@ -63,7 +64,7 @@ func refusals(path, personal, tok string) []refusal {
 		{"rotate a bad id", []string{"token", "rotate", "XYZ", "--config", path}, fail, `"XYZ" is not a token id`},
 		{"rotate a personal token", []string{"token", "rotate", personal, "--config", path}, fail,
 			"only the owner rotates a personal token"},
-		{"revoke an unknown id", []string{"token", "revoke", "--config", path, "0123456789abcdef"}, fail,
+		{"revoke an unknown id", []string{"token", "revoke", "--config", path, "--yes", "0123456789abcdef"}, fail,
 			"no token with id"},
 		{"revoke without an id", []string{"token", "revoke", "--config", path}, exitUsage, "give one token id"},
 		{"revoke two ids", []string{"token", "revoke", "a", "b", "--config", path}, exitUsage, "give one token id"},
@@ -84,7 +85,7 @@ func TestTokenRefusals(t *testing.T) {
 	}
 
 	// The operator revokes the personal token, and the list names its owner.
-	if code, out, errOut := cli("token", "revoke", personal, "--config", path); code != exitOK ||
+	if code, out, errOut := cli("token", "revoke", personal, "--config", path, "--yes"); code != exitOK ||
 		out != "revoked "+personal+"\n" {
 		t.Errorf("revoke a personal token = %d %q %q", code, out, errOut)
 	}
@@ -119,7 +120,7 @@ func TestTokenWhileMirrorIsStopped(t *testing.T) {
 	r, path := tokenMirror(t, nil)
 	r.stop()
 	for _, args := range [][]string{{"token", "list"}, {"token", "create", "--kind", "pull", "--name", "x"},
-		{"token", "revoke", "0123456789abcdef"}, {"token", "rotate", "0123456789abcdef"}} {
+		{"token", "revoke", "--yes", "0123456789abcdef"}, {"token", "rotate", "0123456789abcdef"}} {
 		code, out, errOut := cli(append(args, "--config", path)...)
 		if code != hostcall.ExitNotRunning || out != "" || !strings.Contains(errOut, "mirror is not running") {
 			t.Errorf("%v while mirror is stopped = %d, %q, %q", args, code, out, errOut)

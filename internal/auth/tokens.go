@@ -46,6 +46,20 @@ type IssuedToken struct {
 	OldWorksUntil time.Time
 }
 
+// LifetimeError refuses the lifetime of a new token: below 0 or over auth.token_max_expiry. It wraps ErrInvalid. The
+// caller names the durations in the form it shows, such as the form of the config file.
+type LifetimeError struct {
+	Name          string
+	Lifetime, Max time.Duration
+}
+
+func (e *LifetimeError) Error() string {
+	return fmt.Sprintf("token %s: the lifetime is not allowed; it must be up to auth.token_max_expiry", e.Name)
+}
+
+// Unwrap returns ErrInvalid.
+func (e *LifetimeError) Unwrap() error { return ErrInvalid }
+
 // CreateToken creates a token for by. A personal token is created by its owner, a person with a session; a
 // machine token needs tokens.write, which a logged-in admin and an operator on the host have and no token has.
 func (m *Manager) CreateToken(ctx context.Context, by Actor, req TokenRequest) (IssuedToken, error) {
@@ -69,8 +83,7 @@ func (m *Manager) CreateToken(ctx context.Context, by Actor, req TokenRequest) (
 		life = m.set.TokenExpiry
 	}
 	if life < 0 || life > m.set.TokenMaxExpiry {
-		return IssuedToken{}, invalidf("token %s: a lifetime of %s is not allowed; it must be up to %s "+
-			"(auth.token_max_expiry)", req.Name, life, m.set.TokenMaxExpiry)
+		return IssuedToken{}, &LifetimeError{Name: req.Name, Lifetime: life, Max: m.set.TokenMaxExpiry}
 	}
 	t := store.Token{Kind: string(req.Kind), Name: req.Name, OwnerID: owner.ID, Scopes: scopeNames(scopes),
 		Mirrors: mirrors, CreatedBy: by.Name()}

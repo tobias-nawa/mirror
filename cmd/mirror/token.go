@@ -52,7 +52,8 @@ Commands:
             create a machine token; the token goes to stdout, once
   list [--json]      every token with its state; never a token value
   rotate <id>        create the successor of a machine token; the old one works for auth.token_rotation_overlap
-  revoke <id>        revoke a token from the next request on
+  revoke <id> [--yes]
+            revoke a token from the next request on; asks first, and needs --yes without a terminal
 
 <duration> has the form of the config file, such as 90d or 12h. Exit code 5: mirror is not running.
 `)
@@ -89,7 +90,7 @@ func tokenCreate(args []string, stdout, stderr io.Writer) int {
 	}
 	a.Scopes, a.Mirrors = scopes, mirrors
 	return tokenCall(*file, stderr, func(ctx context.Context, c *hostcall.Client) int {
-		got, code := callOne[hostcall.TokenCreated](ctx, c, hostcall.CallTokenCreate, a, stderr)
+		got, code := callOne[hostcall.TokenCreated](ctx, c, hostcall.CallTokenCreate, a, false, stderr)
 		if code != exitOK {
 			return code
 		}
@@ -98,13 +99,14 @@ func tokenCreate(args []string, stdout, stderr io.Writer) int {
 }
 
 func tokenRotate(args []string, stdout, stderr io.Writer) int {
-	id, file, code := tokenIDCommand("rotate", args, stderr)
+	set, path := tokenFlags("rotate", stderr)
+	id, file, code := tokenIDCommand("rotate", set, path, args, stderr)
 	if code >= 0 {
 		return code
 	}
 	return tokenCall(file, stderr, func(ctx context.Context, c *hostcall.Client) int {
 		got, code := callOne[hostcall.TokenCreated](ctx, c, hostcall.CallTokenRotate, hostcall.TokenIDArgs{ID: id},
-			stderr)
+			false, stderr)
 		if code != exitOK {
 			return code
 		}
@@ -112,45 +114,26 @@ func tokenRotate(args []string, stdout, stderr io.Writer) int {
 	})
 }
 
-func tokenRevoke(args []string, stdout, stderr io.Writer) int {
-	id, file, code := tokenIDCommand("revoke", args, stderr)
-	if code >= 0 {
-		return code
-	}
-	return tokenCall(file, stderr, func(ctx context.Context, c *hostcall.Client) int {
-		got, code := callOne[hostcall.TokenRevoked](ctx, c, hostcall.CallTokenRevoke, hostcall.TokenIDArgs{ID: id},
-			stderr)
-		if code != exitOK {
-			return code
+// tokenIDCommand reads the arguments of a command that takes one token id, before, between, or after the flags.
+func tokenIDCommand(name string, set *flag.FlagSet, path *string, args []string, stderr io.Writer) (id, file string,
+	code int) {
+	var ids []string
+	for {
+		if code := tokenParse(set, args); code >= 0 {
+			return "", "", code
 		}
-		if got.Already {
-			fmt.Fprintf(stdout, "revoked %s on %s\n", printable(got.ID), got.RevokedAt.UTC().Format(time.RFC3339))
-		} else {
-			fmt.Fprintf(stdout, "revoked %s\n", printable(got.ID))
+		// The flag package stops at the first argument that is not a flag; the flags after it are parsed again.
+		if args = set.Args(); len(args) == 0 {
+			break
 		}
-		return exitOK
-	})
-}
-
-// tokenIDCommand reads the arguments of a command that takes one token id, before or after the flags.
-func tokenIDCommand(name string, args []string, stderr io.Writer) (id, file string, code int) {
-	set, path := tokenFlags(name, stderr)
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		id, args = args[0], args[1:]
+		ids, args = append(ids, args[0]), args[1:]
 	}
-	if code := tokenParse(set, args); code >= 0 {
-		return "", "", code
-	}
-	rest := set.Args()
-	if id == "" && len(rest) == 1 {
-		id, rest = rest[0], nil
-	}
-	if id == "" || len(rest) > 0 {
+	if len(ids) != 1 {
 		// The arguments are not repeated: one of them may be a token pasted by mistake.
 		fmt.Fprintf(stderr, "mirror token %s: give one token id, as mirror token list shows\n", name)
 		return "", "", exitUsage
 	}
-	return id, *path, -1
+	return ids[0], *path, -1
 }
 
 // tokenParse parses the flags and returns the exit code when the command ends here, or -1. The flag package has
@@ -177,12 +160,14 @@ func tokenCall(file string, stderr io.Writer, call func(context.Context, *hostca
 	return call(ctx, c)
 }
 
-// callOne sends one call whose answer is one item, and decodes the item strictly. On failure it prints the reason
+// callOne sends one call whose answer is one item; confirmed is the answer of the operator to the question of a call
+// that destroys something, and decodes the item strictly. On failure it prints the reason
 // and returns the exit code; the error of the server never holds a token value.
-func callOne[T any](ctx context.Context, c *hostcall.Client, call string, args any, stderr io.Writer) (T, int) {
+func callOne[T any](ctx context.Context, c *hostcall.Client, call string, args any, confirmed bool,
+	stderr io.Writer) (T, int) {
 	var got T
 	items := 0
-	exit, err := c.Call(ctx, call, args, false, func(raw json.RawMessage) error {
+	exit, err := c.Call(ctx, call, args, confirmed, func(raw json.RawMessage) error {
 		if items++; items > 1 {
 			return errors.New("mirror sent more than one answer")
 		}

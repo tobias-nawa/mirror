@@ -166,10 +166,10 @@ func TestTokenCommands(t *testing.T) {
 	want := map[string]string{pullID: "rotated", api.ID: "active", nextID: "active"}
 	checkStates(t, tokenListJSON(t, path), want)
 
-	if out, _ := s.run("revoke", nextID); out != "revoked "+nextID+"\n" {
+	if out, _ := s.run("revoke", "--yes", nextID); out != "revoked "+nextID+"\n" {
 		t.Errorf("revoke = %q", out)
 	}
-	if out, _ := s.run("revoke", nextID); !strings.HasPrefix(out, "revoked "+nextID+" on 20") {
+	if out, _ := s.run("revoke", "--yes", nextID); !strings.HasPrefix(out, "revoked "+nextID+" on 20") {
 		t.Errorf("second revoke = %q", out)
 	}
 	// The revocation also ends the old token, which still worked in the overlap of its rotation.

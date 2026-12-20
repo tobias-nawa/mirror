@@ -67,13 +67,16 @@ func TestTokenCalls(t *testing.T) {
 		{"rotate", hostcall.CallTokenRotate, `{"id":"0a0a0a0a0a0a0a0a"}`, nil, 1, "", "0a0a0a0a0a0a0a0a"},
 		{"rotate with a number", hostcall.CallTokenRotate, `{"id":7}`, nil, 0, hostcall.CodeBadRequest, ""},
 		{"revoke", hostcall.CallTokenRevoke, `{"id":"0c0c0c0c0c0c0c0c"}`, nil, 1, "", "0c0c0c0c0c0c0c0c"},
+		{"revoke unconfirmed", hostcall.CallTokenRevoke, `{"id":"0c0c0c0c0c0c0c0c"}`, nil, 0,
+			hostcall.CodeBadRequest, ""},
 		{"revoke refused", hostcall.CallTokenRevoke, `{"id":"0c"}`, refused, 0, hostcall.CodeInvalid, ""},
 		{"revoke with an unknown field", hostcall.CallTokenRevoke, `{"id":"0c","all":1}`, nil, 0, hostcall.CodeBadRequest, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ops := &fakeTokens{err: c.err}
 			h := &Handler{Version: version, Calls: TokenCalls(ops)}
-			r := hostcall.Request{Protocol: hostcall.Protocol, Version: version, Call: c.call}
+			r := hostcall.Request{Protocol: hostcall.Protocol, Version: version, Call: c.call,
+				Confirmed: !strings.HasSuffix(c.name, "unconfirmed")}
 			if c.args != "" {
 				r.Args = json.RawMessage(c.args)
 			}

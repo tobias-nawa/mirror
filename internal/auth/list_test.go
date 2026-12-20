@@ -5,6 +5,7 @@ package auth
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,6 +111,13 @@ func TestInvalidInput(t *testing.T) {
 		if _, err := f.m.CreateToken(f.ctx, f.root, req); !errors.Is(err, ErrInvalid) || errors.Is(err, ErrForbidden) {
 			t.Errorf("%s: %v, want ErrInvalid", name, err)
 		}
+	}
+	var le *LifetimeError
+	_, err := f.m.CreateToken(f.ctx, f.root, TokenRequest{Kind: PullToken, Machine: true, Name: "x",
+		Lifetime: 400 * day})
+	if !errors.As(err, &le) || le.Lifetime != 400*day || le.Max != 365*day || le.Name != "x" ||
+		strings.Contains(err.Error(), "h0m0s") {
+		t.Errorf("a lifetime over the limit: %v", err)
 	}
 	tk := f.token(t, f.root, TokenRequest{Kind: PullToken, Machine: true, Lifetime: day})
 	f.clock.advance(2 * day)
