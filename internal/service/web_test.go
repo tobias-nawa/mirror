@@ -306,3 +306,47 @@ func TestWebDatabaseDown(t *testing.T) {
 		t.Error("a login the database could not check counted as a failure")
 	}
 }
+
+func TestCookieValue(t *testing.T) {
+	const name = "__Host-mirror_user"
+	for _, c := range []struct {
+		lines []string
+		want  string
+		ok    bool
+	}{
+		{[]string{name + "=abc"}, "abc", true},
+		{[]string{"a=1; " + name + "=abc ; b=2"}, "abc", true},
+		{[]string{"a=1", name + "=abc"}, "abc", true},
+		{[]string{";;" + name + "=abc;"}, "abc", true},
+		{nil, "", false},
+		{[]string{"a=1"}, "", false},
+		{[]string{name + "=abc; " + name + "=def"}, "", false},
+		{[]string{name + "=abc", name + "=abc"}, "", false},
+		{[]string{name + "=abc; junk"}, "", false},
+		{[]string{name + "=abc; =x"}, "", false},
+		{[]string{strings.Repeat("a=1;", 4000) + name + "=abc"}, "abc", true},
+		{[]string{strings.Repeat("a=1;", 4000) + name + "=abc; " + name + "=def"}, "", false},
+	} {
+		got, ok := cookieValue(c.lines, name)
+		if got != c.want || ok != c.ok {
+			t.Errorf("cookieValue(%.60q) = %q, %v; want %q, %v", c.lines, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// FuzzCookieValue checks that the reading of Cookie header lines never panics, and that a value it returns is a
+// value of the name in the lines.
+func FuzzCookieValue(f *testing.F) {
+	for _, s := range []string{"__Host-mirror_user=abc", "a=1; __Host-mirror_user=x", "x; y=", "=;=", ""} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, line string) {
+		v, ok := cookieValue([]string{line}, "__Host-mirror_user")
+		if ok && !strings.Contains(line, "__Host-mirror_user") {
+			t.Fatalf("a value %q from a line without the name", v)
+		}
+		if ok && strings.ContainsAny(v, ";") {
+			t.Fatalf("value %q holds a separator", v)
+		}
+	})
+}

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/auth"
@@ -119,11 +120,36 @@ func (w *Web) origin(r *http.Request) auth.Origin {
 // sessionID returns the value of the session cookie of the port when r carries exactly one. Two cookies of one
 // name mean that someone else set one, which the __Host- prefix prevents and plain HTTP does not; neither is used.
 func (w *Web) sessionID(r *http.Request) (string, bool) {
-	cs := r.CookiesNamed(w.cookie)
-	if len(cs) != 1 {
+	return cookieValue(r.Header.Values("Cookie"), w.cookie)
+}
+
+// cookieValue returns the value of the cookie name in the Cookie header lines when they hold it exactly once and
+// can be read. It splits the lines itself: http.Request.Cookies stops after a fixed number of parts and skips a part
+// it cannot parse, so a second cookie of the name could hide behind them. A part without "=" or with an empty name
+// makes the lines unreadable, and they then name no session.
+func cookieValue(lines []string, name string) (string, bool) {
+	var value string
+	n := 0
+	for _, line := range lines {
+		for part := range strings.SplitSeq(line, ";") {
+			part = strings.Trim(part, " \t")
+			if part == "" {
+				continue
+			}
+			k, v, ok := strings.Cut(part, "=")
+			k = strings.Trim(k, " \t")
+			if !ok || k == "" {
+				return "", false
+			}
+			if k == name {
+				value, n = strings.Trim(v, " \t"), n+1
+			}
+		}
+	}
+	if n != 1 {
 		return "", false
 	}
-	return cs[0].Value, true
+	return value, true
 }
 
 // setCookie sends the session id as the cookie of the port: HttpOnly, SameSite=Strict, Path=/, no Domain, and no
