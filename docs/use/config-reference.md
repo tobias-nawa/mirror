@@ -92,8 +92,9 @@ Start settings of the node: they exist only in the file of that node.
   encrypted; no key turns that off. When `mirror serve` creates the key file is in
   [configuration](../concepts/07-configuration.md#secrets).
 - With `ignore_settings = true`, users and tokens stay in the database and keep working. The admin web UI shows
-  every setting read-only, and the admin API refuses a write to a setting. The ignored values are not deleted. How
-  this key works with more than one node is defined with cluster mode (issue #110).
+  every setting read-only, and the admin API refuses a write to a setting. The ignored values are not deleted. In a
+  cluster the key is an agreed setting, the same on every node
+  ([decision 0056](../decisions/0056-agreed-settings-from-the-files-of-several-nodes.md)).
 - Without it, a value in the database is deleted when the file starts to set the same key
   ([configuration](../concepts/07-configuration.md#which-value-wins)).
 - Migrations run forward only, and a failed backup or a failed migration stops the start
@@ -143,7 +144,9 @@ The TLS mode of a port ([decision 0019](../decisions/0019-tls-on-by-default.md))
   port without a token and without content
   ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)). They have no key.
 - The cluster port, 10477, is closed and has no key. An operator opens it with a command or in the terminal UI
-  ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)); cluster mode is the topic of issue #110.
+  ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)). The keys of cluster mode are listed in
+  [cluster mode](../concepts/10-cluster-mode.md#settings) and come here when it is built. In a cluster the server
+  certificate carries `cluster.name` and the names agreed for the node; `tls.names` is only compared with them.
 - The language of a web UI follows the browser, and a user can choose another one, kept in their user record
   ([languages](../concepts/13-languages.md#how-the-language-is-chosen)). It has no key.
 

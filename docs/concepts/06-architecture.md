@@ -229,7 +229,7 @@ the local socket are in [the second table](#the-other-listeners-and-who-may-dial
 | Listener of the metrics port, 20477 (`metrics.port`, [decision 0038](../decisions/0038-port-numbers-by-first-digit.md)) | `server` | off (`metrics.enabled`). When it is on: always TLS, and every request needs a token with the scope `metrics.read`. | the numbers for a monitoring system ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)). [Alerts and metrics](12-alerts-and-metrics.md) lists the metrics and the alerts. |
 | Listener of the local socket | `server` | on: a Unix domain socket in a folder that only the service user and the members of one named group can open; on Windows a named pipe with the same rights ([decision 0047](../decisions/0047-local-socket-names-the-caller-from-the-kernel.md)). With wider rights mirror refuses to start. | the calls of the command line and the terminal UI ([decision 0034](../decisions/0034-local-socket-for-commands.md)), defined in [operation on the host](11-host-operation.md). |
 | Dialer of the local socket | `hostcall` | | the command line and the terminal UI |
-| Listener and dialer of the cluster port, 10477 | `cluster`, planned | closed. An operator opens it with a command or a key in the terminal UI, without a restart. The change is written to the audit log and raises an alert ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)). | the connections between the nodes of a cluster; issue #110 |
+| Listener and dialer of the cluster port, 10477 | `cluster`, planned | closed. An operator opens it with a command or a key in the terminal UI, without a restart. The change is written to the audit log and raises an alert ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)). | the connections between the nodes of a cluster ([cluster mode](10-cluster-mode.md)) |
 | Dialer to upstreams, the feed, and the OIDC provider | `upstream` | | every connection to a host that is not a node of the cluster |
 
 No other package opens a listener or a dialer (see the gate rules).
@@ -332,13 +332,13 @@ flowchart TD
 - Step 6 is one transaction, so no change exists without its audit log entry: the audit log is a table in the
   database ([decision 0027](../decisions/0027-audit-log-in-the-database.md)).
 - On a single node the change is live for the next request, without a restart. When a change is in force on every
-  node of a cluster is defined with issue #110.
+  node of a cluster is defined in [cluster mode](10-cluster-mode.md#when-a-change-is-in-force-on-every-node).
 
 ## Agreed state and node state
 
 A single node is a cluster of one
 ([decision 0033](../decisions/0033-cluster-with-a-quorum-and-own-consensus-code.md)), so these rules hold on every
-installation. Cluster mode is defined with issue #110.
+installation. [Cluster mode](10-cluster-mode.md) builds on them.
 
 | State | What | Written by |
 |---|---|---|
@@ -434,7 +434,7 @@ The narrow forms:
 | Database | one encrypted SQLite file outside the storage folder, at `database.path` ([decision 0032](../decisions/0032-built-in-database-only.md)) | agreed state and node state, in separate tables (see [Agreed state and node state](#agreed-state-and-node-state)). Settings that are not in the config file: mirrors, policies, lists, exemptions; users, roles, tokens; upstream credentials; hash records; quarantine marks; the applied index; parsed metadata; the list of blobs with size, last use, and pin; feed entries; the node id; the audit log ([decision 0027](../decisions/0027-audit-log-in-the-database.md)) | `store` only |
 | Blob files | the storage folder, `storage.dir` | package files, files that are being downloaded, quarantined files. Files from an upstream that needs credentials are stored encrypted, by `blob`, with a second key file next to the key file of the database ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)). | `blob` only |
 | Config file | a path the operator chooses | settings, and references to secrets, never the secrets | read by `config` at start and at a reload; written only by `mirror config init` |
-| CA key | its own file in `tls.ca_dir`, outside the storage folder, protected like the key file of the database | the private key of the CA of mirror. A client that trusts the CA trusts every certificate this key signs. | `certs` only; created at the first start |
+| CA key | its own file in `tls.ca_dir`, outside the storage folder, protected like the key file of the database | the private key of the CA of mirror. A client that trusts the CA trusts every certificate this key signs. | `certs` only; created at the first start. In a cluster only the voting nodes hold it ([decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md)). |
 | CA certificate | next to the CA key | public: the one file the operator gives to clients. mirror shows its fingerprint at the start. | written by `certs`; `service` gets a copy for the client setup page |
 | Server certificate | memory | issued by `certs` at every start and renewed by it; clients keep the same CA certificate | `certs`, used by `server` |
 | Database backups | next to the database; `docs/concepts/09-storage-and-cache.md` says where | copies of the database from before a migration, encrypted with the same key ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)) | `store` only |
