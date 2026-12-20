@@ -123,7 +123,9 @@ func parseBackupName(base, name string) (backupName, bool) {
 }
 
 func (s *Store) writeBackup(ctx context.Context, target string) error {
-	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", target); err != nil {
+	// The copy reads the whole database under a read lock, and a commit waits for that lock. In the turn of the
+	// writes, the writes of this process wait for the copy in Go, not in the busy timeout of SQLite.
+	if err := s.execWrite(ctx, "VACUUM INTO ?", target); err != nil {
 		return err
 	}
 	// VACUUM INTO does not sync the copy to disk (https://www.sqlite.org/lang_vacuum.html#vacuuminto), and the
