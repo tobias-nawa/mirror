@@ -32,9 +32,10 @@ Planned design: none of this is built yet. Which numbers are settings is in
 - An operator of the host acts through the local socket
   ([decision 0034](../decisions/0034-local-socket-for-commands.md)). The socket carries the same calls as the admin
   API, and also what no token can do: users, tokens, login settings, the first admin. No role is checked: whoever
-  may open the folder of the socket, the service user and the members of one named group, is trusted like the host.
-  The audit log entry names the operating system user where the system reports it. Operation on the host is defined
-  with issue #111.
+  may open the socket, the service user and the members of one named group, is trusted like the host. The audit log
+  entry names the operating system account of the caller, which the kernel reports
+  ([decision 0047](../decisions/0047-local-socket-names-the-caller-from-the-kernel.md)). Operation on the host is defined
+  in [operation on the host](11-host-operation.md).
 - A single node is a cluster of one. With several nodes, "from the next request" and "at once" on this page hold on
   each node once it applied the change. That bound, and the counts that are state of one node (last use of a token,
   idle time of a session, failed logins), are defined with cluster mode (issue #110).
@@ -101,7 +102,10 @@ Where least privilege (LP) and separation of duties (SoD) apply:
   `exemptions.request`, so any other scope does nothing there. On the admin API a token does what its scopes say and
   no more: a token with only those two scopes gets only those two things, also on the admin port.
 - An approval and a release are a person's decision, so a machine token can do neither. A request made with a
-  machine token counts as a request of the admin who created that token.
+  machine token counts as a request of that token: the audit log names the actor `token:<id>`, and the token does
+  what its scopes allow and no more. Its creator is recorded with the token (`created_by`, such as `user:<id>` or
+  `local:<name>`) but lends it no rights: a token created by an admin who is later disabled keeps working until it
+  is revoked or expires.
 
 | Property | Rule | Reason |
 |---|---|---|
