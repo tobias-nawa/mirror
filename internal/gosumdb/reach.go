@@ -22,12 +22,15 @@ const (
 
 // reach is the state of AlertUnavailable on this node. The alert is raised when every lookup that asked the database
 // failed because it could not be reached, for unavailableWindow and at least unavailableMinLookups lookups. It is
-// cleared when lookups reached the database for unavailableWindow and none failed. A lookup answered from the stored
-// answers asks nothing and changes nothing.
+// cleared when lookups reached the database for unavailableWindow and none failed. A failure more than
+// unavailableWindow after the last one starts a new run: hours of silence between failures are no outage. A lookup
+// answered from the stored answers asks nothing and changes nothing.
 type reach struct {
 	mu sync.Mutex
-	// failSince is the time of the first failed lookup of the current run, and fails the number of the run.
+	// failSince is the time of the first failed lookup of the current run, lastFail that of the latest one, and
+	// fails the number of the run.
 	failSince time.Time
+	lastFail  time.Time
 	fails     int
 	// reachedSince is the time of the first lookup that reached the database while the alert is raised, or zero.
 	reachedSince time.Time
@@ -39,10 +42,11 @@ func (r *reach) failed(now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.reachedSince = time.Time{}
-	if r.fails == 0 {
-		r.failSince = now
+	if r.fails == 0 || now.Sub(r.lastFail) > unavailableWindow {
+		r.failSince, r.fails = now, 0
 	}
 	r.fails++
+	r.lastFail = now
 	if r.raised || r.fails < unavailableMinLookups || now.Sub(r.failSince) < unavailableWindow {
 		return false
 	}
@@ -54,7 +58,7 @@ func (r *reach) failed(now time.Time) bool {
 func (r *reach) reached(now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.fails, r.failSince = 0, time.Time{}
+	r.fails, r.failSince, r.lastFail = 0, time.Time{}, time.Time{}
 	if !r.raised {
 		return false
 	}

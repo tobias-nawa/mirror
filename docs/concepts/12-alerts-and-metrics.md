@@ -29,7 +29,7 @@ An alert is a record of a condition that needs a person. Each one has these fiel
 | Field | Content |
 |---|---|
 | id | random, unique in the cluster |
-| kind | stable, kebab-case. Where a reason code of [the policy model](04-policy-model.md) names the same condition, the kind is that code: `hash-mismatch`, `download-mismatch`, `blob-damaged`, `feed-unavailable`, `upstream-unavailable`, `storage-full`, `audit-unavailable`, `auth-unavailable`, `policy-unavailable`, `no-quorum`. |
+| kind | stable, kebab-case. Where a reason code of [the policy model](04-policy-model.md) names the same condition, the kind is that code: `hash-mismatch`, `download-mismatch`, `download-invalid`, `blob-damaged`, `feed-unavailable`, `upstream-unavailable`, `storage-full`, `audit-unavailable`, `auth-unavailable`, `policy-unavailable`, `no-quorum`. |
 | severity | `critical`, `warning`, or `info` |
 | scope | `node`: the condition is on one node. `cluster`: the condition is in the agreed state, and every node shows the alert. |
 | node | the name of the node that raised it |
