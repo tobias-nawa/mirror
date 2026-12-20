@@ -1,0 +1,208 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package service
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/tobias-nawa/mirror/internal/auth"
+)
+
+// sessionCookies are the names of the session cookies of mirror (docs/concepts/05-roles-and-auth.md, "Sessions"):
+// with the __Host- prefix on a port with TLS, without it on a port in plain HTTP mode.
+var sessionCookies = []string{"__Host-mirror_user", "__Host-mirror_admin", "mirror_user", "mirror_admin"}
+
+// Credentials are what an API request carries for the check of its caller.
+type Credentials struct {
+	Port APIPort
+	// Authorization holds the values of every Authorization header of the request.
+	Authorization []string
+	// Cookies holds the names of the cookies of the request; their values are never read.
+	Cookies []string
+	// Weight is the number of requests the call counts as for the token rate; 0 counts as 1.
+	Weight int
+}
+
+// APICaller is an API token that passed Authenticate on one port.
+type APICaller struct {
+	actor auth.Actor
+	port  APIPort
+}
+
+// TokenID is the id of the token; the audit log names the caller as token:<id>.
+func (c APICaller) TokenID() string {
+	t, _ := c.actor.Token()
+	return t.ID
+}
+
+// Messages of the check of the caller. They name no token and nothing the client sent.
+const (
+	msgNoToken      = "the request has no API token; send one in the Authorization header as a bearer token"
+	msgBadToken     = "the API token is not valid: it is unknown, malformed, or wrong; send a valid API token"
+	msgUnreadable   = "the Authorization header cannot be read; send one header with Bearer and the API token"
+	msgPullToken    = "a pull token works only on the repository port; send an API token"
+	msgCheckDown    = "mirror cannot check the token now; retry later, or tell the operator"
+	msgSessionOnAPI = "the request carries a session cookie of mirror; the API takes only tokens, so send the " +
+		"request without cookies"
+)
+
+// Public runs the checks that come before the credential on a route without a token: the lockout of the client
+// address, the session cookie, and setup mode. A token that is sent is not checked.
+func (a *API) Public(ctx context.Context, cred Credentials) error {
+	if err := a.locked(ctx); err != nil {
+		return err
+	}
+	if hasSessionCookie(cred.Cookies) {
+		return NewProblem(ProblemSessionOnAPI, msgSessionOnAPI)
+	}
+	return a.setupMode(ctx)
+}
+
+// Authenticate checks the caller of an API request, in this order: the lockout of the client address, the
+// session cookie, setup mode, the token, the port, and the token rate. Only a credential that fails counts toward
+// the lockout: a request without one does not (docs/concepts/08-api.md, "Limits").
+func (a *API) Authenticate(ctx context.Context, cred Credentials) (APICaller, error) {
+	if err := a.Public(ctx, cred); err != nil {
+		return APICaller{}, err
+	}
+	raw, present, ok := bearerOrBasic(cred.Authorization)
+	switch {
+	case !present:
+		return APICaller{}, NewProblem(ProblemUnauthenticated, msgNoToken)
+	case !ok:
+		return APICaller{}, a.failed(ctx, msgUnreadable)
+	}
+	actor, err := a.accounts.Authenticate(ctx, raw)
+	var ended *auth.EndedError
+	switch {
+	case errors.As(err, &ended):
+		return APICaller{}, a.failed(ctx, ended.Error())
+	case errors.Is(err, auth.ErrUnauthenticated):
+		return APICaller{}, a.failed(ctx, msgBadToken)
+	case err != nil:
+		a.logger.Error("the API token check failed", "cause", authFailure(err))
+		return APICaller{}, NewProblem(ProblemAuthUnavailable, msgCheckDown)
+	}
+	port := auth.UserPort
+	if cred.Port == AdminAPIPort {
+		port = auth.AdminPort
+	}
+	if !auth.TokenUsableOn(actor, port) {
+		return APICaller{}, a.failed(ctx, msgPullToken)
+	}
+	who := APICaller{actor: actor, port: cred.Port}
+	if wait := a.rate.take(who.TokenID(), max(cred.Weight, 1), a.now()); wait > 0 {
+		return APICaller{}, &Problem{Code: ProblemRateLimited, RetryAfter: wait,
+			Detail: "this token made more requests than api.rate_limit allows on this node; wait and send again"}
+	}
+	return who, nil
+}
+
+// locked returns rate-limited while the client address is locked out.
+func (a *API) locked(ctx context.Context) error {
+	if wait := a.lock.locked(clientAddress(ctx), a.now()); wait > 0 {
+		return &Problem{Code: ProblemRateLimited, RetryAfter: wait,
+			Detail: "too many requests from this address had a credential that failed; wait and send again"}
+	}
+	return nil
+}
+
+// failed counts a failed credential of the client address and returns unauthenticated.
+func (a *API) failed(ctx context.Context, msg string) error {
+	a.lock.fail(clientAddress(ctx), a.now())
+	return NewProblem(ProblemUnauthenticated, msg)
+}
+
+// Require returns nil when who holds one of scopes, and forbidden that names them otherwise. A personal token
+// never does more than its owner may do now; a scope that this version does not know grants nothing.
+func (a *API) Require(who APICaller, scopes ...string) error {
+	if _, ok := who.actor.Token(); !ok {
+		return NewProblem(ProblemForbidden, "the caller was not checked by the API")
+	}
+	for _, s := range scopes {
+		if auth.Allow(who.actor, auth.Scope(s), "") == nil {
+			return nil
+		}
+	}
+	if len(scopes) == 0 {
+		return nil
+	}
+	return NewProblem(ProblemForbidden, "this operation needs a token with the scope "+
+		strings.Join(scopes, " or ")+"; use a token that has it")
+}
+
+func hasSessionCookie(names []string) bool {
+	for _, n := range names {
+		if slices.Contains(sessionCookies, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// bearerOrBasic reads the API token from the Authorization headers: a bearer token (RFC 6750, section 2.1) or the
+// password of Basic authentication (RFC 7617), whose user name is not checked. present is false without a header;
+// ok is false for two headers or one that cannot be read. Unlike the repository port, the API takes no bare token.
+func bearerOrBasic(values []string) (token string, present, ok bool) {
+	switch len(values) {
+	case 0:
+		return "", false, false
+	case 1:
+	default:
+		return "", true, false
+	}
+	scheme, cred, found := strings.Cut(values[0], " ")
+	if !found {
+		return "", true, false
+	}
+	cred = strings.Trim(cred, " ")
+	// The scheme is case-insensitive (RFC 9110, section 11.1).
+	switch {
+	case strings.EqualFold(scheme, "Bearer"):
+		return cred, true, cred != "" && isToken68(cred)
+	case strings.EqualFold(scheme, "Basic"):
+		pass, ok := basicPassword(cred)
+		return pass, true, ok
+	}
+	return "", true, false
+}
+
+// isToken68 checks the token68 syntax of RFC 9110, section 11.2: letters, digits, "-._~+/", then "=" for padding.
+func isToken68(s string) bool {
+	body := strings.TrimRight(s, "=")
+	if body == "" {
+		return false
+	}
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		alnum := ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9')
+		if !alnum && strings.IndexByte("-._~+/", c) < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// basicPassword decodes "user:password" and returns the password. RFC 7617, section 2: the user name has no colon,
+// so the first colon ends it, and neither part has a control character.
+func basicPassword(cred string) (string, bool) {
+	raw, err := base64.StdEncoding.DecodeString(cred)
+	if err != nil {
+		return "", false
+	}
+	_, pass, ok := strings.Cut(string(raw), ":")
+	if !ok || pass == "" {
+		return "", false
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < 0x20 || raw[i] == 0x7f {
+			return "", false
+		}
+	}
+	return pass, true
+}

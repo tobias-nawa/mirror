@@ -229,6 +229,11 @@ version = 1
 # port = 20477
 # addresses = ["127.0.0.1"]
 
+# The API of the user port and the admin port: the requests per second that one API token may make on one node.
+# Bursts of five times the rate are allowed; more requests get 429.
+[api]
+# rate_limit = 20
+
 # Policy for every mirror. The same keys can be set per package type and per mirror, and the cooldown per package:
 # tables [types.<type>.policy], [mirrors.<name>.policy], and [mirrors.<name>.packages."<package>".policy].
 [policy]

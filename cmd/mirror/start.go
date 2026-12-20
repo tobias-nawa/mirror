@@ -39,8 +39,11 @@ type node struct {
 	updater  *feedRunner
 	ca       *certs.CA
 	certs    *certs.Server
-	// repository is the handler of the repository port.
+	api      *service.API
+	// repository, user, and admin are the handlers of the three ports.
 	repository http.Handler
+	user       http.Handler
+	admin      http.Handler
 	servers    []*port
 }
 
@@ -209,7 +212,7 @@ func (n *node) openCore(opts startOptions) error {
 		return err
 	}
 	n.repository = repositoryHandler(n.core, ads, n.log)
-	return nil
+	return n.openAPI(log)
 }
 
 // auditOpeners writes a config.start entry for each setting in force that opens a strict default
@@ -273,6 +276,11 @@ func (n *node) shutdown(ctx context.Context) error {
 	if n.core != nil {
 		if err := n.core.Close(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("downloads: %w", err))
+		}
+	}
+	if n.api != nil {
+		if err := n.api.Close(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("jobs: %w", err))
 		}
 	}
 	return errors.Join(append(errs, n.close())...)

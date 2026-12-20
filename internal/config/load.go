@@ -7,7 +7,7 @@ import "time"
 
 // rootKeys are the keys and tables at the top of the file, in the order of docs/use/config-reference.md.
 var rootKeys = []string{
-	"version", "storage", "database", "repository", "user", "admin", "tls", "log", "metrics", "policy", "types",
+	"version", "storage", "database", "repository", "user", "admin", "tls", "log", "metrics", "api", "policy", "types",
 	"mirrors", "cache", "exemptions", "malware_releases", "pins", "oidc", "auth", "feed", "update",
 }
 
@@ -163,6 +163,11 @@ func (r tbl) tlsNames(dst *[]string) {
 }
 
 func (l *loader) agreedSettings(root tbl) {
+	if r, ok := root.sub("api"); ok {
+		r.keys("rate_limit")
+		// 1 to 1000 requests per second: docs/concepts/08-api.md, "Limits".
+		r.integer("rate_limit", 1, 1000, &l.s.API.RateLimit)
+	}
 	l.loadPolicyTable(root, "policy", level{kind: levelGlobal, above: defaultCooldown}, &l.s.Policy)
 	l.loadCacheTable(root, "cache", levelGlobal, &l.s.Cache)
 	l.loadTypes(root)

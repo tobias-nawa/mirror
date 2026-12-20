@@ -24,6 +24,7 @@ type Settings struct {
 	TLS             TLS                      `key:"tls"`
 	Log             Log                      `key:"log"`
 	Metrics         Metrics                  `key:"metrics"`
+	API             API                      `key:"api"`
 	Policy          Policy                   `key:"policy"`
 	Types           map[string]*TypeSettings `key:"types"`
 	Mirrors         map[string]*Mirror       `key:"mirrors"`
@@ -110,6 +111,12 @@ type Metrics struct {
 	Enabled   bool         `key:"enabled"`
 	Port      int          `key:"port"`
 	Addresses []netip.Addr `key:"addresses"`
+}
+
+// API is the table [api]: the one key of the user API and the admin API (docs/concepts/08-api.md, "Limits").
+type API struct {
+	// RateLimit is the requests per second that one API token may make on one node; the burst is five times it.
+	RateLimit int `key:"rate_limit"`
 }
 
 // Policy is a [policy] table at one level. The level decides which keys it may hold. A key that opens a strict

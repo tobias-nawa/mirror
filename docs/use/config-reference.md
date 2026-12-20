@@ -166,7 +166,7 @@ A table of the file holds start settings of the node or agreed settings
 | Kind | Tables |
 |---|---|
 | start setting of the node | `[storage]`, `[database]`, `[repository]`, `[user]`, `[admin]`, `[tls]`, `[log]`, `[metrics]` |
-| agreed setting | `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[malware_releases]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]`, `[update]` |
+| agreed setting | `[api]`, `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[malware_releases]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]`, `[update]` |
 
 | Class | Changed where | In force |
 |---|---|---|
@@ -187,7 +187,7 @@ A table of the file holds start settings of the node or agreed settings
 | `public_url`, `web_ui`, `api` | reload | The routes of a port are built again and replaced as a whole. |
 | `log.level`, `log.format` | reload | |
 | `metrics.enabled`, `metrics.port`, `metrics.addresses` | reload | The metrics listener is opened or closed like every other listener. |
-| `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[malware_releases]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]`, `[update]` | live | |
+| `[api]`, `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[malware_releases]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]`, `[update]` | live | |
 
 `mirror config reload --check` asks the running mirror whether it can reload the file, and changes nothing.
 
@@ -232,14 +232,11 @@ Start settings of the node. The metrics port is for a monitoring system and is o
 
 ## API
 
-Planned: the API and its one key come with the first route of the API (issue #30). Until then the key is not in a
-table of this page, and a file with an `[api]` table does not start.
+An agreed setting. The other limits of the API are fixed ([the API concept](../concepts/08-api.md#limits)).
 
-- `api.rate_limit` will be an agreed setting of the type integer, default `20`, allowed `1` to `1000`: the requests
-  per second that one API token may make on one node. The burst is five times the rate, and more requests get 429
-  `rate-limited`. Example: `rate_limit = 50`.
-
-The other limits of the API are fixed ([the API concept](../concepts/08-api.md#limits)).
+| Key | Type | Default | Allowed values | Example |
+|---|---|---|---|---|
+| `api.rate_limit` | integer | `20` | `1` to `1000`: the requests per second that one API token may make on one node. The burst is five times the rate; more requests get 429 `rate-limited`. A `checkVersions` call counts one request per 100 versions | `rate_limit = 50` |
 
 ## Policy
 
@@ -800,6 +797,11 @@ version = 1
 # enabled = false
 # port = 20477
 # addresses = ["127.0.0.1"]
+
+# The API of the user port and the admin port: the requests per second that one API token may make on one node.
+# Bursts of five times the rate are allowed; more requests get 429.
+[api]
+# rate_limit = 20
 
 # Policy for every mirror. The same keys can be set per package type and per mirror, and the cooldown per package:
 # tables [types.<type>.policy], [mirrors.<name>.policy], and [mirrors.<name>.packages."<package>".policy].
