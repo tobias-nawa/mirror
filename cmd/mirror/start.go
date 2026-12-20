@@ -39,6 +39,9 @@ type node struct {
 	updater  *feedRunner
 	ca       *certs.CA
 	certs    *certs.Server
+	// local is the local socket of the commands; started is the time of the start.
+	local   *server.Local
+	started time.Time
 	// repository is the handler of the repository port.
 	repository http.Handler
 	servers    []*port
@@ -59,7 +62,7 @@ func start(path string, stderr io.Writer, opts startOptions) (*node, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &node{settings: s, log: newLogger(stderr, s.Log)}
+	n := &node{settings: s, log: newLogger(stderr, s.Log), started: time.Now()}
 	if path == "" {
 		n.log.Info("no config file, using the built-in defaults")
 	}
@@ -123,6 +126,11 @@ func (n *node) open(opts startOptions) error {
 	}
 	if err := n.firstStart(); err != nil {
 		return err
+	}
+	if !opts.noLocal {
+		if err := n.openLocal(); err != nil {
+			return err
+		}
 	}
 	if err := n.openPorts(opts.anyPort); err != nil {
 		return err
@@ -284,6 +292,10 @@ func (n *node) shutdown(ctx context.Context) error {
 	}
 	wg.Wait()
 	n.servers = nil
+	// The calls in progress on the local socket may use the core, so the socket closes before it.
+	if err := n.closeLocal(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	if err := n.waitFeed(ctx); err != nil {
 		errs = append(errs, err)
 	}
@@ -295,6 +307,16 @@ func (n *node) shutdown(ctx context.Context) error {
 	return errors.Join(append(errs, n.close())...)
 }
 
+// closeLocal closes the local socket, if open, and lets its calls finish until ctx ends.
+func (n *node) closeLocal(ctx context.Context) error {
+	if n.local == nil {
+		return nil
+	}
+	err := n.local.Close(ctx)
+	n.local = nil
+	return err
+}
+
 // close closes what a start opened, in the reverse order: the ports of a start that failed, the database, and the
 // storage folder.
 func (n *node) close() error {
@@ -304,6 +326,9 @@ func (n *node) close() error {
 		return n.shutdown(ctx)
 	}
 	var errs []error
+	if err := n.closeLocal(context.Background()); err != nil {
+		errs = append(errs, err)
+	}
 	if n.st != nil {
 		errs = append(errs, n.st.Close())
 		n.st = nil

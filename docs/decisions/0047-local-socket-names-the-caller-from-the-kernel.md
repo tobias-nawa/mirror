@@ -67,9 +67,10 @@ service account and without a race on a process id.
 - Windows has a second transport. Its listener lives in `internal/server` and its dialer in `internal/hostcall`, in
   files with the suffix `_windows.go`; the gate that allows one dial with the network `unix` in `internal/hostcall`
   also allows opening the pipe there.
-- `golang.org/x/sys/windows` v0.50.0 has no function for `ImpersonateNamedPipeClient` or `WaitNamedPipe`; mirror
-  calls them from `advapi32.dll` and `kernel32.dll`. Impersonation acts on a thread, so the goroutine is locked to its
-  thread while it reads the account.
+- `golang.org/x/sys/windows` v0.50.0 has no function for `ImpersonateNamedPipeClient`; mirror calls it from
+  `advapi32.dll` with the handle of the pipe as its only argument. Impersonation acts on a thread, so the goroutine is
+  locked to its thread while it reads the account. A client that finds every instance busy tries again every 50
+  milliseconds for up to 5 seconds instead of calling `WaitNamedPipe`.
 - The pipe is opened with `FILE_FLAG_OVERLAPPED`, so `os.NewFile` gives it deadlines (Go 1.25 and later) and a stop
   can end the wait for a client.
 - The details are in `docs/concepts/11-host-operation.md`. Each system gets tests: the account in the entry is the
@@ -77,4 +78,7 @@ service account and without a race on a process id.
 
 ## Status
 
-Accepted.
+Accepted. The client waits for a free instance of the pipe with a retry loop, not with `WaitNamedPipe`:
+`WaitNamedPipe` takes the pipe name as a pointer, and without package `unsafe` the pointer would be passed outside
+the expression of the system call, where Go does not keep its target valid. The loop is in
+`docs/concepts/11-host-operation.md` (Windows).

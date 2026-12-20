@@ -161,6 +161,7 @@ func startServe(t *testing.T, path string, up *fakeRegistry, edit ...func(*start
 	r.cancel = cancel
 	started := make(chan *node, 1)
 	opts := startOptions{feed: notListed{}, upstreams: map[string]service.Doer{"npmjs": up.doer()}, anyPort: true,
+		noLocal: true,
 		started: func(n *node) { started <- n }, feedClient: offline{}}
 	for _, e := range edit {
 		e(&opts)

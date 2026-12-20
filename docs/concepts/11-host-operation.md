@@ -3,8 +3,8 @@
 How the people who run the machine operate mirror on that machine: the commands, the terminal UI, and the local socket
 through which both reach the running mirror.
 
-Planned design: today `mirror serve`, `mirror config`, and `mirror version` exist; the local socket, the other
-commands, and the terminal UI do not. The terms are defined in `docs/concepts/01-overview.md`. Screens are in
+Planned design: today `mirror serve`, `mirror config`, `mirror version`, `mirror status`, and the local socket exist;
+the other commands and the terminal UI do not. The terms are defined in `docs/concepts/01-overview.md`. Screens are in
 `docs/screens/` (see [Screens](#screens)).
 
 ## Who does what
@@ -52,13 +52,12 @@ The serving process stays the only writer of the database, and no network port a
 
 ### Where it lives
 
-The socket lives in the socket folder. Two start settings name the folder and the group. They are planned keys: the
-[config reference](../use/config-reference.md) gets them with the code, and until then the start refuses them as
-unknown keys.
+The socket lives in the socket folder. Start settings name the folder, the group, and on Windows the service; the
+[config reference](../use/config-reference.md#the-local-socket) lists them.
 
-| Planned key | Type | Default | Allowed values | Change takes effect |
+| Key | Type | Default | Allowed values | Change takes effect |
 |---|---|---|---|---|
-| `host.socket_dir` | path | `"mirror-data/run"` below the working directory, as the other default paths | in the file, an absolute path only, so that the server and every command find the same folder whatever their working directory; a relative path is an error of `mirror config check` and stops the start. The installer writes the path of the table below. A folder that holds nothing but the socket; the full path of the socket at most 100 bytes. | restart |
+| `host.socket_dir` | path | not set: `mirror-data/run` below the working directory, as the other default paths | in the file, an absolute path only, so that the server and every command find the same folder whatever their working directory; a relative path is an error of `mirror config check` and stops the start. The installer writes the path of the table below. A folder that holds nothing but the socket and the lock file `mirror.lock`; the full path of the socket at most 100 bytes. | restart |
 | `host.group` | string | not set | the name of a group of the operating system, or its number (Linux and macOS) or SID (Windows). Not set: only the service user can open the socket. | restart |
 | `host.service` | string | `"mirror"` | Windows only: the name of the service, 1 to 64 letters, digits, and `-`. The service runs as `NT SERVICE\<name>`, and every command trusts that account. The installer writes the key when it installs a service under another name. | restart |
 
@@ -94,13 +93,14 @@ and the reason.
 
 | Check | Linux and macOS | Windows |
 |---|---|---|
+| Missing folder | mirror creates the last element of the path with mode 0700; a missing parent stops the start | mirror creates the last element of the path with the owner and the access list of the table above; a missing parent stops the start |
 | Kind | the folder is a folder, not a symbolic link; a `mirror.sock` in it is a socket | the folder is a folder, not a link or a junction; `pipe` in it is a regular file |
 | Owner | the folder belongs to the service user | the folder belongs to the service account |
 | Rights | mirror sets the group to `host.group` and the mode to 0750 (0700 without a group) before it creates the socket, because systemd creates the folder anew at each start; a folder it cannot set stops the start | the access list names no account or group other than those of the table above; mirror does not change an existing list |
 | Group | `host.group` resolves with [`user.LookupGroup`](https://pkg.go.dev/os/user#LookupGroup), or is a number | `host.group` resolves to a SID |
-| Parents | every parent folder up to `/` belongs to `root` or to the service user, and none can be written by group or others; no part of the path is a symbolic link | every parent folder up to the drive belongs to `SYSTEM`, `Administrators`, `TrustedInstaller`, or the service account; no other account has `FILE_DELETE_CHILD`, `WRITE_DAC`, or `WRITE_OWNER` on a parent, or `DELETE` on the socket folder |
+| Parents | every parent folder up to `/` belongs to `root` or to the service user, and none can be written by group or others; no part of the path is a symbolic link | every parent folder up to the drive belongs to `SYSTEM`, `Administrators`, `TrustedInstaller`, or the service account; no other account has `FILE_DELETE_CHILD`, `DELETE`, `WRITE_DAC`, or `WRITE_OWNER` on a parent, or `DELETE` on the socket folder |
 | Path | the socket path is at most 100 bytes: `sun_path` holds 108 bytes on Linux ([unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html)) and 104 on macOS ([sys/un.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/un.h)), each with the closing zero byte | none |
-| Another mirror | a `mirror.sock` exists and a process answers on it. A socket with no process behind it is removed. | the first pipe instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`; a name in use stops the start |
+| Another mirror | mirror takes the lock file `mirror.lock` in the socket folder with `flock` (`LOCK_EX`, `LOCK_NB`) before it looks at an old socket, and holds it until it stops; a lock held by another process stops the start ([flock(2)](https://man7.org/linux/man-pages/man2/flock.2.html)). Then: a `mirror.sock` on which a process answers stops the start; a socket whose connect is refused (`ECONNREFUSED`) is removed; any other connect error counts as a process that answers. | mirror opens the lock file `mirror.lock` with no sharing and holds the handle until it stops; a file opened by another process (`ERROR_SHARING_VIOLATION`) stops the start, before the file `pipe` is written. The first pipe instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`; a name in use stops the start |
 
 A symbolic link in the path stops the start with a message that names the link and its target, so the operator
 can write the target in its place:
@@ -110,7 +110,13 @@ mirror: socket folder /var/run/mirror: /var/run is a symbolic link to /run.
 Set host.socket_dir to a path without links, such as /run/mirror.
 ```
 
-At a stop, mirror removes the socket and, on Windows, the file `pipe`.
+On macOS a file can carry an access list (ACL) that grants rights its mode does not show. mirror cannot read it
+without cgo, so on macOS the checks of the mode do not see such an entry on the socket folder or a parent. The
+installer creates the folders without an access list; `ls -led <folder>` shows one, and `chmod -N <folder>` removes
+it.
+
+At a stop, mirror removes the socket and, on Windows, the file `pipe`, then releases the lock file. The lock file
+stays in the folder: removing it would let a second start lock a new file while the first still holds the old one.
 
 ### Which socket the client trusts
 
@@ -154,6 +160,13 @@ The listener, in `internal/server`:
 
 - It always keeps one free instance that waits for a client. When a client connects, it creates the next instance
   before it serves the connected one, so the name never has no instance and no other process can take it.
+- When 17 instances exist, `CreateNamedPipe` fails with `ERROR_PIPE_BUSY` (the documentation names no code; a test
+  checks it). The client of the 17th instance gets an end frame with the code `busy`. When that client closed its
+  end, or after 1 second, the listener calls `DisconnectNamedPipe` and keeps the instance as the free one. A client
+  that connected and closed before `ConnectNamedPipe` (`ERROR_NO_DATA`) leaves its instance the same way. The
+  listener closes an instance only after a call, while the free instance exists, or at a stop. A disconnected
+  instance takes a client only after the next `ConnectNamedPipe`; a client that comes earlier gets `ERROR_PIPE_BUSY`
+  and tries again.
 - It reads the owner and the access list of every new instance with `GetSecurityInfo`, before it calls
   `ConnectNamedPipe` on that instance. An owner other than the service account, or a list other than the one it set,
   closes every instance, logs the reason, and stops the local socket until the next start.
@@ -171,17 +184,18 @@ The client of the pipe, in `internal/hostcall`:
 1. Reads the pipe name from the file `pipe` in the socket folder. The file is missing: mirror is not running. The
    file cannot be read: the account is not in the group.
 2. Opens the pipe with [CreateFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew),
-   `GENERIC_READ | GENERIC_WRITE`, `OPEN_EXISTING`, `FILE_FLAG_OVERLAPPED`, and
+   the rights `FILE_READ_DATA`, `FILE_WRITE_DATA`, `FILE_READ_ATTRIBUTES`, `READ_CONTROL`, and `SYNCHRONIZE`, which
+   are the rights the pipe gives `host.group`, `OPEN_EXISTING`, `FILE_FLAG_OVERLAPPED`, and
    `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`. The server can then learn the account but cannot act as it
    ([impersonation levels](https://learn.microsoft.com/en-us/windows/win32/secauthz/impersonation-levels)). On
-   `ERROR_PIPE_BUSY`, when all 17 instances are in use, it waits up to 5 seconds with `WaitNamedPipe` and tries
-   once more. A second `ERROR_PIPE_BUSY` or a wait that runs out ends the command with `mirror is busy, try again`
-   and exit code 1, the same as the code `busy`.
+   `ERROR_PIPE_BUSY`, when all 17 instances are in use, it tries again every 50 milliseconds. When 5 seconds have
+   passed without a free instance, the command ends with `mirror is busy, try again` and exit code 1, the same as
+   the code `busy`.
 3. Runs the checks of [Which socket the client trusts](#which-socket-the-client-trusts). A process that created a pipe
    under that name gets no password or token from the command.
 
-`golang.org/x/sys/windows` v0.50.0 has neither `ImpersonateNamedPipeClient` nor `WaitNamedPipe`. mirror loads the
-first from `advapi32.dll` and the second (`WaitNamedPipeW`) from `kernel32.dll` with `windows.NewLazySystemDLL`.
+`golang.org/x/sys/windows` v0.50.0 has no `ImpersonateNamedPipeClient`. mirror loads it from `advapi32.dll` with
+`windows.NewLazySystemDLL`; its only argument is the handle of the pipe.
 
 ### Who is calling
 
@@ -222,8 +236,8 @@ One connection carries one call. The format is internal and changes with the bin
 | Version | the server decodes the frame twice. The first pass reads only `protocol` and `version` and ignores every other field; these two fields keep their name and type in every release. A different value is refused with the code `version-mismatch`, and the message names both versions. This happens after a new binary is installed and before the service restarted. |
 | JSON | the second pass decodes the whole request strictly: an unknown field, a field of the wrong type, and data after the object are refused (`json.Decoder.DisallowUnknownFields`). |
 | Confirmation | a call that destroys something or stops serving runs only with `"confirmed": true`. The command sets it after the question or with `--yes`. |
-| Time | the request must arrive within 5 seconds of the connect. While a call runs, the server sends a frame at least every 5 seconds; a client that gets no frame for 30 seconds ends with exit code 1. A write that the client does not read for 30 seconds closes the connection. |
-| Connections | at most 16 calls at once. Another connect gets an end frame with the code `busy`. On Windows the 17th instance answers with `busy`; a client that finds no free instance waits up to 5 seconds (`WaitNamedPipe`). |
+| Time | the request must arrive within 5 seconds of the connect. While a call runs, the server sends a frame at least every 5 seconds; a client that gets no frame for 30 seconds ends with exit code 1. A write that the client does not read for 30 seconds closes the connection. A stop waits at most 10 seconds for the calls in progress, then closes their connections. |
+| Connections | at most 16 calls at once. Another connect gets an end frame with the code `busy`. On Windows the 17th instance answers with `busy`; a client that finds no free instance tries again every 50 milliseconds for up to 5 seconds. |
 | Secrets | a password travels in the request and a new token in an item frame. The server never logs `args` or an item; its log line names the call, the account, and the result. |
 
 The calls are named after the operations of `service/admin`, such as `token.create`, `token.list`, `token.revoke`,

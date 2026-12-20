@@ -38,6 +38,9 @@ type startOptions struct {
 	upstreams map[string]service.Doer
 	// anyPort lets the system pick the port of every listener, so tests never collide.
 	anyPort bool
+	// noLocal leaves the local socket closed. Tests that do not call it use it: the checks of the socket folder
+	// refuse a temporary folder below /tmp, which every account can write.
+	noLocal bool
 	// started is called once every port listens.
 	started func(*node)
 }
