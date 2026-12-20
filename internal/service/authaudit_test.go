@@ -204,14 +204,25 @@ func TestAuthKindsAreAuditKinds(t *testing.T) {
 	}
 }
 
-// passAudit is an Auditor that writes nothing, to set up a token whose entry the audit log refuses.
-type passAudit struct{}
+// failSecond is the Auditor of the core that refuses the second entry of a change, after the first went to the
+// audit log.
+type failSecond struct {
+	next  auth.Auditor
+	calls int
+}
 
-func (passAudit) Record(context.Context, *store.Agreed, auth.Record) error { return nil }
+var errSecond = errors.New("the second entry cannot be written")
 
-// TestAuthAuditLaterEntryFails disables a user whose token has a name the audit log refuses, because it has the
-// form of a token. The entry user.disable is appended first; the token.revoke after it fails, and the whole change
-// goes, with the entry already appended.
+func (f *failSecond) Record(ctx context.Context, a *store.Agreed, r auth.Record) error {
+	f.calls++
+	if f.calls == 2 {
+		return errSecond
+	}
+	return f.next.Record(ctx, a, r)
+}
+
+// TestAuthAuditLaterEntryFails disables a user with a token: the entry user.disable goes to the audit log first, the
+// token.revoke after it fails, and the whole change goes, with the entry already appended.
 func TestAuthAuditLaterEntryFails(t *testing.T) {
 	st, _, _ := openStores(t)
 	m, log := accounts(t, st)
@@ -221,18 +232,20 @@ func TestAuthAuditLaterEntryFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setup, err := auth.NewManager(st, auth.DefaultSettings(), passAudit{})
+	devActor := auth.PersonActor(auth.Person{ID: dev, Name: "dev", Role: auth.Developer}).From(auth.Origin{
+		Port: auth.UserPort, Address: netip.MustParseAddr("192.0.2.7")})
+	tk, err := m.CreateToken(ctx, devActor, auth.TokenRequest{Kind: auth.PullToken, Name: "laptop"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	devActor := auth.PersonActor(auth.Person{ID: dev, Name: "dev", Role: auth.Developer})
-	tk, err := setup.CreateToken(ctx, devActor, auth.TokenRequest{Kind: auth.PullToken, Name: "mirror_pull_x"})
+	rec := &failSecond{next: AuthAudit(log)}
+	failing, err := auth.NewManager(st, auth.DefaultSettings(), rec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	before := len(allEntries(t, log))
-	if err := m.SetDisabled(ctx, root, dev, true); !errors.Is(err, audit.ErrSecret) {
-		t.Fatalf("SetDisabled: %v, want the refusal of the token.revoke entry", err)
+	if err := failing.SetDisabled(ctx, root, dev, true); !errors.Is(err, errSecond) || rec.calls != 2 {
+		t.Fatalf("SetDisabled: %v after %d entries, want the refusal of the second", err, rec.calls)
 	}
 	if n := len(allEntries(t, log)); n != before {
 		t.Errorf("%d entries after the failed change, want %d", n, before)
