@@ -39,8 +39,8 @@ Planned design: none of this is built yet. Which numbers are settings is in
   ([decision 0047](../decisions/0047-local-socket-names-the-caller-from-the-kernel.md)). Operation on the host is defined
   in [operation on the host](11-host-operation.md).
 - A single node is a cluster of one. With several nodes, "from the next request" and "at once" on this page hold on
-  each node once it applied the change. That bound, and the counts that are state of one node (last use of a token,
-  idle time of a session, failed logins), are defined with cluster mode (issue #110).
+  each node once it applied the change. That bound, the failed logins that the leader counts, and the last uses of
+  sessions that the nodes share are defined in [cluster mode](10-cluster-mode.md#how-clients-reach-the-cluster).
 
 ## Roles and permissions
 
