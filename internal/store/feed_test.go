@@ -136,7 +136,7 @@ func TestFeedRecordsRefused(t *testing.T) {
 	if times, err := s.FeedRecordTimes(ctx, "npm"); err != nil || len(times) != 0 {
 		t.Errorf("a refused record left %v, %v", times, err)
 	}
-	if _, err := s.db.Exec("INSERT INTO feed_records (ecosystem, id, modified) VALUES ('npm', 'MAL-1', 'x')"); err != nil {
+	if _, err := s.db.writable.Exec("INSERT INTO feed_records (ecosystem, id, modified) VALUES ('npm', 'MAL-1', 'x')"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.FeedRecordTimes(ctx, "npm"); err == nil || !strings.Contains(err.Error(), `"x"`) {

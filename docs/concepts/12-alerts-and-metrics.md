@@ -29,7 +29,7 @@ An alert is a record of a condition that needs a person. Each one has these fiel
 | Field | Content |
 |---|---|
 | id | random, unique in the cluster |
-| kind | stable, kebab-case. Where a reason code of [the policy model](04-policy-model.md) names the same condition, the kind is that code: `hash-mismatch`, `download-mismatch`, `blob-damaged`, `feed-unavailable`, `upstream-unavailable`, `storage-full`, `audit-unavailable`, `auth-unavailable`, `policy-unavailable`, `no-quorum`. |
+| kind | stable, kebab-case. Where a reason code of [the policy model](04-policy-model.md) names the same condition, the kind is that code: `hash-mismatch`, `download-mismatch`, `download-invalid`, `blob-damaged`, `feed-unavailable`, `upstream-unavailable`, `storage-full`, `audit-unavailable`, `auth-unavailable`, `policy-unavailable`, `no-quorum`. |
 | severity | `critical`, `warning`, or `info` |
 | scope | `node`: the condition is on one node. `cluster`: the condition is in the agreed state, and every node shows the alert. |
 | node | the name of the node that raised it |
@@ -197,7 +197,7 @@ ends with an acknowledgment.
 |---|---|---|---|---|---|
 | `feed-update-failed` | warning | node | the last update of the feed data of a package type failed; the data stays as it was, and the `feed.update` entry of the audit log has the reason | an update of that type succeeded | no |
 | `feed-record-unreadable` | warning | node | a record of the malware feed does not parse, and mirror blocks every version of the packages it names | the record parses, or the feed no longer lists it | no |
-| `download-invalid` | warning | node | a downloaded file is not a valid archive of its package type, and mirror discarded it. Planned error code: the code refuses such a download with `download-mismatch` today. | a download of the same file was valid, or 24 hours passed without another invalid one | no |
+| `download-invalid` | warning | node | a downloaded file is not a valid archive of its package type, and mirror discarded it. The download is refused with `download-invalid` ([errors](04-policy-model.md#errors-that-are-not-decisions)). | a download of the same file was valid, or 24 hours passed without another invalid one | no |
 | `checksum-database-unavailable` | warning | node | for 5 minutes every lookup in the Go checksum database failed because it could not be reached, with at least 3 lookups; a Go module version without a stored record is blocked with `hash-missing` ([decision 0042](../decisions/0042-go-checksum-database.md)) | lookups reached it for 5 minutes, none failed | no |
 | `upstream-unavailable` | warning | node | for 5 minutes every request of a mirror to its upstream failed as "down" ([stale metadata](09-storage-and-cache.md#stale-metadata-when-an-upstream-is-down)), with at least 3 requests | requests succeeded for 5 minutes, none failed | no |
 | `stale-metadata` | warning | node | a mirror serves metadata past its lifetime under `cache.stale_if_down` | the metadata was fetched again | no |

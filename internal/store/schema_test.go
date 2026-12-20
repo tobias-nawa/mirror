@@ -47,13 +47,13 @@ func TestOpenRefuses(t *testing.T) {
 		{"pending", nil, Options{Version: "test", ManualMigration: true}, ErrMigrationPending,
 			"mirror database migrate"},
 		{"newer", func(t *testing.T, s *Store) {
-			if _, err := s.db.Exec("INSERT INTO schema_migrations VALUES ((SELECT max(version) + 1 FROM " +
+			if _, err := s.db.writable.Exec("INSERT INTO schema_migrations VALUES ((SELECT max(version) + 1 FROM " +
 				"schema_migrations), '" + strings.Repeat("0", 64) + "', 1, 'v9')"); err != nil {
 				t.Fatal(err)
 			}
 		}, testOptions, ErrNewerDatabase, "start the mirror that wrote it"},
 		{"damaged", func(t *testing.T, s *Store) {
-			if _, err := s.db.Exec("DROP TRIGGER hash_records_never_changed; DROP TRIGGER tokens_fixed"); err != nil {
+			if _, err := s.db.writable.Exec("DROP TRIGGER hash_records_never_changed; DROP TRIGGER tokens_fixed"); err != nil {
 				t.Fatal(err)
 			}
 		}, testOptions, ErrSchemaDamaged, "hash_records_never_changed, tokens_fixed are missing"},
@@ -130,7 +130,7 @@ var fixture = []string{
 func fixtureStore(t *testing.T) *Store {
 	t.Helper()
 	s := newStore(t)
-	tx, err := s.db.Begin()
+	tx, err := s.db.writable.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestSchemaConstraints(t *testing.T) {
 	s := fixtureStore(t)
 	for _, c := range constraintCases() {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := s.db.Exec(c.stmt)
+			_, err := s.db.writable.Exec(c.stmt)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("%s: %v, want an error with %q", c.stmt, err, c.want)
 			}
@@ -163,11 +163,11 @@ func TestSchemaConstraints(t *testing.T) {
 // TestLogoutDropsLastSeen deletes a session: its last request on this node goes with it.
 func TestLogoutDropsLastSeen(t *testing.T) {
 	s := fixtureStore(t)
-	if _, err := s.db.Exec("DELETE FROM sessions"); err != nil {
+	if _, err := s.db.writable.Exec("DELETE FROM sessions"); err != nil {
 		t.Fatal(err)
 	}
 	var n int
-	if err := s.db.QueryRow("SELECT count(*) FROM session_last_seen").Scan(&n); err != nil || n != 0 {
+	if err := s.db.writable.QueryRow("SELECT count(*) FROM session_last_seen").Scan(&n); err != nil || n != 0 {
 		t.Errorf("%d rows of session_last_seen after the logout, %v", n, err)
 	}
 }

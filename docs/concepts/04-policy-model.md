@@ -258,6 +258,7 @@ exemption, and no dry run changes them.
 | `upstream-unavailable` | the upstream cannot be reached or does not answer in time, and the cache cannot answer | `docs/concepts/06-architecture.md` |
 | `size-limit` | a response or a file is larger than its size limit | `docs/concepts/09-storage-and-cache.md` |
 | `download-mismatch` | the downloaded bytes differ from the hash in the upstream metadata; the bytes are discarded | `docs/concepts/09-storage-and-cache.md` |
+| `download-invalid` | the downloaded file is not a valid archive of its package type; the bytes are discarded | `docs/concepts/09-storage-and-cache.md` |
 | `blob-damaged` | the bytes of a stored file no longer match its hash; the file goes to quarantine, and mirror fetches it again | `docs/concepts/09-storage-and-cache.md` |
 | `quarantined` | the decision is serve, and the stored file is in quarantine | `docs/concepts/09-storage-and-cache.md` |
 | `storage-full` | the file cannot be written because the disk is full | `docs/concepts/09-storage-and-cache.md` |

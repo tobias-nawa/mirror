@@ -200,7 +200,7 @@ func TestHashRecordTriggers(t *testing.T) {
 			"', 1, NULL, NULL, 1, 'upstream') ON CONFLICT DO UPDATE SET sha256 = excluded.sha256", "never replaced"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := s.db.Exec(c.stmt)
+			_, err := s.db.writable.Exec(c.stmt)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("%s: %v, want %q", c.stmt, err, c.want)
 			}

@@ -47,7 +47,7 @@ func TestArchiveFailure(t *testing.T) {
 		ecosystem.CodeSizeLimit || got.fail.msg != "the archive is over a limit of mirror: entries" {
 		t.Errorf("limit: %+v", got.fail)
 	}
-	if got := archiveFailure(errors.New("not a zip file")); got.fail.code != codeDownloadMismatch {
+	if got := archiveFailure(errors.New("not a zip file")); got.fail.code != codeDownloadInvalid {
 		t.Errorf("not an archive: %+v", got.fail)
 	}
 }
