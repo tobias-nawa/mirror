@@ -60,7 +60,6 @@ func (t loginTry) notes(result string) []Note {
 // other values than the current ones is made again.
 //
 // TODO(#96): the OIDC login finds or creates its user by issuer and subject and sets the role from the groups.
-// TODO(#109): every try of the break-glass admin raises the alert break-glass-login.
 func (m *Manager) Login(ctx context.Context, from Origin, name, password string) (Person, SessionID, error) {
 	t, err := m.beginLogin(ctx, from, name)
 	if err != nil {

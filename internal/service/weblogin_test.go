@@ -5,6 +5,7 @@ package service
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -104,9 +105,12 @@ func TestLoginLockout(t *testing.T) {
 }
 
 // TestBreakGlassForm checks the break-glass form: the secret alone logs in on the admin port, and on the user port
-// it fails like a wrong password.
+// it fails like a wrong password. Every try raises the alert break-glass-login.
 func TestBreakGlassForm(t *testing.T) {
 	e := newWebEnv(t, false)
+	var logged strings.Builder
+	e.user.log = slog.New(slog.NewTextHandler(&logged, nil))
+	e.admin.log = e.user.log
 	secret, err := e.m.CreateBreakGlass(context.Background(), operator("root"))
 	if err != nil {
 		t.Fatal(err)
@@ -119,6 +123,12 @@ func TestBreakGlassForm(t *testing.T) {
 	if rec := serve(e.admin.Login(), webRequest(http.MethodPost, LoginPath, "192.0.2.1", form)); rec.Code !=
 		http.StatusSeeOther {
 		t.Errorf("break-glass on the admin port: %d %q", rec.Code, rec.Body)
+	}
+	e.login(e.user, "192.0.2.1", "dev", testPassword)
+	out := logged.String()
+	if strings.Count(out, "alert=break-glass-login") != 2 || !strings.Contains(out, "port=user result=failed") ||
+		!strings.Contains(out, "port=admin result=ok") || strings.Contains(out, secret.Reveal()) {
+		t.Errorf("alerts:\n%s", out)
 	}
 }
 

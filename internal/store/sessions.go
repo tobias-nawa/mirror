@@ -143,7 +143,7 @@ func (s *Store) SessionSeen(ctx context.Context, sum [32]byte, at time.Time) err
 	if err := checkTime("the last request of a session", at); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO session_last_seen (id_sha256, last_seen_at)
+	err := s.execWrite(ctx, `INSERT INTO session_last_seen (id_sha256, last_seen_at)
 		SELECT id_sha256, ? FROM sessions WHERE id_sha256 = ?
 		ON CONFLICT (id_sha256) DO UPDATE SET last_seen_at = max(last_seen_at, excluded.last_seen_at)`,
 		micros(at), sum[:])

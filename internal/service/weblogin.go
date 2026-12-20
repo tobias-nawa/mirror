@@ -6,6 +6,7 @@ package service
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/auth"
 )
@@ -57,6 +58,9 @@ func (w *Web) Login() http.Handler {
 			name, password = auth.BreakGlassName, secret
 		}
 		_, id, err := w.m.Login(r.Context(), from, name, password)
+		if strings.EqualFold(name, auth.BreakGlassName) {
+			w.breakGlassAlert(err)
+		}
 		if err != nil {
 			w.loginFailed(rw, from, err)
 			return
@@ -68,6 +72,23 @@ func (w *Web) Login() http.Handler {
 			w.log.Error("the sweep of ended sessions failed", "cause", authFailure(err))
 		}
 	})
+}
+
+// codeBreakGlassLogin is the alert of every try as the break-glass admin, failed or not
+// (docs/concepts/12-alerts-and-metrics.md): a use that nobody planned is seen at once.
+const codeBreakGlassLogin = "break-glass-login"
+
+// breakGlassAlert raises the alert of a try as the break-glass admin that ended with err. The alert is critical, so
+// it logs at error. The audit log entry of the try names the client address.
+//
+// TODO(#109): the alert break-glass-login with its state in the database.
+func (w *Web) breakGlassAlert(err error) {
+	result := "ok"
+	if err != nil {
+		result = "failed"
+	}
+	w.log.Error("alert: a login as the break-glass admin", "alert", codeBreakGlassLogin, "port", string(w.port),
+		"result", result)
 }
 
 // loginFailed answers a login that failed with err.

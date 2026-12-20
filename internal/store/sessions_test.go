@@ -83,7 +83,7 @@ func endSession(t *testing.T, s *Store, one Session, seen time.Time) {
 		t.Fatal(err)
 	}
 	var n int
-	if err := s.db.QueryRow("SELECT count(*) FROM session_last_seen").Scan(&n); err != nil || n != 0 {
+	if err := s.db.writable.QueryRow("SELECT count(*) FROM session_last_seen").Scan(&n); err != nil || n != 0 {
 		t.Errorf("%d rows of session_last_seen, %v; want 0", n, err)
 	}
 }
@@ -181,7 +181,7 @@ func TestPasswordDisabled(t *testing.T) {
 			t.Errorf("%s: %v, want an error with %q", c.name, err, c.want)
 		}
 	}
-	_, err := s.db.Exec("INSERT INTO users (name, role, kind, password_hash, disabled, created_at, password_disabled) " +
+	_, err := s.db.writable.Exec("INSERT INTO users (name, role, kind, password_hash, disabled, created_at, password_disabled) " +
 		"VALUES ('carol', 'reader', 'local', x'01', 0, 1, 1)")
 	if err == nil || !strings.Contains(err.Error(), "password that works") {
 		t.Errorf("a new user with a disabled password: %v", err)
