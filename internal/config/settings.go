@@ -24,6 +24,7 @@ type Settings struct {
 	TLS             TLS                      `key:"tls"`
 	Log             Log                      `key:"log"`
 	Metrics         Metrics                  `key:"metrics"`
+	Host            Host                     `key:"host"`
 	API             API                      `key:"api"`
 	Policy          Policy                   `key:"policy"`
 	Types           map[string]*TypeSettings `key:"types"`
@@ -112,6 +113,21 @@ type Metrics struct {
 	Port      int          `key:"port"`
 	Addresses []netip.Addr `key:"addresses"`
 }
+
+// Host is the table [host]: the local socket through which commands reach the running mirror
+// (docs/concepts/11-host-operation.md).
+type Host struct {
+	// SocketDir is the socket folder. Empty means not set: mirror-data/run below the working directory.
+	SocketDir string `key:"socket_dir"`
+	// Group is the group of the operating system whose members may open the socket: a name, a number, or a SID.
+	// Empty means only the service user.
+	Group string `key:"group"`
+	// Service is the name of the Windows service; the service runs as NT SERVICE\<Service>.
+	Service string `key:"service"`
+}
+
+// DefaultSocketDir is the socket folder below the working directory when host.socket_dir is not set.
+const DefaultSocketDir = "mirror-data/run"
 
 // API is the table [api]: the one key of the user API and the admin API (docs/concepts/08-api.md, "Limits").
 type API struct {

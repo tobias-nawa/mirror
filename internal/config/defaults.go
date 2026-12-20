@@ -68,6 +68,7 @@ func Defaults() *Settings {
 		TLS:        TLS{Names: []string{"localhost", "127.0.0.1", "::1"}, CADir: "mirror-data/ca"},
 		Log:        Log{Level: "info", Format: "text"},
 		Metrics:    Metrics{Port: 20477, Addresses: slices.Clone(loopback)},
+		Host:       Host{Service: "mirror"},
 		API:        API{RateLimit: 20},
 		Policy: Policy{
 			Cooldown:            ptr(defaultCooldown),

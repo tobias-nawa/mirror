@@ -42,6 +42,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runConfig(args[1:], stdout, stderr)
 	case "serve":
 		return runServe(args[1:], stdout, stderr)
+	case "status":
+		return runStatus(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return exitOK
@@ -57,6 +59,8 @@ func usage(w io.Writer) {
 
 Commands:
   serve [--config <path>]   start the server; it stops on Ctrl-C or SIGTERM
+  status [--config <path>] [--json]
+            the state of the running mirror; exit code 5 when it is not running
   config    write, check, and show the config file ("mirror config help")
   version   print the version, commit, Go version, and platform
   help      print this text
