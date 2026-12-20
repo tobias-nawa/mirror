@@ -6,6 +6,7 @@ package upstream
 import (
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -69,7 +70,7 @@ func TestSizeLimit(t *testing.T) {
 }
 
 func TestLimitedBodyStaysFailed(t *testing.T) {
-	b := newLimitedBody(io.NopCloser(strings.NewReader("abc")), 2)
+	b := newLimitedBody(context.Background(), io.NopCloser(strings.NewReader("abc")), 2, inAnHour())
 	got, err := io.ReadAll(b)
 	if string(got) != "ab" || err == nil {
 		t.Fatalf("got %q %v", got, err)
@@ -92,28 +93,38 @@ func stall(w http.ResponseWriter, r *http.Request, writeHeader bool) {
 	<-r.Context().Done()
 }
 
+// stalled returns a handler that blocks until the client goes away.
+func stalled(writeHeader bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { stall(w, r, writeHeader) }
+}
+
+// TestTimeouts checks that each time limit ends a request with a timeout error. In "whole request" the server sends
+// a part of the body and stalls; when the client ends the request at the limit, the server may finish the body,
+// and the client must still report the timeout (issue #197). In "body read after the limit" the whole body arrives
+// at once, and the test reads it only after the limit.
 func TestTimeouts(t *testing.T) {
+	const limit = 200 * time.Millisecond
 	cases := []struct {
-		name        string
-		writeHeader bool
-		edit        func(*Options)
+		name    string
+		handler http.HandlerFunc
+		edit    func(*Options)
+		late    bool
 	}{
-		{"response header", false, func(o *Options) { o.ResponseHeaderTimeout = 100 * time.Millisecond }},
-		{"whole request", true, func(o *Options) { o.RequestTimeout = 200 * time.Millisecond }},
+		{"response header", stalled(false), func(o *Options) { o.ResponseHeaderTimeout = limit / 2 }, false},
+		{"whole request", stalled(true), func(o *Options) { o.RequestTimeout = limit }, false},
+		{"body read after the limit", okHandler("complete"), func(o *Options) { o.RequestTimeout = limit }, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				stall(w, r, tc.writeHeader)
-			}))
+			srv := httptest.NewTLSServer(tc.handler)
 			defer srv.Close()
 			opts := testOptions(targetFor(t, srv, "127.0.0.1"))
 			tc.edit(&opts)
 			c := mustClient(t, opts, hooks{classify: loopbackAs(classPrivate)})
 			start := time.Now()
-			_, _, err := get(c, srv.URL)
+			err := getAfter(c, srv.URL, tc.late, limit)
 			var ne net.Error
-			if !errors.As(err, &ne) || !ne.Timeout() {
+			if !errors.As(err, &ne) || !ne.Timeout() || !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("want a timeout, got %v", err)
 			}
 			if time.Since(start) > 3*time.Second {
@@ -122,6 +133,62 @@ func TestTimeouts(t *testing.T) {
 		})
 	}
 }
+
+// getAfter sends a GET request and reads the body. With late, it reads the body only when limit has passed since the
+// response came, and so since the request started.
+func getAfter(c *Client, rawURL string, late bool, limit time.Duration) error {
+	resp, err := c.Get(context.Background(), rawURL)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if late {
+		time.Sleep(limit + time.Millisecond)
+	}
+	_, err = io.ReadAll(resp.Body)
+	return err
+}
+
+// TestLimitedBodyEndsInTime reads a body before and after the limits of its request, to the end and only a part of
+// it: a late read fails, with an error that stays.
+func TestLimitedBodyEndsInTime(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	cases := []struct {
+		name string
+		ctx  context.Context
+		end  time.Time
+		want error
+	}{
+		{"in time", context.Background(), inAnHour(), nil},
+		{"after the time limit", context.Background(), time.Now().Add(-time.Second), context.DeadlineExceeded},
+		{"after the request ended", canceled, inAnHour(), context.Canceled},
+	}
+	const body = `{"a":1} `
+	readers := map[string]func(io.Reader) error{
+		"to the end":   func(r io.Reader) error { _, err := io.ReadAll(r); return err },
+		"io.ReadFull":  func(r io.Reader) error { _, err := io.ReadFull(r, make([]byte, 2)); return err },
+		"json.Decoder": func(r io.Reader) error { var v map[string]int; return json.NewDecoder(r).Decode(&v) },
+	}
+	for _, tc := range cases {
+		for name, read := range readers {
+			t.Run(tc.name+", "+name, func(t *testing.T) {
+				for _, limit := range []int64{int64(len(body)), 100} {
+					b := newLimitedBody(tc.ctx, io.NopCloser(strings.NewReader(body)), limit, tc.end)
+					err := read(b)
+					if !errors.Is(err, tc.want) || (tc.want == nil) != (err == nil) {
+						t.Fatalf("limit %d: read = %v, want %v", limit, err, tc.want)
+					}
+					if _, again := b.Read(make([]byte, 1)); tc.want != nil && again != err {
+						t.Errorf("limit %d: a second read = %v, want %v", limit, again, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func inAnHour() time.Time { return time.Now().Add(time.Hour) }
 
 func TestTLSHandshakeTimeout(t *testing.T) {
 	// The listener accepts and never answers, so the handshake waits for the server hello.
@@ -168,7 +235,7 @@ func TestTooLargeErrorText(t *testing.T) {
 
 // TestLimitedBodyAtTheLimit reads a body of exactly the limit: the probe past the limit finds the end, not more.
 func TestLimitedBodyAtTheLimit(t *testing.T) {
-	b := newLimitedBody(io.NopCloser(strings.NewReader("abc")), 3)
+	b := newLimitedBody(context.Background(), io.NopCloser(strings.NewReader("abc")), 3, inAnHour())
 	got, err := io.ReadAll(b)
 	if err != nil || string(got) != "abc" {
 		t.Errorf("ReadAll = %q, %v", got, err)
