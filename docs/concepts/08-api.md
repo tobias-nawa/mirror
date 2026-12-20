@@ -63,8 +63,9 @@ they have no path of their own:
 | Create, rotate, or revoke a machine token; revoke the token of another user | an admin in the admin web UI, or the operator with `mirror token`; on a host without a web UI, incident response revokes a token with `mirror token revoke` on the local socket |
 | Add a user; change a role; set a one-time password; mark a password compromised; disable, enable, or remove a user; end the sessions of a user | an admin in the admin web UI, or the operator with `mirror user` |
 | Change the login settings: `[auth]`, `[oidc]`, the break-glass admin | an admin in the admin web UI, or the operator |
-| Acknowledge an alert | a security admin or admin in the admin web UI, or the operator with `mirror alert ack` ([decision 0051](https://github.com/tobias-nawa/mirror/blob/main/docs/decisions/0051-alerts-are-acknowledged-by-a-person.md)) |
+| Acknowledge an alert | a security admin or admin in the admin web UI, or the operator with `mirror alert ack` ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md)) |
 | First admin and setup | the setup wizard with the setup code, or the operator with `mirror user add` |
+| Choose one's own language | the person, in the web UI ([languages](13-languages.md)) |
 
 ### Package endpoints
 
@@ -263,7 +264,7 @@ GET /api/v1/audit?package=axios&version=1.14.1&limit=100&cursor=<next_cursor of 
 | Rule | Value |
 |---|---|
 | Answer | `{"items": [...], "next_cursor": "..."}`; no `next_cursor` on the last page |
-| Page size | `limit`, 100 by default, 1 to 500. A value outside gets 400, not a smaller page |
+| Page size | `limit`, 100 by default, 1 to 500; `listAlerts` 1 to 100 ([alerts and metrics](12-alerts-and-metrics.md)). A value outside gets 400, not a smaller page |
 | Cursor | opaque; it holds the sort key and the id of the last item. It is valid only with the filters and the sort it was made for; with others it gets 400 |
 | Order | `sort` names one field from the list the schema allows for that route; `-` in front sorts descending. Ties are broken by the id, so a page never repeats or skips an item that existed when the first page was read |
 | Filters | named query parameters, exact match; `prefix` for a name prefix; `since` and `until` for a time range, `since` included and `until` excluded |
@@ -375,7 +376,7 @@ The four new kinds come with the migration that adds them to the table `audit_ki
 | Requests for an exemption of every user | `exemptions.approve` |
 | Quarantined files | `quarantine.read` |
 | Storage, blobs, and the uses of a blob | `status.read` or `cache.write` |
-| Status and alerts, without who acknowledged and the note ([who sees an acknowledgment](#what-is-never-returned)) | `status.read` |
+| Status and alerts, without who acknowledged and the note ([who sees an acknowledgment](12-alerts-and-metrics.md#who-sees-an-acknowledgment)) | `status.read` |
 | Audit log, export, chain check | `audit.read` |
 | The CA certificate (`getCaCertificate`) | none |
 
@@ -398,6 +399,7 @@ The four new kinds come with the migration that adds them to the table `audit_ki
 | Text a person writes | 4096 bytes | `MaxReason` in `internal/safetext` |
 | Requests per API token | 20 per second, bursts of 100, per node; more get 429 with `Retry-After` ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3), section 10.2.3; [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585#section-4), section 4) | `api.rate_limit` ([config reference](../use/config-reference.md#api)) |
 | Requests per client address whose credential fails | 10 per minute, per node; then 429 for 5 minutes | fixed |
+| Status endpoint (`getStatus`) | per token 2 requests at the same time and 12 per minute, on top of the token rate | [alerts and metrics](12-alerts-and-metrics.md) |
 
 - The token rate is the one limit with a key: a script that checks a large lock file, or a monitoring system that
   asks often, may need more. `api.rate_limit` takes 1 to 1000 requests per second, and the burst is five times the
@@ -426,7 +428,7 @@ The four new kinds come with the migration that adds them to the table `audit_ki
 | CA key, database key, setup code | nothing; no route reads them (`docs/concepts/03-security-defaults.md`) |
 | Text of an upstream response | nothing; an error names the upstream host and the code |
 | Client address | only in audit log entries, with `audit.read` |
-| Who acknowledged an alert, and the note | never to a token: `status.read` sees the state `acknowledged` and the time. The admin web UI and the local socket show them, and the audit log entry `alert.acknowledge` holds them ([decision 0051](https://github.com/tobias-nawa/mirror/blob/main/docs/decisions/0051-alerts-are-acknowledged-by-a-person.md)) |
+| Who acknowledged an alert, and the note | never to a token: `status.read` sees the state `acknowledged` and the time. The admin web UI and the local socket show them, and the audit log entry `alert.acknowledge` holds them ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md)) |
 | The address of the upstream, its user, the private host, the CA, owners, and reasons | not with `packages.read`: only `getMirrorConfig` on the admin port returns them |
 
 ## Contract tests

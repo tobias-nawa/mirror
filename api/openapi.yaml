@@ -2527,7 +2527,7 @@ paths:
       operationId: getStatus
       tags: ["admin-api"]
       summary: "Detailed health: the state of each check and the active alerts"
-      description: "The status endpoint of decision 0039, for a monitoring system. Always 200 while the node can answer, also with a critical alert. The cluster alerts and the node alerts of the node that answers; a monitoring system asks every node. The list of alert codes and checks is issue #109."
+      description: "The status endpoint of decision 0039, for a monitoring system. Its own rate limit: per token 2 requests at the same time and 12 per minute (docs/concepts/12-alerts-and-metrics.md). Always 200 while the node can answer, also with a critical alert. The cluster alerts and the node alerts of the node that answers; a monitoring system asks every node. The list of alert codes and checks is issue #109."
       servers:
         - url: "https://localhost:4477"
       security:
@@ -2572,7 +2572,14 @@ paths:
             $ref: "#/components/schemas/AlertKind"
         - $ref: "#/components/parameters/Since"
         - $ref: "#/components/parameters/Until"
-        - $ref: "#/components/parameters/Limit"
+        - name: limit
+          in: query
+          description: "Items per page: 1 to 100, as docs/concepts/12-alerts-and-metrics.md sets for this list."
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 100
         - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
@@ -4833,7 +4840,7 @@ components:
 
     AlertSubject:
       type: object
-      description: "What the alert is about, from a fixed list of fields per kind. Never a setting value or a secret reference."
+      description: "What the alert is about, from a fixed list of fields per kind (docs/concepts/12-alerts-and-metrics.md). Never a value from an upstream, a setting value, or a secret reference. A field is at most 200 bytes; a longer one is cut at a character boundary and ends in ..., and a field that fails the text checks of the audit log is left out and named in refused."
       additionalProperties: false
       properties:
         mirror:
@@ -4841,30 +4848,42 @@ components:
         type:
           $ref: "#/components/schemas/PackageType"
         package:
-          $ref: "#/components/schemas/PackageName"
+          type: string
+          maxLength: 200
         version:
-          $ref: "#/components/schemas/VersionName"
+          type: string
+          maxLength: 200
         file:
           type: string
-        hash:
-          type: string
-        found:
-          type: string
+          maxLength: 200
         port:
           type: string
+          maxLength: 200
         certificate:
           type: string
+          maxLength: 200
         setting:
           type: string
+          maxLength: 200
           description: "The key of a setting, never its value."
         token:
           $ref: "#/components/schemas/TokenId"
         node:
           type: string
+          maxLength: 200
         value:
           type: string
+          maxLength: 200
+          description: "A number that mirror measured or set."
         limit:
           type: string
+          maxLength: 200
+        refused:
+          type: array
+          description: "The fields that were left out because they failed a check."
+          maxItems: 14
+          items:
+            type: string
 
     Alert:
       type: object
@@ -5305,7 +5324,7 @@ components:
       properties:
         items:
           type: array
-          maxItems: 500
+          maxItems: 100
           items:
             $ref: "#/components/schemas/Alert"
         next_cursor:

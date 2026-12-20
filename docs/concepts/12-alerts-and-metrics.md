@@ -37,7 +37,7 @@ An alert is a record of a condition that needs a person. Each one has these fiel
 | raised | the time it was raised |
 | last seen | the time the condition was last seen, and the count of events that were folded into the alert |
 | state | `active`; `acknowledged` by a person; or `cleared` when its condition ended, with the time of the end. Who acknowledged and the note are shown only to a security admin or admin in the admin web UI and through the local socket, see [who sees an acknowledgment](#who-sees-an-acknowledgment). |
-| audit entry | the id of the audit log entry of the event that raised it, where there is one |
+| audit entry | the node and the sequence number of the audit log entry of the event that raised it, where there is one; they name the entry on every node (`getAuditEntry`, `docs/concepts/08-api.md`) |
 | message | one line in English: what happened, why, and what to do ([style](../contribute/style.md#error-messages-and-screen-text)). The web UIs build their own text from the kind and the subject, in the language of the user ([decision 0028](../decisions/0028-web-ui-languages.md)). |
 
 - Each raise and each change of severity writes the audit log entry `alert.raise`, each clear `alert.clear`, and each
@@ -288,7 +288,7 @@ The admin API also lists the alerts that ended, newest first, page by page with 
   "alerts": [
     {"id": "a8c41f0e2b77", "kind": "hash-mismatch", "severity": "critical", "scope": "cluster", "state": "active",
      "node": "mirror-1", "needs_ack": true, "count": 2,
-     "raised_at": "2026-12-18T13:58:40Z", "last_seen_at": "2026-12-18T14:01:02Z", "audit_entry": "48213",
+     "raised_at": "2026-12-18T13:58:40Z", "last_seen_at": "2026-12-18T14:01:02Z", "audit_entry": {"node": "mirror-1", "seq": 48213},
      "subject": {"mirror": "npm-main", "type": "npm", "package": "lodash", "version": "4.18.1",
                  "file": "lodash-4.18.1.tgz"},
      "message": "lodash 4.18.1 on npm-main has another hash than its record and stays blocked. Compare the hashes in the audit entry, then ack."}
