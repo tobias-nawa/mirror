@@ -14,7 +14,7 @@ import (
 func TestStatusOf(t *testing.T) {
 	tests := map[string]int{
 		"not-found": 404, "upstream-unavailable": 502, "size-limit": 502, "download-mismatch": 502,
-		"no-quorum": 503, "policy-unavailable": 503, "feed-unavailable": 503, "audit-unavailable": 503,
+		"download-invalid": 502, "no-quorum": 503, "policy-unavailable": 503, "feed-unavailable": 503, "audit-unavailable": 503,
 		"storage-full": 503, "private-namespace": 403, "deny-list": 403, "malware": 403, "hash-missing": 403,
 		"hash-mismatch": 403, "install-script": 403, "publish-time-missing": 403, "cooldown-active": 403,
 		"quarantined": 403, "ok": 500, "": 500,

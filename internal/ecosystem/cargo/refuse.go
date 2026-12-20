@@ -29,7 +29,8 @@ func statusOf(code string) int {
 	switch code {
 	case ecosystem.CodeNotFound:
 		return statusNotFound
-	case ecosystem.CodeUpstreamUnavailable, ecosystem.CodeSizeLimit, "download-mismatch":
+	case ecosystem.CodeUpstreamUnavailable, ecosystem.CodeSizeLimit, "download-mismatch",
+		"download-invalid":
 		return statusBadGateway
 	case "no-quorum", "policy-unavailable", "feed-unavailable", "audit-unavailable", "storage-full", "blob-damaged",
 		"auth-unavailable":

@@ -170,13 +170,13 @@ func (r *request) verify(ctx context.Context, vf *versionFacts, ff *fileFacts, v
 }
 
 // archiveFailure maps an error of the read inside an archive: a file over a limit is size-limit, and a file that
-// is not a valid archive of its type differs from what the upstream states.
+// is not a valid archive of its type is download-invalid; download-mismatch is only for a hash that differs.
 func archiveFailure(err error) outcome {
 	var le *archive.LimitError
 	if errors.As(err, &le) {
 		return fail(ecosystem.CodeSizeLimit, "the archive is over a limit of mirror: "+le.Limit)
 	}
-	return fail(codeDownloadMismatch, "the downloaded file is not a valid archive of its package type, so mirror "+
+	return fail(codeDownloadInvalid, "the downloaded file is not a valid archive of its package type, so mirror "+
 		"discarded it")
 }
 
