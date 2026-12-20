@@ -146,7 +146,7 @@ level that has a value gives the effective value. Entries are not looked up this
 | Private namespace (`types.<type>.private_namespaces`) | no | yes | one mirror can serve it (`policy.serve_private_namespaces`) | name or name prefix | adds only; holds for every mirror of the package type except the named one |
 | Release of a reported version (`[[malware_releases]]`) | `policy.allow_malware_release`, off | no | a release belongs to one mirror | one exact version | never a whole package |
 | Maximum feed age (`feed.max_age`) | yes | no | no | no | value in `docs/concepts/03-security-defaults.md` |
-| Confirmation age | 5 seconds | no | no | no | one value for the whole cluster, down to 0 (decision 0037) |
+| Confirmation age | 5 seconds | no | no | no | one value for the whole cluster, from 4 times the election timeout plus 1 second up to 30 seconds (decisions 0037 and 0058) |
 | Check 0, the hash check, the order of checks, the publish time check while the cooldown is above 0 | fixed | fixed | fixed | fixed | no setting on any level |
 
 Entries and private namespaces have no global level, because a name belongs to one package type. A change that makes

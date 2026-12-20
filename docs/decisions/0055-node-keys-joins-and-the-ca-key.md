@@ -24,10 +24,14 @@ Alternatives considered for the CA key:
 Alternatives considered for the identity of a node: the CA signature alone, which any holder of the CA key can forge
 for any node id; or a public key pinned in the agreed state at a join that a person approved.
 
+Alternatives considered for the approval: the cluster side shows the fingerprint of the waiting node and the operator
+compares it, which a hurried operator can approve without a look at the new machine; or the operator types the
+fingerprint read off the new machine, and the cluster side never shows it.
+
 ## Decision
 
 Decision: each node is known on the cluster port by a public key that is pinned in the agreed state at a join that a
-person approved by its fingerprint, the leader signs only agreed names and checks every first sight of another node
+person approved by typing its fingerprint, the leader signs only agreed names and checks every first sight of another node
 against the upstream, and the CA key lives on the voting nodes, and on every full node while fewer than three nodes
 vote, because a stolen CA key or a member that was taken over then cannot pass as another node, and the leader can
 always sign while the key stays on at most the voting nodes.
@@ -35,8 +39,12 @@ always sign while the key stays on at most the voting nodes.
 Join and identity:
 
 - A join code is bound to the first public key that uses it; a second key with the same code is refused. The new node
-  prints the SHA-256 fingerprint of its public key. An operator compares it and approves the join on a node of the
-  cluster with `mirror cluster approve <fingerprint>` or a key in the terminal UI, within 15 minutes.
+  prints the SHA-256 fingerprint of its public key. An operator reads it there and types the whole fingerprint on a
+  node of the cluster with `mirror cluster approve <fingerprint>` or in the approval form of the terminal UI, within
+  15 minutes.
+- Before the approval the cluster side never shows the fingerprint of a waiting node, in the terminal UI,
+  `mirror cluster status`, or a log. It shows that a join waits, the name and kind the node asked for, and whether a
+  typed value matches.
 - The new node receives no agreed state before the approval: no upstream credential, no user, no CA key.
 - A side of the cluster port accepts the other for a member id only with the pinned public key of that member,
   whatever the CA signed. A removal takes the key out at its commit.
@@ -49,31 +57,40 @@ Certificates:
 - A node receives the CA key from the leader inside the TLS of the cluster port when it gets a vote, and deletes its
   file when it loses the vote. Serve-only nodes never hold it. A new node deletes the CA that it created at its first
   start when it joins.
-- `mirror cluster rotate-ca` creates a new CA, and `--finish` moves every node to it and deletes the old key. The
-  removal of a node that held the CA key, and a recovery, raise the critical alert `ca-rotation-needed` until the
-  rotation is finished.
+- `mirror cluster rotate-ca` creates a new CA, and `--finish` moves every node to it, ends the nodes' trust in the old
+  CA, and deletes the old key. The removal of a node that held the CA key, and a recovery, raise the critical alert
+  `ca-rotation-needed` until the rotation is finished.
+- Clients trust the old CA certificate until their operators remove it; `--finish` cannot end that. It asks the
+  operator to type `clients updated` to confirm that every client has the new CA certificate and no longer the old
+  one, and the alert says the same.
 - A recovery on a node without the key needs the CA files of the cluster in its `tls.ca_dir`; without them it creates a
   new CA, and its prompt says that every client needs the new CA certificate.
 
 First sights:
 
 - A hash record or a publish time that a node other than the leader proposes is appended only after the leader
-  fetched the upstream metadata itself and found the same values; for a hash of the source `first-download`
-  ([decision 0042](0042-go-checksum-database.md)) the leader downloads the file. A difference refuses the command and
-  raises `first-sight-mismatch`.
+  fetched the upstream metadata itself and found the same hash and a publish time at most 1 hour away; for a hash of
+  the source `first-download` ([decision 0042](0042-go-checksum-database.md)) the leader downloads the file. Two
+  publish times up to 1 hour apart are agreed as the later one, the longer cooldown. Another hash, or publish times
+  more than 1 hour apart, refuse the command and raise `first-sight-mismatch`.
+- The leader checks before it appends, off the path of the commit, and checks at most 10 proposals per second from
+  each node. Further proposals wait at the node that made them.
 - A node serves a file copied from a peer only after it checked it against the hash record and against upstream
   metadata that it fetched itself.
 
 ## Consequences
 
 - A join takes a person on both machines, or one person who reads the fingerprint from one terminal into the other.
+  The fingerprint has 64 hex characters, and copying it is the only way to approve.
 - A first sight on a node other than the leader costs one more upstream request, and every voting node must reach
-  every upstream.
+  every upstream. A node with more than 10 new versions a second, such as one that fills an empty cache, waits for
+  the leader.
+- A publish time can be up to 1 hour later than the one upstream stated first; the cooldown is that much longer.
 - A voting node that was taken over is still trusted: as leader it can append any command and sign any agreed name.
   The quorum does not protect against it, and each voting node is protected like the CA key.
 - A deleted file can stay readable on the disk. A machine that held the key is retired like one that held the database
   key, and the CA is rotated.
-- A rotation needs every client to get the new CA certificate before `--finish`.
+- A rotation needs every client to get the new CA certificate before `--finish`, and to drop the old one after it.
 - `internal/certs` gets a way to hand the key to another voting node and to sign for another node. No exported function
   returns the key to other code.
 

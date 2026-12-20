@@ -8,7 +8,7 @@ rules behind it are in [cluster mode](../concepts/10-cluster-mode.md). Planned: 
 |---|---|---|
 | `a` | add node: write a join code to a file | `mirror cluster add --output <file>` |
 | `r` | remove the selected node, after the name is typed | `mirror cluster remove <node>` |
-| `j` | approve the waiting join after comparing the fingerprint; shown only while a join waits | `mirror cluster approve <fingerprint>` |
+| `j` | approve the waiting join by typing the fingerprint that the new machine printed; shown only while a join waits | `mirror cluster approve <fingerprint>` |
 | `v` | give the vote of the selected failed voting node to a standby, after the name is typed; shown only then | `mirror cluster replace <node>` |
 | `p` | open the cluster port; shown only while it is closed | `mirror cluster port open <address>` |
 | `i` | detail view: voting, term, confirmation age per node | `mirror cluster status --detail` |
@@ -151,21 +151,23 @@ After `v` on mirror-3, in a cluster of four full nodes whose voting node mirror-
 
 ## Approve a join
 
-After `j`, while the new machine waits. Its terminal shows the same fingerprint.
+After `j`, while the new machine waits. The page never shows the fingerprint of the waiting node: the operator reads
+it off the terminal of the new machine and types all 64 characters. `result` stays empty until 64 characters are
+typed, then shows `matches the waiting join` or `no match`. `enter` approves only on a match. `mirror cluster approve`
+writes a value that matches no waiting join to the audit log, and the join keeps waiting.
 
 ```text
  mirror   1 Status  2 Cluster  3 Updates  4 Database  5 Certs           running
  ------------------------------------------------------------------------------
  Approve join
-   kind       full node             code used 09:16 UTC
+   waiting    1 join                code used 09:16 UTC
+   kind       full node
    names      mirror-4.example.com  192.0.2.14
    expires    09:31 UTC             in 15 min
 
- Key fingerprint, compare with the new machine
-   9f2c41d07a3b5e18c6d2f0a47b93e15c28d64f0a1b7e3c95d40f2a6b8e1c7d35
-
- Type the first 32 characters
-   typed      9f2c41d07a3b5e18c6d2f0a47b93e15c_
+ Type the fingerprint that the new machine printed
+   9f2c41d07a3b5e18c6d2f0a47b93e15c28d64f0a1b7e3c95d40f2a6b8e1c7d35_
+   result     matches the waiting join
  ------------------------------------------------------------------------------
  enter approve   esc cancel
 ```

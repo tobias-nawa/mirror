@@ -68,7 +68,7 @@ An attacker who controls an upstream or the feed can cause many events. These ru
 - `break-glass-login` folds nothing and has no cap: each attempt is an alert of its own and never goes into a
   summary. Its number is bounded by the waits after failed logins, which double from 30 seconds up to 1 hour, and by
   the 100th failure in a row, which disables the secret ([roles](05-roles-and-auth.md#break-glass-admin); in a
-  cluster the leader counts the failures for every node, decision 0061 of cluster mode). The API concept limits
+  cluster the leader counts the failures for every node, [decision 0061](../decisions/0061-logins-and-sessions-in-a-cluster.md)). The API concept limits
   requests that fail with `401` to 10 per minute per client address (issue
   [#17](https://github.com/tobias-nawa/mirror/issues/17)).
 - Every field of a subject is at most 200 bytes and passes the checks that the audit log applies to text (valid
@@ -168,7 +168,8 @@ ends with an acknowledgment.
 | `checksum-database-misbehavior` | critical | node | the Go checksum database signed a tree head that conflicts with the one this node stored, or a record for another module version ([decision 0042](../decisions/0042-go-checksum-database.md)). The node uses no record of it until it restarts, so a Go module version without a record is blocked with `hash-missing`. | acknowledged | yes |
 | `break-glass-login` | critical | cluster | any login attempt as the break-glass admin, failed or not ([roles](05-roles-and-auth.md#break-glass-admin)) | acknowledged | yes |
 | `failover-address-conflict` | critical | node | another host answers for the failover address, or the holder does not answer ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)) | acknowledged, after no other host answered for 10 minutes; never by itself | yes |
-| `audit-copy-broken` | critical | node | this voting node received an audit log entry that does not fit the chain of the node that sent it, and stopped the copy of that node (decision 0057 of cluster mode, issue [#110](https://github.com/tobias-nawa/mirror/issues/110)) | acknowledged | yes |
+| `audit-copy-broken` | critical | node | this voting node received an audit log entry that does not fit the chain of the node that sent it, and stopped the copy of that node ([decision 0057](../decisions/0057-audit-log-copied-to-the-voting-nodes.md)) | acknowledged | yes |
+| `first-sight-mismatch` | critical | cluster | the leader fetched the upstream metadata of a version that another node saw first, and it states another hash, or a publish time more than 1 hour from the proposed one ([decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md)). The file is not served. | acknowledged | yes |
 | `download-mismatch` | warning | node | the downloaded bytes differ from the hash in the upstream metadata, and mirror discarded them ([errors](04-policy-model.md#errors-that-are-not-decisions)). A file that is not a valid archive is `download-invalid`. | acknowledged | yes |
 | `blob-damaged` | warning | node | the scrub or a serve finds a blob whose bytes do not match its name ([on a mismatch](09-storage-and-cache.md#on-a-mismatch)); the subject says whether the fetch again repaired it | acknowledged | yes |
 | `blob-missing` | warning | node | a database entry has no file ([scrub](09-storage-and-cache.md#scrub)) | acknowledged | yes |
@@ -219,19 +220,20 @@ state (issue [#110](https://github.com/tobias-nawa/mirror/issues/110)).
 
 ### Cluster
 
-Cluster mode is defined with issue [#110](https://github.com/tobias-nawa/mirror/issues/110), which owns these
-conditions; the values here are starting values. None of them is raised on a single node, except `recovered`.
+[Cluster mode](10-cluster-mode.md#alerts) owns these conditions; the values here are starting values. None of them is raised on a single node, except `recovered`.
 
 | Kind | Severity | Scope | Raised when | Cleared when | Ack |
 |---|---|---|---|---|---|
 | `recovered` | critical | cluster | an operator forced a recovery after the majority was lost for good | acknowledged after a review of the changes the recovery lists, by the rules of [who may acknowledge](#how-an-alert-ends) | yes |
+| `ca-rotation-needed` | critical | cluster | a node that held the CA key was removed, or a recovery ran ([decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md)). The alert says that clients trust the old CA certificate until their operators remove it. | `mirror cluster rotate-ca --finish` ran | no |
 | `cluster-no-spare` | warning; info with two full nodes | cluster | the cluster can lose no node: a voting node is down, or there are two full nodes ([decision 0036](../decisions/0036-mirror-assigns-the-kinds-of-nodes.md)) | the cluster can lose a node | no |
 | `cluster-even` | warning | cluster | the number of voting nodes was even for 10 minutes: a change is stuck halfway | the number is odd | no |
 | `node-unreachable` | warning after 5 minutes; critical after 24 hours | cluster | a member had no contact with the leader | contact for 5 minutes, or the member was removed | no |
-| `version-skew` | warning | cluster | nodes ran different releases for 24 hours, the cluster version was not raised 24 hours after every node could run it, or a node is too old or too new to join (decision 0059 of cluster mode). This is also the alert of an upgrade that waits for `mirror cluster finish-upgrade`; a migration of the database runs on each node at its start and raises none. | one release on every node, and the cluster version raised | no |
-| `audit-copy-behind` | warning | cluster | audit log entries of a node are not on a majority of the voting nodes after 10 minutes (decision 0057 of cluster mode) | they are | no |
+| `version-skew` | warning | cluster | nodes ran different releases for 24 hours, the cluster version was not raised 24 hours after every node could run it, or a node is too old or too new to join ([decision 0059](../decisions/0059-cluster-version-raised-by-a-person.md)). This is also the alert of an upgrade that waits for `mirror cluster finish-upgrade`; a migration of the database runs on each node at its start and raises none. | one release on every node, and the cluster version raised | no |
+| `audit-copy-behind` | warning | cluster | audit log entries of a node are not on a majority of the voting nodes after 10 minutes ([decision 0057](../decisions/0057-audit-log-copied-to-the-voting-nodes.md)) | they are | no |
 | `leader-unstable` | warning | cluster | the leader changed more than 3 times within one hour | one hour without a change | no |
-| `link-slow` | warning | cluster | the median round trip between two voting nodes over 5 minutes was above 50 ms | below 40 ms for 10 minutes | no |
+| `link-slow` | warning | cluster | the median of the round trip and the disk sync of the log between the leader and a voting node over 5 minutes was above 50 ms | below 40 ms for 10 minutes | no |
+| `clock-skew` | warning; critical above 10 seconds | node | the wall clock of this node differs from the reference by more than 1 second: the median of the voting nodes' clocks, or the leader's clock with fewer than 3 voting nodes, which the alert then says no majority can check. Above 10 seconds the node serves nothing ([decision 0058](../decisions/0058-bounds-of-the-serving-rule.md)). | below 1 second for 10 minutes | no |
 | `config-differs` | warning | cluster | the agreed settings in the config file of a node differ from the agreed state | the file and the state agree | no |
 | `node-behind` | info | cluster | a node joined or returned and has not caught up for 10 minutes | it caught up | no |
 
@@ -311,7 +313,7 @@ A check takes the most severe state of its active alerts. `off` means the check 
 | Check | Alert kinds |
 |---|---|
 | `serving` | `no-quorum` |
-| `integrity` | `hash-mismatch`, `download-mismatch`, `download-invalid`, `blob-damaged`, `blob-missing`, `tag-moved`, `publish-time-changed`, `checksum-database-misbehavior`, `checksum-database-unavailable` |
+| `integrity` | `hash-mismatch`, `download-mismatch`, `download-invalid`, `blob-damaged`, `blob-missing`, `tag-moved`, `publish-time-changed`, `checksum-database-misbehavior`, `checksum-database-unavailable`, `first-sight-mismatch` |
 | `access` | `break-glass-login`, `own-approval`, `malware-release`, `token-expiring`, `default-opened` |
 | `feed` | `feed-unavailable`, `feed-update-failed`, `feed-record-unreadable`, `feed-record-skipped` |
 | `upstreams` | `upstream-unavailable`, `stale-metadata` |
@@ -425,7 +427,7 @@ Node, cluster, and alerts:
 | `mirror_cluster_can_lose_nodes` | gauge | | | how many nodes the cluster can lose ([decision 0036](../decisions/0036-mirror-assigns-the-kinds-of-nodes.md)) |
 | `mirror_cluster_leader` | gauge | | | 1 on the leader, else 0 |
 | `mirror_cluster_leader_changes` | counter | | | changes of the leader that this node saw |
-| `mirror_cluster_round_trip_max_seconds` | gauge | seconds | | the highest median round trip over 5 minutes to any other voting node; `link-slow` names the node |
+| `mirror_cluster_round_trip_max_seconds` | gauge | seconds | | the highest median over 5 minutes of the round trip and the disk sync of the log to any other voting node; `link-slow` names the node |
 | `mirror_alerts` | gauge | | `kind`, `severity`, `scope` | active alerts per kind and severity |
 | `mirror_alerts_raised` | counter | | `kind`, `severity` | alerts raised since the start |
 | `mirror_check` | stateset | | `check` | the state of each check of the status endpoint |
@@ -435,7 +437,7 @@ Node, cluster, and alerts:
   set ends at 5 minutes. Buckets are cumulative and need a `+Inf` bucket
   ([OpenMetrics](https://prometheus.io/docs/specs/om/open_metrics_spec/)). A changed set breaks stored queries, so it
   changes only with a new metric name.
-- The cluster families are planned with issue [#110](https://github.com/tobias-nawa/mirror/issues/110). A single node
+- The cluster families are planned with [cluster mode](10-cluster-mode.md). A single node
   exposes them too: one reachable voting node, which is the leader and can lose no node.
 - `mirror_alerts` has one series for each kind and each severity that kind can have, always, with 0 when no alert is
   active. A missing series then means a missing scrape, not a quiet node. A gauge carries the count and the severity;
