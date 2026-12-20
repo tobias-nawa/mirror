@@ -259,3 +259,61 @@ func TestAuthAuditLaterEntryFails(t *testing.T) {
 		t.Errorf("token revoked at %v after the failed change, %v", got.RevokedAt, err)
 	}
 }
+
+// TestAuthAuditHoldsNoPassword writes every change of a password or a secret through the real audit log and checks
+// the bytes of each entry, as the export writes them: no password, no break-glass secret, and no password hash.
+func TestAuthAuditHoldsNoPassword(t *testing.T) {
+	st, _, _ := openStores(t)
+	m, log := accounts(t, st)
+	ctx := context.Background()
+	root := operator("root")
+	admin, err := m.CreateUser(ctx, root, auth.NewUser{Name: "admin", Role: auth.Admin, Password: testPassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, err := m.CreateUser(ctx, root, auth.NewUser{Name: "dev", Role: auth.Developer, Password: testPassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := auth.Origin{Port: auth.AdminPort, Address: netip.MustParseAddr("192.0.2.15")}
+	adminActor := auth.PersonActor(auth.Person{ID: admin, Name: "admin", Role: auth.Admin}).From(from)
+	const reset, own = "a reset passphrase, long enough", "my own passphrase, long enough"
+	if err := m.ResetPassword(ctx, adminActor, dev, reset); err != nil {
+		t.Fatal(err)
+	}
+	devActor := auth.PersonActor(auth.Person{ID: dev, Name: "dev", Role: auth.Developer}).From(from)
+	if err := m.ChangePassword(ctx, devActor, reset, own); err != nil {
+		t.Fatal(err)
+	}
+	first, err := m.CreateBreakGlass(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := m.RotateBreakGlass(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forbidden := []string{testPassword, reset, own, first.Reveal(), second.Reveal(), "$argon2"}
+	for _, id := range []int64{admin, dev} {
+		u, err := st.User(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forbidden = append(forbidden, string(u.PasswordHash))
+	}
+	entries := allEntries(t, log)
+	if len(entries) != 6 {
+		t.Fatalf("%d entries, want 6", len(entries))
+	}
+	for _, e := range entries {
+		line, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range forbidden {
+			if strings.Contains(string(line), s) {
+				t.Errorf("entry %s holds a password, a secret, or a hash: %s", e.Kind, line)
+			}
+		}
+	}
+}

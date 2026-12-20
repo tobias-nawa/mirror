@@ -111,7 +111,7 @@ func (m *Manager) ResetPassword(ctx context.Context, by Actor, id int64, passwor
 		if err != nil {
 			return err
 		}
-		return m.record(ctx, a, by, KindUserPassword, nil, append(userNotes(id, u.Name),
+		return m.record(ctx, a, by, KindUserSignInChange, nil, append(userNotes(id, u.Name),
 			Note{Name: "password", Value: "reset"}, Note{Name: "must_change_password", Value: "true"},
 			sessionsNote(n))...)
 	})
@@ -166,7 +166,7 @@ func (m *Manager) RotateBreakGlass(ctx context.Context, by Actor) (Secret, error
 		if err != nil {
 			return err
 		}
-		return m.record(ctx, a, by, KindUserPassword, nil, append(userNotes(u.ID, u.Name),
+		return m.record(ctx, a, by, KindUserSignInChange, nil, append(userNotes(u.ID, u.Name),
 			Note{Name: "secret", Value: "rotated"}, sessionsNote(n))...)
 	})
 	if err != nil {

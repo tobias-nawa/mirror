@@ -126,10 +126,10 @@ func TestEveryWriteRecords(t *testing.T) {
 			carol = Person{ID: id, Name: "carol", Role: Developer}
 			return err
 		}, notes: []Note{{"name", "carol"}, {"kind", "local"}, {"role", "developer"}, {"must_change_password", "true"}}},
-		{name: "ResetPassword", by: admin, kinds: []string{KindUserPassword}, op: func() error {
+		{name: "ResetPassword", by: admin, kinds: []string{KindUserSignInChange}, op: func() error {
 			return f.m.ResetPassword(ctx, admin, devP.ID, strongPassword)
 		}, notes: []Note{userNote(devP), {"password", "reset"}, {"sessions_ended", "0"}}},
-		{name: "ChangePassword", by: dev, kinds: []string{KindUserPassword}, op: func() error {
+		{name: "ChangePassword", by: dev, kinds: []string{KindUserSignInChange}, op: func() error {
 			return f.m.ChangePassword(ctx, dev, strongPassword, otherPassword)
 		}, notes: []Note{userNote(devP), {"password", "changed"}, {"must_change_password", "false"}}},
 		{name: "CreateToken personal", by: dev, kinds: []string{KindTokenCreate}, op: func() error {
@@ -168,7 +168,7 @@ func TestEveryWriteRecords(t *testing.T) {
 			_, err := f.m.CreateBreakGlass(ctx, root)
 			return err
 		}, notes: []Note{{"name", breakGlassName}, {"kind", store.UserBreakGlass}}},
-		{name: "RotateBreakGlass", by: root, kinds: []string{KindUserPassword}, op: func() error {
+		{name: "RotateBreakGlass", by: root, kinds: []string{KindUserSignInChange}, op: func() error {
 			_, err := f.m.RotateBreakGlass(ctx, root)
 			return err
 		}, notes: []Note{{"secret", "rotated"}}},
@@ -181,7 +181,7 @@ func TestEveryWriteRecords(t *testing.T) {
 	f.m.params.Time++
 	from := Origin{Port: UserPort, Address: netip.MustParseAddr("198.51.100.7")}
 	runStep(t, f, recordStep{name: "Login with a rehash", by: PersonActor(carol).From(from),
-		kinds: []string{KindUserPassword}, op: func() error {
+		kinds: []string{KindUserSignInChange}, op: func() error {
 			_, err := f.m.Login(ctx, from, "carol", strongPassword)
 			return err
 		}, notes: []Note{userNote(carol), {"password", "rehashed"}}})

@@ -92,7 +92,7 @@ func (m *Manager) rehash(ctx context.Context, by Actor, u store.User, password s
 		if err := a.SetPasswordHash(ctx, u.ID, store.PasswordHash(hash), now.MustChangePassword); err != nil {
 			return err
 		}
-		return m.record(ctx, a, by, KindUserPassword, nil, append(userNotes(u.ID, u.Name),
+		return m.record(ctx, a, by, KindUserSignInChange, nil, append(userNotes(u.ID, u.Name),
 			Note{Name: "password", Value: "rehashed"})...)
 	})
 }
@@ -132,7 +132,7 @@ func (m *Manager) ChangePassword(ctx context.Context, by Actor, current, next st
 		if err != nil {
 			return err
 		}
-		return m.record(ctx, a, by, KindUserPassword, nil, append(userNotes(u.ID, u.Name),
+		return m.record(ctx, a, by, KindUserSignInChange, nil, append(userNotes(u.ID, u.Name),
 			Note{Name: "password", Value: "changed"}, Note{Name: "must_change_password", Value: "false"},
 			sessionsNote(n))...)
 	})
