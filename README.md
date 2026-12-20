@@ -6,7 +6,8 @@
 A security-first mirror for software dependencies. Self-hosted, written in Go, MIT licensed.
 
 **Status: planning.** `mirror serve` starts the repository port, reads the malware feed of the OSV export, and blocks
-every version until the first read is complete. There is no release yet. Do not use it.
+every version until the first read is complete. `mirror token create --kind pull --name <name>` prints the pull token
+a client needs. There is no release yet. Do not use it.
 
 ## What it will do
 

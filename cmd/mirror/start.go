@@ -128,7 +128,7 @@ func (n *node) open(opts startOptions) error {
 		return err
 	}
 	if !opts.noLocal {
-		if err := n.openLocal(); err != nil {
+		if err := n.openLocal(opts.localCalls); err != nil {
 			return err
 		}
 	}

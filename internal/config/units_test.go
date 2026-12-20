@@ -20,7 +20,7 @@ func TestParseDuration(t *testing.T) {
 		{"+1d", 0, false}, {"03d", 0, false}, {"1 d", 0, false}, {"1D", 0, false}, {"3dm", 0, false},
 		{"106752d", 0, false}, {"106751d", 106751 * day, true}, {strings.Repeat("9", 19) + "m", 0, false},
 	} {
-		got, ok := parseDuration(c.in)
+		got, ok := ParseDuration(c.in)
 		if ok != c.ok || ok && got != c.want {
 			t.Errorf("parseDuration(%q) = %v, %v; want %v, %v", c.in, got, ok, c.want, c.ok)
 		}
@@ -28,7 +28,7 @@ func TestParseDuration(t *testing.T) {
 	for d, want := range map[time.Duration]string{
 		0: "0", time.Minute: "1m", 90 * time.Minute: "90m", 36 * time.Hour: "36h", 7 * day: "7d", time.Second: "1s",
 	} {
-		if got := formatDuration(d); got != want {
+		if got := FormatDuration(d); got != want {
 			t.Errorf("formatDuration(%v) = %q, want %q", d, got, want)
 		}
 	}
