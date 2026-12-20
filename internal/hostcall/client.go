@@ -115,6 +115,11 @@ func (c *Client) Call(ctx context.Context, call string, args any, confirmed bool
 		return ExitFail, err
 	}
 	defer cn.Close()
+	return exchange(ctx, cn, req, item)
+}
+
+// exchange sends req on cn and reads the answer.
+func exchange(ctx context.Context, cn conn, req Request, item func(json.RawMessage) error) (int, error) {
 	stop := context.AfterFunc(ctx, func() {
 		_ = cn.SetReadDeadline(time.Unix(1, 0))
 		_ = cn.SetWriteDeadline(time.Unix(1, 0))
@@ -124,9 +129,33 @@ func (c *Client) Call(ctx context.Context, call string, args any, confirmed bool
 		return ExitFail, err
 	}
 	if err := WriteFrame(cn, req, MaxRequest); err != nil {
+		if e := earlyEnd(cn); e != nil {
+			return e.Exit(), e
+		}
 		return ExitFail, fmt.Errorf("cannot send the call: %w", err)
 	}
 	return readAnswer(ctx, cn, item)
+}
+
+// earlyWait bounds the read of an answer after a failed write: the server has closed its end already.
+const earlyWait = time.Second
+
+// earlyEnd returns the error of an end frame that the server sent before the request arrived, or nil. Over the limit
+// of calls the server answers busy and closes the connection without reading the request, so the write of the
+// request can fail with a broken pipe while the answer waits to be read.
+func earlyEnd(cn conn) *Error {
+	if err := cn.SetReadDeadline(time.Now().Add(earlyWait)); err != nil {
+		return nil
+	}
+	body, err := ReadFrame(cn, MaxAnswer)
+	if err != nil {
+		return nil
+	}
+	f, err := decodeFrame(body)
+	if err != nil || f.Frame != FrameEnd {
+		return nil
+	}
+	return f.Error
 }
 
 // readAnswer reads frames until the end frame.
