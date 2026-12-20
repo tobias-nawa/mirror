@@ -23,7 +23,7 @@ func serveOnce(t *testing.T, path string) (int, string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var stderr syncBuffer
-	code := serve(ctx, path, &stderr, startOptions{anyPort: true, feedClient: offline{}})
+	code := serve(ctx, path, &stderr, startOptions{anyPort: true, feedClient: offline{}, noLocal: true})
 	return code, stderr.String()
 }
 
@@ -100,7 +100,7 @@ func TestServeRefusesAPortInUse(t *testing.T) {
 	path := testConfig(t, t.TempDir(), "\n[repository]\nport = "+used+"\n\n[user]\nweb_ui = false\napi = false\n\n"+
 		"[admin]\nweb_ui = false\napi = false\n")
 	var stderr syncBuffer
-	code := serve(context.Background(), path, &stderr, startOptions{feed: notListed{}})
+	code := serve(context.Background(), path, &stderr, startOptions{feed: notListed{}, noLocal: true})
 	if code != exitFail || !strings.Contains(stderr.String(), "port repository") {
 		t.Errorf("exit code %d, stderr:\n%s\nwant 1 and the port", code, stderr.String())
 	}
@@ -148,7 +148,7 @@ func TestServeNotReadyWithoutFeed(t *testing.T) {
 	started, code := make(chan *node, 1), make(chan int, 1)
 	var stderr syncBuffer
 	go func() {
-		code <- serve(ctx, path, &stderr, startOptions{anyPort: true, feedClient: offline{},
+		code <- serve(ctx, path, &stderr, startOptions{anyPort: true, feedClient: offline{}, noLocal: true,
 			started: func(n *node) { started <- n }})
 	}()
 	var n *node

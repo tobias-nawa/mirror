@@ -217,7 +217,7 @@ func TestAuditTriggers(t *testing.T) {
 		{"deleted kind", "DELETE FROM audit_kinds WHERE kind = 'cache.pin'", "never deleted"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := s.db.Exec(c.stmt)
+			_, err := s.db.writable.Exec(c.stmt)
 			if c.want == "" {
 				// A later migration adds a kind this way.
 				if err != nil {
@@ -241,7 +241,7 @@ func TestAuditTriggers(t *testing.T) {
 func TestAuditNeverReplaced(t *testing.T) {
 	s := newStore(t)
 	entries := appendAudit(t, s, 2)
-	if _, err := s.db.Exec("DROP TRIGGER audit_log_in_order; DROP TRIGGER audit_log_chain"); err != nil {
+	if _, err := s.db.writable.Exec("DROP TRIGGER audit_log_in_order; DROP TRIGGER audit_log_chain"); err != nil {
 		t.Fatal(err)
 	}
 	prev := "x'" + hex.EncodeToString(entries[0].Sum[:]) + "'"
@@ -251,7 +251,7 @@ func TestAuditNeverReplaced(t *testing.T) {
 		"INSERT OR REPLACE INTO audit_log VALUES (3, 'node-1', 2, 1, 'login', 'system', '', '', '', '', '', '', '', " +
 			"'', '', '{}', " + prev + ", " + prev + ")",
 	} {
-		if _, err := s.db.Exec(stmt); err == nil || !strings.Contains(err.Error(), "never replaced") {
+		if _, err := s.db.writable.Exec(stmt); err == nil || !strings.Contains(err.Error(), "never replaced") {
 			t.Errorf("%s: %v, want never replaced", stmt, err)
 		}
 	}
@@ -329,7 +329,7 @@ func TestCreateKey(t *testing.T) {
 func exec(t *testing.T, s *Store, stmts ...string) {
 	t.Helper()
 	for _, q := range stmts {
-		if _, err := s.db.Exec(q); err != nil {
+		if _, err := s.db.writable.Exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}

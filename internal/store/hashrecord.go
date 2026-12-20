@@ -122,7 +122,7 @@ func (s *Store) HashRecord(ctx context.Context, key HashKey) (HashRecord, error)
 	return hashRecord(ctx, s.db, key)
 }
 
-// querier is what *sql.DB and *sql.Tx have in common for a read.
+// querier is what the pool and *sql.Tx have in common for a read.
 type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }

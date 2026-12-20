@@ -229,6 +229,13 @@ version = 1
 # port = 20477
 # addresses = ["127.0.0.1"]
 
+# The local socket for the commands. Its folder and group decide who can operate mirror on this host.
+[host]
+# example: socket_dir = "/run/mirror"
+# example: group = "mirror-operators"
+# Windows only: the name of the service. It runs as NT SERVICE\<service>.
+# service = "mirror"
+
 # The API of the user port and the admin port: the requests per second that one API token may make on one node.
 # Bursts of five times the rate are allowed; more requests get 429.
 [api]

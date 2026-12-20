@@ -72,7 +72,7 @@ func (s *Store) PutFeedSource(ctx context.Context, src FeedSource) error {
 	if err := checkTime("the read time of the feed", src.ReadAt); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO feed_sources (ecosystem, read_at, list_modified) VALUES (?, ?, ?)
+	err := s.execWrite(ctx, `INSERT INTO feed_sources (ecosystem, read_at, list_modified) VALUES (?, ?, ?)
 		ON CONFLICT (ecosystem) DO UPDATE SET read_at = excluded.read_at, list_modified = excluded.list_modified`,
 		src.Ecosystem, micros(src.ReadAt), src.ListModified)
 	if err != nil {

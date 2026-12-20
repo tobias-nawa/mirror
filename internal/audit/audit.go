@@ -26,6 +26,8 @@ import (
 type Log struct {
 	st   *store.Store
 	node string
+	// entries reads a page of the store; a test replaces it to make one read fail.
+	entries func(context.Context, store.AuditFilter, store.AuditPage) ([]store.AuditEntry, error)
 }
 
 // New returns the audit log of node in st. The node id is 1 to 64 lower-case letters, digits, and hyphens. New
@@ -47,7 +49,7 @@ func New(ctx context.Context, st *store.Store, node string) (*Log, error) {
 		return nil, errors.New("the database knows other kinds of audit log entries than this mirror; " +
 			"start the mirror that wrote the database")
 	}
-	return &Log{st: st, node: node}, nil
+	return &Log{st: st, node: node, entries: st.AuditEntries}, nil
 }
 
 func checkNode(node string) error {
