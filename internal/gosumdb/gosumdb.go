@@ -110,6 +110,8 @@ type DB struct {
 	verifiers note.Verifiers
 	cosigners []note.Verifiers
 	logger    *slog.Logger
+	now       func() time.Time
+	reach     reach
 	// misbehaved is set by the first ErrMisbehavior and stays set until mirror restarts.
 	misbehaved atomic.Bool
 }
@@ -120,7 +122,7 @@ func New(opts Options) (*DB, error) {
 		return nil, errors.New("gosumdb: the database and the HTTP client are required")
 	}
 	d := &DB{state: opts.State, client: opts.Client, url: strings.TrimSuffix(opts.URL, "/"), keys: opts.Keys,
-		logger: opts.Logger}
+		logger: opts.Logger, now: time.Now}
 	if d.url == "" {
 		d.url = DefaultURL
 	}
@@ -184,6 +186,7 @@ func (d *DB) Lookup(ctx context.Context, module, version string) ([]byte, error)
 		// The same record holds both lines; the client asks the database once.
 		mod, err = c.Lookup(module, version+"/go.mod")
 	}
+	d.observe(ctx, o, err == nil)
 	if err != nil {
 		return nil, d.failed(ctx, o)
 	}
