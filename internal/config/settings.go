@@ -24,6 +24,7 @@ type Settings struct {
 	TLS             TLS                      `key:"tls"`
 	Log             Log                      `key:"log"`
 	Metrics         Metrics                  `key:"metrics"`
+	Host            Host                     `key:"host"`
 	Policy          Policy                   `key:"policy"`
 	Types           map[string]*TypeSettings `key:"types"`
 	Mirrors         map[string]*Mirror       `key:"mirrors"`
@@ -111,6 +112,21 @@ type Metrics struct {
 	Port      int          `key:"port"`
 	Addresses []netip.Addr `key:"addresses"`
 }
+
+// Host is the table [host]: the local socket through which commands reach the running mirror
+// (docs/concepts/11-host-operation.md).
+type Host struct {
+	// SocketDir is the socket folder. Empty means not set: mirror-data/run below the working directory.
+	SocketDir string `key:"socket_dir"`
+	// Group is the group of the operating system whose members may open the socket: a name, a number, or a SID.
+	// Empty means only the service user.
+	Group string `key:"group"`
+	// Service is the name of the Windows service; the service runs as NT SERVICE\<Service>.
+	Service string `key:"service"`
+}
+
+// DefaultSocketDir is the socket folder below the working directory when host.socket_dir is not set.
+const DefaultSocketDir = "mirror-data/run"
 
 // Policy is a [policy] table at one level. The level decides which keys it may hold. A key that opens a strict
 // default has its own reason and owner next to it (decision 0029); they are set exactly when the key opens it.

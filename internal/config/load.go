@@ -7,8 +7,8 @@ import "time"
 
 // rootKeys are the keys and tables at the top of the file, in the order of docs/use/config-reference.md.
 var rootKeys = []string{
-	"version", "storage", "database", "repository", "user", "admin", "tls", "log", "metrics", "policy", "types",
-	"mirrors", "cache", "exemptions", "malware_releases", "pins", "oidc", "auth", "feed", "update",
+	"version", "storage", "database", "repository", "user", "admin", "tls", "log", "metrics", "host", "policy",
+	"types", "mirrors", "cache", "exemptions", "malware_releases", "pins", "oidc", "auth", "feed", "update",
 }
 
 // Load reads a config file and returns its settings, with the built-in defaults for every key the file does not
@@ -108,6 +108,9 @@ func (l *loader) startSettings(root tbl) {
 		r.boolean("enabled", &l.s.Metrics.Enabled)
 		r.integer("port", 1, 65535, &l.s.Metrics.Port)
 		r.addrs("addresses", &l.s.Metrics.Addresses)
+	}
+	if r, ok := root.sub("host"); ok {
+		r.host(&l.s.Host)
 	}
 }
 
