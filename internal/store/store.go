@@ -33,8 +33,9 @@ var ErrWrongKey = errors.New("the key does not open the database")
 // (https://www.sqlite.org/fileformat.html#application_id). The value is the ASCII bytes "mirr".
 const applicationID = 0x6d697272
 
-// busyTimeout is how long a statement waits for the lock of another connection. A commit takes 20 to 30 ms (issue
-// #24), so 5 s is far above a normal wait, and a statement that waits longer fails instead of hanging.
+// busyTimeout is how long a statement waits for the lock of another connection: of a read, or of another process.
+// Writes of this process do not wait here; they take their turn before (see takeWriteTurn). A commit takes 20 to 30
+// ms (issue #24), so 5 s is far above a normal wait, and a statement that waits longer fails instead of hanging.
 const busyTimeout = 5 * time.Second
 
 // The connection pool. Without a write-ahead log, one connection writes at a time and a commit waits until no other
@@ -57,8 +58,10 @@ const sqliteNotADB = 26
 
 // Store is an open database. It is safe for use by several goroutines.
 type Store struct {
-	db  *sql.DB
-	vfs io.Closer
+	db *sql.DB
+	// write is the turn of the writes of this process: every write takes it before it begins (see takeWriteTurn).
+	write chan struct{}
+	vfs   io.Closer
 	// seal encrypts secret fields (decision 0032).
 	seal cipher.AEAD
 	// path is the database file, for the backup next to it; name is its base name, for errors.
@@ -134,7 +137,7 @@ func open(path, keyFile string) (*Store, error) {
 	db.SetMaxOpenConns(maxConns)
 	db.SetMaxIdleConns(maxConns)
 	db.SetConnMaxIdleTime(connMaxIdleTime)
-	s := &Store{db: db, vfs: vfs, seal: seal, path: path, name: filepath.Base(path)}
+	s := &Store{db: db, write: newWriteTurn(), vfs: vfs, seal: seal, path: path, name: filepath.Base(path)}
 	if err := s.check(s.name); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
@@ -201,7 +204,7 @@ func (s *Store) check(name string) error {
 	}
 	switch {
 	case pages == 0:
-		if _, err := s.db.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
+		if err := s.execWrite(ctx, fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
 			return fmt.Errorf("database file %s: write the header: %w", name, err)
 		}
 	case id != applicationID:

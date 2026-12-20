@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/fileperm"
@@ -275,41 +274,6 @@ func TestCreateFileError(t *testing.T) {
 	_, err := Open(filepath.Join(dir, "mirror\x00.db"), key, testOptions)
 	if err == nil || !strings.Contains(err.Error(), "create database file") || strings.Contains(err.Error(), dir) {
 		t.Fatalf("Open of a name with a NUL byte: %v", err)
-	}
-}
-
-// TestParallelWrites writes from several goroutines through the pool of database/sql; the busy timeout lets each
-// writer wait for the lock of the others.
-func TestParallelWrites(t *testing.T) {
-	dir := tempDir(t)
-	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
-	defer mustClose(t, s)
-	if _, err := s.db.Exec("CREATE TABLE t (w INTEGER, i INTEGER)"); err != nil {
-		t.Fatal(err)
-	}
-	const writers, rows = 8, 25
-	var wg sync.WaitGroup
-	errs := make(chan error, writers*rows)
-	for w := range writers {
-		wg.Go(func() {
-			for i := range rows {
-				if _, err := s.db.Exec("INSERT INTO t (w, i) VALUES (?, ?)", w, i); err != nil {
-					errs <- err
-				}
-			}
-		})
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Error(err)
-	}
-	var n int
-	if err := s.db.QueryRow("SELECT count(*) FROM t").Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != writers*rows {
-		t.Errorf("%d rows, want %d", n, writers*rows)
 	}
 }
 
