@@ -145,7 +145,8 @@ The TLS mode of a port ([decision 0019](../decisions/0019-tls-on-by-default.md))
   ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)). They have no key.
 - The cluster port, 10477, is closed and has no key. An operator opens it with a command or in the terminal UI
   ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)). The keys of cluster mode are listed in
-  [cluster mode](../concepts/10-cluster-mode.md#settings) and come here when it is built.
+  [cluster mode](../concepts/10-cluster-mode.md#settings) and come here when it is built. In a cluster the server
+  certificate carries `cluster.name` and the names agreed for the node; `tls.names` is only compared with them.
 - The language of a web UI follows the browser, and a user can choose another one
   ([decision 0028](../decisions/0028-web-ui-languages.md)). It has no key.
 

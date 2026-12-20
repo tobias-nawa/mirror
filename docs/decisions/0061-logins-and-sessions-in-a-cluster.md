@@ -36,6 +36,8 @@ node, and the idle timeout holds without a write to the log for every request.
   early.
 - A leader change gives an attacker a new series of tries; it is rare, and it raises an alert when it repeats.
 - The idle timeout of a node that is cut off counts only its own requests, which ends sessions early and never late.
+- A node that was taken over can report false ages and keep a session alive on the other nodes, at most until
+  `auth.max_session_age`, which the session record holds.
 
 ## Status
 

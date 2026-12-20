@@ -156,9 +156,9 @@ the audit log. Tokens, passwords, and session cookies then cross the network in 
 | Question | Answer |
 |---|---|
 | When is it created | `mirror serve` creates the CA certificate and the CA key at the first start, when the folder of `tls.ca_dir` holds neither. One file without the other stops the start. |
-| What do clients get | one file, the CA certificate. `mirror config ca` prints its path and fingerprint. The CA key never leaves the host, except to a voting node of the same cluster ([decision 0055](../decisions/0055-ca-key-on-the-voting-nodes.md)). |
+| What do clients get | one file, the CA certificate. `mirror config ca` prints its path and fingerprint. The CA key never leaves the host, except to a voting node of the same cluster ([decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md)). |
 | What does the start print | at every start the path and the SHA-256 fingerprint of the CA certificate, so the first connection can be checked; at the first start also that the CA was created |
-| Which names does the server certificate carry | those of `tls.names`. A client that uses another name gets a certificate error. |
+| Which names does the server certificate carry | those of `tls.names`; in a cluster, `cluster.name` and the names agreed for the node ([decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md)). A client that uses another name gets a certificate error. |
 | Which address do clients use | `repository.public_url`, which the client setup page shows. Without it, the first name of `tls.names` with `repository.port`. |
 | How is the server certificate renewed | mirror issues it from the CA and renews it by itself. Clients keep the same CA certificate. |
 

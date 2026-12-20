@@ -10,7 +10,9 @@ confirms itself (`internal/service`). The terms are those of `docs/concepts/01-o
 mirror cluster port open 192.0.2.11            # open the cluster port, 10477, on this address
 mirror cluster add --output join.code          # write a join code with mode 0600; it works for 15 minutes
 # on the new machine: mirror serve runs with an empty database
-mirror cluster join 192.0.2.11:10477 --code-file join.code
+mirror cluster join 192.0.2.11:10477 --code-file join.code   # prints the fingerprint of its node key
+# back on the node of the cluster, after comparing the fingerprint
+mirror cluster approve 9f2c41d07a3b5e18c6d2f0a47b93e15c
 mirror cluster status                          # nodes, kinds, versions, and how many nodes the cluster can lose
 ```
 
@@ -33,7 +35,8 @@ this page hold there too. The terminal UI page is in [`docs/screens/tui-cluster.
 | can lose N nodes | How many nodes, any of them, can fail at the same time while package requests continue. The number an operator reads first. |
 | log | The ordered list of commands that change agreed state. A command is committed when a majority stored it. |
 | confirmation | The leader's answer to a node: after the question arrived, the leader exchanged messages with a majority in its term, and the node may decide once it applied every command up to the one the leader named ([decision 0037](../decisions/0037-a-node-serves-only-with-a-fresh-confirmation.md)). |
-| join code | A one-time secret that lets one new machine join. A person issues it; it works for 15 minutes. |
+| join code | A one-time secret that lets one new machine ask to join. A person issues it; it works for 15 minutes. |
+| node key | The key pair a node creates at the join. Its public key is pinned in the agreed state, and a person approves it by its fingerprint. |
 | cluster port | Port 10477, between nodes only. Closed until an operator opens it ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)). |
 | cluster version | A number in the agreed state that says which command kinds, messages, and formats the nodes may use ([decision 0059](../decisions/0059-cluster-version-raised-by-a-person.md)). |
 | drain | Taking a node out of service and stopping it: not ready first, then leadership and vote handed over, then listeners closed, then running transfers finished, then the process exits. |
@@ -67,7 +70,7 @@ from the number of full nodes ([decision 0036](../decisions/0036-mirror-assigns-
 | A new node catches up: a full copy of the agreed state at one index, then the log after it | mirror |
 | A full node gets a vote: caught up, healthy for `cluster.promote_after` (30 s), on a release that runs with the cluster version, and the table asks for one more voting node. One change at a time. | mirror |
 | A node hands its leadership and its vote over before planned maintenance. Both nodes are up; a failed step changes nothing. | mirror, started by `mirror drain` |
-| Issue a join code | a person |
+| Issue a join code, and approve the join by the fingerprint of the node key | a person |
 | Remove a node | a person |
 | Give the vote of a failed voting node to a standby | a person, with `mirror cluster replace` ([decision 0062](../decisions/0062-failed-voting-node-replaced-by-a-person.md)) |
 | Lower the number of voting nodes. It follows only from a removal or from `cluster.max_voters`. | a person |
@@ -87,7 +90,7 @@ standby exists, a person gives the vote to it
    many nodes the cluster can lose afterwards, and asks for the node name to be typed.
 2. The failed node loses its vote and stays a member as a standby. Then the standby that was healthy longest gets the
    vote. In this order only the voting nodes that are left must be up during the change, two of them with three
-   voting nodes (dissertation, section 4.4).
+   voting nodes.
 3. A failed node that comes back is a standby and catches up from the log. It needs no join code.
 
 The command is refused when the voting nodes left and reachable are no majority of the set without the failed node,
@@ -100,35 +103,49 @@ when no standby has caught up, or when the node answered within the last electio
 | 1 | a node of the cluster | `mirror cluster port open <address> [--port <n>]` opens the cluster port, 10477 by default, without a restart. The change is written to the audit log (`cluster.port-open`) and raises the alert `cluster-port-open`. Address and port are node state and stay open across restarts. A port of the config file that equals the open cluster port stops a start or a reload. |
 | 2 | a node of the cluster | `mirror cluster add [--serve-only] [--output <file>]` writes a join code once: to the file, created with mode 0600 and never overwritten, or to stdout. The code holds the cluster id, the cluster port addresses of the voting nodes, the SHA-256 fingerprint of the CA certificate, and a random secret of 32 bytes. The hash of the secret, the kind of node, and the time it was issued go through the log. |
 | 3 | the new machine | A fresh installation: `mirror serve` runs with an empty database, no user, no token, no mirror. A node with agreed state of its own refuses to join, because the join replaces that state. |
-| 4 | the new machine | `mirror cluster join <address> --code-file <file>` reads the code from a file that group and others cannot read; a flag would show it in the process list and the shell history. The node accepts the connection only when the CA certificate behind the address has the fingerprint from the code. |
-| 5 | the leader | The node at the address passes the code and a certificate request of the new node to the leader. The leader checks that the code is unused and less than 15 minutes old and appends one command: the code is used, and a node with a new random id joins with the kind of the code. After the commit it signs the node certificate. |
-| 6 | the new node | It receives the full copy, then the log. It replaces the CA certificate that it created at its first start with that of the cluster and deletes the CA key it created. It opens its repository and user listeners only when it holds a fresh confirmation and a server certificate from the CA of the cluster, so it never serves a half-loaded state. |
-| 7 | mirror | After `cluster.promote_after` the new node gets its kind by the table above. |
+| 4 | the new machine | `mirror cluster join <address> --code-file <file>` reads the code from a file that group and others cannot read; a flag would show it in the process list and the shell history. The node accepts the connection only when the CA certificate behind the address has the fingerprint from the code. It creates its node key, prints the SHA-256 fingerprint of the public key, and waits. |
+| 5 | the leader | The node at the address passes the code, the public key of the new node, and the names of its `tls.names` to the leader. The leader checks that the code is unused and less than 15 minutes old and appends one command: the code is bound to that public key, and a join of the kind of the code waits for approval. |
+| 6 | a node of the cluster | An operator compares the fingerprint that the new machine printed with the one that `mirror cluster status` and the terminal UI show for the waiting join, and approves it with `mirror cluster approve <fingerprint>` or a key in the terminal UI. Both take the whole fingerprint or at least its first 32 hex characters. The approval shows the names the node asked for; they become its agreed names. The leader appends one command: a node with a new random id, its public key, its names, and its kind is a member. After the commit it signs the node certificate. |
+| 7 | the new node | It receives the full copy, then the log. Before the approval it receives no agreed state: no upstream credential, no user, and no CA key. It replaces the CA certificate that it created at its first start with that of the cluster and deletes the CA key it created. It opens its repository and user listeners only when it holds a fresh confirmation and a server certificate from the CA of the cluster, so it never serves a half-loaded state. |
+| 8 | mirror | After `cluster.promote_after` the new node gets its kind by the table above. |
 
-- A join code works once. The log decides that, also when two nodes see the same code at the same moment. 15 minutes
-  is fixed; an unused code needs no cleanup, because its age is evaluated when it is read.
-- A used or expired code is refused with that reason. Every attempt is in the audit log.
+- A join code works once, for the first public key that uses it. The log decides that, also when two nodes use the
+  same code at the same moment; a second public key is refused. 15 minutes is fixed; an unused code needs no cleanup,
+  because its age is evaluated when it is read.
+- A join that is not approved within 15 minutes after the code was used is refused, and the code stays used.
+- A used or expired code is refused with that reason. Every attempt and every approval is in the audit log.
 - A node id is random and never used twice. A machine that was removed, lost its disk, or was restored from a backup
   joins again as a new node with a new code ([architecture](06-architecture.md#agreed-state-and-node-state)).
 
 ### Certificates and keys
 
+[Decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md):
+
 - One CA for the whole cluster: the CA of the first node ([decision 0019](../decisions/0019-tls-on-by-default.md)).
   Clients trust one CA certificate for every node.
-- Every connection on the cluster port is mutual TLS 1.3. Both sides show a node certificate from the CA of mirror
-  that names the node id and the cluster id. A side accepts the other only when that node id is a member in its own
-  copy of the agreed state. Every node that applied a removal refuses the certificate of the removed node.
-- The server certificate of every node carries the names of its `tls.names` and `cluster.name`, so a client that
-  reaches any node through the load balancer or the failover address sees a valid name. A port with the operator's
-  certificate (`<port>.tls = "certificate"`) needs `cluster.name` in it; `mirror cluster status` checks that.
-- The CA key lives on the voting nodes, and on every full node while fewer than three nodes vote
-  ([decision 0055](../decisions/0055-ca-key-on-the-voting-nodes.md)). The leader always holds it. A node receives
-  the key from the leader inside the TLS of the cluster port when it gets a vote, and deletes its file when it loses
-  the vote.
+- Every connection on the cluster port is mutual TLS 1.3. Each node has a node key that it creates at the join and
+  that never leaves it. Its public key is pinned in the member entry of the agreed state. A side accepts the other for
+  a member id only when the certificate carries the pinned public key of that member, whatever the CA signed. A
+  removal takes the pinned key out at its commit, and every node that applied it refuses the removed node.
+- The server certificate of every node carries `cluster.name` and the agreed names of that node, so a client that
+  reaches any node through the load balancer or the failover address sees a valid name. The approval of the join sets
+  the names; `mirror cluster names <node> <name>...` on the host, or an admin in the admin web UI, changes them. The
+  leader never signs another name. A `tls.names` in the file of a member that differs from its agreed names raises
+  `config-differs`.
+- A port with the operator's certificate (`<port>.tls = "certificate"`) needs `cluster.name` in it;
+  `mirror cluster status` checks that.
+- The CA key lives on the voting nodes, and on every full node while fewer than three nodes vote. The leader always
+  holds it. A node receives the key from the leader inside the TLS of the cluster port when it gets a vote, and
+  deletes its file when it loses the vote.
 - A node without the key gets its node certificate and its server certificate from the leader. The server key lives
   only in memory, so the node asks again at every start and before each renewal (`internal/certs`: 30 days, renewed
-  after two thirds). The leader signs only for a member, only the names of `cluster.name` and the `tls.names` of that
-  node, and writes every certificate it signs to the audit log.
+  after two thirds). The leader signs only for a member, only agreed names, and writes every certificate it signs to
+  the audit log.
+- `mirror cluster rotate-ca` creates a new CA key and CA certificate on the leader and hands the key to the nodes that
+  hold one. `mirror config ca` then shows both CA certificates, and the operator gives clients the new one.
+  `mirror cluster rotate-ca --finish` makes every node use server certificates from the new CA and deletes the old key
+  on every node. The removal of a node that held the CA key, and a recovery, raise `ca-rotation-needed` until the
+  rotation is finished.
 - A recovery on a node without the CA key needs the CA files of the cluster in its `tls.ca_dir`. Without them it
   creates a new CA, and every client needs the new CA certificate. The prompt of the recovery says which case holds.
 - The database key and the key of encrypted blobs belong to one node and never leave it
@@ -145,7 +162,7 @@ when no standby has caught up, or when the node answered within the last electio
 | Session records: created at a login, ended by a sign-out or an admin | yes | a browser can reach another node on every connection |
 | Hash records, publish times ([decision 0043](../decisions/0043-publish-time-pinned-at-first-sight.md)), recorded OCI tag digests | yes | the log decides which node saw a file or a version first; see below |
 | Quarantine marks, alert acknowledgments | yes | one state for all admins |
-| Members, kinds of nodes, cluster version, join codes, holder of the failover address, `[cluster]` settings, `database.ignore_settings` | yes | the safety of the cluster depends on one value on every node |
+| Members with their pinned public keys and agreed names, kinds of nodes, cluster version, join codes and approvals, holder of the failover address, `[cluster]` settings, `database.ignore_settings` | yes | the safety of the cluster depends on one value on every node |
 | Audit log entry of a change to agreed state | written by the apply function on every node | from the actor and the time in the command, with the node id and sequence number of that node |
 | Audit log entries of served files and other requests | no | written on the node before the first byte is sent ([decision 0027](../decisions/0027-audit-log-in-the-database.md)), then copied to every voting node ([decision 0057](../decisions/0057-audit-log-copied-to-the-voting-nodes.md)) |
 | Last use of a session and of a token | no | node state, written per request; the nodes share it every minute ([decision 0061](../decisions/0061-logins-and-sessions-in-a-cluster.md)) |
@@ -158,10 +175,19 @@ a command with every input that could differ between nodes, a deterministic appl
 timer of one node.
 
 The first sight of a file or of a version is the only frequent write. The node that fetched it passes the hash record
-or the publish time to the leader as a command. The leader puts the records that arrive during one disk write into
-one entry. Applying the command stores the value, or keeps the stored one when another node was first. The node then
-compares: a different hash blocks with `hash-mismatch`. The file leaves the node only after the record is applied
-there. Later pulls of the same file need no command.
+or the publish time to the leader as a command.
+
+- When that node is not the leader, the leader fetches the upstream metadata of that version itself and appends the
+  command only when it states the same hash and the same publish time. For a hash record of the source
+  `first-download` ([decision 0042](../decisions/0042-go-checksum-database.md)) the leader downloads the file itself
+  and computes the hash ([decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md)).
+- A different value refuses the command and raises `first-sight-mismatch`. The file is not served.
+- The leader puts the records that arrive during one disk write into one entry. Applying the command stores the
+  value, or keeps the stored one when another node was first.
+- The node then compares: a different hash blocks with `hash-mismatch`. The file leaves the node only after the record
+  is applied there. Later pulls of the same file need no command.
+- Every voting node must reach every upstream: while a leader cannot reach one, the first sights of that mirror wait
+  and fail with `upstream-unavailable`.
 
 ### Audit log entries of other nodes
 
@@ -186,10 +212,16 @@ there. Later pulls of the same file need no command.
 - A node answers a package request only while it holds a confirmation that is at most `cluster.confirmation_age` old:
   5 seconds by default, 30 seconds at most
   ([decision 0058](../decisions/0058-bounds-of-the-serving-rule.md)).
-- The age is measured on the node's own monotonic clock, from the moment it sent its question. Clocks of nodes need
-  not be set alike.
+- The age is measured on the node's own clocks, from the moment it sent its question: the largest of three elapsed
+  times. They are the monotonic clock of Go, the wall clock, and a clock that counts the time the machine was asleep:
+  `CLOCK_BOOTTIME` on Linux ([`clock_gettime(2)`](https://man7.org/linux/man-pages/man2/clock_gettime.2.html)),
+  `CLOCK_MONOTONIC` on macOS, which continues while the system is asleep
+  ([`clock_gettime(3)`](https://github.com/apple-oss-distributions/Libc/blob/main/gen/clock_gettime.3)), and
+  [`QueryInterruptTime`](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-queryinterrupttime)
+  on Windows, which counts sleep and hibernation.
 - The leader confirms itself the same way: it exchanges messages with a majority after the question.
-- A node asks again well before its confirmation runs out, so a node in contact with the leader never waits.
+- A node asks with its answer to every heartbeat, so a node in contact with the leader renews its confirmation every
+  heartbeat and never waits.
 - With `cluster.confirmation_age = "0"` a node asks for every batch of requests. Requests that arrive while a question
   is open share the next answer.
 - The value is agreed state, and the leader sends it in every confirmation. A node never takes it from its own file.
@@ -214,12 +246,16 @@ there. Later pulls of the same file need no command.
 
 ### When a change is in force on every node
 
-The leader reports command i as in force on every node when, for each node that serves, the node reported that it
-applied i, or 1.25 times the confirmation age has passed on the leader's clock since the leader received the last
-question of that node that it answered with an index below i. The factor is fixed
-([decision 0058](../decisions/0058-bounds-of-the-serving-rule.md)) and covers clocks that run at rates up to 25%
-apart. A leader elected less than that time ago counts from its election for every node, because it does not know
-what its predecessor answered.
+The leader reports command i as in force on every node when each node that serves reported that it applied i, or when
+1.25 times the largest confirmation age that an outstanding confirmation could carry has passed on the leader's clock
+since i was committed ([decision 0058](../decisions/0058-bounds-of-the-serving-rule.md)).
+
+- Outstanding confirmations include the answers to questions that the leader received before the commit and answered
+  after it, and confirmations given before the age was lowered. The largest age is the highest value of
+  `cluster.confirmation_age` in force during the 37.5 seconds before the commit, 1.25 times 30 seconds.
+- A leader elected less than 1.25 times 30 seconds ago assumes 30 seconds, the highest value allowed, because it does
+  not know what its predecessor answered.
+- The factor is fixed and covers clocks that run at rates up to 25% apart.
 
 ```text
 12:00:00.000  an admin revokes the token ci-runner-1 on mirror-2
@@ -227,17 +263,29 @@ what its predecessor answered.
 12:00:00.050  mirror-1 and mirror-2 refuse the token
               mirror-3 is cut off; it sent its last question at 11:59:57.500 and got an index below the revocation
 12:00:02.500  mirror-3's confirmation is 5 s old: it answers no package request
-12:00:03.750  the leader reports the revocation in force on every node
+12:00:06.290  the leader reports the revocation in force on every node: 1.25 times 5 s after the commit
 ```
 
-Until then the screens show `in force on 2 of 3 nodes, mirror-3 stops by 12:00:03.750 at the latest`.
+Until then the screens show `in force on 2 of 3 nodes, mirror-3 stops by 12:00:06.290 at the latest`.
+
+### Clocks
+
+- The leader sends its wall clock time in every confirmation. The node compares it with its own wall clock at the
+  middle of the round trip.
+- A difference above 1 second raises `clock-skew` as a warning. Above 10 seconds the node serves nothing, as without
+  a confirmation, and raises it as critical. It serves again when the difference is below 1 second.
+- The bound exists because every node decides with its own wall clock: the cooldown and the age of a publish time,
+  the expiry of tokens, exemptions, and releases, the age and idle time of a session, the 15 minutes of a join code,
+  and the validity of certificates. With 10 seconds at most, two nodes decide the same request at most 10 seconds
+  apart, against cooldowns of days and expiries of hours or more.
+- The clock of the leader is the reference. Every node needs a time service; a leader with a wrong clock makes every
+  other node raise `clock-skew`, which names the leader.
 
 Limits of the rule:
 
-- A machine that is paused and resumed, such as a virtual machine or a suspended host, does not count the pause on
-  its monotonic clock ([Go `time`](https://pkg.go.dev/time#hdr-Monotonic_Clocks),
-  [`clock_gettime(2)`](https://man7.org/linux/man-pages/man2/clock_gettime.2.html)). It can answer from old state for
-  up to one more confirmation age after it resumes. With the value 0 this case does not exist.
+- A virtual machine that the hypervisor pauses can miss the pause on every clock of the guest until its wall clock is
+  corrected. It can answer from old state for up to one more confirmation age after it resumes; its next confirmation
+  then shows the clock difference. With the value 0 this case does not exist.
 - Package requests are answered only while a majority of the voting nodes is reachable. Without one, nothing is
   served until the majority is back or a person runs the [recovery](#recovery-after-a-lost-majority).
 
@@ -276,14 +324,16 @@ or the [failover address](#the-failover-address) on Linux. mirror has no load ba
   steps down when it hears from no majority for an election timeout (dissertation, sections 9.6 and 6.2,
   [ongardie/dissertation](https://github.com/ongardie/dissertation)). Both are always on and have no setting.
 - A node ignores a vote request while it heard from a leader within the shortest election timeout, so a removed node
-  cannot depose a working leader (dissertation, section 4.2.3).
+  cannot depose a working leader (dissertation, section 4.2.3). The vote requests and the Pre-Vote requests of a
+  leadership transfer carry a flag that lifts this rule, as the same section says, so a transfer works while every
+  node hears the leader.
 - A new leader commits an empty command of its term before it answers a confirmation or changes the member list
   (dissertation, section 6.4, and
   [the author's correction of 2015](https://groups.google.com/g/raft-dev/c/t4xj6dJTP6E/m/d2D9LrWRza8J)).
 - `cluster.heartbeat` is 100 ms and `cluster.election_timeout` is 1 s by default, agreed settings that are the same on
   every node. Each election timeout is drawn at random between the value and twice the value, so a new leader is in
-  place within about 3 s, before the confirmations of 5 s run out. The round trip between voting nodes must stay far
-  below the heartbeat; `link-slow` is raised above 50 ms.
+  place within about 3 s, before the confirmations of 5 s run out. The round trip between voting nodes, with the
+  sync of the log to disk, must stay far below the heartbeat; `link-slow` is raised above 50 ms.
 - A planned change uses a leadership transfer (dissertation, section 3.10): the leader stops taking commands, brings
   the target up to date, and tells it to start an election. Drain, upgrade, and removal of the leader start with it.
 - Leadership never moves back by itself. More than 3 changes of the leader in 1 hour raise `leader-unstable`.
@@ -318,11 +368,12 @@ manager runs the same steps without the question of step 3. The audit log entry 
 - Refused when the voting nodes left and reachable would be no majority of the new set. Without a majority only the
   [recovery](#recovery-after-a-lost-majority) helps.
 - To remove the leader, it first hands its leadership over; if that fails, the command fails.
-- After the commit, every node refuses the node's certificate, and the removed node gets no confirmation and stops
+- After the commit, every node refuses the node's pinned key, and the removed node gets no confirmation and stops
   serving. mirror then assigns the kinds again by the table, one change at a time.
+- A healthy voting node is replaced by adding the new node first: it joins and catches up, then the old one is
+  removed (dissertation, section 4.4).
 - A dead voting node is removed before its replacement is added, because an added voting node raises the majority
-  while the dead one still counts. A healthy one is replaced the other way round: the new node joins and catches up
-  first (dissertation, section 4.4). A failed voting node that may come back loses only its vote, as
+  while the dead one still counts. A failed voting node that may come back loses only its vote, as
   [replacing a failed voting node](#replacing-a-failed-voting-node) says.
 
 ## Recovery after a lost majority
@@ -332,8 +383,9 @@ no key in the terminal UI.
 
 1. Turn the lost nodes off for good: power, network, and the failover helper. If they come back, they act as the old
    cluster.
-2. Run `mirror cluster recover --plan` on each node that is left. It prints the last command each one holds, when it
-   received it, and whether the node holds the CA key. The node with the newest command is the seed.
+2. Run `mirror cluster recover --plan` on each node that is left. It prints the term and the index of the last
+   command each one holds, when it received it, and whether the node holds the CA key. The node with the highest term
+   of its last command is the seed, and among equal terms the one with the highest index.
 3. Run `mirror cluster recover` on the seed. The prompt names the nodes that will be declared lost, the time of the
    last change the seed received, and whether the CA stays or a new one is created, and asks for the names to be
    typed. The seed then takes every command it holds as committed, writes a member list with only itself, and starts
@@ -351,6 +403,24 @@ What a recovery can cost:
 | Changes that were never committed | Commands that only the seed held become committed. |
 | Two clusters | If the nodes declared lost are alive behind a split and are a majority, they keep serving as the old cluster with their own policy. The new cluster id keeps the two from mixing; only turning those nodes off stops them. |
 | A new CA | A seed without the CA key and without the CA files of the cluster creates a new CA. Every client needs the new CA certificate. |
+
+## Trust between nodes
+
+The consensus tolerates nodes that crash, stop, restart, or lose messages. It does not tolerate a voting node that was
+taken over: such a node can vote against the rules, and as leader it can roll back committed changes, append any
+command, and sign certificates. Each voting node is protected like the CA key it holds.
+
+What a member that was taken over can and cannot do while it is not the leader:
+
+| It can | It cannot |
+|---|---|
+| serve wrong files and wrong answers to the clients that reach it | make another node serve a file: a first sight is checked by the leader against the upstream, and a copy by the receiver |
+| write false audit log entries of its own, and stop sending them | change entries that the voting nodes already hold ([decision 0057](../decisions/0057-audit-log-copied-to-the-voting-nodes.md)) |
+| forward writes with a client address of its choice | act as a user: the leader checks the session or token of every forwarded write and of every audit log search again |
+| report false session ages and keep a session alive | keep a session past `auth.max_session_age`, which the session record holds |
+| ask for a certificate | get one for a name that is not agreed, or pass as another member: the leader pins each member's public key |
+
+After the removal of a node that held the CA key, the CA is rotated (`ca-rotation-needed`).
 
 ## Upgrades with nodes on different releases
 
@@ -413,6 +483,8 @@ Rules that no setting turns off:
 
 - A copy is written to a temporary file and checked against the hash record like a download from the upstream. No
   hash record, no copy.
+- A node serves a copied file only after it checked it against upstream metadata that it fetched itself, as for a
+  file it downloaded. A peer that was taken over cannot place a file that the upstream does not name.
 - A node copies a file only if its own policy would serve it now. The sender checks the same, never reads from
   `quarantine/`, and never sends a blocked file. A node without a fresh confirmation neither sends nor copies.
 - A file of an upstream with credentials is decrypted by the sender and encrypted with the receiver's own key.
@@ -428,8 +500,9 @@ and useful from three voting nodes on. With a load balancer it stays off. In clo
 announcements it does not work, and the provider's load balancer is the way.
 
 - `cluster.failover_address` names the address. The holder is agreed state, and only the leader changes it.
-- A node holds the address only while it is the holder and its confirmation is fresh. It renews the address with a
-  lifetime of 3 seconds after every confirmation (`valid_lft` in
+- A node holds the address only while it is the holder and its confirmation is fresh. After every confirmation it
+  renews the address with a lifetime of 3 seconds minus the time since it sent the question of that confirmation
+  (`valid_lft` in
   [`ip-address(8)`](https://man7.org/linux/man-pages/man8/ip-address.8.html)), so the system removes it when mirror
   stops or hangs.
 - The leader names a new holder only among nodes that may serve, and only after the old holder released the address
@@ -470,7 +543,10 @@ local socket. No token can acknowledge it, and nobody acknowledges the alert of 
 | `node-behind` | a node that joined or returned has not caught up for 10 minutes | it caught up |
 | `version-skew` | nodes ran different releases for 24 hours, the cluster version was not raised 24 hours after every node could run it, or a node is too old or too new to join | one release on every node, and the cluster version raised |
 | `leader-unstable` | more than 3 changes of the leader in 1 hour | one hour without a change |
-| `link-slow` | the median round trip between two voting nodes over 5 minutes is above 50 ms | below 40 ms for 10 minutes |
+| `link-slow` | the median of the round trip and the disk sync of the log between the leader and a voting node over 5 minutes is above 50 ms | below 40 ms for 10 minutes |
+| `clock-skew` | the wall clock of a node differs from the leader's by more than 1 second; critical above 10 seconds, where the node stops serving | below 1 second for 10 minutes |
+| `first-sight-mismatch` | the upstream metadata that the leader fetched differs from a hash record or publish time that another node proposed | a person acknowledges it |
+| `ca-rotation-needed` | a node that held the CA key was removed, or a recovery ran; critical | `mirror cluster rotate-ca --finish` ran |
 | `config-differs` | the agreed settings in the config file of a node differ from the agreed state | the file and the state agree |
 | `audit-copy-behind` | audit log entries of a node are not on a majority of the voting nodes after 10 minutes | they are |
 | `audit-copy-broken` | a voting node received an audit log entry that does not fit the chain of its node | a person acknowledges it |
@@ -492,7 +568,10 @@ action of the terminal UI is also a command ([decision 0035](../decisions/0035-t
 | `mirror cluster port open <address> [--port <n>]` | Opens the cluster port without a restart. | the address is not on the host, or the port is in use |
 | `mirror cluster port close` | Closes it. | the node has other nodes in its cluster |
 | `mirror cluster add [--serve-only] [--output <file>]` | Writes a join code, once, to a new file with mode 0600 or to stdout. | the cluster port is closed, the file exists, or the node has no fresh confirmation |
-| `mirror cluster join <address> --code-file <file>` | Joins the cluster at the address. | the node holds agreed state of its own, the file can be read by others, or the code is used or expired |
+| `mirror cluster join <address> --code-file <file>` | Joins the cluster at the address: prints the fingerprint of its node key and waits for the approval. | the node holds agreed state of its own, the file can be read by others, or the code is used or expired |
+| `mirror cluster approve <fingerprint>` | Approves a waiting join after the fingerprint was compared, and shows the names the node asked for. Takes the whole fingerprint or at least its first 32 hex characters. | no join waits with that fingerprint, or it waits longer than 15 minutes |
+| `mirror cluster names <node> <name>...` | Sets the agreed names of a node, for its server certificate. | a name is not a host name or an IP address |
+| `mirror cluster rotate-ca [--finish]` | Creates a new CA; `--finish` moves every node to it and deletes the old key. | `--finish` before the new CA exists |
 | `mirror cluster replace <node>` | Gives the vote of a failed voting node to a standby, after a typed confirmation. | see [replacing a failed voting node](#replacing-a-failed-voting-node) |
 | `mirror cluster remove <node>` | Removes a node for good, after a typed confirmation. | the voting nodes left and reachable would be no majority |
 | `mirror cluster finish-upgrade` | Raises the cluster version, after confirmation. | a node runs a release that cannot run with the new version |
@@ -510,11 +589,11 @@ built, and the duration type gets the units `s` and `ms` with them.
 | Key | Kind | Default | Allowed values |
 |---|---|---|---|
 | `cluster.name` | agreed | not set | the host name clients use for the cluster: the load balancer, the failover address, or a DNS name. It goes into the server certificate of every node. |
-| `cluster.confirmation_age` | agreed | `"5s"` | `"0"` (a question for every batch) to `"30s"` |
+| `cluster.confirmation_age` | agreed | `"5s"` | `"0"` (a question for every batch), or from 4 times `cluster.election_timeout` plus 1 s to `"30s"` |
 | `cluster.max_voters` | agreed | `5` | `5` or `7` |
 | `cluster.promote_after` | agreed | `"30s"` | `"10s"` to `"10m"` |
 | `cluster.heartbeat` | agreed | `"100ms"` | `"20ms"` to `"1s"` |
-| `cluster.election_timeout` | agreed | `"1s"` | `"500ms"` to `"10s"`, and at least 5 times `cluster.heartbeat` |
+| `cluster.election_timeout` | agreed | `"1s"` | `"500ms"` to `"7s"`, and at least 5 times `cluster.heartbeat` |
 | `cluster.copy` | agreed | `true` | `false` turns copying between nodes off; the scrub keeps its budget |
 | `cluster.copy_share` | agreed | `"10%"` | `"0%"` to `"50%"` of `cache.max_size` |
 | `cluster.failover_address` | agreed | not set | an IP address; Linux nodes only |
@@ -524,6 +603,11 @@ built, and the duration type gets the units `s` and `ms` with them.
 | `background.max_share` | node | `"40%"` | `"1%"` to `"90%"` of the highest transfer rate the node measured |
 | `background.max_rate` | node | not set | a size per second |
 | `<port>.proxy_protocol_from` | node | empty | IP addresses or prefixes of load balancers that pass TLS through; `repository` and `user` only |
+
+- The longest election timeout is twice the value. A confirmation outlasts two of them, one to notice a failed leader
+  and one for an election that fails once, plus 1 second for messages and disk sync. A file that breaks this stops
+  the start, and a reload with it changes nothing.
+- `tls.names` of a member is compared with its agreed names, not proposed.
 
 The cluster port has no key ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)). The values that
 `docs/concepts/03-security-defaults.md` lists, the confirmation age and the failover address, change only by its rules.
@@ -588,4 +672,5 @@ messages as input and reads no clock, so a gate can forbid `time.Now` in it as i
 | Real processes on one host, a proxy that drops and delays, and hard kills | the parts the simulation replaces: SQLite, sync to disk, TLS |
 | A recorded log replayed by two releases | an apply that gives another result after an upgrade |
 | The copy controller as a function of state, signal, and time | the hard limits are never passed; one bad interval halves the slots; a blocked or quarantined file is never copied under any order of events |
+| A member that was taken over: false first sights, false session ages, certificate requests for names that are not agreed, a certificate that the CA signed for a key that is not pinned, a second key with a used join code | each is refused or bounded as [trust between nodes](#trust-between-nodes) says |
 | The audit log copy with entries lost, repeated, reordered, and changed | an entry stored out of order or with a broken chain; a node whose entries never reach a majority without an alert |
