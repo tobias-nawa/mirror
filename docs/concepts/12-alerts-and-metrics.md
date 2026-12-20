@@ -36,7 +36,7 @@ An alert is a record of a condition that needs a person. Each one has these fiel
 | subject | what the alert is about, from a fixed list of fields per kind: mirror, package type, package, version, file, port, certificate, setting, token id, node, value, limit. `value` and `limit` are numbers that mirror measured or set, never a value from an upstream. |
 | raised | the time it was raised |
 | last seen | the time the condition was last seen, and the count of events that were folded into the alert |
-| state | `active`; `acknowledged` by a person; or `cleared` when its condition ended. The time of the end, who acknowledged, and the note. |
+| state | `active`; `acknowledged` by a person; or `cleared` when its condition ended, with the time of the end. Who acknowledged and the note are shown only to a security admin or admin in the admin web UI and through the local socket, see [who sees an acknowledgment](#who-sees-an-acknowledgment). |
 | audit entry | the id of the audit log entry of the event that raised it, where there is one |
 | message | one line in English: what happened, why, and what to do ([style](../contribute/style.md#error-messages-and-screen-text)). The web UIs build their own text from the kind and the subject, in the language of the user ([decision 0028](../decisions/0028-web-ui-languages.md)). |
 
@@ -55,12 +55,22 @@ An attacker who controls an upstream or the feed can cause many events. These ru
   file, port, certificate, setting, token id, and node, as far as the kind has them. A value from an upstream, such
   as the hash found, a recorded hash, or a publish time, is never part of the key or the subject. It goes into the
   audit log entry of the event, which the alert points to.
+- The stored `subject_key` is the SHA-256 of the kind and the full key field values, before any field is cut for
+  display. Two names that differ only after byte 200 are two alerts.
 - One alert is active per key. A new event with the same key while it is active raises the count and the last-seen
-  time, and its audit log entry joins the alert. After the alert ended, the next event raises a new alert.
-- `break-glass-login` folds nothing: each attempt is an alert of its own.
+  time. After the alert ended, the next event raises a new alert.
+- An alert links the audit log entries of its first 100 events. After that only the count and the last-seen time
+  change; the audit log still holds every event. A summary alert follows the same bound, so one alert never holds
+  more than 100 links.
 - At most 100 alerts of one kind are active per mirror, or per kind for a kind without a mirror. Past that, one
   summary alert of that kind and mirror counts the further events; its subject names the kind and the mirror only.
   It ends like the alerts it counts.
+- `break-glass-login` folds nothing and has no cap: each attempt is an alert of its own and never goes into a
+  summary. Its number is bounded by the waits after failed logins, which double from 30 seconds up to 1 hour, and by
+  the 100th failure in a row, which disables the secret ([roles](05-roles-and-auth.md#break-glass-admin); in a
+  cluster the leader counts the failures for every node, decision 0061 of cluster mode). The API concept limits
+  requests that fail with `401` to 10 per minute per client address (issue
+  [#17](https://github.com/tobias-nawa/mirror/issues/17)).
 - Every field of a subject is at most 200 bytes and passes the checks that the audit log applies to text (valid
   UTF-8, no control character, no text in the form of a token). A longer field is cut at a character boundary and
   ends in `...`; a field that fails a check is left out, and the subject marks it as `refused`. Every output escapes
@@ -90,8 +100,11 @@ Who may acknowledge ([decision 0051](../decisions/0051-alerts-are-acknowledged-b
 - A security admin or an admin, logged in to the admin web UI, or the operator of the host with
   `mirror alert ack <id>... --note <text>` on the local socket. No token holds `alerts.write`, and the admin API has
   no route that acknowledges.
-- Never the principal whose own action caused one of the events folded into the alert: a user of mirror, or the
-  operating system user that the audit log entry of a command names. The check looks at every folded event. The
+- Never the principal who caused one of the events folded into the alert: a user of mirror, or the operating system
+  user that the audit log entry of a command names. The check looks at every folded event. Only an action that
+  changes something makes its principal the cause: a login, a break-glass login, a release, an approval, an
+  exemption, a change of a setting or the policy, or a command. A pull, a download, and a scheduled job never do, so
+  an admin whose CI token pulled a file with a changed hash can acknowledge its `hash-mismatch`. The
   break-glass admin cannot acknowledge a `break-glass-login`, an admin cannot acknowledge their own release or own
   approval, and an operator cannot acknowledge the `cluster-port-open` of their own command. Another security admin,
   admin, or operator can.
@@ -108,11 +121,19 @@ Who may acknowledge ([decision 0051](../decisions/0051-alerts-are-acknowledged-b
 
 | Rule | Value |
 |---|---|
-| Tables | `alerts`: `id`, `kind`, `severity`, `scope`, `node`, `subject_key`, `subject`, `count`, `raised_at`, `last_seen_at`, `state`, `ended_at`, `acknowledged_by`, `note`, `raise_entry`. `alert_events`: `alert_id`, `audit_entry`, one row per folded event. Planned with a migration of the database ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)). |
+| Tables | `alerts`: `id`, `kind`, `severity`, `scope`, `node`, `subject_key`, `subject`, `count`, `raised_at`, `last_seen_at`, `state`, `ended_at`, `acknowledged_by`, `note`, `raise_entry`. `alert_events`: `alert_id`, `audit_entry`, at most 100 rows per alert. Planned with a migration of the database ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)). |
 | Which state | a cluster alert and every acknowledgment are agreed state, written by the apply function; a node alert is state of its node ([architecture](06-architecture.md)) |
 | Restart | the alerts survive it. A measured alert is checked again after the start; an alert that needs an acknowledgment ends only with one. |
-| Database unavailable | an alert that mirror cannot write, such as `audit-unavailable` or `auth-unavailable`, is held in memory, logged, shown in the terminal UI, and written with its `alert.raise` entry when the database answers again. The status endpoint and the metrics port show it as long as they can check a token. When the database cannot be read at all, both answer `503` with the code `unavailable`, which a monitoring system treats as critical. |
+| Database unavailable | an alert that mirror cannot write, such as `audit-unavailable` or `auth-unavailable`, is held in memory, logged, shown in the terminal UI, and written with its `alert.raise` entry when the database answers again. The status endpoint and the metrics port show it as long as they can check a token. When the database cannot be read at all, both answer `503` with the code `unavailable`. The failed scrape is then the alert: the rule `MirrorDown` of [the metrics port](#the-metrics-port). |
 | Ended alerts | kept for 90 days, then deleted; their audit log entries stay. The planned global setting `alerts.keep_ended` (duration, `"30d"` or longer) goes into the config reference with the alert state. |
+
+### Who sees an acknowledgment
+
+| Reader | Sees |
+|---|---|
+| Security admin or admin in the admin web UI, the operator through the local socket | the state, the time, who acknowledged, and the note |
+| A token with `status.read` on the status endpoint and the alert list of the admin API | the state `acknowledged` and the time of the end; never the name or the note |
+| A token with `audit.read` | the audit log entry `alert.acknowledge`, which holds the name and the note |
 
 ### Windows and hysteresis
 
@@ -126,11 +147,13 @@ The windows and margins below are starting values, and a test moves each value a
 
 ### What an alert never contains
 
-A secret, the secret or hash of a token, a password, the content of a key file, a file path, a user name, a client
-address, or a value or text from an upstream response or the malware feed, such as a hash, a publish time, an error
-text, or a record id. A file is named by its name in the package, never by its place on disk. The audit log entry
-that the alert points to holds the hashes, the times, the user, the token id, the client address, and the record ids,
-for a reader with `audit.read` ([roles](05-roles-and-auth.md)).
+What a token reads of an alert, on the status endpoint, the admin API, or the metrics port, never contains a secret,
+the secret or hash of a token, a password, the content of a key file, a file path, a user name, a client address, or
+a value or text from an upstream response or the malware feed, such as a hash, a publish time, an error text, or a
+record id. A file is named by its name in the package, never by its place on disk. Only a security admin or admin in
+the admin web UI and the operator see who acknowledged. The audit log entry that the alert points to holds the
+hashes, the times, the user, the token id, the client address, and the record ids, for a reader with `audit.read`
+([roles](05-roles-and-auth.md)).
 
 ## Alerts
 
@@ -404,7 +427,7 @@ Node, cluster, and alerts:
 | `mirror_cluster_leader_changes` | counter | | | changes of the leader that this node saw |
 | `mirror_cluster_round_trip_max_seconds` | gauge | seconds | | the highest median round trip over 5 minutes to any other voting node; `link-slow` names the node |
 | `mirror_alerts` | gauge | | `kind`, `severity`, `scope` | active alerts per kind and severity |
-| `mirror_alerts_raised` | counter | | `kind` | alerts raised since the start |
+| `mirror_alerts_raised` | counter | | `kind`, `severity` | alerts raised since the start |
 | `mirror_check` | stateset | | `check` | the state of each check of the status endpoint |
 
 - The histograms share one set of buckets, in seconds: 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1,
@@ -473,8 +496,9 @@ scrape_configs:
       - targets: ["mirror-1.example.com:20477", "mirror-2.example.com:20477"]
 ```
 
-Three alerting rules: one alert per kind for the cluster, one per node for node alerts, and one for an alert that was
-raised and ended between two scrapes, such as one acknowledged within seconds. mirror applies its windows before it
+Four alerting rules: one alert per kind for the cluster, one per node for node alerts, one for a critical alert that
+was raised and ended between two scrapes, such as one acknowledged within seconds, and one for a node that does not
+answer the scrape. A node whose database cannot be read answers `503`, so `MirrorDown` is the alert for that case. mirror applies its windows before it
 raises an alert, so the rules need no `for`. The alert carries the kind and the severity; the status endpoint or the
 dashboard names the mirror, the package, or the node.
 
@@ -486,6 +510,8 @@ groups:
         expr: max without (instance) (mirror_alerts{scope="cluster", severity!="info"}) > 0
       - alert: MirrorNodeAlert
         expr: mirror_alerts{scope="node", severity!="info"} > 0
-      - alert: MirrorAlertRaised
-        expr: increase(mirror_alerts_raised_total[10m]) > 0
+      - alert: MirrorCriticalAlertRaised
+        expr: increase(mirror_alerts_raised_total{severity="critical"}[10m]) > 0
+      - alert: MirrorDown
+        expr: up{job="mirror"} == 0
 ```

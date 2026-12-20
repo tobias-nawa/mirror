@@ -27,8 +27,12 @@ the alert of its own use.
 - The operator acknowledges with `mirror alert ack <id>... --note <text>` on the local socket
   ([decision 0034](0034-local-socket-for-commands.md)). The audit log entry names the operating system user.
 - The own-action check looks at every event folded into the alert. A principal is a user of mirror, or the operating
-  system user that the audit log entry of a command names. `break-glass-login` folds nothing, so each attempt is
+  system user that the audit log entry of a command names. Only an action that changes something makes its
+  principal the cause: a login, a release, an approval, an exemption, a change of a setting or the policy, or a
+  command. A pull, a download, and a scheduled job never do. `break-glass-login` folds nothing, so each attempt is
   checked on its own.
+- Who acknowledged and the note are shown in the admin web UI and on the local socket. A token reads only that an
+  alert was acknowledged and when; the audit log entry holds the name and the note for `audit.read`.
 - Every acknowledgment carries a note of what the person checked, at most 1,000 bytes. One note can cover several
   alerts; each alert gets its own audit log entry `alert.acknowledge`.
 - Only an alert of an event can be acknowledged. An alert of a measured state ends when the state ends; a request to
