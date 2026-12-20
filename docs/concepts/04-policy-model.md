@@ -24,8 +24,8 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 - A node decides a package request only while it holds a confirmation that is at most 5 seconds old by default
   ([decision 0037](../decisions/0037-a-node-serves-only-with-a-fresh-confirmation.md)). Without one it
   decides nothing: every package request, also for a version list, gets the error `no-quorum`. A single node confirms
-  itself, so the check always passes there. The cluster is the matter of
-  [#110](https://github.com/tobias-nawa/mirror/issues/110).
+  itself, so the check always passes there. The cluster is defined in
+  [cluster mode](10-cluster-mode.md#the-serving-rule).
 - A private namespace is blocked on every mirror by default. `policy.serve_private_namespaces` on one mirror names
   the namespaces that this mirror serves from an internal upstream, and every other mirror of the package type keeps
   blocking them ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). On the named mirror,
@@ -146,7 +146,7 @@ level that has a value gives the effective value. Entries are not looked up this
 | Private namespace (`types.<type>.private_namespaces`) | no | yes | one mirror can serve it (`policy.serve_private_namespaces`) | name or name prefix | adds only; holds for every mirror of the package type except the named one |
 | Release of a reported version (`[[malware_releases]]`) | `policy.allow_malware_release`, off | no | a release belongs to one mirror | one exact version | never a whole package |
 | Maximum feed age (`feed.max_age`) | yes | no | no | no | value in `docs/concepts/03-security-defaults.md` |
-| Confirmation age | 5 seconds | no | no | no | one value for the whole cluster, down to 0 (decision 0037) |
+| Confirmation age | 5 seconds | no | no | no | one value for the whole cluster, from 4 times the election timeout plus 1 second up to 30 seconds (decisions 0037 and 0058) |
 | Check 0, the hash check, the order of checks, the publish time check while the cooldown is above 0 | fixed | fixed | fixed | fixed | no setting on any level |
 
 Entries and private namespaces have no global level, because a name belongs to one package type. A change that makes

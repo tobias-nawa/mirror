@@ -33,7 +33,7 @@ mirror config reload                           # apply a changed file to the run
 |---|---|---|
 | Built-in defaults | a value for every setting; `docs/concepts/03-security-defaults.md` lists the ones that protect | a release |
 | Config file | any setting, never a user or a token | an editor, then `mirror config reload` |
-| Database | settings the file does not set; users and tokens | the admin web UI, the admin API, `mirror user`, `mirror token`; in force from the next request |
+| Database | settings the file does not set; users and tokens | settings: the admin web UI and the admin API; users and tokens: the web UIs, `mirror user`, and `mirror token`, never an API ([decision 0063](../decisions/0063-the-api-reads-users-and-tokens-and-changes-neither.md)); in force from the next request |
 
 - The path of the file comes from `--config <path>` or, without the flag, from the environment variable
   `MIRROR_CONFIG`. mirror looks in no other place, so a file left in some folder cannot change the policy.
@@ -57,7 +57,8 @@ of every table.
 
 - A value that the file sets for an agreed setting is applied through the same path as a change from the admin API, at
   the start and at a reload. It stays marked as set by the file.
-- A single node is a cluster of one. What several nodes do with a file each is defined with cluster mode (issue #110).
+- A single node is a cluster of one. In a cluster a reload proposes the agreed settings of the file of that node, and
+  a start does not ([cluster mode](10-cluster-mode.md#agreed-settings-in-the-file-of-each-node)).
 - The cluster port has no key. It is the one listener that is not a start setting: an operator opens it with a command
   or in the terminal UI ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)).
 
@@ -155,9 +156,9 @@ the audit log. Tokens, passwords, and session cookies then cross the network in 
 | Question | Answer |
 |---|---|
 | When is it created | `mirror serve` creates the CA certificate and the CA key at the first start, when the folder of `tls.ca_dir` holds neither. One file without the other stops the start. |
-| What do clients get | one file, the CA certificate. `mirror config ca` prints its path and fingerprint. The CA key never leaves the host. |
+| What do clients get | one file, the CA certificate. `mirror config ca` prints its path and fingerprint. The CA key never leaves the host, except to a voting node of the same cluster ([decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md)). |
 | What does the start print | at every start the path and the SHA-256 fingerprint of the CA certificate, so the first connection can be checked; at the first start also that the CA was created |
-| Which names does the server certificate carry | those of `tls.names`. A client that uses another name gets a certificate error. |
+| Which names does the server certificate carry | those of `tls.names`; in a cluster, `cluster.name` and the names agreed for the node ([decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md)). A client that uses another name gets a certificate error. |
 | Which address do clients use | `repository.public_url`, which the client setup page shows. Without it, the first name of `tls.names` with `repository.port`. |
 | How is the server certificate renewed | mirror issues it from the CA and renews it by itself. Clients keep the same CA certificate. |
 
@@ -261,8 +262,14 @@ client_secret = "env:MIRROR_OIDC_CLIENT_SECRET"
 - `mirror serve` creates the key file with mode 0600 at the first start, when neither the database nor the key file
   exists. The installer may create it earlier. A database without its key file stops the start: a new key could not
   read it.
-- A secret that an admin enters in the admin web UI, for a key the file does not set, is stored in the database and
-  encrypted per field ([decision 0032](../decisions/0032-built-in-database-only.md)).
+- A secret that an admin enters in the admin web UI or sends through the admin API, for a key the file does not set,
+  is stored in the database and encrypted per field ([decision 0032](../decisions/0032-built-in-database-only.md)).
+  There it is always the secret itself: a value that starts with `file:` or `env:` is refused
+  (`secret-reference-refused`), because a caller must not make mirror read a file or a variable of the host. Only the
+  config file holds secret references.
+- No value from the web UI or the API is read as a path on the host. A key of the type path, such as
+  `mirrors.<name>.upstream_ca_file`, is set only in the config file. The web UI and the API take the CA of an upstream
+  as PEM content (`upstream_ca_pem`, at most 64 KiB), which is stored in the database (`docs/concepts/08-api.md`).
 - On Windows the permission check reads the owner and the access control list of the file
   ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)). The owner must be the user who runs mirror,
   SYSTEM, or Administrators, and every entry that allows a right other than `SYNCHRONIZE` must name one of them.

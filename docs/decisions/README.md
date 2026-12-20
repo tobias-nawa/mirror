@@ -62,7 +62,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0034](0034-local-socket-for-commands.md) | Commands and the terminal UI reach the running mirror through a local socket | accepted |
 | [0035](0035-terminal-ui-with-own-code.md) | A terminal UI from the first version, in our own code on golang.org/x/term | accepted |
 | [0036](0036-mirror-assigns-the-kinds-of-nodes.md) | mirror assigns the kinds of nodes from the number of nodes | accepted |
-| [0037](0037-a-node-serves-only-with-a-fresh-confirmation.md) | A node answers package requests only with a fresh confirmation of the leader | accepted |
+| [0037](0037-a-node-serves-only-with-a-fresh-confirmation.md) | A node answers package requests only with a fresh confirmation of the leader | accepted; the value 0 and the bounds of the age are replaced by 0058 |
 | [0038](0038-port-numbers-by-first-digit.md) | Five default ports that end in 477 | accepted |
 | [0039](0039-alerts-through-a-status-endpoint-and-metrics.md) | Alerts reach the operator through a status endpoint and a metrics port | accepted |
 | [0040](0040-clients-reach-a-cluster-through-a-load-balancer.md) | Clients reach a cluster through the operator's load balancer, or through one failover address | accepted |
@@ -77,6 +77,18 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0051](0051-alerts-are-acknowledged-by-a-person.md) | An alert is acknowledged by a person, never by a token | accepted |
 | [0052](0052-mirror-sends-no-alert-itself.md) | mirror sends no alert itself | accepted |
 | [0053](0053-metric-labels-from-fixed-sets.md) | Metric labels take their values only from sets the code fixes | accepted |
+| [0055](0055-node-keys-joins-and-the-ca-key.md) | Nodes are known by a pinned key after an approved join, and the CA key lives on the voting nodes | accepted |
+| [0056](0056-agreed-settings-from-the-files-of-several-nodes.md) | In a cluster, a reload proposes the agreed settings of a node's file, and a start does not | accepted |
+| [0057](0057-audit-log-copied-to-the-voting-nodes.md) | The audit log entries of every node are copied to the voting nodes | accepted |
+| [0058](0058-bounds-of-the-serving-rule.md) | The serving rule has fixed bounds for the confirmation age, the leader's wait, and the clocks | accepted |
+| [0059](0059-cluster-version-raised-by-a-person.md) | A release runs with its cluster version and the one before, and a person raises it | accepted |
+| [0060](0060-model-check-with-tla-tools.md) | The design of cluster mode is model checked with the TLA+ tools | accepted |
+| [0061](0061-logins-and-sessions-in-a-cluster.md) | In a cluster, the leader counts failed logins, and nodes share the last use of sessions | accepted |
+| [0062](0062-failed-voting-node-replaced-by-a-person.md) | A person gives the vote of a failed voting node to a standby | accepted |
+| [0063](0063-the-api-reads-users-and-tokens-and-changes-neither.md) | The API reads users and tokens and changes neither | accepted |
+| [0064](0064-settings-read-scope.md) | Settings and list entries are read with the scope settings.read | accepted |
+| [0065](0065-problem-types-under-the-repository-address.md) | Problem types are URIs under the address of the repository | accepted |
+| [0066](0066-schema-read-by-own-yaml-subset-reader.md) | The tests read the API schema with our own reader for a strict YAML subset | accepted |
 | [0067](0067-language-choice-in-the-user-record.md) | A user's language choice is a field of the user record | accepted |
 | [0068](0068-each-language-is-a-row-of-code.md) | Each language of the UIs is a row of code and one translation file | accepted |
 
