@@ -49,7 +49,7 @@ func (m *Manager) CreateUser(ctx context.Context, by Actor, u NewUser) (int64, e
 	if _, err := ParseRole(string(u.Role)); err != nil {
 		return 0, err
 	}
-	if err := checkPassword(u.Password, u.Name, m.set.PasswordMinLength); err != nil {
+	if err := checkPassword(u.Password, u.Name, m.settings().PasswordMinLength); err != nil {
 		return 0, err
 	}
 	hash, err := hashPassword(m.random, u.Password, m.params)
@@ -96,7 +96,7 @@ func (m *Manager) ResetPassword(ctx context.Context, by Actor, id int64, passwor
 		return fmt.Errorf("user %s is not a local account; only a local account has a password that a person picks",
 			u.Name)
 	}
-	if err := checkPassword(password, u.Name, m.set.PasswordMinLength); err != nil {
+	if err := checkPassword(password, u.Name, m.settings().PasswordMinLength); err != nil {
 		return err
 	}
 	hash, err := hashPassword(m.random, password, m.params)

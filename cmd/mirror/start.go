@@ -37,6 +37,7 @@ type node struct {
 	core     *service.Core
 	feed     *feed.Feed
 	updater  *feedRunner
+	sweeps   *sweeper
 	ca       *certs.CA
 	certs    *certs.Server
 	// local is the local socket of the commands; started is the time of the start.
@@ -136,6 +137,7 @@ func (n *node) open(opts startOptions) error {
 		return err
 	}
 	n.startFeed()
+	n.startSweeps()
 	return nil
 }
 
@@ -299,6 +301,9 @@ func (n *node) shutdown(ctx context.Context) error {
 	if err := n.waitFeed(ctx); err != nil {
 		errs = append(errs, err)
 	}
+	if err := n.stopSweeps(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	if n.core != nil {
 		if err := n.core.Close(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("downloads: %w", err))
@@ -327,6 +332,9 @@ func (n *node) close() error {
 	}
 	var errs []error
 	if err := n.closeLocal(context.Background()); err != nil {
+		errs = append(errs, err)
+	}
+	if err := n.stopSweeps(context.Background()); err != nil {
 		errs = append(errs, err)
 	}
 	if n.st != nil {

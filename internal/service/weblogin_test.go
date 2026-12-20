@@ -126,9 +126,38 @@ func TestBreakGlassForm(t *testing.T) {
 	}
 	e.login(e.user, "192.0.2.1", "dev", testPassword)
 	out := logged.String()
-	if strings.Count(out, "alert=break-glass-login") != 2 || !strings.Contains(out, "port=user result=failed") ||
-		!strings.Contains(out, "port=admin result=ok") || strings.Contains(out, secret.Reveal()) {
+	if strings.Count(out, "alert=break-glass-login") != 2 || !strings.Contains(out, "port=user tries=1 failed=1") ||
+		!strings.Contains(out, "port=admin tries=1 failed=0") || strings.Contains(out, secret.Reveal()) {
 		t.Errorf("alerts:\n%s", out)
+	}
+}
+
+// TestBreakGlassAlertLimit checks that the alert lines of a flood of break-glass tries come at most once in each
+// period: the first try at once, the rest of the period in one line with their count at its end.
+func TestBreakGlassAlertLimit(t *testing.T) {
+	l := newAlertLimit(50 * time.Millisecond)
+	lines := make(chan [2]int, 10)
+	write := func(tries, failed int) { lines <- [2]int{tries, failed} }
+	l.add(true, write)
+	if got := <-lines; got != [2]int{1, 1} {
+		t.Fatalf("the first line: %v", got)
+	}
+	for i := range 5 {
+		l.add(i%2 == 0, write)
+	}
+	select {
+	case got := <-lines:
+		t.Fatalf("a line within the period: %v", got)
+	default:
+	}
+	if got := <-lines; got != [2]int{5, 3} {
+		t.Errorf("the line at the end of the period: %v", got)
+	}
+	l.flush(write)
+	select {
+	case got := <-lines:
+		t.Errorf("a line without tries: %v", got)
+	default:
 	}
 }
 
@@ -148,9 +177,6 @@ func TestLoginEntriesInAuditLog(t *testing.T) {
 	if login.Kind != audit.Login || login.Actor != "user:1" || login.Port != audit.AdminPort ||
 		strings.Contains(string(login.Details), ck.Value) {
 		t.Errorf("login entry %+v", login)
-	}
-	if _, err := e.m.SweepSessions(context.Background()); err != nil {
-		t.Fatal(err)
 	}
 	wantKinds(t, e.log, audit.LoginFail, audit.Login)
 }
@@ -283,5 +309,29 @@ func TestNewWebRefused(t *testing.T) {
 	}
 	if _, err := NewWeb(nil, WebOptions{Port: auth.UserPort, Lockout: NewLockout(nil)}); err == nil {
 		t.Error("NewWeb without accounts passed")
+	}
+}
+
+// TestLoginReplacesCookie checks that a login with the session cookie of the port ends that session, so a cookie
+// copied before the login is worthless after it.
+func TestLoginReplacesCookie(t *testing.T) {
+	e := newWebEnv(t, false)
+	page := e.user.RequireSession(http.NotFoundHandler())
+	old := cookieOf(t, e.login(e.user, "192.0.2.1", "dev", testPassword))
+	r := withCookie(webRequest(http.MethodPost, LoginPath, "192.0.2.1", url.Values{"name": {"dev"},
+		"password": {testPassword}}), old)
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	fresh := cookieOf(t, serve(e.user.Login(), r))
+	if rec := serve(page, withCookie(webRequest(http.MethodGet, "/", "192.0.2.1", nil), old)); rec.Code !=
+		http.StatusSeeOther {
+		t.Errorf("the replaced cookie: %d", rec.Code)
+	}
+	if rec := serve(page, withCookie(webRequest(http.MethodGet, "/", "192.0.2.1", nil), fresh)); rec.Code !=
+		http.StatusNotFound {
+		t.Errorf("the new cookie: %d", rec.Code)
+	}
+	all := allEntries(t, e.log)
+	if end := all[len(all)-1]; end.Kind != audit.SessionEnd || !strings.Contains(string(end.Details), "replaced") {
+		t.Errorf("last entry %+v", end)
 	}
 }

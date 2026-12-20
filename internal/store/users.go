@@ -194,31 +194,33 @@ func (a *Agreed) EnabledAdmins(ctx context.Context) (int, error) {
 
 // User returns user id as this transaction sees it, or an error that wraps ErrNotFound.
 func (a *Agreed) User(ctx context.Context, id int64) (User, error) {
-	return readUser(ctx, a.tx, a.seal, "id = ?", id)
+	return readUser(ctx, a.tx, a.seal, "id = ?", id, fmt.Sprintf("user %d", id))
 }
 
 // User returns user id, or an error that wraps ErrNotFound.
 func (s *Store) User(ctx context.Context, id int64) (User, error) {
-	return readUser(ctx, s.db, s.seal, "id = ?", id)
+	return readUser(ctx, s.db, s.seal, "id = ?", id, fmt.Sprintf("user %d", id))
 }
 
 // UserByName returns the user with name, compared without ASCII case as the schema does, or an error that wraps
 // ErrNotFound.
 func (s *Store) UserByName(ctx context.Context, name string) (User, error) {
-	return readUser(ctx, s.db, s.seal, "name = ?", name)
+	// The name is what someone typed into a login form, which may be a password, so the errors leave it out.
+	return readUser(ctx, s.db, s.seal, "name = ?", name, "the user of a name")
 }
 
 const userColumns = `id, name, role, kind, password_hash, oidc_issuer, oidc_subject, disabled, must_change_password,
 	password_disabled, created_at`
 
-func readUser(ctx context.Context, q querier, seal cipher.AEAD, where string, key any) (User, error) {
+// readUser reads the user that where finds with key. what names the user in errors, never by the key itself.
+func readUser(ctx context.Context, q querier, seal cipher.AEAD, where string, key any, what string) (User, error) {
 	row := q.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users WHERE "+where, key)
 	u, err := scanUser(row, seal)
 	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, fmt.Errorf("user %v: %w", key, ErrNotFound)
+		return User{}, fmt.Errorf("%s: %w", what, ErrNotFound)
 	}
 	if err != nil {
-		return User{}, fmt.Errorf("read user %v: %w", key, err)
+		return User{}, fmt.Errorf("read %s: %w", what, err)
 	}
 	return u, nil
 }

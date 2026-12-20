@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/auth"
 )
@@ -57,7 +59,10 @@ func (w *Web) Login() http.Handler {
 		if secret := r.PostForm.Get("secret"); secret != "" {
 			name, password = auth.BreakGlassName, secret
 		}
-		_, id, err := w.m.Login(r.Context(), from, name, password)
+		// The session of the cookie that the browser sent ends with the login (OWASP session management).
+		replaces, _ := w.sessionID(r)
+		_, id, err := w.m.LoginWith(r.Context(), from, auth.LoginRequest{Name: name, Password: password,
+			Replaces: replaces})
 		if strings.EqualFold(name, auth.BreakGlassName) {
 			w.breakGlassAlert(err)
 		}
@@ -67,10 +72,6 @@ func (w *Web) Login() http.Handler {
 		}
 		w.setCookie(rw, id)
 		toHome(rw, r)
-		// A login sweeps the sessions that are over, so those whose browser never comes back do not stay.
-		if _, err := w.m.SweepSessions(r.Context()); err != nil {
-			w.log.Error("the sweep of ended sessions failed", "cause", authFailure(err))
-		}
 	})
 }
 
@@ -78,17 +79,65 @@ func (w *Web) Login() http.Handler {
 // (docs/concepts/12-alerts-and-metrics.md): a use that nobody planned is seen at once.
 const codeBreakGlassLogin = "break-glass-login"
 
+// alertEvery is the shortest time between two log lines of the alert break-glass-login: a flood of tries makes one
+// line a minute with their count, not one line each.
+const alertEvery = time.Minute
+
 // breakGlassAlert raises the alert of a try as the break-glass admin that ended with err. The alert is critical, so
 // it logs at error. The audit log entry of the try names the client address.
 //
 // TODO(#109): the alert break-glass-login with its state in the database.
 func (w *Web) breakGlassAlert(err error) {
-	result := "ok"
-	if err != nil {
-		result = "failed"
+	w.alert.add(err != nil, func(tries, failed int) {
+		w.log.Error("alert: logins as the break-glass admin", "alert", codeBreakGlassLogin, "port", string(w.port),
+			"tries", tries, "failed", failed)
+	})
+}
+
+// alertLimit writes the line of an alert at most once in every period: the first try at once, and the tries of the
+// rest of the period in one line at its end.
+type alertLimit struct {
+	mu      sync.Mutex
+	every   time.Duration
+	last    time.Time
+	tries   int
+	failed  int
+	pending bool
+}
+
+func newAlertLimit(every time.Duration) *alertLimit { return &alertLimit{every: every} }
+
+// add counts one try, failed or not, and writes the line with write at once, or at the end of the period.
+func (l *alertLimit) add(failed bool, write func(tries, failed int)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.tries++
+	if failed {
+		l.failed++
 	}
-	w.log.Error("alert: a login as the break-glass admin", "alert", codeBreakGlassLogin, "port", string(w.port),
-		"result", result)
+	if wait := l.every - time.Since(l.last); wait > 0 {
+		if !l.pending {
+			l.pending = true
+			time.AfterFunc(wait, func() { l.flush(write) })
+		}
+		return
+	}
+	l.writeLocked(write)
+}
+
+// flush writes the line of the tries counted since the last one.
+func (l *alertLimit) flush(write func(tries, failed int)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pending = false
+	if l.tries > 0 {
+		l.writeLocked(write)
+	}
+}
+
+func (l *alertLimit) writeLocked(write func(tries, failed int)) {
+	write(l.tries, l.failed)
+	l.last, l.tries, l.failed = time.Now(), 0, 0
 }
 
 // loginFailed answers a login that failed with err.

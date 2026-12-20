@@ -58,11 +58,11 @@ func (m *Manager) CreateToken(ctx context.Context, by Actor, req TokenRequest) (
 	}
 	life := req.Lifetime
 	if life == 0 {
-		life = m.set.TokenExpiry
+		life = m.settings().TokenExpiry
 	}
-	if life < 0 || life > m.set.TokenMaxExpiry {
+	if life < 0 || life > m.settings().TokenMaxExpiry {
 		return IssuedToken{}, fmt.Errorf("token %s: a lifetime of %s is not allowed; it must be up to %s "+
-			"(auth.token_max_expiry)", req.Name, life, m.set.TokenMaxExpiry)
+			"(auth.token_max_expiry)", req.Name, life, m.settings().TokenMaxExpiry)
 	}
 	t := store.Token{Kind: string(req.Kind), Name: req.Name, OwnerID: owner.ID, Scopes: scopeNames(scopes),
 		Mirrors: mirrors, CreatedBy: by.Name()}
@@ -313,14 +313,14 @@ func (m *Manager) RotateToken(ctx context.Context, by Actor, id string) (IssuedT
 			return IssuedToken{}, err
 		}
 	}
-	life := min(old.ExpiresAt.Sub(old.CreatedAt), m.set.TokenMaxExpiry)
+	life := min(old.ExpiresAt.Sub(old.CreatedAt), m.settings().TokenMaxExpiry)
 	next := store.Token{Kind: old.Kind, Name: old.Name, OwnerID: old.OwnerID, Scopes: old.Scopes,
 		Mirrors: old.Mirrors, CreatedBy: by.Name(), RotatedFrom: old.ID}
 	return m.issue(ctx, next, life, func(a *store.Agreed, t store.Token) error {
 		if err := m.endRotated(ctx, a, id, t.ID, t.CreatedAt); err != nil {
 			return err
 		}
-		grace := t.CreatedAt.Add(m.set.TokenRotationOverlap).UTC().Format(time.RFC3339)
+		grace := t.CreatedAt.Add(m.settings().TokenRotationOverlap).UTC().Format(time.RFC3339)
 		return m.record(ctx, a, by, KindTokenRotate, nil, append(tokenNotes(t),
 			Note{Name: "rotated_from", Value: id}, Note{Name: "old_works_until", Value: grace})...)
 	})
@@ -341,7 +341,7 @@ func (m *Manager) endRotated(ctx context.Context, a *store.Agreed, id, nextID st
 			return err
 		}
 	}
-	return a.MarkRotated(ctx, id, nextID, now.Add(m.set.TokenRotationOverlap))
+	return a.MarkRotated(ctx, id, nextID, now.Add(m.settings().TokenRotationOverlap))
 }
 
 // ownerKeepsScopes refuses the rotation of the personal token t when its owner may hold no new token or the owner's

@@ -152,3 +152,79 @@ func (s *Store) SessionSeen(ctx context.Context, sum [32]byte, at time.Time) err
 	}
 	return nil
 }
+
+// SessionsOf returns the sessions of user id as this transaction sees them, the newest login first, without their
+// last requests.
+func (a *Agreed) SessionsOf(ctx context.Context, id int64) ([]Session, error) {
+	rows, err := a.tx.QueryContext(ctx, `SELECT id_sha256, user_id, port, created_at, expires_at, NULL
+		FROM sessions WHERE user_id = ? ORDER BY created_at DESC, id_sha256`, id)
+	if err != nil {
+		return nil, fmt.Errorf("read the sessions of user %d: %w", id, err)
+	}
+	defer rows.Close()
+	var out []Session
+	for rows.Next() {
+		v, err := scanSession(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read the sessions of user %d: %w", id, err)
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the sessions of user %d: %w", id, err)
+	}
+	return out, nil
+}
+
+// SessionCut names the sessions that are over at Now: past their end, logged in before CreatedBefore, or without a
+// request since IdleBefore; for the break-glass admin the two times of its shorter limits.
+type SessionCut struct {
+	Now                     time.Time
+	CreatedBefore           time.Time
+	IdleBefore              time.Time
+	BreakGlassCreatedBefore time.Time
+	BreakGlassIdleBefore    time.Time
+}
+
+// EndSessionsOver deletes, in one statement, every session that cut names as over, and returns how many it deleted.
+// The last request is the one this node recorded, or the login.
+func (a *Agreed) EndSessionsOver(ctx context.Context, cut SessionCut) (int64, error) {
+	for _, t := range []time.Time{cut.Now, cut.CreatedBefore, cut.IdleBefore, cut.BreakGlassCreatedBefore,
+		cut.BreakGlassIdleBefore} {
+		if err := checkTime("the end of a sweep of sessions", t); err != nil {
+			return 0, err
+		}
+	}
+	res, err := a.tx.ExecContext(ctx, `DELETE FROM sessions WHERE id_sha256 IN (
+		SELECT s.id_sha256 FROM sessions s
+		JOIN users u ON u.id = s.user_id
+		LEFT JOIN session_last_seen l ON l.id_sha256 = s.id_sha256
+		WHERE s.expires_at <= :now
+		OR s.created_at <= :created
+		OR max(s.created_at, coalesce(l.last_seen_at, 0)) <= :idle
+		OR (u.kind = 'break-glass' AND (s.created_at <= :bg_created
+			OR max(s.created_at, coalesce(l.last_seen_at, 0)) <= :bg_idle)))`,
+		sql.Named("now", micros(cut.Now)), sql.Named("created", micros(cut.CreatedBefore)),
+		sql.Named("idle", micros(cut.IdleBefore)), sql.Named("bg_created", micros(cut.BreakGlassCreatedBefore)),
+		sql.Named("bg_idle", micros(cut.BreakGlassIdleBefore)))
+	return affected(res, err, "end the sessions that are over")
+}
+
+// EndSessionsOfKind deletes every session of the users of kind, and returns how many it deleted.
+func (a *Agreed) EndSessionsOfKind(ctx context.Context, kind string) (int64, error) {
+	res, err := a.tx.ExecContext(ctx,
+		"DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE kind = ?)", kind)
+	return affected(res, err, "end the sessions of "+kind+" users")
+}
+
+// affected returns the rows that the statement of res deleted, or the error of the statement, named by what.
+func affected(res sql.Result, err error, what string) (int64, error) {
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", what, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", what, err)
+	}
+	return n, nil
+}

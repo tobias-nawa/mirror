@@ -57,6 +57,7 @@ type Web struct {
 	cookie string
 	lock   *Lockout
 	log    *slog.Logger
+	alert  *alertLimit
 }
 
 // NewWeb returns the session handlers of the port of opt on the accounts of m.
@@ -83,7 +84,8 @@ func NewWeb(m *auth.Manager, opt WebOptions) (*Web, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Web{m: m, port: opt.Port, plain: opt.PlainHTTP, cookie: name, lock: opt.Lockout, log: log}, nil
+	return &Web{m: m, port: opt.Port, plain: opt.PlainHTTP, cookie: name, lock: opt.Lockout, log: log,
+		alert: newAlertLimit(alertEvery)}, nil
 }
 
 // CookieName returns the name of the session cookie of the port; the port reads no other name.
@@ -139,8 +141,9 @@ func (w *Web) clearCookie(rw http.ResponseWriter) {
 
 // RequireSession lets a request through to next only with a valid session of this port, and puts its person in the
 // context (SessionActor). A request with an Authorization header is refused: a web UI route takes no API token. A
-// request without a session, or with one that is unknown, of the other port, or ended, goes to the login page of
-// the port, and its cookie is cleared; an ended session names its reason in the query.
+// request without a session, or with one that is unknown, of the other port, or ended, has its cookie cleared; a GET
+// or HEAD goes to the login page of the port, where an ended session names its reason in the query, and every other
+// method gets 401, so a form sent after the end never looks like a success.
 func (w *Web) RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if refuseToken(rw, r) {
@@ -148,7 +151,7 @@ func (w *Web) RequireSession(next http.Handler) http.Handler {
 		}
 		raw, ok := w.sessionID(r)
 		if !ok {
-			toLogin(rw, r, "")
+			noSession(rw, r, "")
 			return
 		}
 		a, err := w.m.CheckSession(r.Context(), w.origin(r), raw)
@@ -161,12 +164,22 @@ func (w *Web) RequireSession(next http.Handler) http.Handler {
 			plain(rw, http.StatusServiceUnavailable, "mirror cannot check the session now; retry later")
 		case errors.As(err, &ended):
 			w.clearCookie(rw)
-			toLogin(rw, r, string(ended.Reason))
+			noSession(rw, r, string(ended.Reason))
 		default:
 			w.clearCookie(rw)
-			toLogin(rw, r, "")
+			noSession(rw, r, "")
 		}
 	})
+}
+
+// noSession answers a request without a valid session: a GET or HEAD goes to the login page, with the reason of an
+// end, and every other method gets 401.
+func noSession(rw http.ResponseWriter, r *http.Request, ended string) {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		toLogin(rw, r, ended)
+		return
+	}
+	plain(rw, http.StatusUnauthorized, "no valid session; log in again")
 }
 
 // refuseToken answers 401 to a request with an Authorization header and reports whether it did.

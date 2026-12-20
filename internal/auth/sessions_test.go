@@ -207,36 +207,6 @@ func TestSessionOnlyRefusesTokens(t *testing.T) {
 	}
 }
 
-// TestSweepSessions checks that the sweep ends the sessions past their idle timeout or lifetime, each with its
-// entry by mirror itself, and keeps the others.
-func TestSweepSessions(t *testing.T) {
-	f := newFixture(t)
-	dev := f.user(t, "dev", Developer)
-	_, idle := f.session(t, UserPort, "dev", strongPassword)
-	f.clock.advance(20 * time.Minute)
-	_, live := f.session(t, UserPort, "dev", strongPassword)
-	f.clock.advance(15 * time.Minute)
-	f.rec.start(0)
-	if n, err := f.m.SweepSessions(f.ctx); err != nil || n != 1 {
-		t.Fatalf("SweepSessions = %d, %v", n, err)
-	}
-	wantEntry(t, f.rec.records, KindSessionEnd, "system", Note{"reason", "idle"}, userNote(dev))
-	if _, err := f.check(UserPort, live); err != nil {
-		t.Errorf("a live session after the sweep: %v", err)
-	}
-	if _, err := f.check(UserPort, idle); errors.As(err, new(*SessionEndedError)) || err == nil {
-		t.Errorf("the swept session: %v", err)
-	}
-	f.rec.start(1)
-	f.clock.advance(time.Hour)
-	if n, err := f.m.SweepSessions(f.ctx); !errors.Is(err, ErrUnavailable) || n != 0 {
-		t.Errorf("a sweep whose entry fails: %d, %v", n, err)
-	}
-	if len(f.sessionsOf(t, dev.ID)) != 1 {
-		t.Error("a sweep without its entry ended the session")
-	}
-}
-
 func TestSessionSettings(t *testing.T) {
 	for _, edit := range []func(*Settings){
 		func(s *Settings) { s.MaxSessionAge = 14 * time.Minute },

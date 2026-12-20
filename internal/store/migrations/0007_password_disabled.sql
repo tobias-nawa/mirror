@@ -7,7 +7,8 @@
 ALTER TABLE users ADD COLUMN password_disabled INTEGER NOT NULL DEFAULT 0
     CHECK (password_disabled IN (0, 1));
 
-CREATE TRIGGER users_password_disabled_local BEFORE UPDATE OF password_disabled ON users
+-- A change of kind fires it too, so a disabled password never stays on a user that became an OIDC user.
+CREATE TRIGGER users_password_disabled_local BEFORE UPDATE OF password_disabled, kind ON users
 WHEN NEW.password_disabled = 1 AND NEW.kind = 'oidc'
 BEGIN
     SELECT RAISE(ABORT, 'an OIDC user has no password in mirror to disable');

@@ -136,30 +136,3 @@ func endedBy(by Actor, id int64) string {
 	}
 	return "admin"
 }
-
-// SweepSessions ends every session that is past its idle timeout or its lifetime, each with a session.end entry by
-// mirror itself, and returns how many ended. A session that is over is refused at its next request anyway; the
-// sweep removes the sessions whose browser never comes back, so the table and the counts of open sessions stay true.
-func (m *Manager) SweepSessions(ctx context.Context) (int, error) {
-	all, err := m.st.Sessions(ctx)
-	if err != nil {
-		return 0, unavailable(err)
-	}
-	now := m.now()
-	ended := 0
-	for _, s := range all {
-		u, err := m.st.User(ctx, s.UserID)
-		if err != nil {
-			return ended, unavailable(err)
-		}
-		reason := m.over(s, u, now)
-		if reason == "" {
-			continue
-		}
-		if err := m.endByTime(ctx, Origin{}, s, reason); err != nil {
-			return ended, err
-		}
-		ended++
-	}
-	return ended, nil
-}

@@ -26,6 +26,9 @@ const (
 	// breakGlassMaxAge and breakGlassIdle keep the break-glass admin out of daily work.
 	breakGlassMaxAge = time.Hour
 	breakGlassIdle   = 15 * time.Minute
+	// maxUserSessions is the most open sessions of one user: a new login ends the oldest beyond it, so a script that
+	// logs in again and again cannot fill the table.
+	maxUserSessions = 10
 	// seenEvery is how often a request writes the last use of its session: the interval at which the nodes share
 	// last uses (decision 0061). The idle timeout then ends a session up to that much early, never late.
 	seenEvery = time.Minute
@@ -99,17 +102,23 @@ type EndReason string
 const (
 	EndIdle   EndReason = "idle"
 	EndMaxAge EndReason = "max-age"
+	// EndLocalAccountsOff is the end of a session of a local account while auth.local_accounts is off.
+	EndLocalAccountsOff EndReason = "local-accounts-off"
 )
 
-// SessionEndedError is the answer to a session that ended by its time: auth.idle_timeout without a request, or
-// auth.max_session_age after its login. It wraps ErrUnauthenticated.
+// SessionEndedError is the answer to a session that mirror ended by itself: auth.idle_timeout without a request,
+// auth.max_session_age after its login, or a local account while auth.local_accounts is off. It wraps
+// ErrUnauthenticated.
 type SessionEndedError struct {
 	Reason EndReason
 }
 
 func (e *SessionEndedError) Error() string {
-	if e.Reason == EndIdle {
+	switch e.Reason {
+	case EndIdle:
 		return "the session ended: no request for longer than the idle timeout; log in again"
+	case EndLocalAccountsOff:
+		return "the session ended: local accounts are turned off; log in another way"
 	}
 	return "the session ended: it reached its longest lifetime; log in again"
 }
@@ -132,9 +141,9 @@ func sessionPort(p Port) (string, bool) {
 // break-glass admin at most 1 hour and 15 minutes.
 func (m *Manager) lifetimes(breakGlass bool) (time.Duration, time.Duration) {
 	if breakGlass {
-		return min(m.set.MaxSessionAge, breakGlassMaxAge), min(m.set.IdleTimeout, breakGlassIdle)
+		return min(m.settings().MaxSessionAge, breakGlassMaxAge), min(m.settings().IdleTimeout, breakGlassIdle)
 	}
-	return m.set.MaxSessionAge, m.set.IdleTimeout
+	return m.settings().MaxSessionAge, m.settings().IdleTimeout
 }
 
 // CheckSession checks the session id that a browser sent on the port of from and returns its person. A port accepts
@@ -194,11 +203,13 @@ func (m *Manager) session(ctx context.Context, sum [32]byte) (store.Session, sto
 	return s, u, nil
 }
 
-// over returns why session s of user u is over at now, or "" while it lasts. A setting lowered after the login
-// counts as well as the end the session record holds.
+// over returns why session s of user u is over at now, or "" while it lasts. A setting lowered or turned off after
+// the login counts as well as the end the session record holds.
 func (m *Manager) over(s store.Session, u store.User, now time.Time) EndReason {
 	age, idle := m.lifetimes(u.Kind == store.UserBreakGlass)
 	switch {
+	case u.Kind == store.UserLocal && !m.settings().LocalAccounts:
+		return EndLocalAccountsOff
 	case !now.Before(s.ExpiresAt) || !now.Before(s.CreatedAt.Add(age)):
 		return EndMaxAge
 	case now.Sub(lastUse(s)) >= idle:
@@ -229,7 +240,7 @@ func sessionPerson(u store.User, port Port) (Person, error) {
 }
 
 // endByTime ends session s, which is over for reason, with a session.end entry by mirror itself. A session that
-// another request ended first writes nothing.
+// another request ended first writes nothing. The sweep ends the sessions that no request finds over.
 func (m *Manager) endByTime(ctx context.Context, from Origin, s store.Session, reason EndReason) error {
 	err := m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
 		ended, err := a.EndSession(ctx, s.IDSHA256)

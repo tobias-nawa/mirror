@@ -151,7 +151,8 @@ func withCookie(r *http.Request, cs ...*http.Cookie) *http.Request {
 }
 
 // TestRequireSession checks the guard of the web UI routes: a valid session of the port reaches the page with its
-// person; no session, a session of the other port, two cookies of the name, and an API token do not.
+// person; no session, a session of the other port, two cookies of the name, and an API token do not. Without a
+// session a GET or HEAD goes to the login page and every other method gets 401.
 func TestRequireSession(t *testing.T) {
 	e := newWebEnv(t, false)
 	var seen auth.Actor
@@ -177,12 +178,16 @@ func TestRequireSession(t *testing.T) {
 		{"two cookies of the name", []*http.Cookie{user, user}, false},
 		{"a malformed id", []*http.Cookie{{Name: user.Name, Value: "x"}}, true},
 	} {
-		rec := serve(page, withCookie(webRequest(http.MethodPost, "/", "192.0.2.1", nil), c.cookies...))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != LoginPath {
-			t.Errorf("%s: %d %q", c.name, rec.Code, rec.Header().Get("Location"))
-		}
-		if got := rec.Header().Get("Set-Cookie") != ""; got != c.cleared {
-			t.Errorf("%s: cookie cleared %v, want %v", c.name, got, c.cleared)
+		for method, status := range map[string]int{http.MethodGet: http.StatusSeeOther,
+			http.MethodHead: http.StatusSeeOther, http.MethodPost: http.StatusUnauthorized,
+			http.MethodDelete: http.StatusUnauthorized} {
+			rec := serve(page, withCookie(webRequest(method, "/", "192.0.2.1", nil), c.cookies...))
+			if rec.Code != status || (status == http.StatusSeeOther) != (rec.Header().Get("Location") == LoginPath) {
+				t.Errorf("%s, %s: %d %q", c.name, method, rec.Code, rec.Header().Get("Location"))
+			}
+			if got := rec.Header().Get("Set-Cookie") != ""; got != c.cleared {
+				t.Errorf("%s, %s: cookie cleared %v, want %v", c.name, method, got, c.cleared)
+			}
 		}
 	}
 	r := withCookie(webRequest(http.MethodGet, "/", "192.0.2.1", nil), user)

@@ -73,7 +73,9 @@ func (s Settings) check() error {
 // Manager creates and checks accounts and tokens in the store. Every write appends its audit log entry through the
 // Auditor in the transaction of the write (decision 0027).
 type Manager struct {
-	st    *store.Store
+	st *store.Store
+	// set is the settings, which Reload replaces; read it with settings.
+	setMu sync.RWMutex
 	set   Settings
 	audit Auditor
 	// params are the values of new hashes, and floor the lowest values a stored hash may have; both are the values
@@ -88,6 +90,8 @@ type Manager struct {
 	// hashing holds one slot for each password check that runs: a check uses one thread and the memory of
 	// decision 0024, so checks beyond the threads of the process only wait for a CPU while each holds its memory.
 	hashing chan struct{}
+	// checked is the seam of tests between the check of a password and its write; nil outside tests.
+	checked func()
 
 	dummyOnce sync.Once
 	dummy     string
@@ -106,8 +110,36 @@ func NewManager(st *store.Store, set Settings, audit Auditor) (*Manager, error) 
 	if err := set.check(); err != nil {
 		return nil, err
 	}
+	waits, err := newLoginWaits(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
 	return &Manager{st: st, set: set, audit: audit, params: defaultParams, floor: defaultParams, now: time.Now,
-		random: rand.Reader, waits: newLoginWaits(), hashing: make(chan struct{}, runtime.GOMAXPROCS(0))}, nil
+		random: rand.Reader, waits: waits, hashing: make(chan struct{}, runtime.GOMAXPROCS(0))}, nil
+}
+
+// settings returns the settings in force.
+func (m *Manager) settings() Settings {
+	m.setMu.RLock()
+	defer m.setMu.RUnlock()
+	return m.set
+}
+
+// Reload puts the settings set in force, after the same check as NewManager; settings that fail it change nothing.
+// When auth.local_accounts is off, it ends the open sessions of local accounts, with a session.end entry by mirror
+// itself.
+func (m *Manager) Reload(ctx context.Context, set Settings) error {
+	if err := set.check(); err != nil {
+		return err
+	}
+	m.setMu.Lock()
+	m.set = set
+	m.setMu.Unlock()
+	if set.LocalAccounts {
+		return nil
+	}
+	_, err := m.endLocalSessions(ctx)
+	return err
 }
 
 // hashSlot waits for a free slot of hashing and returns the function that frees it. A context that ends first

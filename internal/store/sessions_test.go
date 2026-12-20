@@ -181,9 +181,125 @@ func TestPasswordDisabled(t *testing.T) {
 			t.Errorf("%s: %v, want an error with %q", c.name, err, c.want)
 		}
 	}
-	_, err := s.db.writable.Exec("INSERT INTO users (name, role, kind, password_hash, disabled, created_at, password_disabled) " +
+	if err := write(s, func(ctx context.Context, a *Agreed) error { return a.DisablePassword(ctx, id) }); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.db.writable.Exec("UPDATE users SET kind = 'oidc', password_hash = NULL, oidc_issuer = 'i', "+
+		"oidc_subject = 't' WHERE id = ?", id)
+	if err == nil || !strings.Contains(err.Error(), "OIDC") {
+		t.Errorf("a user with a disabled password became an OIDC user: %v", err)
+	}
+	_, err = s.db.writable.Exec("INSERT INTO users (name, role, kind, password_hash, disabled, created_at, password_disabled) " +
 		"VALUES ('carol', 'reader', 'local', x'01', 0, 1, 1)")
 	if err == nil || !strings.Contains(err.Error(), "password that works") {
 		t.Errorf("a new user with a disabled password: %v", err)
 	}
+}
+
+// TestSessionSweeps checks the ends of many sessions in one statement: the sessions that are over by their end, their
+// login time, or their last request, with the shorter limits of the break-glass admin, and the sessions of one kind
+// of user. SessionsOf lists the sessions of a user, the newest first.
+func TestSessionSweeps(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	alice := createUser(t, s, localUser("alice", "admin"))
+	glass := createUser(t, s, User{Name: "break-glass", Role: "admin", Kind: UserBreakGlass,
+		PasswordHash: "$hash", CreatedAt: created})
+	at := func(m int) time.Time { return created.Add(time.Duration(m) * time.Minute) }
+	sessions := map[string]Session{}
+	for _, c := range []struct {
+		id    string
+		user  int64
+		login int
+		end   int
+		seen  int
+	}{
+		{"expired", alice, 0, 60, 0}, {"old", alice, 10, 600, 100}, {"idle", alice, 50, 600, 70},
+		{"live", alice, 90, 600, 115}, {"glass-idle", glass, 90, 150, 100}, {"glass-live", glass, 95, 150, 118},
+	} {
+		v := sampleSession(c.id, c.user, SessionAdminPort)
+		v.CreatedAt, v.ExpiresAt = at(c.login), at(c.end)
+		createSession(t, s, v)
+		if c.seen > 0 {
+			if err := s.SessionSeen(ctx, v.IDSHA256, at(c.seen)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sessions[c.id] = v
+	}
+	list, err := sessionsOf(s, alice)
+	if err != nil || len(list) != 4 || list[0].IDSHA256 != sessions["live"].IDSHA256 {
+		t.Fatalf("SessionsOf = %+v, %v", list, err)
+	}
+	// At minute 120: lifetime 100 minutes, idle 30 minutes; for the break-glass admin 60 and 15.
+	cut := SessionCut{Now: at(120), CreatedBefore: at(20), IdleBefore: at(90), BreakGlassCreatedBefore: at(60),
+		BreakGlassIdleBefore: at(105)}
+	var n int64
+	err = write(s, func(ctx context.Context, a *Agreed) error {
+		n, err = a.EndSessionsOver(ctx, cut)
+		return err
+	})
+	if err != nil || n != 4 {
+		t.Fatalf("EndSessionsOver = %d, %v", n, err)
+	}
+	for id, v := range sessions {
+		_, err := s.Session(ctx, v.IDSHA256)
+		if live := id == "live" || id == "glass-live"; live != (err == nil) {
+			t.Errorf("session %s: %v", id, err)
+		}
+	}
+	err = write(s, func(ctx context.Context, a *Agreed) error {
+		n, err = a.EndSessionsOfKind(ctx, UserLocal)
+		return err
+	})
+	if err != nil || n != 1 {
+		t.Errorf("EndSessionsOfKind = %d, %v", n, err)
+	}
+	if err := write(s, func(ctx context.Context, a *Agreed) error {
+		_, err := a.EndSessionsOver(ctx, SessionCut{Now: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)})
+		return err
+	}); err == nil {
+		t.Error("a sweep in the year 10000")
+	}
+	sweep(t, "SessionsOf", func(ctx context.Context) error {
+		return s.WriteAgreed(ctx, func(a *Agreed) error {
+			_, err := a.SessionsOf(ctx, alice)
+			return err
+		})
+	})
+	sweep(t, "EndSessionsOfKind", func(ctx context.Context) error {
+		return s.WriteAgreed(ctx, func(a *Agreed) error {
+			_, err := a.EndSessionsOfKind(ctx, UserLocal)
+			return err
+		})
+	})
+}
+
+// sessionsOf reads the sessions of user id in a transaction of its own.
+func sessionsOf(s *Store, id int64) ([]Session, error) {
+	var out []Session
+	err := write(s, func(ctx context.Context, a *Agreed) error {
+		var err error
+		out, err = a.SessionsOf(ctx, id)
+		return err
+	})
+	return out, err
+}
+
+// TestUserByNameErrors checks that the errors of a lookup by name never hold the name, which may be a password.
+func TestUserByNameErrors(t *testing.T) {
+	s := newStore(t)
+	name := "Secret-Typed-Into-Name-" + strings.Repeat("x", 4)
+	if _, err := s.UserByName(context.Background(), name); !errors.Is(err, ErrNotFound) ||
+		strings.Contains(strings.ToLower(err.Error()), strings.ToLower(name)) {
+		t.Errorf("UserByName of an unknown name: %v", err)
+	}
+	createUser(t, s, localUser(name, "reader"))
+	sweep(t, "UserByName", func(ctx context.Context) error {
+		_, err := s.UserByName(ctx, name)
+		if err != nil && strings.Contains(err.Error(), name) {
+			t.Errorf("the error holds the name: %v", err)
+		}
+		return err
+	})
 }

@@ -4,9 +4,11 @@
 package auth
 
 import (
+	"crypto/rand"
 	"errors"
 	"strconv"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -126,66 +128,136 @@ func TestBreakGlassWaits(t *testing.T) {
 	}
 }
 
+// newTestWaits returns empty waits with a secret from crypto/rand.
+func newTestWaits(t *testing.T) *loginWaits {
+	t.Helper()
+	w, err := newLoginWaits(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
 // TestConcurrentTry checks that a try that starts while another try of the same name runs is refused without a
 // check, so tries sent at the same moment do not get around the wait.
 func TestConcurrentTry(t *testing.T) {
-	w := newLoginWaits()
+	w := newTestWaits(t)
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	k := nameKey("dev")
-	if err := w.begin(k, now); err != nil {
-		t.Fatal(err)
+	k := w.nameKey("dev")
+	if refused, _ := w.begin(k, now); refused != nil {
+		t.Fatal(refused.answer)
 	}
-	if err := w.begin(nameKey("DEV"), now); !errors.As(err, new(*WaitError)) {
-		t.Errorf("a second try at once: %v", err)
+	if refused, _ := w.begin(w.nameKey("DEV"), now); refused == nil || !refused.first ||
+		refused.answer.Wait != time.Second {
+		t.Errorf("a second try at once: %+v", refused)
 	}
 	w.abort(k)
-	if err := w.begin(k, now); err != nil {
-		t.Errorf("a try after an aborted one: %v", err)
+	if refused, ended := w.begin(k, now); refused != nil || ended == nil || ended.refused != 1 {
+		t.Errorf("a try after an aborted one: %+v, %+v", refused, ended)
 	}
-	w.abort(accountKey(7))
-	if n, d := w.fail(accountKey(7), now); n != 0 || d != 0 {
-		t.Errorf("fail without a try = %d, %s", n, d)
+	if n, d := w.fail(accountKey(7), now); n != 1 || d != 0 {
+		t.Errorf("fail of a new account = %d, %s", n, d)
+	}
+	if _, err := newLoginWaits(iotest.ErrReader(errors.New("no randomness"))); err == nil {
+		t.Error("waits without a secret")
 	}
 }
 
-// TestUnknownNamesBounded checks that the table keeps at most maxUnknownNames names that are no account, drops the
-// one seen longest ago, keeps a name whose try runs, and never drops an account.
-func TestUnknownNamesBounded(t *testing.T) {
-	w := newLoginWaits()
+// TestUnknownBuckets checks the fixed table of names that are no account: a name keeps its bucket without regard to
+// ASCII case, two processes put a name in different buckets, names of one bucket share a streak, and a spray of
+// names drops nothing.
+func TestUnknownBuckets(t *testing.T) {
+	w, other := newTestWaits(t), newTestWaits(t)
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	if err := w.begin(accountKey(1), now); err != nil {
-		t.Fatal(err)
+	if w.nameKey("Dev") != w.nameKey("dEV") || w.nameKey("dev").user != 0 {
+		t.Error("a name has two keys")
 	}
+	a, b, same := bucketPair(t, w, other)
+	if same > unknownBuckets/8 {
+		t.Errorf("%d of %d names share their bucket in two processes", same, 2*unknownBuckets)
+	}
+	w.begin(accountKey(1), now)
 	w.fail(accountKey(1), now)
-	for i := range maxUnknownNames {
-		k := nameKey(strconv.Itoa(i))
-		if err := w.begin(k, now.Add(time.Duration(i)*time.Millisecond)); err != nil {
-			t.Fatal(err)
-		}
-		if i > 0 {
-			w.fail(k, now)
-		}
+	for range freeTries {
+		w.begin(w.nameKey(a), now)
+		w.fail(w.nameKey(a), now)
 	}
-	if err := w.begin(nameKey("new"), now.Add(time.Hour)); err != nil {
-		t.Fatalf("a new name in a full table: %v", err)
+	if refused, _ := w.begin(w.nameKey(b), now); refused == nil || refused.answer.Failures != freeTries {
+		t.Errorf("a name of the same bucket does not wait: %+v", refused)
 	}
-	if _, ok := w.streaks[nameKey("1")]; ok || w.unknown != maxUnknownNames {
-		t.Errorf("the oldest name stayed, %d names", w.unknown)
-	}
-	if _, ok := w.streaks[nameKey("0")]; !ok {
-		t.Error("the name with a running try was dropped")
-	}
-	if s := w.streaks[accountKey(1)]; s == nil || s.fails != 1 {
+	w.reset(w.nameKey(b))
+	if s := w.accounts[1]; s == nil || s.fails != 1 || len(w.accounts) != 1 {
 		t.Error("the streak of an account was dropped")
 	}
-	full := newLoginWaits()
-	full.unknown = maxUnknownNames
-	if err := full.begin(nameKey("x"), now); !errors.As(err, new(*WaitError)) {
-		t.Errorf("a table full of running tries: %v", err)
+	if w.unknown[w.nameKey(a).bucket].fails != freeTries {
+		t.Error("a reset cleared the streak of a bucket")
 	}
-	w.reset(nameKey("new"))
-	if w.unknown != maxUnknownNames-1 {
-		t.Errorf("%d names after a reset", w.unknown)
+}
+
+// bucketPair returns two names of one bucket of w, and how many of the names it tried have the same bucket in other.
+func bucketPair(t *testing.T, w, other *loginWaits) (string, string, int) {
+	t.Helper()
+	same, seen := 0, map[int]string{}
+	var a, b string
+	for i := range 2 * unknownBuckets {
+		name := "n" + strconv.Itoa(i)
+		k := w.nameKey(name)
+		if k.bucket < 0 || k.bucket >= unknownBuckets {
+			t.Fatalf("bucket %d", k.bucket)
+		}
+		if k == other.nameKey(name) {
+			same++
+		}
+		if prev, ok := seen[k.bucket]; ok && a == "" {
+			a, b = prev, name
+		}
+		seen[k.bucket] = name
+	}
+	return a, b, same
+}
+
+// TestRefusedTriesEntries checks the entries of the tries refused during a wait: the first writes login.fail, the
+// others nothing, and the end of the wait one entry by mirror itself with their count, at the next try or at the
+// sweep.
+func TestRefusedTriesEntries(t *testing.T) {
+	f := newFixture(t)
+	dev := f.user(t, "dev", Developer)
+	for range freeTries {
+		_, _ = f.login(UserPort, "dev", wrongPassword)
+	}
+	f.rec.start(0)
+	for range 3 {
+		if _, err := f.login(UserPort, "dev", strongPassword); !errors.As(err, new(*WaitError)) {
+			t.Fatal(err)
+		}
+	}
+	if len(f.rec.records) != 1 {
+		t.Fatalf("%d entries for 3 refused tries", len(f.rec.records))
+	}
+	wantEntry(t, f.rec.records, KindLoginFail, "address:192.0.2.1", userNote(dev), Note{"result", "wait"})
+	f.clock.advance(30 * time.Second)
+	f.rec.start(0)
+	_, _ = f.login(UserPort, "dev", wrongPassword)
+	if len(f.rec.records) != 2 || f.rec.records[0].Actor.Name() != "system" {
+		t.Fatalf("entries after the wait: %+v", f.rec.records)
+	}
+	wantEntry(t, f.rec.records, KindLoginFail, "system", userNote(dev), Note{"result", "refused-during-wait"},
+		Note{"refused", "3"})
+	for range 2 {
+		_, _ = f.login(UserPort, "dev", strongPassword)
+	}
+	f.clock.advance(time.Minute)
+	f.rec.start(0)
+	if _, err := f.m.SweepSessions(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	wantEntry(t, f.rec.records, KindLoginFail, "system", userNote(dev), Note{"refused", "2"})
+	_, _ = f.login(UserPort, "dev", wrongPassword)
+	_, _ = f.login(UserPort, "dev", strongPassword)
+	f.rec.start(1)
+	f.clock.advance(2 * time.Minute)
+	if _, err := f.login(UserPort, "dev", strongPassword); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("a try whose entry of the ended wait failed: %v", err)
 	}
 }
 

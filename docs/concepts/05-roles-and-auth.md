@@ -27,6 +27,9 @@ Planned design: none of this is built yet. Which numbers are settings is in
   `mirrors.<name>.pull_without_token`; the audit log then names the address in place of a token
   ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). The user port and the admin port have
   no such setting.
+- On a page of the user web UI or the admin web UI, a `GET` or `HEAD` without a valid session goes to the login page
+  of that port with `303`. Every other method gets `401`, so a form sent after the end of a session never looks like
+  a success.
 - Each credential works in one place only. A pull token is refused on every port but the repository port. An API
   token is refused on the repository port and on web UI routes, and on the metrics port without `metrics.read`. A
   session cookie is refused on API routes, on the metrics port, and on the other port. A token stolen from a CI job
@@ -158,7 +161,7 @@ Password rules. NIST means [SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-
 | Characters | every printing ASCII character, the space, and Unicode; one code point counts as one character; no rules such as "one digit, one symbol"; no hints or security questions; paste and password managers work | NIST |
 | Blocklist | the whole password is compared with a list of common and leaked passwords built into the binary, and with the user name | NIST |
 | Change | never on a schedule; forced when an admin marks the password as compromised; a change ends all sessions of the user | NIST |
-| Failed logins | after 5 failures in a row for one account, the wait before the next try doubles from 30 seconds up to 1 hour; after 100 in a row the password is disabled until an admin sets a new one. A wrong user name gets the same answer and the same wait, so the login does not reveal which accounts exist | NIST: at most 100 in a row; a growing wait "30 seconds up to an hour" is its example |
+| Failed logins | after 5 failures in a row for one account, the wait before the next try doubles from 30 seconds up to 1 hour; after 100 in a row the password is disabled until an admin sets a new one. A wrong current password when users change their own password counts toward the same series. A wrong user name gets the same answer and the same wait, so the login does not reveal which accounts exist: names that are no account share a fixed table of 4096 series, picked by a keyed hash of the name with a key that is random at each start, so two names may share a series, which only makes the wait stricter, and no series is ever dropped. During a wait, only the first refused try writes `login.fail`; when the wait is over, one entry counts the refused tries | NIST: at most 100 in a row; a growing wait "30 seconds up to an hour" is its example |
 | Second factor | none for local accounts in the first version, which is why the minimum is 15; a team that needs one uses OIDC | |
 | Forgotten password | an admin, or the command line, sets a one-time password that has to be changed at the next login; mirror sends no reset mail | a reset link is one more way in |
 | Unicode normalization | none: the UTF-8 bytes are compared. NIST recommends NFC; the Go standard library has no normalization | a password with non-ASCII characters can fail when typed on another device |
@@ -222,8 +225,8 @@ It logs in on the admin port only.
 | How it is created | by an admin in the login settings, or by the command line on the host. The admin web UI does not turn OIDC on while local accounts are off (`auth.local_accounts`) and no break-glass admin exists |
 | Its secret | mirror makes it (at least 128 random bits) and shows it once. No person picks it, so it cannot be guessed or reused from another account. The operator keeps it offline, in a password safe or a sealed envelope. mirror stores only its hash, like a password; it is never in the config file, a log, or an API response |
 | When it works | always, not only while the provider is down: mirror cannot tell an outage from a broken setting, and both need it |
-| Limits | a session lasts 1 hour at most, 15 minutes idle, so the account is not used for daily work; failed attempts get the same waits and the same limit of 100 as a local account |
-| Record and alert | every attempt is in the audit log with the client address and the result, and every attempt, failed or not, raises an alert, so a use that nobody planned is seen at once |
+| Limits | a session lasts 1 hour at most, 15 minutes idle, so the account is not used for daily work; failed attempts on the admin port get the same waits and the same limit of 100 as a local account. On any other port its name is a name that is no account, so tries there neither make it wait nor disable it |
+| Record and alert | every attempt is in the audit log with the client address and the result, and every attempt, failed or not, raises an alert, so a use that nobody planned is seen at once. The alert writes at most one log line a minute, with the count of attempts, so a flood of attempts does not flood the log |
 | Rotation | by an admin, or by the command line on the host when the secret is lost; the new secret is shown once. Rotate after every use: a used secret has left the safe |
 | Tokens | it creates no token, personal or machine: the account is for an emergency session of 1 hour at most, and a token would outlive the rotation of its secret |
 
@@ -240,9 +243,11 @@ other port ([RFC 6265](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5),
 | Login on the admin port | always a login of its own, for security admins and admins only; a session of the user port does not count | a stolen session or password of the user port gives no way to change settings |
 | Cookie | `__Host-mirror_user` on the user port and `__Host-mirror_admin` on the admin port, each with `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`, no `Max-Age`. A port reads only its own name. Only a port in plain HTTP mode differs, see below | with one name, a login on one port would overwrite the session of the other port on the same host |
 | Lifetime | 12 hours after login, whatever the activity (`auth.max_session_age`); 30 minutes without a request from the user (`auth.idle_timeout`) | a stolen cookie has an end, and an unattended browser logs itself out ([NIST](https://pages.nist.gov/800-63-4/sp800-63b.html), section 2: 12 hours at the highest assurance level, at most 1 hour idle; OWASP: 15 to 30 minutes idle) |
-| New id | at every login | an id planted before the login is worthless afterward (session fixation) |
+| New id | at every login; the login ends the session of the cookie it replaces, with an audit log entry | an id planted before the login is worthless afterward (session fixation), and a copied cookie of the old session too |
+| Open sessions | at most 10 for each user; a new login ends the oldest beyond that, with an audit log entry | a script that logs in again and again cannot fill the session table |
 | Logout | a `POST`; deletes the session on the server and clears the cookie of that port. A session at the OIDC provider stays | the cookie is dead even if someone copied it |
-| Forced end | all sessions of a user, on both ports, end when the password or the role changes or the user is disabled; an admin can end any session | a removed right is gone at once |
+| Forced end | all sessions of a user, on both ports, end when the password or the role changes or the user is disabled; an admin can end any session. Turning `auth.local_accounts` off ends the sessions of local accounts, with an audit log entry by mirror | a removed right is gone at once |
+| Sweep | every 5 minutes, and at the start, mirror deletes the sessions past their lifetime or idle timeout in one step, with one audit log entry that counts them | a session that is over is refused at its next request anyway; the sweep keeps the table and the counts of open sessions true |
 
 | Cookie flag | Effect ([MDN, Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)) |
 |---|---|
@@ -310,7 +315,7 @@ Every case below, and every login, logout, and change to a user, role, or token,
 | Unknown role in the config file or in the group mapping | mirror does not start, or a reload changes nothing; the error names the line |
 | OIDC settings incomplete: no issuer, an issuer without `https`, an unreadable client secret, an empty group mapping | mirror does not start, or a reload changes nothing; the error names the setting |
 | Provider not reachable, discovery `issuer` differs, or an ID token fails a check | that OIDC login is refused with the reason; everything else keeps running |
-| Session expired, unknown, or created on the other port | the login page of that port |
+| Session expired, unknown, or created on the other port | a `GET` or `HEAD` goes to the login page of that port with `303`; every other method gets `401` |
 | Reader or developer logs in on the admin port | refused after the password or the OIDC login was checked: `this account has no admin role; use the user web UI` |
 | Disabled user | sessions end and personal tokens are revoked at once; enabling the user restores neither |
 | The database cannot be read while a credential is checked | the request is refused with `503`, never let through; on the repository port with the code `auth-unavailable` |
