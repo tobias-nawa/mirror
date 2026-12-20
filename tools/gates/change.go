@@ -18,7 +18,7 @@ const (
 )
 
 var (
-	titleRE     = regexp.MustCompile(`^([a-z]+)(?:\(([a-z-]+)\))?(!)?: (.+)$`)
+	titleRE     = regexp.MustCompile(`^([a-z]+)(?:\(([a-z0-9-]+)\))?(!)?: (.+)$`)
 	issueRefRE  = regexp.MustCompile(`\(#\d+\)$`)
 	closesRE    = regexp.MustCompile(`(?im)^(closes|fixes|resolves) #\d+\b`)
 	aiUseRE     = regexp.MustCompile(`(?m)^AI use:[ \t]*(.*)$`)
@@ -130,12 +130,17 @@ func checkAIUse(value string, hasAssisted bool) []string {
 }
 
 // checkCommitMessage validates one commit message. Git comment lines are ignored, as git drops them.
-func checkCommitMessage(msg string) []string {
+func checkCommitMessage(msg string, words privateWords) []string {
 	var kept []string
 	for _, line := range strings.Split(msg, "\n") {
 		if !strings.HasPrefix(line, "#") {
 			kept = append(kept, line)
 		}
 	}
-	return checkProvenance(strings.Join(kept, "\n"))
+	text := strings.Join(kept, "\n")
+	out := checkProvenance(text)
+	if n := words.match(text); n > 0 {
+		out = append(out, privateWordMsg(n))
+	}
+	return out
 }

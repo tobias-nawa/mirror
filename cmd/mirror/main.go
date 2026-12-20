@@ -20,7 +20,8 @@ var (
 // Exit codes of the command line.
 const (
 	exitOK    = 0
-	exitUsage = 2
+	exitFail  = 1 // the config is invalid, or the command could not do what was asked
+	exitUsage = 2 // the code of the flag package for a wrong flag
 )
 
 func main() {
@@ -37,6 +38,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "version", "--version":
 		fmt.Fprintf(stdout, "mirror %s (%s) %s %s/%s\n", version, commit, runtime.Version(), runtime.GOOS, runtime.GOARCH)
 		return exitOK
+	case "config":
+		return runConfig(args[1:], stdout, stderr)
+	case "serve":
+		return runServe(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return exitOK
@@ -51,9 +56,11 @@ func usage(w io.Writer) {
 	fmt.Fprint(w, `Usage: mirror <command>
 
 Commands:
+  serve [--config <path>]   start the server; it stops on Ctrl-C or SIGTERM
+  config    write, check, and show the config file ("mirror config help")
   version   print the version, commit, Go version, and platform
   help      print this text
 
-mirror is in planning. The server is not built yet.
+The config file is --config or, without it, the environment variable MIRROR_CONFIG.
 `)
 }

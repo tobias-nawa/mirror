@@ -1,0 +1,210 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"text/tabwriter"
+	"time"
+
+	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/fileperm"
+)
+
+// configEnv names the config file when --config is not given (docs/concepts/07-configuration.md). mirror looks in no
+// other place, so a file left in some folder cannot change the policy.
+const configEnv = "MIRROR_CONFIG"
+
+// runConfig runs `mirror config <command>`.
+func runConfig(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		configUsage(stderr)
+		return exitUsage
+	}
+	switch args[0] {
+	case "init":
+		return configInit(args[1:], stdout, stderr)
+	case "check":
+		return configCheck(args[1:], stdout, stderr)
+	case "show":
+		return configShow(args[1:], stdout, stderr)
+	case "help", "-h", "--help":
+		configUsage(stdout)
+		return exitOK
+	}
+	fmt.Fprintf(stderr, "mirror: unknown command \"config %s\"\n\n", args[0])
+	configUsage(stderr)
+	return exitUsage
+}
+
+func configUsage(w io.Writer) {
+	fmt.Fprint(w, `Usage: mirror config <command>
+
+Commands:
+  init [--output <path>]                 write the commented default config file; without --output to stdout
+  check [--config <path>] [--skip-secrets]  check the config file, start nothing
+  show [--config <path>]                 print every setting in force, with "file" or "default"
+
+The file is --config or, without it, the environment variable MIRROR_CONFIG.
+`)
+}
+
+// newFlags returns a flag set that reports a wrong flag on stderr; the caller returns exitUsage for it.
+func newFlags(name string, stderr io.Writer) *flag.FlagSet {
+	set := flag.NewFlagSet("mirror config "+name, flag.ContinueOnError)
+	set.SetOutput(stderr)
+	return set
+}
+
+// parseFlags parses args and refuses arguments after the flags. It returns -1 to go on, or the exit code: 0 after
+// -h printed the help, exitUsage after it printed what is wrong.
+func parseFlags(set *flag.FlagSet, args []string, stderr io.Writer) int {
+	err := set.Parse(args)
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		return exitOK
+	case err != nil:
+		return exitUsage
+	case set.NArg() > 0:
+		fmt.Fprintf(stderr, "%s: unexpected argument %q. Name the file with a flag.\n", set.Name(), set.Arg(0))
+		return exitUsage
+	}
+	return -1
+}
+
+func configInit(args []string, stdout, stderr io.Writer) int {
+	flags := newFlags("init", stderr)
+	output := flags.String("output", "", "write the file to this `path`; it must not exist")
+	if code := parseFlags(flags, args, stderr); code >= 0 {
+		return code
+	}
+	if *output == "" {
+		fmt.Fprint(stdout, config.DefaultFile)
+		return exitOK
+	}
+	err := writeNew(*output, func(w io.Writer) error {
+		_, err := io.WriteString(w, config.DefaultFile)
+		return err
+	})
+	if errors.Is(err, fs.ErrExist) {
+		fmt.Fprintf(stderr, "mirror config init: %s exists. Choose another path; the command never overwrites a "+
+			"file.\n", *output)
+		return exitFail
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "mirror config init: cannot write %s: %v\n", *output, err)
+		return exitFail
+	}
+	fmt.Fprintln(stdout, *output)
+	return exitOK
+}
+
+// writeNew creates path and writes it with write: with mode 0600, and on Windows with an access list for the user,
+// SYSTEM, and Administrators only. It never overwrites a file, also not one that appears between a check and the
+// write. When the write or the close fails, it removes the file, so no half written config file is left behind.
+func writeNew(path string, write func(io.Writer) error) error {
+	f, err := fileperm.Create(path)
+	if err != nil {
+		return err
+	}
+	err = errors.Join(write(f), f.Close())
+	if err != nil {
+		err = errors.Join(err, os.Remove(path))
+	}
+	return err
+}
+
+// configPath returns the path from --config or MIRROR_CONFIG, or "" for neither.
+func configPath(flagValue string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	return os.Getenv(configEnv)
+}
+
+// loadFile reads and checks a config file. It prints every finding to stderr and returns nil on failure.
+func loadFile(path string, stderr io.Writer) *config.Settings {
+	data, err := readFile(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: cannot read the config file: %v\n", path, err)
+		return nil
+	}
+	s, err := config.Load(path, data)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return nil
+	}
+	return s
+}
+
+// readFile reads at most config.MaxFileSize+1 bytes, so Load can refuse a file that is too large without the
+// command reading all of it.
+func readFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			return nil, pe.Err
+		}
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, config.MaxFileSize+1))
+}
+
+func configCheck(args []string, stdout, stderr io.Writer) int {
+	flags := newFlags("check", stderr)
+	file := flags.String("config", "", "the config file `path`; default: $"+configEnv)
+	skipSecrets := flags.Bool("skip-secrets", false, "check only the form of the secret references, not their values")
+	if code := parseFlags(flags, args, stderr); code >= 0 {
+		return code
+	}
+	path := configPath(*file)
+	if path == "" {
+		fmt.Fprintf(stderr, "mirror config check: no config file. Name it with --config or %s.\n", configEnv)
+		return exitUsage
+	}
+	s := loadFile(path, stderr)
+	if s == nil {
+		return exitFail
+	}
+	if err := s.CheckFiles(!*skipSecrets); err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitFail
+	}
+	for _, w := range s.Warnings(time.Now()) {
+		fmt.Fprintln(stderr, w)
+	}
+	fmt.Fprintf(stdout, "ok: %s, version %d, %d mirrors\n", path, s.Version, len(s.Mirrors))
+	return exitOK
+}
+
+func configShow(args []string, stdout, stderr io.Writer) int {
+	flags := newFlags("show", stderr)
+	file := flags.String("config", "", "the config file `path`; default: $"+configEnv)
+	if code := parseFlags(flags, args, stderr); code >= 0 {
+		return code
+	}
+	s := config.Defaults()
+	if path := configPath(*file); path != "" {
+		if s = loadFile(path, stderr); s == nil {
+			return exitFail
+		}
+	} else {
+		fmt.Fprintln(stderr, "no config file, using the built-in defaults")
+	}
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	for _, l := range s.Lines() {
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", l.Key, l.Value, l.Source)
+	}
+	if err := tw.Flush(); err != nil {
+		return exitFail
+	}
+	return exitOK
+}

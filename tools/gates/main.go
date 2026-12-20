@@ -34,7 +34,7 @@ var repoGates = []gate{
 	{"ascii", "printable ASCII and LF only: no em dashes, hidden characters, or CRLF", gateASCII},
 	{"english", "no German text", gateEnglish},
 	{"conflicts", "no merge conflict markers", gateConflicts},
-	{"private", "no home paths, private IP addresses, email addresses, or session ids", gatePrivate},
+	{"private", "no home paths, private IP addresses, email addresses, session ids, or local private words", gatePrivate},
 	{"spdx", "copyright and license header in every source file", gateSPDX},
 	{"size", "file 500 lines; function 80 lines, complexity 15, 6 parameters, nesting depth 5", gateSize},
 	{"dirsize", "at most 60 files in a source directory", gateDirSize},
@@ -97,7 +97,8 @@ func inputCheck(args []string) (problems []string, handled bool) {
 		if arg == "" {
 			arg = os.Getenv("PR_TITLE")
 		}
-		return checkTitle(arg), true
+		hits := func(w privateWords) []string { return w.titleHits(arg) }
+		return withPrivateWords(checkTitle(arg), hits), true
 	case "pr-text":
 		body := os.Getenv("PR_BODY")
 		if arg != "" {
@@ -107,15 +108,23 @@ func inputCheck(args []string) (problems []string, handled bool) {
 			}
 			body = string(data)
 		}
-		return checkBody(os.Getenv("PR_TITLE"), body), true
+		hits := func(w privateWords) []string { return w.lineHits(body) }
+		return withPrivateWords(checkBody(os.Getenv("PR_TITLE"), body), hits), true
 	case "commit-msg":
-		data, err := os.ReadFile(arg)
-		if err != nil {
-			return []string{err.Error()}, true
-		}
-		return checkCommitMessage(string(data)), true
+		return commitMsgCheck(arg), true
 	}
 	return nil, false
+}
+
+// withPrivateWords adds the hits of the local private word list to the problems of a text check. The list is looked
+// up from the working directory; CI has none, so there the check is unchanged.
+func withPrivateWords(problems []string, hits func(privateWords) []string) []string {
+	path, err := privateWordsPath(".")
+	if err != nil {
+		return append(problems, err.Error())
+	}
+	words := loadPrivateWords(path)
+	return append(append(problems, words.problemText()...), hits(words)...)
 }
 
 func report(stderr io.Writer, name string, problems []string) int {
@@ -141,7 +150,7 @@ func repoCommand(r *repo, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "usage: gates commits <range>")
 			return exitUsage
 		}
-		return report(stderr, "commits", checkCommits(r.root, args[1]))
+		return report(stderr, "commits", checkCommits(r, args[1]))
 	case "coverage":
 		return coverageCommand(r, args[1:], stdout, stderr)
 	case "issue-form":
@@ -172,19 +181,29 @@ func toolExit(err error, stderr io.Writer) int {
 	return exitFail
 }
 
-// checkCommits validates every commit message of a range.
-func checkCommits(root, rng string) []string {
-	out, err := git(root, "log", "--format=%h%x01%B%x00", rng)
+// commitMsgCheck validates the commit message file that git passes to its commit-msg hook.
+func commitMsgCheck(file string) []string {
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return []string{err.Error()}
 	}
-	var problems []string
+	return withPrivateWords(nil, func(w privateWords) []string { return checkCommitMessage(string(data), w) })
+}
+
+// checkCommits validates every commit message of a range.
+func checkCommits(r *repo, rng string) []string {
+	out, err := git(r.root, "log", "--format=%h%x01%B%x00", rng)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	words := loadPrivateWords(r.privateWords)
+	problems := words.problemText()
 	for _, entry := range strings.Split(out, "\x00") {
 		hash, msg, ok := strings.Cut(strings.TrimSpace(entry), "\x01")
 		if !ok {
 			continue
 		}
-		for _, p := range checkCommitMessage(msg) {
+		for _, p := range checkCommitMessage(msg, words) {
 			problems = append(problems, hash+": "+p)
 		}
 	}
