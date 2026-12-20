@@ -44,4 +44,4 @@ and package requests continue while a new leader is elected.
 
 ## Status
 
-Accepted.
+Accepted. The value 0 and the bounds of the age are replaced by [0058](0058-bounds-of-the-serving-rule.md).
