@@ -11,8 +11,21 @@ Adding a dependency needs an accepted issue, a pin, a row here, and a
 | Dependency | Pinned in | License | Used for |
 |---|---|---|---|
 | Go standard library | `go.mod` (`go` line) | BSD-3-Clause | everything |
+| `modernc.org/sqlite` | `go.mod`, `go.sum` | BSD-3-Clause; SQLite itself is public domain | the database and its encrypted file ([decision 0041](../decisions/0041-sqlite-driver.md)) |
+| `modernc.org/libc` | `go.mod`, `go.sum` | BSD-3-Clause; carries code under MIT and BSD-3-Clause | C library in Go, required by `modernc.org/sqlite` |
+| `modernc.org/mathutil` | `go.mod`, `go.sum` | BSD-3-Clause | required by `modernc.org/libc` |
+| `modernc.org/memory` | `go.mod`, `go.sum` | BSD-3-Clause | memory allocator, required by `modernc.org/libc` |
+| `golang.org/x/sys` | `go.mod`, `go.sum` | BSD-3-Clause | access control lists on Windows ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)); system calls, required by `modernc.org/sqlite` and `modernc.org/libc`; processor features, required by `golang.org/x/crypto` |
+| `golang.org/x/mod` | `go.mod`, `go.sum` | BSD-3-Clause | the Go checksum database: signed notes and tree proofs ([decision 0042](../decisions/0042-go-checksum-database.md)); only the packages `sumdb`, `sumdb/note`, `sumdb/tlog`, `module`, `semver`, and `internal/lazyregexp` are in the binary |
+| `golang.org/x/crypto` | `go.mod`, `go.sum` | BSD-3-Clause | password hashes with Argon2id ([decision 0024](../decisions/0024-argon2id-password-hash.md)); only the packages `argon2` and `blake2b` are in the binary |
+| `github.com/dustin/go-humanize` | `go.mod`, `go.sum` | MIT | required by `modernc.org/libc` |
+| `github.com/remyoudompheng/bigfft` | `go.mod`, `go.sum` | BSD-3-Clause | required by `modernc.org/mathutil` |
+| `github.com/google/uuid` | `go.mod`, `go.sum` | BSD-3-Clause | required by `modernc.org/libc`, Linux and macOS only |
+| `github.com/mattn/go-isatty` | `go.mod`, `go.sum` | MIT | required by `modernc.org/libc`, macOS and Windows only |
+| `github.com/ncruces/go-strftime` | `go.mod`, `go.sum` | MIT | required by `modernc.org/libc`, macOS and Windows only |
 
-There is no third-party module in the binary.
+The third-party modules in the binary are the database driver, `golang.org/x/sys`, `golang.org/x/crypto`,
+`golang.org/x/mod`, and the modules the driver requires. `go.sum` pins each by hash, and the go command checks each against the Go checksum database.
 
 ## Development tools
 

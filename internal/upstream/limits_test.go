@@ -1,0 +1,176 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package upstream
+
+import (
+	"context"
+	"crypto/x509"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// sizedHandler writes n bytes. With chunked set it hides the length, so only the body reader can stop it.
+func sizedHandler(n int, chunked bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		if !chunked {
+			w.Header().Set("Content-Length", strconv.Itoa(n))
+		}
+		body := strings.Repeat("x", n)
+		_, _ = io.WriteString(w, body[:n/2])
+		if chunked {
+			w.(http.Flusher).Flush()
+		}
+		_, _ = io.WriteString(w, body[n/2:])
+	}
+}
+
+func TestSizeLimit(t *testing.T) {
+	const limit = 1000
+	cases := []struct {
+		name    string
+		size    int
+		chunked bool
+		ok      bool
+	}{
+		{"below, with length", limit - 1, false, true},
+		{"exactly, with length", limit, false, true},
+		{"above, with length", limit + 1, false, false},
+		{"exactly, chunked", limit, true, true},
+		{"above, chunked", limit + 1, true, false},
+		{"far above, chunked", 100 * limit, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewTLSServer(sizedHandler(tc.size, tc.chunked))
+			defer srv.Close()
+			opts := testOptions(targetFor(t, srv, "127.0.0.1"))
+			opts.MaxBytes = limit
+			c := mustClient(t, opts, hooks{classify: loopbackAs(classPrivate)})
+			_, body, err := get(c, srv.URL)
+			var tooLarge *TooLargeError
+			switch {
+			case tc.ok && (err != nil || len(body) != tc.size):
+				t.Fatalf("got %d bytes, %v", len(body), err)
+			case !tc.ok && (!errors.As(err, &tooLarge) || tooLarge.Limit != limit):
+				t.Fatalf("want a TooLargeError, got %v", err)
+			case !tc.ok && len(body) > limit:
+				t.Fatalf("read %d bytes past the limit", len(body)-limit)
+			}
+		})
+	}
+}
+
+func TestLimitedBodyStaysFailed(t *testing.T) {
+	b := newLimitedBody(io.NopCloser(strings.NewReader("abc")), 2)
+	got, err := io.ReadAll(b)
+	if string(got) != "ab" || err == nil {
+		t.Fatalf("got %q %v", got, err)
+	}
+	if _, err2 := b.Read(make([]byte, 4)); err2 != err {
+		t.Fatalf("second read: got %v, want %v", err2, err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// stall blocks a handler until the client goes away.
+func stall(w http.ResponseWriter, r *http.Request, writeHeader bool) {
+	if writeHeader {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "start")
+		w.(http.Flusher).Flush()
+	}
+	<-r.Context().Done()
+}
+
+func TestTimeouts(t *testing.T) {
+	cases := []struct {
+		name        string
+		writeHeader bool
+		edit        func(*Options)
+	}{
+		{"response header", false, func(o *Options) { o.ResponseHeaderTimeout = 100 * time.Millisecond }},
+		{"whole request", true, func(o *Options) { o.RequestTimeout = 200 * time.Millisecond }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				stall(w, r, tc.writeHeader)
+			}))
+			defer srv.Close()
+			opts := testOptions(targetFor(t, srv, "127.0.0.1"))
+			tc.edit(&opts)
+			c := mustClient(t, opts, hooks{classify: loopbackAs(classPrivate)})
+			start := time.Now()
+			_, _, err := get(c, srv.URL)
+			var ne net.Error
+			if !errors.As(err, &ne) || !ne.Timeout() {
+				t.Fatalf("want a timeout, got %v", err)
+			}
+			if time.Since(start) > 3*time.Second {
+				t.Fatal("the timeout did not stop the request in time")
+			}
+		})
+	}
+}
+
+func TestTLSHandshakeTimeout(t *testing.T) {
+	// The listener accepts and never answers, so the handshake waits for the server hello.
+	srv := httptest.NewUnstartedServer(okHandler(""))
+	defer srv.Listener.Close()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			conn, err := srv.Listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() { <-done; _ = conn.Close() }()
+		}
+	}()
+	port, _ := strconv.Atoi(strings.Split(srv.Listener.Addr().String(), ":")[1])
+	opts := testOptions(Target{Scheme: "https", Host: "127.0.0.1", Port: uint16(port), PrivateHost: true,
+		RootCAs: x509.NewCertPool()})
+	opts.TLSHandshakeTimeout = 100 * time.Millisecond
+	c := mustClient(t, opts, hooks{classify: loopbackAs(classPrivate)})
+	start := time.Now()
+	_, err := c.Get(context.Background(), "https://127.0.0.1:"+strconv.Itoa(port)+"/")
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "TLS handshake") {
+		t.Fatalf("want a handshake deadline, got %v", err)
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Fatal("the handshake timeout did not stop the request in time")
+	}
+}
+
+func TestGetBadURL(t *testing.T) {
+	c := mustClient(t, testOptions(Target{Scheme: "https", Host: "example.com"}), hooks{})
+	if _, err := c.Get(context.Background(), "://bad"); err == nil {
+		t.Fatal("want an error for a bad URL")
+	}
+}
+
+func TestTooLargeErrorText(t *testing.T) {
+	if got := (&TooLargeError{Limit: 5}).Error(); got != "upstream response is larger than the limit of 5 bytes" {
+		t.Errorf("Error() = %q", got)
+	}
+}
+
+// TestLimitedBodyAtTheLimit reads a body of exactly the limit: the probe past the limit finds the end, not more.
+func TestLimitedBodyAtTheLimit(t *testing.T) {
+	b := newLimitedBody(io.NopCloser(strings.NewReader("abc")), 3)
+	got, err := io.ReadAll(b)
+	if err != nil || string(got) != "abc" {
+		t.Errorf("ReadAll = %q, %v", got, err)
+	}
+}

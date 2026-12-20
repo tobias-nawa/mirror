@@ -21,7 +21,7 @@ func TestRun(t *testing.T) {
 		{name: "version flag", args: []string{"--version"}, wantCode: exitOK, wantStdout: "mirror dev (unknown) go"},
 		{name: "help", args: []string{"help"}, wantCode: exitOK, wantStdout: "Usage: mirror <command>"},
 		{name: "no command", args: nil, wantCode: exitUsage, wantStderr: "Usage: mirror <command>"},
-		{name: "unknown command", args: []string{"serve"}, wantCode: exitUsage, wantStderr: `unknown command "serve"`},
+		{name: "unknown command", args: []string{"start"}, wantCode: exitUsage, wantStderr: `unknown command "start"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

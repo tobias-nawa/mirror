@@ -149,6 +149,7 @@ func problemsContain(t *testing.T, name string, problems []string, want string) 
 func TestCheckTitle(t *testing.T) {
 	tests := []struct{ title, want string }{
 		{"feat(policy): block a version without a publish time (#12)", ""},
+		{"feat(i18n): read translated text from xliff files (#12)", ""},
 		{"fix(policy): block a version without a publish time (#12) (#40)", ""},
 		{"docs: add the workflow guide", ""},
 		{"ci(deps): bump the actions group with 2 updates", ""},
@@ -203,6 +204,6 @@ func TestCheckCommitMessage(t *testing.T) {
 		{"bad trailer", "docs: add x\n\nAssisted-by: Some Agent\n", "the form is Assisted-by"},
 	}
 	for _, tt := range tests {
-		problemsContain(t, tt.name, checkCommitMessage(tt.msg), tt.want)
+		problemsContain(t, tt.name, checkCommitMessage(tt.msg, privateWords{}), tt.want)
 	}
 }
