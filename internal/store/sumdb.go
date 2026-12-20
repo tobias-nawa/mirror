@@ -73,7 +73,7 @@ func (s *Store) SumDBCache(ctx context.Context, file string) ([]byte, error) {
 // PutSumDBCache stores a verified answer of the checksum database. An answer that is stored already stays: an
 // answer under one name never changes.
 func (s *Store) PutSumDBCache(ctx context.Context, file string, data []byte) error {
-	_, err := s.db.ExecContext(ctx, "INSERT INTO sumdb_cache (file, data) VALUES (?, ?) ON CONFLICT (file) DO NOTHING",
+	err := s.execWrite(ctx, "INSERT INTO sumdb_cache (file, data) VALUES (?, ?) ON CONFLICT (file) DO NOTHING",
 		file, data)
 	if err != nil {
 		return fmt.Errorf("store a checksum database answer: %w", err)

@@ -375,8 +375,10 @@ host, which may create, list, rotate, and revoke machine tokens and list and rev
   scopes. The creator lends it no rights (`docs/concepts/05-roles-and-auth.md`).
 - `CreateToken`, `RotateToken`, and `RevokeToken` of `auth.Manager` append their audit log entry through
   `Agreed.AuditLog` in the transaction that writes the token, so no token changes without its entry
-  ([decision 0027](../decisions/0027-audit-log-in-the-database.md)). Today they write no entry (`TODO(#27)` in
-  `internal/auth`); the token commands need this first.
+  ([decision 0027](../decisions/0027-audit-log-in-the-database.md)). The command passes the actor with
+  `auth.Actor.From`, whose origin notes `uid` or `sid` and `pid` go first on every entry; a change without them is
+  refused. A revocation also writes a `token.revoke` entry for each token in the overlap of its rotation, with the
+  note `revoked_with`.
 
 | Command | Call | Prints | Audit log entry |
 |---|---|---|---|

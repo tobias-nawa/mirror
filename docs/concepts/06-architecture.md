@@ -15,7 +15,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | Package | Owns | Must not |
 |---|---|---|
 | `fileperm` | the check that a private file, such as a key file, the database file, or a secret file, is open to the user mirror runs as only: the file mode and the owner on Linux and macOS, the owner and the access control list on Windows ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)); creating such a file | take a path for the check: it checks an open file, so the file cannot be swapped between the check and the read |
-| `safetext` | the rules for text that the audit log takes: length, UTF-8, no token, no control or format character | depend on another package: the config check and the audit log apply the same rules through it |
+| `safetext` | the rules for text that the audit log takes: length, UTF-8, no token, no control or format character | depend on another package: the config check, the name rules of `auth`, and the audit log apply the same rules through it |
 | `config` | reading and checking the config file, the built-in defaults | read the database, open a connection, print the value of a secret |
 | `store` | the database: schema, every query, encryption of secret fields; the migration files inside the binary, the table of applied migrations, and the backup before a migration ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)) | offer a way to change or delete an audit entry |
 | `blob` | the storage folder (`storage.dir`): files named by the sha256 of their content, temporary file, hash, rename, check before every read, eviction, quarantine | take a file name or a path from a caller |
@@ -84,7 +84,7 @@ row. Every row names only rows above it, so the table has no cycle.
 | `cluster` | `store`, `command` | a message from another node that reaches an operation, the policy, an upstream, or a blob: a node hands over commands and nothing else |
 | `feed` | `fileperm`, `store`, `upstream`, `version` | a feed update that is pointed at an internal address |
 | `gosumdb` | `store`, `upstream`, `ecosystem` | a lookup that is pointed at an internal address |
-| `auth` | `store`, `upstream` | a login that is pointed at an internal address |
+| `auth` | `store`, `upstream`, `safetext` | a login that is pointed at an internal address; a user or token name that the audit log refuses after it was accepted |
 | `repoapi` | `ecosystem` | an operation of a user or an admin, a token function, or a database call linked into the repository port |
 | `metrics` | nothing | an operation of a user or an admin linked into the metrics port: a stolen metrics token reads numbers and nothing else |
 | `certs` | `fileperm` | code that holds the CA key gets a path to the network or the database |
@@ -291,7 +291,7 @@ sequenceDiagram
 | 5, 6 | Upstream fetch through the SSRF-safe client: every redirect checked again, size and time limits, HTTPS and public addresses only unless an admin named the exact host (`mirrors.<name>.upstream_private_host`, [decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | `upstream` | `upstream-unavailable` or `size-limit`: unknown metadata is not served |
 | 7 | Policy for the version: all checks, in the order that `docs/concepts/04-policy-model.md` defines. A missing publish time blocks. | `policy` | block with the reason code of the check, in the form `Refuse` gives it |
 | 8 | Upstream fetch of the file, same client. Only a file the metadata names. | `upstream`, then `blob` | `upstream-unavailable`, `size-limit`, or `storage-full` |
-| 9 | Hash check against the upstream metadata and against the hash record. The first sight writes the hash record, as a command. A check that reads inside the file runs after it, on the temporary file, through `archive`. | `service` compares what `blob` computed | `download-mismatch`; against the hash record: block `hash-mismatch` and an alert, with no override |
+| 9 | Hash check against the upstream metadata and against the hash record. The first sight writes the hash record, as a command. A check that reads inside the file runs after it, on the temporary file, through `archive`. | `service` compares what `blob` computed | `download-mismatch`; a file that is not a valid archive: `download-invalid`; against the hash record: block `hash-mismatch` and an alert, with no override |
 | 10 | Blob store: the hash is checked before the file is handed out ([decision 0011](../decisions/0011-local-cache-and-safety-rules.md)) | `blob` | `quarantined`, or the repair that `docs/concepts/09-storage-and-cache.md` defines |
 | 11 | Audit log entry, written before the first byte is sent | `audit`, called by `service` | `audit-unavailable`; nothing is sent |
 

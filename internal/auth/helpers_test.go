@@ -5,6 +5,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -26,10 +27,33 @@ func (c *clock) advance(d time.Duration) { c.t = c.t.Add(d) }
 type fixture struct {
 	m     *Manager
 	st    *store.Store
+	rec   *recorder
 	clock *clock
 	ctx   context.Context
 	root  Actor
 }
+
+// recorder is the Auditor of the tests. It keeps the records of the current run and fails the failAt-th call of
+// the run, when failAt is set, as an audit log that cannot be written fails.
+type recorder struct {
+	records []Record
+	calls   int
+	failAt  int
+}
+
+var errRecord = errors.New("the audit log cannot be written")
+
+func (r *recorder) Record(_ context.Context, _ *store.Agreed, rec Record) error {
+	r.calls++
+	if r.calls == r.failAt {
+		return errRecord
+	}
+	r.records = append(r.records, rec)
+	return nil
+}
+
+// start begins a run that fails at the failAt-th call; 0 fails none.
+func (r *recorder) start(failAt int) { r.records, r.calls, r.failAt = nil, 0, failAt }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
@@ -47,13 +71,14 @@ func newFixture(t *testing.T) *fixture {
 			t.Error(err)
 		}
 	})
-	m, err := NewManager(st, DefaultSettings())
+	rec := &recorder{}
+	m, err := NewManager(st, DefaultSettings(), rec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	m.now, m.params, m.floor = c.now, fastParams, fastParams
-	return &fixture{m: m, st: st, clock: c, ctx: context.Background(), root: LocalActor("root")}
+	return &fixture{m: m, st: st, rec: rec, clock: c, ctx: context.Background(), root: LocalActor("root")}
 }
 
 // user creates a local user and returns the person of a session of that user.

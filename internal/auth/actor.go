@@ -87,6 +87,8 @@ type Actor struct {
 	person *Person
 	token  *Credential
 	local  string
+	// origin is where the call came from, for the audit log; set with From.
+	origin Origin
 }
 
 // PersonActor is a person with a session. The caller has checked the session and that the user is enabled.
@@ -140,7 +142,8 @@ func (a Actor) IsLocal() bool { return a.local != "" }
 //   - An operator on the host may do everything but pull: whoever may open the socket is trusted like the host.
 //   - A person may do what the role grants.
 //   - A token may do what its scopes say, and a personal token no more than its owner's role grants now. No token
-//     may manage users, tokens, or login settings, and a machine token cannot approve or release.
+//     may manage users, tokens, or login settings or acknowledge an alert, and a machine token cannot approve or
+//     release.
 func Allow(a Actor, s Scope, mirror string) error {
 	if _, err := ParseScope(string(s)); err != nil {
 		return fmt.Errorf("%w: %v", ErrForbidden, err)
