@@ -4,8 +4,11 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 )
@@ -18,7 +21,7 @@ func jobPath(id string) string { return "/api/v1/jobs/" + id }
 
 func TestJobs(t *testing.T) {
 	c := &jobClock{t: time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)}
-	j := newJobs(c.now)
+	j := newJobs(c.now, slog.New(slog.DiscardHandler))
 	release := make(chan struct{})
 	job, err := j.start("verify", "token:a", jobPath, func(ctx context.Context) (any, error) {
 		<-release
@@ -42,7 +45,7 @@ func TestJobs(t *testing.T) {
 }
 
 func TestJobFails(t *testing.T) {
-	j := newJobs(time.Now)
+	j := newJobs(time.Now, slog.New(slog.DiscardHandler))
 	failed, err := j.start("export", "token:a", jobPath, func(context.Context) (any, error) {
 		return nil, errors.New("x")
 	})
@@ -63,9 +66,30 @@ func TestJobFails(t *testing.T) {
 	}
 }
 
+// TestJobPanics: a panic in a job marks it failed and logs the stack, never the panic value, and the node runs on.
+func TestJobPanics(t *testing.T) {
+	var logged bytes.Buffer
+	j := newJobs(time.Now, slog.New(slog.NewTextHandler(&logged, nil)))
+	job, err := j.start("verify", "token:a", jobPath, func(context.Context) (any, error) {
+		panic("value-from-a-client")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := j.get(job.ID); got.State != JobFailed || got.Result != nil || got.FinishedAt.IsZero() {
+		t.Errorf("after the panic: %+v", got)
+	}
+	if !strings.Contains(logged.String(), "stack=") || strings.Contains(logged.String(), "value-from-a-client") {
+		t.Errorf("log: %s", logged.String())
+	}
+}
+
 func TestJobsPrune(t *testing.T) {
 	c := &jobClock{t: time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)}
-	j := newJobs(c.now)
+	j := newJobs(c.now, slog.New(slog.DiscardHandler))
 	done := func(context.Context) (any, error) { return nil, nil }
 	first, err := j.start("a", "x", jobPath, done)
 	if err != nil {
@@ -92,7 +116,7 @@ func TestJobsPrune(t *testing.T) {
 }
 
 func TestJobsCloseWaits(t *testing.T) {
-	j := newJobs(time.Now)
+	j := newJobs(time.Now, slog.New(slog.DiscardHandler))
 	release := make(chan struct{})
 	if _, err := j.start("a", "x", jobPath, func(context.Context) (any, error) {
 		<-release

@@ -45,15 +45,38 @@ func TestBearerOrBasic(t *testing.T) {
 	}
 }
 
-// FuzzBearerOrBasic reads any header without a panic, and a token it accepts has no space or control character.
+// FuzzBearerOrBasic reads any header without a panic. A bearer token it accepts is token68 (RFC 9110, section
+// 11.2), so it has no space; a Basic password it accepts is the text after the first colon of the decoded
+// credentials, may hold spaces, and has no control character.
 func FuzzBearerOrBasic(f *testing.F) {
-	for _, s := range []string{"Bearer abc", "Basic " + b64("u:p"), "bearer  x==", "Basic", "Bearer a b"} {
+	for _, s := range []string{"Bearer abc", "Basic " + b64("u:p"), "bearer  x==", "Basic", "Bearer a b",
+		"Basic " + b64("u:a b:c"), "Basic " + b64("u:\x01")} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, h string) {
-		tok, _, ok := bearerOrBasic([]string{h})
-		if ok && (tok == "" || strings.ContainsFunc(tok, func(r rune) bool { return r < 0x20 || r == 0x7f })) {
-			t.Errorf("%q gave the token %q", h, tok)
+		tok, present, ok := bearerOrBasic([]string{h})
+		if !present {
+			t.Fatalf("%q is not present", h)
+		}
+		if !ok {
+			return
+		}
+		scheme, cred, _ := strings.Cut(h, " ")
+		cred = strings.Trim(cred, " ")
+		control := strings.ContainsFunc(tok, func(r rune) bool { return r < 0x20 || r == 0x7f })
+		switch {
+		case strings.EqualFold(scheme, "Bearer"):
+			if tok != cred || !isToken68(tok) || strings.ContainsAny(tok, " \t") || control {
+				t.Errorf("%q gave the bearer token %q", h, tok)
+			}
+		case strings.EqualFold(scheme, "Basic"):
+			raw, err := base64.StdEncoding.DecodeString(cred)
+			_, pass, _ := strings.Cut(string(raw), ":")
+			if err != nil || tok == "" || tok != pass || control {
+				t.Errorf("%q gave the password %q", h, tok)
+			}
+		default:
+			t.Errorf("%q is accepted with the scheme %q", h, scheme)
 		}
 	})
 }

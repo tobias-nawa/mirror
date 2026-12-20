@@ -125,6 +125,10 @@ func TestAuthenticateChecks(t *testing.T) {
 		"wrong token":    {bearer(AdminAPIPort, "mirror_api_wrong"), ProblemUnauthenticated},
 		"pull token":     {bearer(AdminAPIPort, pull), ProblemUnauthenticated},
 		"session cookie": {Credentials{Port: AdminAPIPort, Cookies: []string{"other", "__Host-mirror_admin"}}, ProblemSessionOnAPI},
+		"cookie header without a name": {Credentials{Port: AdminAPIPort, Authorization: []string{basic},
+			CookieHeader: true}, ProblemSessionOnAPI},
+		"other cookie": {Credentials{Port: AdminAPIPort, Authorization: []string{basic}, Cookies: []string{"a"},
+			CookieHeader: true}, ""},
 	} {
 		who, err := x.api.Authenticate(addrCtx("192.0.2.1"), c.cred)
 		if codeOf(err) != c.want || (c.want == "" && (err != nil || who.TokenID() == "")) {
@@ -203,6 +207,44 @@ func TestLockout(t *testing.T) {
 	x.clock = x.clock.Add(lockTime)
 	if _, err := x.api.Authenticate(other, bearer(AdminAPIPort, tok)); err != nil {
 		t.Errorf("after the lockout: %v", err)
+	}
+}
+
+// TestLockoutCounts: a token that ended but whose secret is right does not count toward the lockout; a pull token
+// on the API does. A request without a client address is refused before any count.
+func TestLockoutCounts(t *testing.T) {
+	x := newAPITest(t, true, nil)
+	req := auth.TokenRequest{Kind: auth.APIToken, Name: "api", Scopes: []auth.Scope{auth.StatusRead},
+		Port: auth.AdminPort}
+	tok, ended := issue(t, x.m, req), issue(t, x.m, req)
+	who, err := x.api.Authenticate(addrCtx("192.0.2.1"), bearer(AdminAPIPort, ended))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := x.m.RevokeToken(context.Background(), operator("root"), who.TokenID()); err != nil {
+		t.Fatal(err)
+	}
+	ctx := addrCtx("192.0.2.1")
+	for range 2 * failLimit {
+		if _, err := x.api.Authenticate(ctx, bearer(AdminAPIPort, ended)); codeOf(err) != ProblemUnauthenticated {
+			t.Fatalf("the revoked token: %v", err)
+		}
+	}
+	if _, err := x.api.Authenticate(ctx, bearer(AdminAPIPort, tok)); err != nil {
+		t.Fatalf("an ended token locked the address: %v", err)
+	}
+	pull := issue(t, x.m, auth.TokenRequest{Kind: auth.PullToken, Name: "pull"})
+	for range failLimit {
+		_, _ = x.api.Authenticate(ctx, bearer(AdminAPIPort, pull))
+	}
+	if _, err := x.api.Authenticate(ctx, bearer(AdminAPIPort, tok)); codeOf(err) != ProblemRateLimited {
+		t.Errorf("pull tokens on the API did not lock the address: %v", err)
+	}
+	if _, err := x.api.Authenticate(context.Background(), bearer(AdminAPIPort, tok)); codeOf(err) != ProblemUnauthenticated {
+		t.Errorf("no client address: %v", err)
+	}
+	if len(x.api.lock.m) != 1 {
+		t.Errorf("%d lockout entries", len(x.api.lock.m))
 	}
 }
 

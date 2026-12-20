@@ -107,7 +107,7 @@ func NewAPI(opts APIOptions) (*API, error) {
 	a.statusRate = newRateLimiter(statusPerMinute/60.0, statusPerMinute)
 	a.statusGate = newGate(statusAtOnce)
 	a.lock = newLockout()
-	a.jobs = newJobs(a.now)
+	a.jobs = newJobs(a.now, a.logger)
 	return a, nil
 }
 

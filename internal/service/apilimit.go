@@ -20,7 +20,8 @@ const (
 	failLimit  = 10
 	failWindow = time.Minute
 	lockTime   = 5 * time.Minute
-	// maxLockEntries bounds the table of client addresses; when it is full, the oldest entry is dropped.
+	// maxLockEntries bounds the table of client addresses; when it is full, an address that is not locked is
+	// dropped first.
 	maxLockEntries = 10000
 	// statusPerMinute and statusAtOnce are the extra limits of getStatus per token.
 	statusPerMinute = 12
@@ -143,20 +144,27 @@ func lockKey(addr netip.Addr) netip.Prefix {
 }
 
 type lockEntry struct {
+	in          *list.List // the list of the lockout that holds the entry
 	key         netip.Prefix
 	windowStart time.Time
 	fails       int
 	lockedUntil time.Time
 }
 
-// lockout counts failed credentials per client address, at most maxLockEntries addresses, the oldest dropped first.
+// lockout counts failed credentials per client address, at most maxLockEntries addresses. When the table is full,
+// a new address drops an address that is not locked before a locked one, so a flood of single failures from many
+// addresses cannot free a locked address early.
 type lockout struct {
-	mu    sync.Mutex
-	order *list.List // of *lockEntry, the oldest first
-	m     map[netip.Prefix]*list.Element
+	mu sync.Mutex
+	// open holds the addresses that are not locked, held the locked ones; each list has the oldest first. A lock
+	// lasts lockTime from its last failure, so the front of held is the first lock to end.
+	open, held *list.List // of *lockEntry
+	m          map[netip.Prefix]*list.Element
 }
 
-func newLockout() *lockout { return &lockout{order: list.New(), m: map[netip.Prefix]*list.Element{}} }
+func newLockout() *lockout {
+	return &lockout{open: list.New(), held: list.New(), m: map[netip.Prefix]*list.Element{}}
+}
 
 // locked returns the seconds the address stays locked at now, or 0.
 func (l *lockout) locked(addr netip.Addr, now time.Time) int {
@@ -178,19 +186,13 @@ func (l *lockout) fail(addr netip.Addr, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	key := lockKey(addr)
-	el, ok := l.m[key]
-	if !ok {
-		if l.order.Len() >= maxLockEntries {
-			oldest := l.order.Front()
-			delete(l.m, oldest.Value.(*lockEntry).key)
-			l.order.Remove(oldest)
-		}
-		el = l.order.PushBack(&lockEntry{key: key, windowStart: now})
-		l.m[key] = el
+	e := &lockEntry{key: key, windowStart: now}
+	if el, ok := l.m[key]; ok {
+		e = el.Value.(*lockEntry)
+		e.in.Remove(el)
+	} else if len(l.m) >= maxLockEntries {
+		l.evict(now)
 	}
-	// A failure makes the entry the newest, so a full table drops the address that failed longest ago.
-	l.order.MoveToBack(el)
-	e := el.Value.(*lockEntry)
 	if now.Sub(e.windowStart) >= failWindow {
 		e.windowStart, e.fails = now, 0
 	}
@@ -198,4 +200,23 @@ func (l *lockout) fail(addr netip.Addr, now time.Time) {
 	if e.fails >= failLimit {
 		e.lockedUntil = now.Add(lockTime)
 	}
+	// A failure makes the entry the newest of its list, so a full table drops the address that failed longest ago.
+	e.in = l.open
+	if now.Before(e.lockedUntil) {
+		e.in = l.held
+	}
+	l.m[key] = e.in.PushBack(e)
+}
+
+// evict drops one entry: a lock that has ended, else the oldest address that is not locked, else the lock that
+// ends first.
+func (l *lockout) evict(now time.Time) {
+	from := l.open
+	front := l.held.Front()
+	if l.open.Len() == 0 || front != nil && !now.Before(front.Value.(*lockEntry).lockedUntil) {
+		from = l.held
+	}
+	oldest := from.Front()
+	delete(l.m, oldest.Value.(*lockEntry).key)
+	from.Remove(oldest)
 }

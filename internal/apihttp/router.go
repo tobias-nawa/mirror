@@ -10,6 +10,7 @@ package apihttp
 import (
 	"log/slog"
 	"net/http"
+	"path"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -94,6 +95,12 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(tw, rt.problems(CodeCrossOrigin, msgCrossOrigin))
 		return
 	}
+	// ServeMux redirects a path that is not clean to the clean one; the API answers with not-found instead, so a
+	// client sees a problem and no redirect.
+	if r.URL.Path != cleanPath(r.URL.Path) {
+		WriteProblem(tw, rt.problems(CodeNotFound, msgNotFound))
+		return
+	}
 	if r.Method != http.MethodHead {
 		if _, pattern := rt.mux.Handler(r); pattern != "" {
 			rt.mux.ServeHTTP(tw, r)
@@ -106,8 +113,23 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"; use one of the methods in Allow"))
 		return
 	}
-	WriteProblem(tw, rt.problems(CodeNotFound, "no route of the API has this path; check the path and the "+
-		"version /api/v1"))
+	WriteProblem(tw, rt.problems(CodeNotFound, msgNotFound))
+}
+
+// msgNotFound is the detail of a path without a route.
+const msgNotFound = "no route of the API has this path; check the path and the version /api/v1"
+
+// cleanPath returns p as ServeMux cleans it before it matches: rooted, without "//", "." or "..", and with a
+// trailing slash kept.
+func cleanPath(p string) string {
+	if p == "" || p[0] != '/' {
+		p = "/" + p
+	}
+	np := path.Clean(p)
+	if p[len(p)-1] == '/' && np != "/" {
+		np += "/"
+	}
+	return np
 }
 
 // allowed returns the methods that have a route for the path of r.

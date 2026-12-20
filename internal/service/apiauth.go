@@ -24,6 +24,9 @@ type Credentials struct {
 	Authorization []string
 	// Cookies holds the names of the cookies of the request; their values are never read.
 	Cookies []string
+	// CookieHeader is set when the request has a Cookie header. A header that yields no name is refused, so a
+	// header that a parser skips cannot hide a session cookie.
+	CookieHeader bool
 	// Weight is the number of requests the call counts as for the token rate; 0 counts as 1.
 	Weight int
 }
@@ -49,13 +52,24 @@ const (
 	msgCheckDown    = "mirror cannot check the token now; retry later, or tell the operator"
 	msgSessionOnAPI = "the request carries a session cookie of mirror; the API takes only tokens, so send the " +
 		"request without cookies"
+	msgBadCookie = "the Cookie header of the request has no cookie name; the API takes only tokens, so send the " +
+		"request without cookies"
+	msgNoAddress = "mirror cannot tell the address of the client, which the lockout and the audit log need"
 )
 
-// Public runs the checks that come before the credential on a route without a token: the lockout of the client
-// address, the session cookie, and setup mode. A token that is sent is not checked.
+// Public runs the checks that come before the credential on a route without a token: the address of the client
+// and its lockout, the session cookie, and setup mode. A token that is sent is not checked.
 func (a *API) Public(ctx context.Context, cred Credentials) error {
+	// Like identify on the repository port: without an address, failures cannot be counted per client.
+	if !clientAddress(ctx).IsValid() {
+		a.logger.Error("an API request has no client address")
+		return NewProblem(ProblemUnauthenticated, msgNoAddress)
+	}
 	if err := a.locked(ctx); err != nil {
 		return err
+	}
+	if cred.CookieHeader && len(cred.Cookies) == 0 {
+		return NewProblem(ProblemSessionOnAPI, msgBadCookie)
 	}
 	if hasSessionCookie(cred.Cookies) {
 		return NewProblem(ProblemSessionOnAPI, msgSessionOnAPI)
@@ -65,7 +79,8 @@ func (a *API) Public(ctx context.Context, cred Credentials) error {
 
 // Authenticate checks the caller of an API request, in this order: the lockout of the client address, the
 // session cookie, setup mode, the token, the port, and the token rate. Only a credential that fails counts toward
-// the lockout: a request without one does not (docs/concepts/08-api.md, "Limits").
+// the lockout: a request without one does not, and neither does an ended token whose secret was right, because
+// its caller knows the secret and guesses nothing (docs/concepts/08-api.md, "Limits").
 func (a *API) Authenticate(ctx context.Context, cred Credentials) (APICaller, error) {
 	if err := a.Public(ctx, cred); err != nil {
 		return APICaller{}, err
@@ -81,7 +96,7 @@ func (a *API) Authenticate(ctx context.Context, cred Credentials) (APICaller, er
 	var ended *auth.EndedError
 	switch {
 	case errors.As(err, &ended):
-		return APICaller{}, a.failed(ctx, ended.Error())
+		return APICaller{}, NewProblem(ProblemUnauthenticated, ended.Error())
 	case errors.Is(err, auth.ErrUnauthenticated):
 		return APICaller{}, a.failed(ctx, msgBadToken)
 	case err != nil:

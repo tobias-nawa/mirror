@@ -361,3 +361,29 @@ func TestProblemCodesAgree(t *testing.T) {
 		}
 	}
 }
+
+// TestCookiesThatAParserSkips: a session cookie after the parts that http.Request.Cookies reads, and a Cookie
+// header without a name, are refused on every route; a path that is not clean gets 404 and no redirect.
+func TestCookiesThatAParserSkips(t *testing.T) {
+	e := newAPIEnv(t, true)
+	tok := e.token(t, "all", machineScopes()...)
+	flood := "mirror_admin=abc" + strings.Repeat(";", 4000)
+	for _, r := range e.builtRoutes() {
+		h := e.user
+		if r.adminPort {
+			h = e.admin
+		}
+		for _, cookie := range []string{flood, ";;;"} {
+			w := send(h, r.method, r.pattern, tok, "Cookie", cookie)
+			if w.Code != http.StatusForbidden || problemCode(w.Body.Bytes()) != "session-on-api" {
+				t.Errorf("%s with %.20q: %d %s", r.op, cookie, w.Code, w.Body)
+			}
+		}
+	}
+	for _, h := range []http.Handler{e.user, e.admin} {
+		w := send(h, "GET", "/api/v1//me", tok)
+		if w.Code != http.StatusNotFound || problemCode(w.Body.Bytes()) != "not-found" || w.Header().Get("Location") != "" {
+			t.Errorf("a path that is not clean: %d %v", w.Code, w.Header())
+		}
+	}
+}

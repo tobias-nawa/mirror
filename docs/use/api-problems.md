@@ -33,7 +33,8 @@ header.
 
 ## session-on-api
 
-403. The request carries a session cookie of mirror. The API takes only tokens; send the request without cookies.
+403. The request carries a session cookie of mirror, or a `Cookie` header without a cookie name. The API takes only
+tokens; send the request without cookies.
 
 ## own-request
 
