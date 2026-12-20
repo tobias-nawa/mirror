@@ -35,8 +35,8 @@ var roleTable = []struct {
 }
 
 // tokenTable is the table of token kinds: whether a personal pull, personal API, machine pull, and machine API token
-// may hold each scope. No token holds users.write, tokens.write, or auth.write; a machine token cannot approve or
-// release.
+// may hold each scope. No token holds users.write, tokens.write, auth.write, or alerts.write (decision 0051); a machine
+// token cannot approve or release.
 var tokenTable = map[Scope][4]bool{
 	Pull:              {true, false, true, false},
 	PackagesRead:      {false, true, false, true},
@@ -45,7 +45,7 @@ var tokenTable = map[Scope][4]bool{
 	PackagesBlock:     {false, true, false, true},
 	PackagesRelease:   {false, true, false, false},
 	PolicyWrite:       {false, true, false, true},
-	AlertsWrite:       {false, true, false, true},
+	AlertsWrite:       {false, false, false, false},
 	AuditRead:         {false, true, false, true},
 	StatusRead:        {false, true, false, true},
 	MetricsRead:       {false, true, false, true},

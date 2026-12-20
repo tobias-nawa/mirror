@@ -22,6 +22,10 @@ states, and text keys. Planned design: no web UI exists yet; the binary only pri
 | [users-roles](users-roles.md) | admin, 4477 | admin | none; the web form of `mirror user` of 6 |
 | [security-defaults](security-defaults.md) | admin, 4477 | security admin, admin; login and token rows by admin only | 1 |
 
+The pages of the terminal UI are [tui-status](tui-status.md), [tui-updates](tui-updates.md),
+[tui-database](tui-database.md), [tui-certificates](tui-certificates.md), and [tui-help](tui-help.md). Their rules
+are in [operation on the host](../concepts/11-host-operation.md#the-terminal-ui).
+
 ## Rules for every screen
 
 - A web screen is drawn at 100 columns at most. Each file says so at the top. A terminal UI screen is drawn at 80.

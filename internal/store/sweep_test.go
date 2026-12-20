@@ -28,7 +28,10 @@ func TestTokenWritesAtomic(t *testing.T) {
 		// A second rotation or revocation is refused, so a failed run that wrote would make every later run fail.
 		{"MarkRotated", func(ctx context.Context, a *Agreed) error { return a.MarkRotated(ctx, "t1", "t2", later) }},
 		{"RevokeToken", func(ctx context.Context, a *Agreed) error { return a.RevokeToken(ctx, "t2", later) }},
-		{"RevokeTokensOf", func(ctx context.Context, a *Agreed) error { return a.RevokeTokensOf(ctx, owner, later) }},
+		{"RevokeTokensOf", func(ctx context.Context, a *Agreed) error {
+			_, err := a.RevokeTokensOf(ctx, owner, later)
+			return err
+		}},
 	} {
 		sweep(t, w.name, func(ctx context.Context) error {
 			return s.WriteAgreed(ctx, func(a *Agreed) error { return w.fn(ctx, a) })

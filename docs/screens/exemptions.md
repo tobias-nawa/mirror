@@ -210,5 +210,5 @@ Alert      own-approval
   ([entries and exemptions](../concepts/04-policy-model.md#entries-and-exemptions)).
 - A user web UI page never shows `Approve`, `Reject`, `Shorten`, `Revoke`, or `Add exemption`: those routes exist on
   the admin port only ([decision 0015](../decisions/0015-three-ports.md)).
-- A request made with a machine token counts as a request of the admin who created that token
-  ([tokens](../concepts/05-roles-and-auth.md#tokens)).
+- A request made with a machine token counts as a request of that token, `token:<id>`, within its scopes; the
+  account that created it lends it no rights ([tokens](../concepts/05-roles-and-auth.md#tokens)).

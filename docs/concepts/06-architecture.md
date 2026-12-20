@@ -15,7 +15,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | Package | Owns | Must not |
 |---|---|---|
 | `fileperm` | the check that a private file, such as a key file, the database file, or a secret file, is open to the user mirror runs as only: the file mode and the owner on Linux and macOS, the owner and the access control list on Windows ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)); creating such a file | take a path for the check: it checks an open file, so the file cannot be swapped between the check and the read |
-| `safetext` | the rules for text that the audit log takes: length, UTF-8, no token, no control or format character | depend on another package: the config check and the audit log apply the same rules through it |
+| `safetext` | the rules for text that the audit log takes: length, UTF-8, no token, no control or format character | depend on another package: the config check, the name rules of `auth`, and the audit log apply the same rules through it |
 | `config` | reading and checking the config file, the built-in defaults | read the database, open a connection, print the value of a secret |
 | `store` | the database: schema, every query, encryption of secret fields; the migration files inside the binary, the table of applied migrations, and the backup before a migration ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)) | offer a way to change or delete an audit entry |
 | `blob` | the storage folder (`storage.dir`): files named by the sha256 of their content, temporary file, hash, rename, check before every read, eviction, quarantine | take a file name or a path from a caller |
@@ -84,7 +84,7 @@ row. Every row names only rows above it, so the table has no cycle.
 | `cluster` | `store`, `command` | a message from another node that reaches an operation, the policy, an upstream, or a blob: a node hands over commands and nothing else |
 | `feed` | `fileperm`, `store`, `upstream`, `version` | a feed update that is pointed at an internal address |
 | `gosumdb` | `store`, `upstream`, `ecosystem` | a lookup that is pointed at an internal address |
-| `auth` | `store`, `upstream` | a login that is pointed at an internal address |
+| `auth` | `store`, `upstream`, `safetext` | a login that is pointed at an internal address; a user or token name that the audit log refuses after it was accepted |
 | `repoapi` | `ecosystem` | an operation of a user or an admin, a token function, or a database call linked into the repository port |
 | `metrics` | nothing | an operation of a user or an admin linked into the metrics port: a stolen metrics token reads numbers and nothing else |
 | `certs` | `fileperm` | code that holds the CA key gets a path to the network or the database |
@@ -227,9 +227,9 @@ the local socket are in [the second table](#the-other-listeners-and-who-may-dial
 |---|---|---|---|
 | Listeners of the repository port, the user port, and the admin port | `server` | on, on loopback | the table above |
 | Listener of the metrics port, 20477 (`metrics.port`, [decision 0038](../decisions/0038-port-numbers-by-first-digit.md)) | `server` | off (`metrics.enabled`). When it is on: always TLS, and every request needs a token with the scope `metrics.read`. | the numbers for a monitoring system ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)). [Alerts and metrics](12-alerts-and-metrics.md) lists the metrics and the alerts. |
-| Listener of the local socket | `server` | on: a Unix domain socket in a folder that only the service user and the members of one named group can open. With wider rights mirror refuses to start. | the calls of the command line and the terminal UI ([decision 0034](../decisions/0034-local-socket-for-commands.md)). Issue #111 defines the operation on the host. |
+| Listener of the local socket | `server` | on: a Unix domain socket in a folder that only the service user and the members of one named group can open; on Windows a named pipe with the same rights ([decision 0047](../decisions/0047-local-socket-names-the-caller-from-the-kernel.md)). With wider rights mirror refuses to start. | the calls of the command line and the terminal UI ([decision 0034](../decisions/0034-local-socket-for-commands.md)), defined in [operation on the host](11-host-operation.md). |
 | Dialer of the local socket | `hostcall` | | the command line and the terminal UI |
-| Listener and dialer of the cluster port, 10477 | `cluster`, planned | closed. An operator opens it with a command or a key in the terminal UI, without a restart. The change is written to the audit log and raises an alert ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)). | the connections between the nodes of a cluster; issue #110 |
+| Listener and dialer of the cluster port, 10477 | `cluster`, planned | closed. An operator opens it with a command or a key in the terminal UI, without a restart. The change is written to the audit log and raises an alert ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)). | the connections between the nodes of a cluster ([cluster mode](10-cluster-mode.md)) |
 | Dialer to upstreams, the feed, and the OIDC provider | `upstream` | | every connection to a host that is not a node of the cluster |
 
 No other package opens a listener or a dialer (see the gate rules).
@@ -332,13 +332,13 @@ flowchart TD
 - Step 6 is one transaction, so no change exists without its audit log entry: the audit log is a table in the
   database ([decision 0027](../decisions/0027-audit-log-in-the-database.md)).
 - On a single node the change is live for the next request, without a restart. When a change is in force on every
-  node of a cluster is defined with issue #110.
+  node of a cluster is defined in [cluster mode](10-cluster-mode.md#when-a-change-is-in-force-on-every-node).
 
 ## Agreed state and node state
 
 A single node is a cluster of one
 ([decision 0033](../decisions/0033-cluster-with-a-quorum-and-own-consensus-code.md)), so these rules hold on every
-installation. Cluster mode is defined with issue #110.
+installation. [Cluster mode](10-cluster-mode.md) builds on them.
 
 | State | What | Written by |
 |---|---|---|
@@ -385,7 +385,7 @@ All rules in this section are proposed. They apply to `cmd/` and `internal/`, no
 | HTTP clients and dialers only in `internal/upstream`; the dialer of the cluster port only in `internal/cluster`, and the dialer of the local socket only in `internal/hostcall` | 4 | a second client that skips the address check and reaches `127.0.0.1` or `169.254.169.254` | no, see 1 |
 | `database/sql` only in `internal/store` | none directly: [decision 0032](../decisions/0032-built-in-database-only.md); backs 6 | a second SQL path that reads a secret field without its encryption | yes |
 | `archive/*` and `compress/*` readers only in `internal/archive`, and `zip.NewReader` in `internal/feed` | 4; [decision 0021](../decisions/0021-archives-read-in-memory.md), [decision 0046](../decisions/0046-malware-feed-archive-on-disk.md) | an archive entry written to disk under a name from the archive; a small file that expands until disk or memory is full | yes, in this form; see 2 |
-| A dependency is imported only where its record allows it: the database driver in `internal/store` ([decision 0032](../decisions/0032-built-in-database-only.md)), `golang.org/x/term` in `internal/tui` ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)), `golang.org/x/crypto/argon2` in `internal/auth` ([decision 0024](../decisions/0024-argon2id-password-hash.md)), `golang.org/x/sys/windows` in files with the suffix `_windows.go` ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)) | none directly: [decision 0001](../decisions/0001-go-static-binary-few-dependencies.md) | a module that spreads through the code: every importer is one more place that an update of the module can break, and one more to read when the module is reviewed | yes |
+| A dependency is imported only where its record allows it: the database driver in `internal/store` ([decision 0032](../decisions/0032-built-in-database-only.md)), `golang.org/x/term` in `internal/tui` ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)), `golang.org/x/crypto/argon2` in `internal/auth` ([decision 0024](../decisions/0024-argon2id-password-hash.md)), `golang.org/x/sys/windows` in files with the suffix `_windows.go` ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)), `golang.org/x/sys/unix` in files with the suffix `_darwin.go` ([decision 0047](../decisions/0047-local-socket-names-the-caller-from-the-kernel.md)) | none directly: [decision 0001](../decisions/0001-go-static-binary-few-dependencies.md) | a module that spreads through the code: every importer is one more place that an update of the module can break, and one more to read when the module is reviewed | yes |
 | No `InsecureSkipVerify` | 1, 4 | someone on the network path replaces the metadata and the hashes in it, and the hash check passes | yes, in tests too: a test server brings a client that trusts it |
 | No `text/template` for HTML | 4 | a package description from an upstream runs as script in the browser of an admin | no, see 3 |
 | No default router: no `http.DefaultServeMux`, `http.Handle`, `http.HandleFunc`, no import of `net/http/pprof` or `expvar` (added here) | 5 | an import [registers debug routes](https://pkg.go.dev/net/http/pprof) on the default router, and they appear on every port | yes |
@@ -400,7 +400,8 @@ The narrow forms:
    and the like. Test files are exempt: a test talks to its own test server. The OIDC login is code of mirror on
    the standard library and uses the client of `upstream`
    ([decision 0023](../decisions/0023-oidc-own-implementation.md)). In `internal/hostcall` the gate allows one dial,
-   with the network `unix`.
+   with the network `unix`, and on Windows the opening of the named pipe
+   ([decision 0047](../decisions/0047-local-socket-names-the-caller-from-the-kernel.md)).
 2. Archives and decompression. Decided: [decision 0021](../decisions/0021-archives-read-in-memory.md). The gate
    matches reader constructors such as `gzip.NewReader`, `zip.NewReader`, and `tar.NewReader`; compressing a
    response for a client is not reading upstream data and stays allowed.
@@ -433,7 +434,7 @@ The narrow forms:
 | Database | one encrypted SQLite file outside the storage folder, at `database.path` ([decision 0032](../decisions/0032-built-in-database-only.md)) | agreed state and node state, in separate tables (see [Agreed state and node state](#agreed-state-and-node-state)). Settings that are not in the config file: mirrors, policies, lists, exemptions; users, roles, tokens; upstream credentials; hash records; quarantine marks; the applied index; parsed metadata; the list of blobs with size, last use, and pin; feed entries; the node id; the audit log ([decision 0027](../decisions/0027-audit-log-in-the-database.md)) | `store` only |
 | Blob files | the storage folder, `storage.dir` | package files, files that are being downloaded, quarantined files. Files from an upstream that needs credentials are stored encrypted, by `blob`, with a second key file next to the key file of the database ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)). | `blob` only |
 | Config file | a path the operator chooses | settings, and references to secrets, never the secrets | read by `config` at start and at a reload; written only by `mirror config init` |
-| CA key | its own file in `tls.ca_dir`, outside the storage folder, protected like the key file of the database | the private key of the CA of mirror. A client that trusts the CA trusts every certificate this key signs. | `certs` only; created at the first start |
+| CA key | its own file in `tls.ca_dir`, outside the storage folder, protected like the key file of the database | the private key of the CA of mirror. A client that trusts the CA trusts every certificate this key signs. | `certs` only; created at the first start. In a cluster only the voting nodes hold it ([decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md)). |
 | CA certificate | next to the CA key | public: the one file the operator gives to clients. mirror shows its fingerprint at the start. | written by `certs`; `service` gets a copy for the client setup page |
 | Server certificate | memory | issued by `certs` at every start and renewed by it; clients keep the same CA certificate | `certs`, used by `server` |
 | Database backups | next to the database; `docs/concepts/09-storage-and-cache.md` says where | copies of the database from before a migration, encrypted with the same key ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)) | `store` only |

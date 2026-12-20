@@ -92,8 +92,9 @@ Start settings of the node: they exist only in the file of that node.
   encrypted; no key turns that off. When `mirror serve` creates the key file is in
   [configuration](../concepts/07-configuration.md#secrets).
 - With `ignore_settings = true`, users and tokens stay in the database and keep working. The admin web UI shows
-  every setting read-only, and the admin API refuses a write to a setting. The ignored values are not deleted. How
-  this key works with more than one node is defined with cluster mode (issue #110).
+  every setting read-only, and the admin API refuses a write to a setting. The ignored values are not deleted. In a
+  cluster the key is an agreed setting, the same on every node
+  ([decision 0056](../decisions/0056-agreed-settings-from-the-files-of-several-nodes.md)).
 - Without it, a value in the database is deleted when the file starts to set the same key
   ([configuration](../concepts/07-configuration.md#which-value-wins)).
 - Migrations run forward only, and a failed backup or a failed migration stops the start
@@ -143,7 +144,9 @@ The TLS mode of a port ([decision 0019](../decisions/0019-tls-on-by-default.md))
   port without a token and without content
   ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)). They have no key.
 - The cluster port, 10477, is closed and has no key. An operator opens it with a command or in the terminal UI
-  ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)); cluster mode is the topic of issue #110.
+  ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)). The keys of cluster mode are listed in
+  [cluster mode](../concepts/10-cluster-mode.md#settings) and come here when it is built. In a cluster the server
+  certificate carries `cluster.name` and the names agreed for the node; `tls.names` is only compared with them.
 - The language of a web UI follows the browser, and a user can choose another one, kept in their user record
   ([languages](../concepts/13-languages.md#how-the-language-is-chosen)). It has no key.
 
@@ -191,8 +194,9 @@ A table of the file holds start settings of the node or agreed settings
 | Exit code of `mirror config reload --check` | Meaning |
 |---|---|
 | 0 | the file is valid, and a reload would apply it |
-| 1 | the file is not valid, or no mirror runs with this file |
+| 1 | the file is not valid, or the mirror on the socket runs with another file |
 | 3 | the file is valid, and a key of the class restart has another value: restart mirror to apply it |
+| 5 | mirror is not running |
 
 `mirror config reload` itself ends with the same codes. What a reload checks and what a broken file does is in
 [configuration](../concepts/07-configuration.md#reload).
@@ -225,6 +229,17 @@ Start settings of the node. The metrics port is for a monitoring system and is o
   [alerts and metrics](../concepts/12-alerts-and-metrics.md).
 - Detailed health and the status endpoint with the active alerts are on the admin port, behind a login or a token
   with the scope `status.read`.
+
+## API
+
+Planned: the API and its one key come with the first route of the API (issue #30). Until then the key is not in a
+table of this page, and a file with an `[api]` table does not start.
+
+- `api.rate_limit` will be an agreed setting of the type integer, default `20`, allowed `1` to `1000`: the requests
+  per second that one API token may make on one node. The burst is five times the rate, and more requests get 429
+  `rate-limited`. Example: `rate_limit = 50`.
+
+The other limits of the API are fixed ([the API concept](../concepts/08-api.md#limits)).
 
 ## Policy
 

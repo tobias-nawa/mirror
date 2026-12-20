@@ -40,6 +40,10 @@ func TestTokenScopesFit(t *testing.T) {
 		{"machine token approves", "INSERT INTO token_scopes VALUES ('machine', 'exemptions.approve')", "does not fit"},
 		{"machine token releases", "INSERT INTO token_scopes VALUES ('machine', 'packages.release')", "does not fit"},
 		{"token creates users", "INSERT INTO token_scopes VALUES ('personal', 'users.write')", "CHECK"},
+		{"personal token acknowledges alerts", "INSERT INTO token_scopes VALUES ('personal', 'alerts.write')",
+			"no token holds alerts.write"},
+		{"machine token acknowledges alerts", "INSERT INTO token_scopes VALUES ('machine', 'alerts.write')",
+			"no token holds alerts.write"},
 		{"scope of an unknown token", "INSERT INTO token_scopes VALUES ('t9', 'pull')", "token"},
 	} {
 		if _, err := tx.Exec(c.stmt); err == nil || !strings.Contains(err.Error(), c.want) {

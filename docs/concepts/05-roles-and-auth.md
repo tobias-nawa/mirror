@@ -21,7 +21,9 @@ Planned design: none of this is built yet. Which numbers are settings is in
   ([decision 0015](../decisions/0015-three-ports.md)). The admin port refuses the login of a reader or a developer.
 - A request without a valid credential gets `401` on every port. The exceptions are the login pages, the bare
   `/livez` and `/readyz` of the repository port and the user port
-  ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)), and a mirror with
+  ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)), the CA certificate
+  (`getCaCertificate`: public, because a client needs it before it has a token; `docs/concepts/08-api.md`), and a
+  mirror with
   `mirrors.<name>.pull_without_token`; the audit log then names the address in place of a token
   ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). The user port and the admin port have
   no such setting.
@@ -32,12 +34,13 @@ Planned design: none of this is built yet. Which numbers are settings is in
 - An operator of the host acts through the local socket
   ([decision 0034](../decisions/0034-local-socket-for-commands.md)). The socket carries the same calls as the admin
   API, and also what no token can do: users, tokens, login settings, the first admin. No role is checked: whoever
-  may open the folder of the socket, the service user and the members of one named group, is trusted like the host.
-  The audit log entry names the operating system user where the system reports it. Operation on the host is defined
-  with issue #111.
+  may open the socket, the service user and the members of one named group, is trusted like the host. The audit log
+  entry names the operating system account of the caller, which the kernel reports
+  ([decision 0047](../decisions/0047-local-socket-names-the-caller-from-the-kernel.md)). Operation on the host is defined
+  in [operation on the host](11-host-operation.md).
 - A single node is a cluster of one. With several nodes, "from the next request" and "at once" on this page hold on
-  each node once it applied the change. That bound, and the counts that are state of one node (last use of a token,
-  idle time of a session, failed logins), are defined with cluster mode (issue #110).
+  each node once it applied the change. That bound, the failed logins that the leader counts, and the last uses of
+  sessions that the nodes share are defined in [cluster mode](10-cluster-mode.md#how-clients-reach-the-cluster).
 
 ## Roles and permissions
 
@@ -59,6 +62,7 @@ a route. A security admin or admin who logs in on the user port gets only what t
 | Acknowledge an alert of an event, with a note, in the admin web UI; never an alert of an own action, and never with a token ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md)) | `alerts.write` | admin | - | - | yes | yes |
 | Read the audit log (who pulled what, who changed what) | `audit.read` | admin | - | - | yes | yes |
 | Read detailed health and the status endpoint with the active alerts | `status.read` | admin | - | - | yes | yes |
+| Read every setting and every list entry: policy, deny and allow entries, private namespaces, exemptions, releases, pins; a secret only as its reference ([decision 0064](../decisions/0064-settings-read-scope.md)) | `settings.read` | admin | - | - | yes | yes |
 | Read metrics, with a token only ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | `metrics.read` | metrics | - | - | yes | yes |
 | Download a quarantined file for analysis; delete it | `quarantine.read`, `quarantine.write` | admin | - | - | yes | yes |
 | Manage mirrors: add, change, remove, set upstream credentials | `mirrors.write` | admin | - | - | - | yes |
@@ -66,6 +70,8 @@ a route. A security admin or admin who logs in on the user port gets only what t
 | Manage users and their roles; end the sessions of another user | `users.write` | admin | - | - | - | yes |
 | Manage machine tokens; list and revoke the tokens of other users, never rotate them | `tokens.write` | admin | - | - | - | yes |
 | Change login settings: local accounts, OIDC, break-glass admin | `auth.write` | admin | - | - | - | yes |
+| List users with their role and state, never a password ([decision 0063](../decisions/0063-the-api-reads-users-and-tokens-and-changes-neither.md)) | `users.read` | admin | - | - | - | yes |
+| List the tokens of every user and the machine tokens, never a value ([decision 0063](../decisions/0063-the-api-reads-users-and-tokens-and-changes-neither.md)) | `tokens.read` | admin | - | - | - | yes |
 
 Where least privilege (LP) and separation of duties (SoD) apply:
 
@@ -101,7 +107,10 @@ Where least privilege (LP) and separation of duties (SoD) apply:
   `exemptions.request`, so any other scope does nothing there. On the admin API a token does what its scopes say and
   no more: a token with only those two scopes gets only those two things, also on the admin port.
 - An approval and a release are a person's decision, so a machine token can do neither. A request made with a
-  machine token counts as a request of the admin who created that token.
+  machine token counts as a request of that token: the audit log names the actor `token:<id>`, and the token does
+  what its scopes allow and no more. Its creator is recorded with the token (`created_by`, such as `user:<id>` or
+  `local:<name>`) but lends it no rights: a token created by an admin who is later disabled keeps working until it
+  is revoked or expires.
 
 | Property | Rule | Reason |
 |---|---|---|

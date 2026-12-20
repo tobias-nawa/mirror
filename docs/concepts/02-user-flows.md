@@ -23,8 +23,8 @@ planned design; the binary only prints its version today.
 - A block or an error carries a reason code and a message as `docs/concepts/04-policy-model.md` defines them. A
   setting is named by its key in `docs/use/config-reference.md`.
 - Every step that changes something writes an entry to the audit log.
-- The flows describe one node. A single node is a cluster of one; issue
-  [#110](https://github.com/tobias-nawa/mirror/issues/110) holds what several nodes change.
+- The flows describe one node. A single node is a cluster of one; [cluster mode](10-cluster-mode.md) holds what
+  several nodes change.
 - Every step on a screen can also be done in the config file, on the command line, or through the API of the same
   port ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)).
 
@@ -333,12 +333,12 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
   that only reads or checks a file, such as `mirror config check`, works without a running mirror.
 - The terminal UI shows what the operator of the machine needs: status, cluster, updates, database and backups,
   and certificates ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). Every action in it is also a
-  command. Issue [#111](https://github.com/tobias-nawa/mirror/issues/111) holds the details.
+  command. [Operation on the host](11-host-operation.md) holds the details.
 - Alerts at night: mirror sends nothing itself. A monitoring system reads the status endpoint on the admin port
   and the metrics port, which is off by default
   ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)).
   [Alerts and metrics](12-alerts-and-metrics.md) lists the alerts.
-- Adding a node is a matter of issue [#110](https://github.com/tobias-nawa/mirror/issues/110).
+- Adding a node is defined in [cluster mode](10-cluster-mode.md#joining).
 
 ## Flows, screens, and commands
 

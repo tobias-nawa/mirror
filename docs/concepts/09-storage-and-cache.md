@@ -69,7 +69,8 @@ to `cache.max_artifact_size` for each download in progress. A pin is refused for
 
 The built-in layout. `storage.dir` is the storage folder; the database and its key file are outside it. The audit log
 is a table in the database ([decision 0027](../decisions/0027-audit-log-in-the-database.md)). The backups that mirror
-writes before a database migration are next to the database, also outside the storage folder. They are encrypted with
+writes before a database migration and on a schedule are next to the database, also outside the storage folder
+([operation on the host](11-host-operation.md#backups)). They are encrypted with
 the key of the database, and no cleanup run touches them
 ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)).
 
@@ -96,7 +97,8 @@ mirror-data/
   node is a cluster of one, and each node of a cluster has its own storage folder.
 - Blobs, their database entries (uses and serve times), and the progress of the scrub are node state. Hash records
   and quarantine marks are agreed state: they change only through the apply function of
-  `docs/concepts/06-architecture.md`. How nodes copy files between them is a matter of issue #110.
+  `docs/concepts/06-architecture.md`. How nodes copy files between them is in
+  [cluster mode](10-cluster-mode.md#copying-often-requested-files-between-nodes).
 - A lookup starts in the database, from mirror, package, version, and file to the hash. A hash that a client sends,
   such as an OCI digest, finds a blob only if the mirror of that request uses it. A blob without a database entry is
   never served.

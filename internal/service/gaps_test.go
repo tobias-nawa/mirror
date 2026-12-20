@@ -89,15 +89,12 @@ func TestStoreUnreadable(t *testing.T) {
 
 func TestTokensWithoutDatabase(t *testing.T) {
 	st, _, _ := openStores(t)
-	m, err := auth.NewManager(st, auth.DefaultSettings())
-	if err != nil {
-		t.Fatal(err)
-	}
+	m, _ := accounts(t, st)
 	pull := issue(t, m, auth.TokenRequest{Kind: auth.PullToken, Name: "ci"})
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	_, err = NewTokens(m).Authenticate(context.Background(), pull)
+	_, err := NewTokens(m).Authenticate(context.Background(), pull)
 	if err == nil || errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("Authenticate without a database: %v, want an error that is not unauthenticated", err)
 	}
