@@ -49,14 +49,14 @@ a route. A security admin or admin who logs in on the user port gets only what t
 | Action | Scope | Port | reader | developer | security admin | admin |
 |---|---|---|---|---|---|---|
 | See mirrors, packages, versions, and each decision with its reason (why a version is blocked); open the client setup page | `packages.read` | user, admin | yes | yes | yes | yes |
-| Change one's own password; end one's own sessions; create, rotate, and revoke one's own tokens | none | user, admin | yes | yes | yes | yes |
+| Change one's own password; choose one's own language; end one's own sessions; create, rotate, and revoke one's own tokens | none | user, admin | yes | yes | yes | yes |
 | Pull packages, with a pull token of one's own | `pull` | repository | - | yes | yes | yes |
 | Ask for an exemption; see and withdraw one's own requests | `exemptions.request` | user, admin | - | yes | yes | yes |
 | Approve or reject a request of another user, with an expiry; revoke an exemption | `exemptions.approve` | admin | - | - | yes | yes |
 | Block a package or a version: add or remove a deny entry, from any page and at any level | `packages.block` | admin | - | - | yes | yes |
 | Release one exact version that the feed reports as malware, with an owner, a reason, and an expiry date; only with `policy.allow_malware_release`, and each release raises an alert. The file is fetched again and never comes out of quarantine (`docs/concepts/09-storage-and-cache.md`) | `packages.release` | admin | - | - | yes | yes |
 | Change policy and security defaults: cooldown, allow entries, private namespaces, dry run | `policy.write` | admin | - | - | yes | yes |
-| Acknowledge an alert, which hides it for every admin | `alerts.write` | admin | - | - | yes | yes |
+| Acknowledge an alert of an event, with a note, in the admin web UI; never an alert of an own action, and never with a token ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md)) | `alerts.write` | admin | - | - | yes | yes |
 | Read the audit log (who pulled what, who changed what) | `audit.read` | admin | - | - | yes | yes |
 | Read detailed health and the status endpoint with the active alerts | `status.read` | admin | - | - | yes | yes |
 | Read metrics, with a token only ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | `metrics.read` | metrics | - | - | yes | yes |
@@ -74,7 +74,7 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 | The reader changes nothing, has no pull token, and does not see the audit log | LP | a read-only account learns who pulled what |
 | The developer can ask for an exemption but cannot grant one | LP | a developer account lets a new version through |
 | The security admin decides about packages and quarantined files but cannot create users, tokens, or mirrors | LP | a taken-over account makes a second account to hide behind |
-| No token holds `users.write`, `tokens.write`, or `auth.write`; they need a logged-in admin or the command line on the host. Other users and the sessions of a person are managed in the admin web UI only | LP | a leaked token creates a user, makes another token, ends or takes over sessions, or changes how people log in |
+| No token holds `users.write`, `tokens.write`, `auth.write`, or `alerts.write`; they need a logged-in person or the command line on the host. Other users and the sessions of a person are managed in the admin web UI only | LP | a leaked token creates a user, makes another token, ends or takes over sessions, changes how people log in, or silences the alert of an attack |
 | A request for an exemption is never approved by the user who made it, whatever the role. The setting `policy.approve_own_request`, off by default, lets a security admin or admin approve their own request; each such approval raises an alert ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | SoD | one taken-over or hurried account lets a new version through alone. An installation with one person has no second approver; there the alert is the control that remains |
 | An exemption granted without a request is an own approval of the user who grants it: allowed only with `policy.approve_own_request`, with its alert, and written to the audit log as an own approval | SoD | the grant form becomes a way around the rule above |
 | Every deny entry needs `packages.block`, every allow entry `policy.write` | LP | a token adds through one route an entry that it cannot add through another; blocking stays quick, letting a version through stays harder |
@@ -90,8 +90,8 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 |---|---|---|---|---|
 | Personal pull token | repository port | `pull`, for all mirrors or for named mirrors | a user | that user (developer or higher) |
 | Machine pull token | repository port | `pull`, for all mirrors or for named mirrors | nobody; it has a name such as `ci-runner-1` | an admin, or the command line |
-| Personal API token | user API, admin API | a subset of what the owner's role may do | a user | that user; with any scope other than `packages.read` and `exemptions.request`, on the admin port only |
-| Machine API token | user API, admin API, metrics port | any scopes except `exemptions.approve` and `packages.release` | nobody; it has a name such as `siem-export` | an admin, or the command line |
+| Personal API token | user API, admin API | a subset of what the owner's role may do, without `users.write`, `tokens.write`, `auth.write`, and `alerts.write` | a user | that user; with any scope other than `packages.read` and `exemptions.request`, on the admin port only |
+| Machine API token | user API, admin API, metrics port | any scopes except `exemptions.approve`, `packages.release`, `users.write`, `tokens.write`, `auth.write`, and `alerts.write` | nobody; it has a name such as `siem-export` | an admin, or the command line |
 
 - A personal token never does more than its owner may do at that moment, and stops working when the owner is disabled.
   Disabling a user revokes every token of the user and ends the user's sessions; enabling the user again restores
