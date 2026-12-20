@@ -47,28 +47,35 @@ func fakePipe(t *testing.T, dir string, instances uint32, frames ...any) string 
 		handles = append(handles, h)
 	}
 	for _, h := range handles {
-		go func() {
-			err := windows.ConnectNamedPipe(h, nil)
-			if err != nil && !errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
-				_ = windows.CloseHandle(h)
-				return
-			}
-			f := os.NewFile(uintptr(h), name)
-			defer f.Close()
-			if _, err := ReadFrame(f, MaxRequest); err != nil {
-				return
-			}
-			for _, fr := range frames {
-				_ = WriteFrame(f, fr, MaxAnswer)
-			}
-			// Keep the instance until the client is done, so a second client finds it busy.
-			_, _ = f.Read(make([]byte, 1))
-		}()
+		go servePipe(h, name, frames)
 	}
 	if err := os.WriteFile(filepath.Join(dir, PipeFile), []byte(name), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return name
+}
+
+// servePipe answers one client after the other on the instance h, as the server does: after a client is gone, it
+// disconnects the instance, which is then free for the next client.
+func servePipe(h windows.Handle, name string, frames []any) {
+	f := os.NewFile(uintptr(h), name)
+	defer f.Close()
+	for {
+		err := windows.ConnectNamedPipe(h, nil)
+		if err != nil && !errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
+			return
+		}
+		if _, err := ReadFrame(f, MaxRequest); err == nil {
+			for _, fr := range frames {
+				_ = WriteFrame(f, fr, MaxAnswer)
+			}
+			// Keep the instance until the client is done, so a second client finds it busy.
+			_, _ = f.Read(make([]byte, 1))
+		}
+		if windows.DisconnectNamedPipe(h) != nil {
+			return
+		}
+	}
 }
 
 func call(c *Client) (int, []string, error) {
@@ -98,11 +105,19 @@ func TestPipeClientBusy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer windows.CloseHandle(h)
 	start := time.Now()
-	_, _, err = call(&Client{Dir: dir, Configured: true})
-	if Exit(err) != ExitFail || !strings.Contains(err.Error(), "mirror is busy") || time.Since(start) < 4*time.Second {
-		t.Errorf("Call = %v after %v", err, time.Since(start))
+	_, err = openPipeWithin(name, 200*time.Millisecond)
+	if !errors.Is(err, errBusy) || time.Since(start) < 200*time.Millisecond {
+		t.Fatalf("open while busy = %v after %v", err, time.Since(start))
+	}
+	if Exit(err) != ExitFail || !strings.Contains(err.Error(), "mirror is busy, try again") {
+		t.Errorf("busy error = %v", err)
+	}
+	// The instance becomes free while the client waits: a later try opens it.
+	time.AfterFunc(300*time.Millisecond, func() { _ = windows.CloseHandle(h) })
+	exit, _, err := call(&Client{Dir: dir, Configured: true})
+	if err != nil || exit != 0 {
+		t.Errorf("Call after the instance became free = %d, %v", exit, err)
 	}
 }
 

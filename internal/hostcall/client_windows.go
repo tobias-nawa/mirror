@@ -13,9 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
-	"runtime"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -31,12 +29,12 @@ var pipeName = regexp.MustCompile(`^\\\\\.\\pipe\\mirror-[0-9a-f]{32}$`)
 const pipeRights = windows.FILE_READ_DATA | windows.FILE_WRITE_DATA | windows.FILE_READ_ATTRIBUTES |
 	windows.READ_CONTROL | windows.SYNCHRONIZE
 
-// busyWait is how long the client waits for a free instance of the pipe.
-const busyWait = 5 * time.Second
-
-// waitNamedPipe is WaitNamedPipeW of kernel32.dll, which golang.org/x/sys/windows v0.50.0 does not have
-// (https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-waitnamedpipew).
-var waitNamedPipe = windows.NewLazySystemDLL("kernel32.dll").NewProc("WaitNamedPipeW")
+// busyWait is how long the client waits for a free instance of the pipe, and busyRetry the pause between two tries.
+// A free instance appears when a call ends or the server answers busy, so a short pause finds it soon.
+const (
+	busyWait  = 5 * time.Second
+	busyRetry = 50 * time.Millisecond
+)
 
 // open reads the name of the pipe, checks the socket folder and its parents, opens the pipe at the identification
 // level, and checks its owner, before anything is sent (docs/concepts/11-host-operation.md, Windows).
@@ -114,36 +112,29 @@ func (c *Client) checkFolder(dir string) (*windows.SID, error) {
 }
 
 // openPipe opens the client end of the pipe. SECURITY_IDENTIFICATION lets the server learn the account but not act
-// as it (https://learn.microsoft.com/en-us/windows/win32/secauthz/impersonation-levels). When every instance is in
-// use, it waits once for a free one.
+// as it (https://learn.microsoft.com/en-us/windows/win32/secauthz/impersonation-levels). While every instance is in
+// use (ERROR_PIPE_BUSY), it tries again every busyRetry for up to busyWait, then gives up with errBusy.
 func openPipe(name string) (windows.Handle, error) {
+	return openPipeWithin(name, busyWait)
+}
+
+func openPipeWithin(name string, wait time.Duration) (windows.Handle, error) {
 	p, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		return windows.InvalidHandle, err
 	}
-	open := func() (windows.Handle, error) {
-		return windows.CreateFile(p, pipeRights, 0, nil, windows.OPEN_EXISTING,
+	deadline := time.Now().Add(wait)
+	for {
+		h, err := windows.CreateFile(p, pipeRights, 0, nil, windows.OPEN_EXISTING,
 			windows.FILE_FLAG_OVERLAPPED|windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IDENTIFICATION, 0)
-	}
-	h, err := open()
-	if !errors.Is(err, windows.ERROR_PIPE_BUSY) {
-		return h, err
-	}
-	// The pointer is passed as a number, as LazyProc.Call takes it; KeepAlive keeps the name alive during the call.
-	// Go does not move objects on the heap.
-	r, _, werr := waitNamedPipe.Call(reflect.ValueOf(p).Pointer(), uintptr(busyWait.Milliseconds()))
-	runtime.KeepAlive(p)
-	if r == 0 {
-		if errors.Is(werr, windows.ERROR_FILE_NOT_FOUND) {
-			return windows.InvalidHandle, werr
+		if !errors.Is(err, windows.ERROR_PIPE_BUSY) {
+			return h, err
 		}
-		return windows.InvalidHandle, errBusy
+		if !time.Now().Before(deadline) {
+			return windows.InvalidHandle, errBusy
+		}
+		time.Sleep(busyRetry)
 	}
-	h, err = open()
-	if errors.Is(err, windows.ERROR_PIPE_BUSY) {
-		return windows.InvalidHandle, errBusy
-	}
-	return h, err
 }
 
 // checkPipeOwner refuses a pipe whose owner is not the owner of the socket folder: a process that created a pipe of
