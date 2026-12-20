@@ -94,13 +94,16 @@ func (l *Log) Query(ctx context.Context, f Filter, c Cursor, size int) (Page, er
 	if size < 1 || size > store.MaxAuditPage {
 		return Page{}, fmt.Errorf("read the audit log: a page has 1 to %d entries, not %d", store.MaxAuditPage, size)
 	}
-	// One entry more than the page tells whether more follow.
-	rows, err := l.st.AuditEntries(ctx, sf, store.AuditPage{Before: c.Before, After: c.After, Oldest: c.After > 0,
-		Limit: size + 1})
+	page := store.AuditPage{Before: c.Before, After: c.After, Oldest: c.After > 0, Limit: min(size+1, store.MaxAuditPage)}
+	rows, err := l.entries(ctx, sf, page)
 	if err != nil {
 		return Page{}, err
 	}
-	p := Page{More: len(rows) > size}
+	more, err := l.more(ctx, sf, page, rows, size)
+	if err != nil {
+		return Page{}, err
+	}
+	p := Page{More: more}
 	rows = rows[:min(len(rows), size)]
 	p.Entries = make([]Entry, 0, len(rows))
 	for _, r := range rows {
@@ -113,4 +116,28 @@ func (l *Log) Query(ctx context.Context, f Filter, c Cursor, size int) (Page, er
 		}
 	}
 	return p, nil
+}
+
+// more reports whether entries follow the page of size in rows, which page read. One row more than the page tells.
+// A page of store.MaxAuditPage cannot read that row, because the store returns no more in one read, so a second
+// read of one row past the last entry tells.
+func (l *Log) more(ctx context.Context, sf store.AuditFilter, page store.AuditPage, rows []store.AuditEntry,
+	size int) (bool, error) {
+	if len(rows) > size {
+		return true, nil
+	}
+	if len(rows) < size || page.Limit > size {
+		return false, nil
+	}
+	next := store.AuditPage{Oldest: page.Oldest, Limit: 1}
+	if page.Oldest {
+		next.After = rows[len(rows)-1].ID
+	} else {
+		next.Before = rows[len(rows)-1].ID
+	}
+	after, err := l.entries(ctx, sf, next)
+	if err != nil {
+		return false, err
+	}
+	return len(after) > 0, nil
 }
