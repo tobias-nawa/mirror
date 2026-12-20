@@ -69,7 +69,8 @@ to `cache.max_artifact_size` for each download in progress. A pin is refused for
 
 The built-in layout. `storage.dir` is the storage folder; the database and its key file are outside it. The audit log
 is a table in the database ([decision 0027](../decisions/0027-audit-log-in-the-database.md)). The backups that mirror
-writes before a database migration are next to the database, also outside the storage folder. They are encrypted with
+writes before a database migration and on a schedule are next to the database, also outside the storage folder
+([operation on the host](11-host-operation.md#backups)). They are encrypted with
 the key of the database, and no cleanup run touches them
 ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)).
 

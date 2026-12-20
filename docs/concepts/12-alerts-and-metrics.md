@@ -206,8 +206,9 @@ ends with an acknowledgment.
 | `certificate-expiring` | warning; critical 7 days before | node | a server certificate of a port expires within 30 days: a certificate of the operator, or one of the CA of mirror that was not renewed | a certificate valid for more than 30 days is in use | no |
 | `ca-expiring` | warning; critical 30 days before | node | the CA certificate of mirror expires within 180 days. Every client needs the new CA certificate, so the warning comes early. | a CA certificate valid for more than 180 days is in use | no |
 | `token-expiring` | warning | cluster | a machine token expires within 14 days ([roles](05-roles-and-auth.md#tokens)) | the token was rotated or revoked, or 7 days after it expired | no |
-| `backup-failed` | warning | node | planned with the backups of issue [#103](https://github.com/tobias-nawa/mirror/issues/103): a backup that mirror writes while it runs failed | the next backup succeeded | no |
-| `backup-old` | warning | node | planned with issue [#103](https://github.com/tobias-nawa/mirror/issues/103): the newest backup is older than the limit that issue sets | a backup was written | no |
+| `backup-failed` | warning | node | planned: a scheduled or command backup failed, ran longer than 1 hour, or was refused because the volume had less free space than twice the size of the database ([backups](11-host-operation.md#backups)) | the next backup succeeded | no |
+| `backup-old` | warning | node | planned: the newest scheduled or command backup is older than twice `database.backup_interval`; never with the interval `"0"` ([backups](11-host-operation.md#backups)) | a backup was written | no |
+| `local-socket-unavailable` | warning | node | planned: on Windows the listener of the local socket could not create a pipe instance, or a new instance failed its owner and access list check, and stopped the local socket; the ports keep serving ([Windows](11-host-operation.md#windows)) | the next start | no |
 | `capacity-short` | warning | cluster | the other nodes could not carry the peak load after the loss of one node, see [capacity](#capacity-after-the-loss-of-a-node) | see there | no |
 | `update-available` | info | node | the daily check finds a newer signed release ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | the node runs that version or a newer one | no |
 | `default-opened` | info | cluster; node for a port | a setting of [settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default) is in force, or a port has `tls = "off"` or `tls = "proxy"` ([decision 0019](../decisions/0019-tls-on-by-default.md)). One alert per setting and place; the subject names the setting, and the mirror or the port. | the setting is off | no |
@@ -314,7 +315,7 @@ A check takes the most severe state of its active alerts. `off` means the check 
 |---|---|
 | `serving` | `no-quorum` |
 | `integrity` | `hash-mismatch`, `download-mismatch`, `download-invalid`, `blob-damaged`, `blob-missing`, `tag-moved`, `publish-time-changed`, `checksum-database-misbehavior`, `checksum-database-unavailable`, `first-sight-mismatch` |
-| `access` | `break-glass-login`, `own-approval`, `malware-release`, `token-expiring`, `default-opened` |
+| `access` | `break-glass-login`, `own-approval`, `malware-release`, `token-expiring`, `default-opened`, `local-socket-unavailable` |
 | `feed` | `feed-unavailable`, `feed-update-failed`, `feed-record-unreadable`, `feed-record-skipped` |
 | `upstreams` | `upstream-unavailable`, `stale-metadata` |
 | `storage` | `storage-full`, `disk-low`, `scrub-slow` |

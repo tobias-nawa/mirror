@@ -185,12 +185,15 @@ SHA-256 fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 | A check fails, in step 1 or 2 | Nothing changes and the running settings stay in force. The findings name line, column, and reason. Exit code 1. |
 | A new listener cannot be opened, for example because the port is in use | Nothing changes, and the old listeners stay open. Exit code 1. |
 | A key that needs a restart has another value | The reload is refused as a whole and names the key. Exit code 3. After a reload, the running settings always equal the file. |
-| mirror is not running, or the caller may not open the socket | The command says so. Exit code 1. |
+| mirror is not running | The command says so. Exit code 5. |
+| The caller may not open the socket | The command says so and names the group. Exit code 1. |
+| The running mirror was started with another file | The command names both paths, with symbolic links resolved, and nothing changes. Exit code 1. |
 | The file is unchanged | `reloaded <path>: no change`, exit code 0. |
 
 - `mirror config reload --check` answers whether the running mirror can reload the file. It runs steps 1 and 2 and
   stops: nothing is put in force, no listener is opened, and no audit log entry is written. The exit code is 0 if a
-  reload would work, 1 for a finding, and 3 if the file is valid and a key that needs a restart has another value. A
+  reload would work, 1 for a finding, 3 if the file is valid and a key that needs a restart has another value, and 5
+  if mirror is not running. A
   port that is in use shows only at the reload itself.
 - An `env:` reference is read from the environment of the running process, which a reload cannot change. A new value
   of the variable needs a restart; a `file:` reference is read again at every reload.
@@ -278,8 +281,8 @@ A command talks to the running mirror through a local socket on the same machine
 and no command needs a port or a stored token. Who may open the socket may act as an operator of the host.
 `mirror config init`, `mirror config check`, and `mirror config ca` read only files and work without a running
 mirror; every other `config`, `token`, and `user` command says so when mirror is not running. The terminal UI uses
-the same socket ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). Operation on the host is the topic
-of issue #111.
+the same socket ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). Operation on the host is defined in
+[operation on the host](11-host-operation.md).
 
 | Exit code | Meaning |
 |---|---|
@@ -287,13 +290,15 @@ of issue #111.
 | 1 | the config is invalid, or the command could not do what was asked; stderr has the reason |
 | 2 | wrong usage: unknown command or flag, or a missing argument (the code the Go [`flag`](https://pkg.go.dev/flag#ErrorHandling) package uses) |
 | 3 | `mirror config reload` only, with and without `--check`: the file is valid, and a key that needs a restart has another value. Nothing changed; restart mirror to apply the file. |
+| 4 | done, and the state needs a person; for the commands that report state ([operation on the host](11-host-operation.md#exit-codes)) |
+| 5 | mirror is not running: no process answers on the local socket. Nothing changed. |
 
 | Command | Does | Prints | Never prints |
 |---|---|---|---|
 | `mirror config init [--output <path>]` | Writes the commented default file with mode 0600. Without `--output` it writes to stdout. Exit 1 if the path exists; it never overwrites. | the path it wrote | a secret or a value of this machine; the file is the same everywhere |
 | `mirror config check [--skip-secrets]` | Runs every check of the start, including reading the secret references. Opens no port and no database, and contacts no upstream. `--skip-secrets` checks only the form of the references, for a machine that does not hold the secrets. | `ok: <path>, version 1, <n> mirrors`, or the findings; warnings keep exit code 0: an expired exemption or release, and a dry run whose end has passed | a secret, also not in a finding |
 | `mirror config reload` | Applies a changed file to the running mirror, as [Reload](#reload) says. | `reloaded <path>: <n> keys changed`, then one line per key | a secret, also not as an old or new value |
-| `mirror config reload --check` | Asks the running mirror whether it can reload the file, and changes nothing. Exit 0: a reload would work. Exit 1: a finding, or mirror is not running. Exit 3: the file is valid, and a restart is needed. | `can reload <path>: <n> keys would change`, then one line per key; or `restart needed`, then one line per key that needs it | a secret, also not as an old or new value |
+| `mirror config reload --check` | Asks the running mirror whether it can reload the file, and changes nothing. Exit 0: a reload would work. Exit 1: a finding. Exit 3: the file is valid, and a restart is needed. Exit 5: mirror is not running. | `can reload <path>: <n> keys would change`, then one line per key; or `restart needed`, then one line per key that needs it | a secret, also not as an old or new value |
 | `mirror config ca` | Prints where the CA certificate is. Exit 1 if no CA exists yet. | the path of the CA certificate and its SHA-256 fingerprint | the CA key or its content |
 | `mirror config show` | Prints the effective value of every setting from the file, the database, and the defaults. | one line per key: its path, its value, and `default`, `file`, or `database`; the output is a list, not a config file | a secret: it prints the reference, or `(set in the database)`; no user, token, or key file content |
 | `mirror database status` | Shows which migrations of the database are applied and which are pending ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)). Defined in issue #103. | defined in issue #103 | a secret |
@@ -302,7 +307,7 @@ of issue #111.
 | `mirror token create --kind pull --name <name> [--mirror <name>]... [--expires <duration>]` | Creates a machine pull token for all mirrors, or for the named ones. It expires after `auth.token_expiry` unless `--expires` says otherwise. | the token on stdout and nothing else there; its ID and expiry on stderr | the token a second time: no command, log, or API shows it again |
 | `mirror token create --kind api --name <name> --scope <scope>... [--expires <duration>]` | Creates a machine API token with the named scopes. Exit 1 for a scope that no token may hold. | as above | as above |
 | `mirror token rotate <id>` | Creates the successor of a machine token. The old one works for `auth.token_rotation_overlap` more. Exit 1 for a personal token: only its owner rotates it. | the new token on stdout | the old token |
-| `mirror token list` | Lists the tokens, also expired and revoked ones. | ID, name, kind, scopes, mirrors, created, expires, last used | a token or its hash |
+| `mirror token list` | Lists the tokens, also expired, revoked, and rotated ones. | ID, name, kind, owner (`machine` or the user name), created by, scopes, mirrors, created, expires, last used, state (`active`, `expired`, `revoked`, `rotated`) | a token or its hash |
 | `mirror token revoke <id>` | Revokes a token from the next request on. Exit 1 if the ID is unknown. | `revoked <id>` | |
 | `mirror user add <name> --role <role>` | Creates a local account. Asks for the password twice on the terminal without echo, or reads it from stdin with `--password-stdin`. Exit 1 if the name exists or the role is unknown. | `added <name>` | the password; no flag takes one, because the process list and the shell history would show it |
 | `mirror user list` | Lists the users. | name, role, state, kind of login, last login | a password hash |
@@ -318,11 +323,11 @@ The file format ([decision 0020](../decisions/0020-config-file-format.md)), the 
 ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)), the settings that open a strict default
 ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), and the way a command reaches the running
 mirror ([decision 0034](../decisions/0034-local-socket-for-commands.md)) are decided and written as rules above and in
-the reference. Two points are open:
+the reference. The commands for work that is no setting are in
+[operation on the host](11-host-operation.md#the-command-list). One point is open:
 
 | Decision | Options | Trade-off | Recommendation |
 |---|---|---|---|
-| Commands for work that is no setting, without the admin web UI and the admin API | issue #100 | with `web_ui` and `api` off in `[admin]` nobody can see who pulled a version; a deny entry needs no command, the file and a reload put it in force | decided in issue #100 |
 | Name constraints on the CA certificate | none, or limit the CA to the names of `tls.names` | without them a stolen CA key signs a certificate for any name that a client of this mirror then trusts; whether the package clients and browsers enforce them is not tested | issue #101 decides, after a test with the real clients |
 
 ## Web UI actions and their equivalents
@@ -359,11 +364,11 @@ admin web UI also offers what the user web UI offers. A screen may add an action
 | See every setting and where it comes from | admin | `mirror config show` |
 | Remove a mirror, an entry, or a value that was added in the admin web UI | admin | the admin API; without it `ignore_settings = true` under `[database]` takes all of them out of force |
 | Acknowledge one or more alerts of events, with a note | admin | `mirror alert ack <id>... --note <text>` on the local socket; no route of the admin API ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md)) |
-| Evict a blob, delete a quarantined file | admin | the admin API; commands are the topic of issue #100 |
+| Evict a blob, delete a quarantined file | admin | `mirror cache evict`, `mirror quarantine delete` |
 | End one's own session | user, admin | none |
-| End the sessions of another user | admin | none: no token holds `users.write`; commands are the topic of issue #100 |
+| End the sessions of another user | admin | `mirror session end`; no token holds `users.write` |
 
 A change in the file is put in force by `mirror config reload`. An exemption in the file needs no request and no
 approval step. Views that change nothing are in the two APIs (`docs/concepts/08-api.md`): mirrors, packages, decisions
 with their reasons, and the client setup in the user API; the audit log, the alerts, and the cache use in the admin
-API. Commands for them are the topic of issue #100 ([Open decisions](#open-decisions)).
+API. Their commands are in [operation on the host](11-host-operation.md#the-command-list).

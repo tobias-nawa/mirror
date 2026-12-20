@@ -149,8 +149,8 @@ Every page states its language:
 - `Vary: Accept-Language` on a page whose language came from the header
   ([RFC 9110, section 12.5.5](https://www.rfc-editor.org/rfc/rfc9110#section-12.5.5)).
 
-The terminal UI takes its language from the environment of the operator and from a command line option. Issue #111
-defines it.
+The terminal UI takes its language from the environment of the operator and from a command line option
+([host operation](11-host-operation.md#language)).
 
 ### A user's choice
 
