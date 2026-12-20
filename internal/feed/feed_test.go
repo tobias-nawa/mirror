@@ -4,11 +4,13 @@
 package feed
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -125,12 +127,21 @@ func TestUpdateStops(t *testing.T) {
 	}
 }
 
+// TestBadBaseURL also checks the level of the alert feed-update-failed: it is a warning, and a warning logs at warn
+// (docs/concepts/12-alerts-and-metrics.md, Severities).
 func TestBadBaseURL(t *testing.T) {
 	e := newEnv(t, "npm")
 	e.feed.opts.BaseURL = "http://a b"
-	e.feed.opts.Logger = slog.New(slog.DiscardHandler)
+	var logs bytes.Buffer
+	e.feed.opts.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	if err := e.update(); err == nil || !strings.Contains(err.Error(), "the list of npm") {
 		t.Errorf("Update with a broken base URL: %v", err)
+	}
+	if !slices.ContainsFunc(strings.Split(logs.String(), "\n"), func(line string) bool {
+		return strings.HasPrefix(line, "time=") && strings.Contains(line, " level=WARN ") &&
+			strings.Contains(line, " alert=feed-update-failed ")
+	}) {
+		t.Errorf("log = %q, want the alert feed-update-failed at level WARN", logs.String())
 	}
 }
 

@@ -216,14 +216,16 @@ func (n *node) openCore(opts startOptions) error {
 // (config.Settings.Opened), with its value, reason, and owner, so the audit log shows from which start on each
 // default was open, for example from when its entries name addresses in place of tokens (decision 0029,
 // docs/use/config-reference.md, Settings that open a strict default). The entries commit together, and an entry
-// that cannot be written stops the start: an opened default must not be in force without its record.
+// that cannot be written stops the start: an opened default must not be in force without its record. Each one,
+// a port with tls = "off" or "proxy" included, then raises the alert default-opened, which is info and logs at info
+// (docs/concepts/12-alerts-and-metrics.md).
 func (n *node) auditOpeners(ctx context.Context, log *audit.Log) error {
 	opened := n.settings.Opened()
 	if len(opened) == 0 {
 		return nil
 	}
 	now := time.Now()
-	return n.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
+	err := n.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
 		for _, o := range opened {
 			e := audit.Event{Time: now, Kind: audit.ConfigStart, Actor: audit.System, Mirror: o.Mirror,
 				Package: o.Package, Version: o.Version, Reason: o.Reason, Notes: openedNotes(o)}
@@ -233,7 +235,21 @@ func (n *node) auditOpeners(ctx context.Context, log *audit.Log) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	for _, o := range opened {
+		attrs := []any{"alert", alertDefaultOpened, "setting", o.Key}
+		if o.Mirror != "" {
+			attrs = append(attrs, "mirror", o.Mirror)
+		}
+		n.log.Info("alert: a setting that opens a strict default is in force", attrs...)
+	}
+	return nil
 }
+
+// alertDefaultOpened is the alert of a setting in force that opens a strict default.
+const alertDefaultOpened = "default-opened"
 
 // openedNotes returns the notes of the config.start entry of o: the key first, then each fact that o has.
 func openedNotes(o config.Opened) []audit.Note {
