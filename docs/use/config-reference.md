@@ -191,8 +191,9 @@ A table of the file holds start settings of the node or agreed settings
 | Exit code of `mirror config reload --check` | Meaning |
 |---|---|
 | 0 | the file is valid, and a reload would apply it |
-| 1 | the file is not valid, or no mirror runs with this file |
+| 1 | the file is not valid, or the mirror on the socket runs with another file |
 | 3 | the file is valid, and a key of the class restart has another value: restart mirror to apply it |
+| 5 | mirror is not running |
 
 `mirror config reload` itself ends with the same codes. What a reload checks and what a broken file does is in
 [configuration](../concepts/07-configuration.md#reload).
