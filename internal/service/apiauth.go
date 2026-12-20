@@ -181,8 +181,8 @@ func bearerOrBasic(values []string) (token string, present, ok bool) {
 	case strings.EqualFold(scheme, "Bearer"):
 		return cred, true, cred != "" && isToken68(cred)
 	case strings.EqualFold(scheme, "Basic"):
-		pass, ok := basicPassword(cred)
-		return pass, true, ok
+		tok, ok := basicSecond(cred)
+		return tok, true, ok
 	}
 	return "", true, false
 }
@@ -203,15 +203,16 @@ func isToken68(s string) bool {
 	return true
 }
 
-// basicPassword decodes "user:password" and returns the password. RFC 7617, section 2: the user name has no colon,
+// basicSecond decodes the "user-id:second-part" credentials of Basic authentication and returns the second part,
+// which on the API is always a token, never a password of a person. RFC 7617, section 2: the user id has no colon,
 // so the first colon ends it, and neither part has a control character.
-func basicPassword(cred string) (string, bool) {
+func basicSecond(cred string) (string, bool) {
 	raw, err := base64.StdEncoding.DecodeString(cred)
 	if err != nil {
 		return "", false
 	}
-	_, pass, ok := strings.Cut(string(raw), ":")
-	if !ok || pass == "" {
+	_, second, ok := strings.Cut(string(raw), ":")
+	if !ok || second == "" {
 		return "", false
 	}
 	for i := 0; i < len(raw); i++ {
@@ -219,5 +220,5 @@ func basicPassword(cred string) (string, bool) {
 			return "", false
 		}
 	}
-	return pass, true
+	return second, true
 }
