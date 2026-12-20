@@ -31,7 +31,7 @@ Mirrors  Exemptions  Tokens  Client setup
 
 npm-main > next 16.5.2
 
-! blocked: too new, 2 of 3 days                                                   cooldown-active
+! blocked: too new, age 2 d 18 h, cooldown 3 d                                    cooldown-active
 
 Mirror        npm-main   npm
 Published     2026-12-15 18:55 UTC
@@ -45,7 +45,7 @@ Lifted by     exemption, allow entry
 ## Cooldown, request open
 
 ```text
-! blocked: too new, 2 of 3 days                                                   cooldown-active
+! blocked: too new, age 2 d 18 h, cooldown 3 d                                    cooldown-active
 
 Mirror        npm-main   npm
 Published     2026-12-15 18:55 UTC
@@ -65,7 +65,7 @@ Mirrors  Tokens  Client setup
 
 npm-main > next 16.5.2
 
-! blocked: too new, 2 of 3 days                                                   cooldown-active
+! blocked: too new, age 2 d 18 h, cooldown 3 d                                    cooldown-active
 
 Mirror        npm-main   npm
 Published     2026-12-15 18:55 UTC

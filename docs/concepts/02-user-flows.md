@@ -211,8 +211,8 @@ serves its wheel from 2025-06-12T16:43:05Z.
    of this version on the user web UI. Without that setting it has no link. Whether a client prints the text is
    decided per package type (`docs/concepts/04-policy-model.md`).
 3. The developer opens `blocked-page` on the user web UI, through the link or `package-detail`, after `login`. It
-   shows "blocked: too new, 2 of 3 days", the code `cooldown-active`, the publish time, and the time the block ends.
-   Waiting until then needs no action.
+   shows "blocked: too new, age 2 d 1 h, cooldown 3 d", the code `cooldown-active`, the publish time, and the time
+   the block ends. Waiting until then needs no action.
 4. The developer chooses "Ask for an exemption" and gives a reason, here "fixes CVE-2024-47081". This creates an
    exemption request: a recorded ask that lets nothing through. The version stays blocked. The developer sees the
    request and its state on `exemptions`.
@@ -336,8 +336,8 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
   command. Issue [#111](https://github.com/tobias-nawa/mirror/issues/111) holds the details.
 - Alerts at night: mirror sends nothing itself. A monitoring system reads the status endpoint on the admin port
   and the metrics port, which is off by default
-  ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)). Issue
-  [#109](https://github.com/tobias-nawa/mirror/issues/109) lists the alerts.
+  ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)).
+  [Alerts and metrics](12-alerts-and-metrics.md) lists the alerts.
 - Adding a node is a matter of issue [#110](https://github.com/tobias-nawa/mirror/issues/110).
 
 ## Flows, screens, and commands

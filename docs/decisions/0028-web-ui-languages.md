@@ -38,4 +38,4 @@ this needs no dependency and no build step.
 
 ## Status
 
-Accepted.
+Accepted. The consequence on new languages is replaced by [0068](0068-each-language-is-a-row-of-code.md).
