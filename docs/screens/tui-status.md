@@ -130,6 +130,23 @@ The account may not open the socket. The terminal UI does not ask again.
                                                                 ? help   q quit
 ```
 
+The socket folder can be written by another account, or on Windows the pipe belongs to another account than the
+folder. The terminal UI sends nothing and does not ask again.
+
+```text
+ mirror                                                               x refused
+ ------------------------------------------------------------------------------
+ Socket
+   path       /run/mirror/mirror.sock
+ x socket     refused
+   reason     folder writable by others
+ ------------------------------------------------------------------------------
+                                                                ? help   q quit
+```
+
+On Windows the row `path` names the socket folder, `C:\ProgramData\mirror\run`, whose file `pipe` holds the name of
+the pipe.
+
 ## Terminal too small
 
 Below 80 by 24 the page shows only the two sizes. It draws the page again when the terminal is large enough.
@@ -151,5 +168,5 @@ Below 80 by 24 the page shows only the two sizes. It draws the page again when t
 | cache | the cache against `cache.max_size` | `docs/concepts/09-storage-and-cache.md` |
 | disk | free space on the volume of the storage folder | the node |
 | upstreams | upstreams that answered their last request | the node |
-| backup | the time of the newest backup | `mirror backup list` |
+| backup | the time of the newest backup; `off` when `database.backup_interval` is `"0"` | `mirror backup list` |
 | certs | the days until the first server certificate ends | `mirror certs show` |

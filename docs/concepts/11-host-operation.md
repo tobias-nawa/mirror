@@ -3,8 +3,9 @@
 How the people who run the machine operate mirror on that machine: the commands, the terminal UI, and the local socket
 through which both reach the running mirror.
 
-Planned design: the binary only prints its version today. The terms are defined in `docs/concepts/01-overview.md`.
-Screens are in `docs/screens/` (see [Screens](#screens)).
+Planned design: today `mirror serve`, `mirror config`, and `mirror version` exist; the local socket, the other
+commands, and the terminal UI do not. The terms are defined in `docs/concepts/01-overview.md`. Screens are in
+`docs/screens/` (see [Screens](#screens)).
 
 ## Who does what
 
@@ -17,8 +18,8 @@ Three groups work with mirror. Each has its own way in, and no way is a back doo
 | Users and systems | the user web UI and the user API on the user port; package clients on the repository port | a login, an API token, or a pull token | read why a version is blocked, ask for an exemption, manage their own tokens, pull packages |
 
 - One person can be in more than one group. The groups are ways in, not people.
-- The local socket carries the same service calls as the admin API ([decision 0034](../decisions/0034-local-socket-for-commands.md)).
-  An operator can do on the host what an admin can do on the admin port, and the things in the next table.
+- The local socket carries the same service calls as the admin API
+  ([decision 0034](../decisions/0034-local-socket-for-commands.md)). An operator can do on the host what an admin can do on the admin port, and the things in the next table.
 - The terminal UI shows the service and the machine: load, memory, disk, reachability, backups, certificates,
   updates, and the cluster. Numbers of the policy, such as blocked versions or exemptions, belong to the admin web UI
   ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)).
@@ -34,109 +35,164 @@ Three groups work with mirror. Each has its own way in, and no way is a back doo
 | Restore a backup of the database | mirror must be stopped, so no port is there to ask | `mirror backup restore` |
 | Install a new version of mirror | it runs with the rights of the person, never as a step of the service ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | `mirror update` (issue #105) |
 | Apply pending migrations when `database.migrate_at_start` is `false` | the database must not change under a running server ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)) | `mirror database migrate` (issue #103) |
-| Take a node out of service before a restart | the load balancer must see the node go before it stops ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)) | `mirror drain` |
+| Take a node out of service before a stop | the load balancer must see the node go before it stops ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)) | `mirror drain` |
 | Open the cluster port, add or remove a node, recover a cluster that lost its majority for good | a person decides these steps ([decision 0036](../decisions/0036-mirror-assigns-the-kinds-of-nodes.md), [decision 0038](../decisions/0038-port-numbers-by-first-digit.md)) | `mirror cluster ...` (issue #110) |
-| Read the CA key, the database key, and the setup code | they are files that only the service user can read | none: no command prints them |
+| Read the CA key, the database key, the `node-id` file, and the `setup-code` file | they are files that only the service user can read | none: no command prints them. `mirror serve` logs the path of the setup code while no user exists. |
 | Read the audit log when the admin web UI and the admin API are both off | no other way to see who pulled a version | `mirror audit export` |
 
 ## The local socket
 
-Commands and the terminal UI reach the running mirror through a Unix domain socket on the same machine
-([decision 0034](../decisions/0034-local-socket-for-commands.md),
-[net.UnixListener](https://pkg.go.dev/net#UnixListener)). The serving process stays the only writer of the database,
-and no network port and no stored token is needed.
+Commands and the terminal UI reach the running mirror through a local socket on the same machine
+([decision 0034](../decisions/0034-local-socket-for-commands.md)). On Linux and macOS it is a Unix domain socket
+([net.UnixListener](https://pkg.go.dev/net#UnixListener)). On Windows it is a named pipe, because a named pipe tells
+the server the account of the caller
+([decision 0047](../decisions/0047-local-socket-names-the-caller-from-the-kernel.md)).
+The serving process stays the only writer of the database, and no network port and no stored token is needed.
 
 ### Where it lives
 
-The socket is the file `mirror.sock` in the socket folder. Two start settings name the folder and the group; they are
-proposed here, and the [config reference](../use/config-reference.md) gets them when this concept is accepted.
+The socket lives in the socket folder. Two start settings name the folder and the group. They are planned keys: the
+[config reference](../use/config-reference.md) gets them with the code, and until then the start refuses them as
+unknown keys.
 
-| Proposed key | Default | Meaning |
-|---|---|---|
-| `host.socket_dir` | `"mirror-data/run"` | the socket folder. A start setting of the node; a change needs a restart. |
-| `host.group` | not set | the operating system group whose members may open the socket. Not set: only the service user can. |
+| Planned key | Type | Default | Allowed values | Change takes effect |
+|---|---|---|---|---|
+| `host.socket_dir` | path | `"mirror-data/run"` | a folder that holds nothing but the socket; the full path of the socket at most 100 bytes | restart |
+| `host.group` | string | not set | the name of a group of the operating system, or its number (Linux and macOS) or SID (Windows). Not set: only the service user can open the socket. | restart |
 
-The installer ([decision 0009](../decisions/0009-installer-subcommand.md), issue #45) sets both for the system:
+| System | Socket | Socket folder the installer sets | Group the installer creates | Rights |
+|---|---|---|---|---|
+| Linux | `/run/mirror/mirror.sock` | `/run/mirror`, created by systemd at each start (`RuntimeDirectory=mirror`, `RuntimeDirectoryMode=0750`, [systemd.exec(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)) | `mirror-operators` | folder: owner the service user, group `host.group`, mode 0750; socket: the same owner and group, mode 0660 |
+| macOS | `/Library/Application Support/mirror/run/mirror.sock` | `/Library/Application Support/mirror/run`, created once by the installer | `mirror-operators` | the same as on Linux |
+| Windows | the pipe `\\.\pipe\mirror-<32 hex digits>`, a new random name at each start; the file `pipe` in the socket folder holds the name | `C:\ProgramData\mirror\run`, created once by the installer | a local group `mirror-operators` | folder: an access list with inheritance from the parent off, full control for the service account, `SYSTEM`, and `Administrators`, read for `host.group`; pipe: see [Windows](#windows) |
 
-| System | Socket folder | Group the installer creates | Rights on the folder |
-|---|---|---|---|
-| Linux | `/run/mirror` | `mirror-operators` | owner the service user, group `mirror-operators`, mode 0750; the socket file 0660 |
-| macOS | `/var/run/mirror` | `mirror-operators` | the same as on Linux |
-| Windows | `C:\ProgramData\mirror\run` | a local group `mirror-operators` | an ACL with inheritance from the parent turned off: full control for the service account, `SYSTEM`, and `Administrators`; read and write for `mirror-operators`; nothing for other accounts |
-
+- Without `host.group` the folder has mode 0700 and the socket 0600; on Windows the group has no entry.
 - Every command reads the same config file as `mirror serve`, from `--config` or `MIRROR_CONFIG`
   (`docs/concepts/07-configuration.md`), and so finds the same socket.
 - The installer makes the service user a member of the group, so mirror can give the folder that group.
-- The path of a Unix domain socket has a length limit: 108 bytes on Linux
-  ([unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html)), less on some systems. mirror refuses a socket path
-  over 100 bytes at the start, with the path and the limit in the message.
-- `root` on Linux and macOS and `Administrators` on Windows pass every file right. They count as operators of the host.
-
-### Windows
-
-Windows has Unix domain sockets of the type `SOCK_STREAM` since build 17063, which shipped in Windows 10 version 1803
-([AF_UNIX comes to Windows](https://devblogs.microsoft.com/commandline/af_unix-comes-to-windows/)). The Go package
-`net` builds its Unix socket code for Windows. The same announcement says how access is controlled: "Communication over
-unix sockets can be secured by controlling the file (or directory) permissions on the pathname sockets (or the parent
-directory)", and "for connecting to a stream socket, the connecting process should have write permission on the
-socket." So the ACL of the socket folder is the control, as the mode is on Linux and macOS. mirror sets and reads it
-with `golang.org/x/sys/windows` ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)).
-
-Windows sends no ancillary data on these sockets (same source), so it has no form of `SCM_CREDENTIALS`. How mirror
-learns the account of the caller on Windows is [open decision 2](#2-the-operating-system-user-on-windows).
+- `root` on Linux and macOS and an elevated member of `Administrators` on Windows pass the folder rights. They count
+  as operators of the host.
+- Reading calls, such as `mirror status`, need the group as every other call does. The state of the service
+  (addresses, versions, alerts, the cluster) tells an attacker on the host which version runs and when a node is
+  out, so it stays with the operators.
 
 ### Checks at the start
 
-`mirror serve` creates the socket folder when it does not exist, with the rights of the table above. It refuses to
-start, with the path and the reason, when:
+`mirror serve` opens the socket after the database and before the ports. A failed check stops the start with the path
+and the reason.
 
-| Check | Refused |
-|---|---|
-| Owner | the folder belongs to another account than the service user |
-| Group | `host.group` is set and the folder has another group, or the group does not exist |
-| Rights | the folder grants anything to other accounts; on Windows, the ACL names an account or group that the table does not |
-| Kind | the folder or the socket path is a symbolic link, a junction, or another kind of file |
-| Parents | a parent folder can be written by an account other than `root`, `Administrators`, `SYSTEM`, or the service user, so the folder could be replaced |
-| Another mirror | a socket file exists and a process answers on it. A socket file with no process behind it is removed. |
+| Check | Linux and macOS | Windows |
+|---|---|---|
+| Kind | the folder is a folder, not a symbolic link; a `mirror.sock` in it is a socket | the folder is a folder, not a link or a junction; `pipe` in it is a regular file |
+| Owner | the folder belongs to the service user | the folder belongs to the service account |
+| Rights | mirror sets the group to `host.group` and the mode to 0750 (0700 without a group) before it creates the socket, because systemd creates the folder anew at each start; a folder it cannot set stops the start | the access list names no account or group other than those of the table above; mirror does not change an existing list |
+| Group | `host.group` exists in `/etc/group`, or is a number | `host.group` resolves to a SID |
+| Parents | no parent folder can be written by an account other than `root` and the service user, unless `root` owns it and it has the sticky bit, so the folder cannot be replaced | no account other than `SYSTEM`, `Administrators`, `TrustedInstaller`, and the service account has `FILE_DELETE_CHILD` on a parent folder or `DELETE` on the socket folder, so the folder cannot be replaced |
+| Path | the socket path is at most 100 bytes: `sun_path` holds 108 bytes on Linux ([unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html)) and 104 on macOS ([sys/un.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/un.h)), each with the closing zero byte | none |
+| Another mirror | a `mirror.sock` exists and a process answers on it. A socket with no process behind it is removed. | the pipe is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`; a name in use stops the start |
+
+At a stop, mirror removes the socket and, on Windows, the file `pipe`.
+
+### Windows
+
+The named pipe is created with [CreateNamedPipe](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createnamedpipea)
+from `golang.org/x/sys/windows`:
+
+| Setting | Value | Why |
+|---|---|---|
+| Name | `\\.\pipe\mirror-` and 16 bytes from `crypto/rand` in hex, new at each start | a local account cannot create the pipe first and so stop the start |
+| Open mode | `PIPE_ACCESS_DUPLEX`, `FILE_FLAG_FIRST_PIPE_INSTANCE` | a second instance under the same name fails while mirror holds the first |
+| Pipe mode | `PIPE_TYPE_BYTE`, `PIPE_READMODE_BYTE`, `PIPE_WAIT`, `PIPE_REJECT_REMOTE_CLIENTS` | the pipe answers no client from another machine |
+| Instances | 16 | the limit of open connections below |
+| Security descriptor | owner the service account; the service account full control; `SYSTEM`, `Administrators`, and `host.group` `FILE_READ_DATA`, `FILE_WRITE_DATA`, `FILE_READ_ATTRIBUTES`, `READ_CONTROL`, and `SYNCHRONIZE`; nothing for `Everyone`, the anonymous account, or the network | the default descriptor gives read access to `Everyone` and the anonymous account, and `FILE_GENERIC_WRITE` holds `FILE_CREATE_PIPE_INSTANCE`, so the rights are named one by one ([named pipe security](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)) |
+
+The client of the pipe, in `internal/hostcall`:
+
+1. Reads the pipe name from the file `pipe` in the socket folder. The file is missing: mirror is not running. The
+   file cannot be read: the account is not in the group.
+2. Opens the pipe with [CreateFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew),
+   `GENERIC_READ | GENERIC_WRITE`, `OPEN_EXISTING`, and `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`. The server
+   can then learn the account but cannot act as it
+   ([impersonation levels](https://learn.microsoft.com/en-us/windows/win32/secauthz/impersonation-levels)).
+3. Reads the owner of the pipe and of the socket folder with `GetSecurityInfo` and refuses a pipe whose owner differs.
+   A process that created a pipe under that name gets no password or token from the command.
 
 ### Who is calling
 
-`server` reads the operating system account of the caller when the connection is accepted
-(`docs/concepts/06-architecture.md`). The account is taken from the kernel, never from the call.
+`server` reads the operating system account of the caller from the kernel, never from the call
+(`docs/concepts/06-architecture.md`).
 
 | System | How | Source |
 |---|---|---|
-| Linux | the option `SO_PEERCRED`: user id, group id, and process id of the peer at the time of the connect, through `syscall.GetsockoptUcred` of the standard library | [unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html) |
-| macOS | the option `LOCAL_PEERCRED`: the effective user id and the groups of the peer. The standard library has no call for it; `golang.org/x/sys/unix` has `GetsockoptXucred`, so this needs the module in a file for macOS only | [x/sys/unix, GetsockoptXucred](https://pkg.go.dev/golang.org/x/sys/unix?GOOS=darwin#GetsockoptXucred) |
-| Windows | open | [open decision 2](#2-the-operating-system-user-on-windows) |
+| Linux | at accept: `SO_PEERCRED` gives the user id, group id, and process id that were in force at `connect`, through `syscall.GetsockoptUcred` of the standard library | [unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html), [syscall](https://pkg.go.dev/syscall?GOOS=linux#GetsockoptUcred) |
+| macOS | at accept: `LOCAL_PEERCRED` at level `SOL_LOCAL` gives the effective user id and groups through `unix.GetsockoptXucred` of `golang.org/x/sys/unix`, and `LOCAL_PEERPID` the process id through `unix.GetsockoptInt` | [sys/un.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/un.h), [x/sys/unix](https://pkg.go.dev/golang.org/x/sys/unix?GOOS=darwin#GetsockoptXucred) |
+| Windows | after the request is read: `ImpersonateNamedPipeClient` on a goroutine locked to its thread, `OpenThreadToken` with `TOKEN_QUERY`, `GetTokenUser` for the SID, then `RevertToSelf`. `GetNamedPipeClientProcessId` gives the process id. | [ImpersonateNamedPipeClient](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-impersonatenamedpipeclient), [runtime.LockOSThread](https://pkg.go.dev/runtime#LockOSThread) |
 
-- mirror turns the user id into a name with [`os/user`](https://pkg.go.dev/os/user). Built without cgo, that package
-  reads `/etc/passwd` on Linux, so an account from a directory service may have no name. The entry then holds the
-  number only.
-- No call is refused because the name is unknown: the folder rights decided who may connect.
-- The account decides nothing about rights. Whoever can open the socket is an operator
+- On Windows the server reads the request first, because the pipe impersonates the sender of the last message read.
+  The identification level needs no `SeImpersonatePrivilege` (same page). `golang.org/x/sys/windows` has no function
+  for `ImpersonateNamedPipeClient`; mirror calls it from `advapi32.dll` through `windows.NewLazySystemDLL`. A thread
+  whose `RevertToSelf` failed stays locked, so it ends with its goroutine and serves no other call.
+- A call whose account cannot be read is refused, with the reason, and nothing runs.
+- The name of the account: [`os/user`](https://pkg.go.dev/os/user) `LookupId` on Linux and macOS, `LookupAccount`
+  of the SID on Windows (`DOMAIN\name`). Built without cgo, `os/user` reads `/etc/passwd` on Linux and macOS, so an
+  account of a directory service may have no name.
+- No call is refused because the name is unknown: the rights of the folder and the pipe decided who may connect.
+  The account decides nothing about rights. Whoever can open the socket is an operator
   (`docs/concepts/05-roles-and-auth.md`).
+
+### Calls on the socket
+
+One connection carries one call. The format is internal and changes with the binary
+([decision 0034](../decisions/0034-local-socket-for-commands.md)).
+
+| Part | Rule |
+|---|---|
+| Frame | a length of 4 bytes, unsigned, big-endian, then that many bytes of one JSON object in UTF-8. A length of 0 is refused. |
+| Request | one frame from the client: `{"protocol": 1, "version": "<version> (<commit>)", "call": "<name>", "args": {...}, "confirmed": false}` |
+| Answer | zero or more frames `{"frame": "item", "item": {...}}` or `{"frame": "progress", "done": <n>, "total": <n>}`, then one frame `{"frame": "end", "exit": <code>, "error": {"code": "<code>", "message": "<text>"}}`. The server closes the connection after it. |
+| Size | a request frame at most 64 KiB, an answer frame at most 1 MiB. The reader closes the connection at a larger length, before it reads the body. |
+| JSON | an unknown field, a field of the wrong type, and data after the object are refused (`json.Decoder.DisallowUnknownFields`). |
+| Version | the server reads `protocol` and `version` first. These two fields keep their name and type in every release. A different value is refused with the code `version-mismatch`, and the message names both versions. This happens after a new binary is installed and before the service restarted. |
+| Confirmation | a call that destroys something or stops serving runs only with `"confirmed": true`. The command sets it after the question or with `--yes`. |
+| Time | the request must arrive within 5 seconds of the connect. While a call runs, the server sends a frame at least every 5 seconds; a client that gets no frame for 30 seconds ends with exit code 1. A write that the client does not read for 30 seconds closes the connection. |
+| Connections | at most 16 at once. Another connect gets an end frame with the code `busy`; on Windows the pipe has no free instance, and the client waits up to 5 seconds (`WaitNamedPipe`). |
+| Secrets | a password travels in the request and a new token in an item frame. The server never logs `args` or an item; its log line names the call, the account, and the result. |
+
+The calls are named after the operations of `service/admin`, such as `token.create`, `token.list`, `token.revoke`,
+`config.reload`, and `status`. The error codes of the end frame:
+
+| Code | Exit code | Meaning |
+|---|---|---|
+| `version-mismatch` | 1 | the command and the server come from different binaries |
+| `bad-request` | 1 | the frame or the JSON breaks a rule of the table above |
+| `unknown-call` | 1 | the server has no call of that name |
+| `caller-unknown` | 1 | the account of the caller could not be read |
+| `busy` | 1 | 16 connections are open |
+| `invalid` | 1 | the operation refused the input, for example an unknown token id; the message names the value |
+| `restart-needed` | 3 | `config.reload` only |
+| `internal` | 1 | the operation failed; the message says what to do, and the log of the server has the cause |
 
 ### What goes to the audit log
 
 | Call | Audit log entry |
 |---|---|
-| Every call that changes something: a user, a token, a reload, a backup, a drain, a renewal, an acknowledged alert | always, in the same transaction as the change |
-| Every read of the audit log, the user list, the token list, or the sessions | always: who read which range, with the filters |
-| A call that mirror refuses, for example for wrong input | always, with the reason |
-| Status calls and the refresh of a page of the terminal UI | never: the terminal UI asks every 2 seconds |
+| A call that changes agreed state or the node: a user, a token, a reload, a backup, a drain, a renewal, an acknowledged alert | always, in the same transaction as the change (`docs/concepts/06-architecture.md`) |
+| A call that reads, such as `status`, `token.list`, or `audit.export`, and the refresh of the terminal UI | never, as a read in the admin web UI (`docs/screens/audit-log.md`) |
+| A call that mirror refuses | never: nothing changed, and stderr has the reason |
 
-Each entry holds the time, the node id, the actor kind `host`, the user id or SID, the account name where the system
-gives one, the call, its input without secrets, and the result. Agreed state changes as a command with this actor, on
-the path every other change takes (`docs/concepts/06-architecture.md`). On a node of a cluster the change goes to the
-leader through the cluster, as a write on the admin port does.
+| Field | Value |
+|---|---|
+| actor | `local:<name>`, or `local:<user id>` on Linux and macOS and `local:<SID>` on Windows when the name is unknown or breaks the text rules of the audit log (`audit.Local`) |
+| port | `local` |
+| notes | `uid` (Linux and macOS) or `sid` (Windows), and `pid`, on every entry; then the facts of the call |
+| node | the node id from the file `node-id` next to the database, as on every entry |
 
-### Versions
+On a node of a cluster the change goes to the leader through the cluster, as a write on the admin port does.
 
-The format of the calls is internal and can change between versions; the command and the server come from the same
-binary ([decision 0034](../decisions/0034-local-socket-for-commands.md)). Every call carries the version of the
-binary. A server refuses a call from another version, and the command prints both versions and exits with 1. That
-happens after a new binary is installed and before the service restarted.
+The kinds that exist (`internal/audit/kinds.go`) cover the users, the tokens (`token.create`, `token.rotate`,
+`token.revoke`), `config.reload`, `alert.acknowledge`, `cache.evict`, `quarantine.delete`, `session.end`, and the
+cluster port. The calls of this page add four kinds, each with a migration: `backup.create`, `backup.restore`,
+`certificate.renew`, and `node.drain`.
 
 ## Commands
 
@@ -144,34 +200,43 @@ happens after a new binary is installed and before the service restarted.
 
 - Results go to stdout, messages to stderr (`docs/concepts/07-configuration.md`). The output is English, also when the
   terminal UI shows German ([decision 0028](../decisions/0028-web-ui-languages.md)).
+- `mirror` without arguments prints the usage and exits with 2, on a terminal and without one. The terminal UI is
+  `mirror tui`.
 - The output for a person is keywords and numbers in aligned columns. Its words are stable: a release adds a line or
   a column, and never renames one without a note in the release notes.
 - `--json` prints one JSON object, or for a list one JSON object per line. Field names never change; a release only
-  adds fields. Every command that a script needs has it; the table says which.
+  adds fields. The table says which commands have it.
 - Text from outside mirror (package names, versions, upstream addresses, account names from OIDC, messages of an
   upstream) has its control characters replaced by `?` before it is written to a terminal. `--json` escapes them as
   JSON does.
 - An action that destroys something or stops serving asks for confirmation on a terminal and needs `--yes` without
   one. The question names the effect: `restore backup 2026-12-18T03:00 over mirror.db? y/N`.
 - No command prints a secret, except the one command that creates it, once (`docs/concepts/05-roles-and-auth.md`).
-- A command that needs the running mirror and gets no answer says so and changes nothing:
+- A command that needs the running mirror and gets no answer changes nothing. It never opens the database instead
+  ([decision 0034](../decisions/0034-local-socket-for-commands.md)).
 
-```text
-mirror is not running: no answer on /run/mirror/mirror.sock. Start it with the service manager or mirror serve.
-cannot open /run/mirror/mirror.sock: permission denied. Ask for membership in the group mirror-operators.
-```
+| Case | Message on stderr | Exit code |
+|---|---|---|
+| No socket, or no process answers on it; on Windows no file `pipe`, or no pipe of that name | `mirror is not running: no answer on /run/mirror/mirror.sock. Start it with the service manager or mirror serve.` | 5 |
+| The folder or the socket cannot be opened | `cannot open /run/mirror/mirror.sock: permission denied. Ask for membership in the group mirror-operators.` | 1 |
+| The folder can be written by another account, or the owner of the pipe differs from the owner of the folder | `refused /run/mirror/mirror.sock: the folder can be written by other accounts. Fix the rights of the folder.` | 1 |
+| The server runs another version | `mirror 0.4.2 runs, this command is 0.4.1. Use the binary of the service, or restart the service.` | 1 |
+
+On Linux and macOS the client checks the socket folder as the start does (owner, parents, kind) before it connects,
+because it may send a password.
 
 ### Exit codes
 
-The codes 0 to 3 are those of `docs/concepts/07-configuration.md`. Code 4 is added here.
+The codes 0 to 3 are those of `docs/concepts/07-configuration.md`. Codes 4 and 5 are added here.
 
 | Code | Meaning |
 |---|---|
 | 0 | done; for a command that reports state, nothing needs a person |
-| 1 | the command could not do what was asked, or mirror is not running, or the socket cannot be opened; stderr has the reason |
+| 1 | the command could not do what was asked, or the socket cannot be opened; stderr has the reason |
 | 2 | wrong usage: unknown command or flag, or a missing argument |
 | 3 | `mirror config reload` only: the file is valid, and a key that needs a restart has another value |
 | 4 | done, and the state needs a person: an active alert, a newer version of mirror, or a certificate near its end. stdout says what. |
+| 5 | mirror is not running: no process answers on the socket. Nothing changed. |
 
 ### The command list
 
@@ -180,27 +245,28 @@ rights of the person who runs it; a file that only the service user can read nee
 
 | Command | Does | Running | Exit codes | Output | `--json` |
 |---|---|---|---|---|---|
-| `mirror serve` | starts mirror in the foreground; the service manager runs it | no | 0 at a clean stop, 1 when the start fails | the log on stderr; the CA fingerprint at the start | no |
-| `mirror status` | the state of this node: cluster, load, storage, health, active alerts | yes | 0, 1, 4 | one line per row of the status page | yes |
+| `mirror serve` | starts mirror in the foreground; the service manager runs it. Writes `node-id` at the first start and `setup-code` while no user exists, next to the database; serves `/livez` and `/readyz` on the repository and user ports | no | 0 at a clean stop, 1 when the start fails | the log on stderr; the path and the fingerprint of the CA certificate at the start | no |
+| `mirror status` | the state of this node: cluster, load, storage, health, active alerts | yes | 0, 1, 4, 5 | one line per row of the status page | yes |
 | `mirror tui` | opens the terminal UI | no: it waits for mirror | 0 at quit, 2 without a terminal | the pages below | no |
 | `mirror config init`, `check`, `ca` | write the default file, check the file, show the CA certificate (`docs/concepts/07-configuration.md`) | no | 0, 1, 2 | as 07 says | `check` |
-| `mirror config show`, `reload` | the effective settings; apply a changed file (`docs/concepts/07-configuration.md`) | yes | 0, 1, 2, 3 | as 07 says | `show` |
-| `mirror user add`, `set-password`, `disable` | add a local account, set a one-time password, disable an account; the other `mirror user` commands are in 07 | yes | 0, 1, 2 | one line that says what changed | `list` |
-| `mirror token create`, `revoke`, `list` | machine tokens, as 07 says | yes | 0, 1, 2 | `create`: the token on stdout, once | `list` |
-| `mirror backup create` | writes a backup of the database through the running mirror, encrypted with the same key | yes | 0, 1 | the name, the size, and the time of the backup | yes |
-| `mirror backup list` | the backups with name, time, size, and reason (`command`, `migration <n>`) | no: with the running mirror it asks the socket, without it reads the folder | 0, 1 | one line per backup | yes |
+| `mirror config show`, `reload` | the effective settings; apply a changed file (`docs/concepts/07-configuration.md`) | yes | 0, 1, 2, 3, 5 | as 07 says | `show` |
+| `mirror user ...` | the accounts, as 07 says | yes | 0, 1, 2, 5 | one line that says what changed | `list` |
+| `mirror token ...` | the tokens; see [Tokens](#tokens) | yes | 0, 1, 2, 5 | see there | `create`, `list` |
+| `mirror backup create` | writes a backup of the database now; see [Backups](#backups) | yes | 0, 1, 5 | the name, the size, and the time of the backup | yes |
+| `mirror backup list` | the backups with name, time, size, and reason | no: with the running mirror it asks the socket, without it reads the folder of the database | 0, 1 | one line per backup | yes |
 | `mirror backup restore <name>` | replaces the database with a backup, with mirror stopped; see [Restore](#restore) | no: refuses while mirror runs | 0, 1, 2 | what it replaced and where it kept the old file | no |
-| `mirror certs show` | the CA certificate and the server certificates of every port: mode, names, end of validity | yes | 0, 1, 4 | one line per certificate | yes |
-| `mirror certs renew` | issues a new server certificate from the CA now, for the ports in the mode `mirror-ca`; clients keep the CA certificate | yes | 0, 1 | the new end of validity | no |
-| `mirror update check [--now]` | the result of the last check for a new version; `--now` asks the running mirror to check at once ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | yes | 0, 1, 4 | running version, newest version, its release date, the end of its cooldown | yes |
+| `mirror certs show` | the CA certificate and the server certificates of every port: mode, names, end of validity | yes | 0, 1, 4, 5 | one line per certificate | yes |
+| `mirror certs renew` | issues a new server certificate from the CA now, for the ports in the mode `mirror-ca`; clients keep the CA certificate | yes | 0, 1, 5 | the new end of validity | no |
+| `mirror update check [--now]` | the result of the last check for a new version; `--now` asks the running mirror to check at once ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | yes | 0, 1, 4, 5 | running version, newest version, its release date, the end of its cooldown | yes |
 | `mirror update` | installs a new version (issue #105) | no | issue #105 | issue #105 | issue #105 |
 | `mirror database status`, `migrate` | the state of the migrations; apply them (issue #103) | issue #103 | issue #103 | issue #103 | issue #103 |
-| `mirror drain [--end]` | takes this node out of service: `/readyz` fails, the repository and user listeners close, requests in progress finish, and a voting node hands over its vote ([decision 0036](../decisions/0036-mirror-assigns-the-kinds-of-nodes.md)). Asks first on a single node, where it stops every client. `--end` serves again; a new start serves without it. | yes | 0, 1, 2 | the steps as they finish | no |
-| `mirror cluster ...` | opens the cluster port, joins, removes, and shows nodes; issue #110 and `docs/screens/tui-cluster.md` | yes | issue #110 | issue #110 | issue #110 |
-| `mirror audit export` | the audit log, filtered; see [Audit export](#audit-export) | yes | 0, 1, 2 | one line per entry | yes |
+| `mirror drain` | takes this node out of service and stops it: `/readyz` fails first, then the listeners close and the requests in progress finish. The steps and their settings are defined with cluster mode (issue #110). Asks first on a single node, where it stops every client. | yes | 0, 1, 2, 5 | the steps as they finish | no |
+| `mirror cluster ...` | opens the cluster port, joins, removes, and shows nodes (issue #110) | yes | issue #110 | issue #110 | issue #110 |
+| `mirror audit export` | the audit log, filtered; see [Audit export](#audit-export) | yes | 0, 1, 2, 5 | one line per entry | yes |
 
 The work of issue #100 that is not a setting, for the case with the admin web UI and the admin API both off. All of
-them need the running mirror, take `--json`, and write an audit log entry.
+them need the running mirror, take `--json`, and end with the exit codes 0, 1, 2, or 5. The ones that change
+something write an audit log entry.
 
 | Command | Does |
 |---|---|
@@ -213,12 +279,34 @@ them need the running mirror, take `--json`, and write an audit log entry.
 
 A deny entry needs no command: the file and `mirror config reload` put it in force.
 
+### Tokens
+
+The token commands of `docs/concepts/07-configuration.md`, through the socket. The caller is an operator of the
+host, which may create, list, rotate, and revoke machine tokens and list and revoke every other token
+(`auth.Allow`). No command creates a personal token: a personal token is created by its owner after a login.
+
+| Command | Call | Prints | Audit log entry |
+|---|---|---|---|
+| `mirror token create --kind pull --name <name> [--mirror <name>]... [--expires <duration>]` | `token.create` | the token on stdout, one line, and nothing else there; `created <id>, expires <date>` on stderr. With `--json`, one object with `id`, `name`, `kind`, `mirrors`, `expires`, and `token` on stdout. | `token.create`, with the id, name, kind, mirrors, and expiry as notes |
+| `mirror token create --kind api --name <name> --scope <scope>... [--expires <duration>]` | `token.create` | as above, with `scopes` | as above, with the scopes |
+| `mirror token rotate <id>` | `token.rotate` | the new token on stdout, as `create`. Exit code 1 for a personal token: only its owner rotates it. | `token.rotate`, with both ids |
+| `mirror token list` | `token.list` | one line per token, also expired, revoked, and rotated ones: id, name, kind, owner (`machine` or the user name), scopes, mirrors, created, expires, last used, state (`active`, `expired`, `revoked`, `rotated`) | none |
+| `mirror token revoke <id>` | `token.revoke` | `revoked <id>`; for a token that is revoked already, `revoked <id> on <date>`, exit code 0, and no entry | `token.revoke` |
+
+- `<duration>` has the form of the config file (`"90d"`, `"12h"`) and must be at most `auth.token_max_expiry`;
+  without it the token expires after `auth.token_expiry` ([config reference](../use/config-reference.md)).
+- A mirror that does not exist, an unknown scope, a scope that no token may hold, and a name that breaks the rules of
+  `docs/concepts/05-roles-and-auth.md` are refused with exit code 1 and the value in the message.
+- The token is written once, to stdout, and never to stderr, the log, or the audit log. stdout that is a terminal
+  gets the token and a line break; a pipe gets the same.
+
 ### Status
 
 `mirror status` prints the rows of the status page of the terminal UI, with the same words:
 
 ```text
 node        mirror-1
+node id     5f0c8e1a9b2d4c7e8f1a2b3c4d5e6f70
 cluster     single node, 1 of 1, ready
 serving     yes
 version     0.4.1, up 12 days
@@ -233,21 +321,50 @@ certs       valid 82 days
 alerts      0
 ```
 
-With exit code 4 the lines that need a person come first, each with the alert id.
+- `node` is the host name of the machine; `node id` is the content of the file `node-id`.
+- With exit code 4 the lines that need a person come first, each with the alert code.
+- With exit code 5 it prints `not running` and the socket path.
+
+### Backups
+
+mirror writes a backup of the database on a schedule, before a migration, and when `mirror backup create` runs
+([decision 0048](../decisions/0048-scheduled-backups-of-the-database.md)). A backup is a copy made with `VACUUM INTO`
+through the encrypting layer of the database, so it is encrypted with the same key and needs the key file to be read.
+
+| Planned key | Type | Default | Allowed values | Change takes effect |
+|---|---|---|---|---|
+| `database.backup_interval` | duration | `"1d"` | `"1h"` to `"7d"`; `"0"` turns the scheduled backup off | reload |
+| `database.backups_kept` | integer | `7` | 1 to 100 | reload |
+
+- A backup is the file `<database file>.<reason>.<time>.backup` next to the database, with `<reason>` `scheduled`,
+  `command`, or `schema-<n>` and the time in UTC as `20060102T150405.000000000Z`. The backups before a migration
+  have this form today (`internal/store`).
+- The scheduled and the command backups together keep `database.backups_kept`; the oldest goes first. The backups
+  before a migration are kept apart, 3 of them (issue #103).
+- The first scheduled backup runs one interval after the start, then every interval. A node of a cluster backs up
+  its own database.
+- A backup is refused, with the alert `backup-failed`, when the volume has less free space than twice the size of the
+  database.
+- The alert `backup-old` is raised when the newest scheduled or command backup is older than twice
+  `database.backup_interval`. With the interval `"0"` there is no such alert, and the status page shows `backup off`.
+- The backups lie on the same volume as the database. They are a way back after a failed upgrade, a broken database,
+  or a wrong change; a copy on another machine is the task of the operator. The key file belongs in a different place
+  than the copy.
 
 ### Restore
 
-`mirror backup restore <name>` is the way back after a failed upgrade ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)).
-The backups, their place, and how many are kept are defined in issue #103.
+`mirror backup restore <name>` is the way back after a failed upgrade
+([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)).
 
 1. It refuses while a process answers on the socket or holds the storage folder.
-2. It opens the backup with the key file and refuses a backup that cannot be read or whose schema is newer than the
-   binary.
-3. It renames the current database to `mirror.db.replaced-<time>` next to it and never deletes it. The audit log
-   entries written after the backup are in that file.
-4. It puts the backup in place and writes an audit log entry into it: the operating system user, the backup, and the
-   name of the kept file.
-5. A node of a cluster gets a new node id when it rejoins (`docs/concepts/06-architecture.md`).
+2. It refuses a name that `mirror backup list` does not show, and a backup whose schema is newer than the binary.
+3. It renames the current database to `<database file>.replaced.<time>` next to it and never deletes it. The audit
+   log entries written after the backup are in that file.
+4. It copies the backup in place and writes the file `restored` next to it: the backup, the kept file, the time, and
+   the operating system account of the caller.
+5. The next `mirror serve` reads `restored`, writes the entry `backup.restore` with that account, and removes the
+   file. A `restored` file that cannot be read stops the start. The command itself never opens the database.
+6. A node of a cluster gets a new node id when it rejoins (`docs/concepts/06-architecture.md`).
 
 ### Audit export
 
@@ -262,15 +379,15 @@ the admin web UI and the admin API (issue #100).
 | `--kind pull`, `--kind change` | served files, or changes of state |
 
 - The output for a person is one line per entry: time, actor, action, mirror, package, version, result.
-- `--json` prints one entry per line in the schema of the audit stream of issue #93.
-- The export streams: it needs no memory for the whole range.
+- `--json` prints one entry per line in the form of the JSON Lines export of the audit log
+  (`internal/audit`, `docs/screens/audit-log.md`).
+- The export streams: one item frame per entry, so it needs no memory for the whole range.
 - A token appears by its id and name, never by value.
 
 ## The terminal UI
 
-`mirror tui` opens the terminal UI ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). Whether `mirror`
-with no arguments opens it on a terminal is [open decision 1](#1-mirror-with-no-arguments). It needs a terminal on
-stdin and stdout; without one, or with `TERM=dumb`, it exits with 2 and names `mirror status`.
+`mirror tui` opens the terminal UI ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). It needs a
+terminal on stdin and stdout; without one, or with `TERM=dumb`, it exits with 2 and names `mirror status`.
 
 ### Pages
 
@@ -316,13 +433,15 @@ the effect; `y` confirms, any other key cancels.
 | Width | the content is 80 columns wide and starts at the left; a wider terminal adds nothing to the right |
 | Progress | a running job is one row with a bar and a percentage, no spinner |
 | Errors | one line above the footer: what happened and the key or command that helps |
+| Characters | the frame, rules, bars, and signs are ASCII: `-` for rules, `#` and `.` for bars, `x` and `!` as signs. They look the same in every font, code page, and remote shell, and the snapshots equal the mockups. |
 
 ### Refresh and size
 
-- The visible page asks the running mirror for its state every 2 seconds and draws only the lines that changed.
+- The visible page asks the running mirror for its state every 2 seconds, one connection per refresh, and draws only
+  the lines that changed.
 - A page is a function from state to lines. The drawing code compares the new lines with the lines on the screen.
-- The size comes from [`golang.org/x/term`](https://pkg.go.dev/golang.org/x/term) (`GetSize`) at every refresh and on a
-  resize signal where the system has one.
+- The size comes from [`golang.org/x/term`](https://pkg.go.dev/golang.org/x/term) (`GetSize`) at every refresh and on
+  `SIGWINCH` on Linux and macOS.
 - 80 columns by 24 lines is the smallest size. Below it the terminal UI shows only the size it has and the size it
   needs. A taller terminal shows more rows of a list before `and <n> more`.
 - At quit, and on a signal that ends the process, the terminal gets its old mode back (`term.Restore`).
@@ -347,13 +466,18 @@ When the environment variable `NO_COLOR` is set and not empty, no color is writt
 ### Language
 
 The terminal UI is in English and German, from the XLIFF files of the web UIs
-([decision 0028](../decisions/0028-web-ui-languages.md), [decision 0035](../decisions/0035-terminal-ui-with-own-code.md)).
-English is the source and the fallback.
+([decision 0028](../decisions/0028-web-ui-languages.md),
+[decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). English is the source and the fallback.
 
-- On Linux and macOS the language comes from the first set variable of `LC_ALL`, `LC_MESSAGES`, and `LANG`; on
-  Windows from the display language of the user. `--lang en` or `--lang de` overrides it.
-- Reason codes, versions, paths, names, and commands are never translated.
-- The output of commands stays English.
+- `--lang en` or `--lang de` sets the language.
+- Without it, on Linux and macOS, the first set variable of `LC_ALL`, `LC_MESSAGES`, and `LANG` counts. Its part
+  before `_`, `.`, or `@` is the language: `de` is German, every other value, `C`, and `POSIX` are English. German
+  needs the codeset `UTF-8` or `utf8` in that variable, because German text has letters outside ASCII; with another
+  codeset the terminal UI is English. `de_DE.UTF-8` gives German, `de_DE.ISO-8859-1` English.
+- On Windows the first entry of the preferred UI languages of the user (`GetUserPreferredUILanguages`) counts.
+  Text goes to the console as UTF-16, so every language is drawn.
+- With a codeset other than UTF-8, a character outside ASCII in text from outside mirror is drawn as `?`.
+- Reason codes, versions, paths, names, and commands are never translated. The output of commands stays English.
 
 ### When mirror is not running
 
@@ -364,6 +488,7 @@ The terminal UI starts without the running mirror and shows one page: the socket
 |---|---|---|
 | No process answers | `x answer  none` | it tries again every 2 seconds and opens the status page when mirror answers |
 | The socket cannot be opened | `x access  denied`, the folder, and the group | it does not try again; the operator needs the group |
+| The folder or the pipe fails the check of the client | `x socket  refused` and the reason | it does not try again |
 | The server runs another version | both versions | it does not try again; restart the service or use the matching binary |
 | mirror stops while a page is open | the same page, with the header `x not running` | as in the first row |
 
@@ -371,15 +496,19 @@ The terminal UI starts without the running mirror and shows one page: the socket
 
 Package names, versions, upstream addresses, account names, node names, and messages of an upstream can hold control
 sequences. Before such text is drawn, the terminal UI replaces every C0 and C1 control character, `DEL`, and the
-characters that change the direction of text with `?`. A sequence in a package name cannot move the cursor, change
-the title of the window, or hide a row. Only the drawing code of `tui` writes control sequences.
+characters that change the direction of text with `?`: the characters that `safetext.IsControl` names. A sequence in
+a package name cannot move the cursor, change the title of the window, or hide a row. Only the drawing code of `tui`
+writes control sequences.
 
 ### Tests
 
-- Every page has stored snapshots at 80x24, 120x40, and 200x60, with and without color.
+- Every page has stored snapshots at 80x24, 120x40, and 200x60, with and without color, in English and German.
 - A test walks every page and checks: no line is wider than the terminal, no row is cut, every key in the footer acts,
   and every key that acts is in the footer.
 - A test feeds names with escape sequences, bidirectional characters, and very long values to every page.
+- The socket has tests on each system: a caller outside the group is refused by the system, the account in the audit
+  log entry is the account of the caller, a frame over the limit closes the connection, and another version is
+  refused. On Windows also: a pipe of another owner under the name of the file `pipe` is refused by the client.
 - `golang.org/x/term` gets its pin and license entry when the code arrives
   ([decision 0001](../decisions/0001-go-static-binary-few-dependencies.md)).
 
@@ -387,63 +516,9 @@ the title of the window, or hide a row. Only the drawing code of `tui` writes co
 
 | Screen | Content |
 |---|---|
-| [tui-status.md](../screens/tui-status.md) | status page: single node, a follower of three nodes, a node cut off from the majority, mirror not running, terminal too small |
+| [tui-status.md](../screens/tui-status.md) | status page: single node, a follower of three nodes, a node cut off from the majority, mirror not running, no access, terminal too small |
 | `docs/screens/tui-cluster.md` | cluster page (issue #110) |
 | [tui-updates.md](../screens/tui-updates.md) | updates page |
 | [tui-database.md](../screens/tui-database.md) | database and backups page |
 | [tui-certificates.md](../screens/tui-certificates.md) | certificates page |
 | [tui-help.md](../screens/tui-help.md) | help page |
-
-The mockups use ASCII. Which characters the terminal UI draws is [open decision 4](#4-characters-on-the-screen).
-
-## Open decisions
-
-### 1. `mirror` with no arguments
-
-| Option | Trade-off |
-|---|---|
-| a. Opens the terminal UI when stdin and stdout are terminals; otherwise prints the usage and exits with 2 | the shortest way in for an operator. A person who types `mirror` for the usage gets a full screen and leaves it with `q`. Scripts see no change: they have no terminal. |
-| b. Always prints the usage and exits with 2; the terminal UI is only `mirror tui` | one behavior everywhere, as most command line programs do. One more word to type. |
-
-Recommendation: a. The terminal UI only reads until a key acts, so opening it by mistake changes nothing.
-
-### 2. The operating system user on Windows
-
-| Option | Trade-off |
-|---|---|
-| a. Ask the socket for the process id of the peer, then read the account from the token of that process | the same entry as on Linux. No page of the official Winsock documentation that was checked describes such a call, and reading the token of a process of another account needs a right the service account may not have. Between the connect and the lookup the process can end and its id be reused. |
-| b. A named pipe in place of the Unix domain socket on Windows. The server learns the client account from the pipe ([ImpersonateNamedPipeClient](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-impersonatenamedpipeclient)), and the pipe has its own ACL. | documented and exact. The service account needs the privilege `SeImpersonatePrivilege` (same page). A second transport for one system, and a change of [decision 0034](../decisions/0034-local-socket-for-commands.md), which needs a new record. |
-| c. No account on Windows: the entry says `host` and the ACL of the folder is the only record of who could call | no extra code. After an incident the audit log cannot say which operator acted. |
-
-Recommendation: test a on Windows 10 1803 and on a current Windows before code. If it does not give the account
-reliably, b, with a new record. c only as the state until then.
-
-### 3. Who may run reading commands
-
-| Option | Trade-off |
-|---|---|
-| a. Only the members of the group, as for every other call | one rule, one folder. The state of the service (addresses, versions, alerts, the cluster) stays with the operators. |
-| b. Any local account for status calls, through a second socket that is open to all | an account on a shared host can watch mirror. A second socket, and a second set of rights to check at the start. It tells an attacker on the host which version runs and when a node is out. |
-
-Recommendation: a.
-
-### 4. Characters on the screen
-
-| Option | Trade-off |
-|---|---|
-| a. ASCII only: `-` for rules, `#` and `.` for bars, `x` and `!` as signs | works with every font, every code page, and every remote shell; the snapshots equal the mockups. Looks plainer. |
-| b. Line and block characters of Unicode when the locale says UTF-8, ASCII otherwise | finer bars and rules. Two forms of every page to test, and a wrong locale gives broken lines over a remote shell. |
-
-Recommendation: a.
-
-### 5. Backups on a schedule
-
-mirror writes a backup before a migration ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md))
-and when `mirror backup create` runs. The status page shows the age of the newest backup.
-
-| Option | Trade-off |
-|---|---|
-| a. The operating system runs `mirror backup create` on a schedule, as it runs `mirror update` for unattended updates ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | no timer in mirror; the installer can write the schedule. A host without it has no backups but the ones before migrations. |
-| b. A setting in mirror, such as a time of day and a number of copies to keep | one place for the schedule, visible in `mirror config show`. One more job in the service, and the number of copies needs disk next to the database. |
-
-Recommendation: a, with an alert when the newest backup is older than a set age (issue #109).

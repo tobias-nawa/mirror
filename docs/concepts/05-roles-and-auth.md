@@ -32,8 +32,9 @@ Planned design: none of this is built yet. Which numbers are settings is in
 - An operator of the host acts through the local socket
   ([decision 0034](../decisions/0034-local-socket-for-commands.md)). The socket carries the same calls as the admin
   API, and also what no token can do: users, tokens, login settings, the first admin. No role is checked: whoever
-  may open the folder of the socket, the service user and the members of one named group, is trusted like the host.
-  The audit log entry names the operating system user where the system reports it. Operation on the host is defined
+  may open the socket, the service user and the members of one named group, is trusted like the host. The audit log
+  entry names the operating system account of the caller, which the kernel reports
+  ([decision 0047](../decisions/0047-local-socket-names-the-caller-from-the-kernel.md)). Operation on the host is defined
   in [operation on the host](11-host-operation.md).
 - A single node is a cluster of one. With several nodes, "from the next request" and "at once" on this page hold on
   each node once it applied the change. That bound, and the counts that are state of one node (last use of a token,
