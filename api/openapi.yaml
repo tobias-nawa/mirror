@@ -3220,6 +3220,7 @@ components:
         - "upstream-unavailable"
         - "size-limit"
         - "download-mismatch"
+        - "download-invalid"
         - "blob-damaged"
         - "quarantined"
         - "storage-full"

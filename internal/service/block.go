@@ -40,7 +40,7 @@ func (r *request) blocked(ctx context.Context, s subject, d policy.Decision, not
 	}
 	if d.Alert {
 		// TODO(#109): the alert hash-mismatch with the expected and the received hash, in the database.
-		r.c.logger.Warn("alert: a file differs from its hash record", "alert", string(d.Code), "mirror", r.m.name,
+		r.c.logger.Error("alert: a file differs from its hash record", "alert", string(d.Code), "mirror", r.m.name,
 			"package", logText(s.pkg), "version", logText(s.version), "file", logText(s.file))
 	}
 	if d.Code != codeFileHostRefused {
