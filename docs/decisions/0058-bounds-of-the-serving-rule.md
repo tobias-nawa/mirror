@@ -19,6 +19,8 @@ Alternatives considered:
   without a block or with a revoked token, for as long as the age.
 - The factor of the leader's wait as a setting. An operator could lower it, and the leader would then report a change
   in force while a cut-off node still decides without it.
+- The wait from the ages of the confirmations sent before the commit. It misses an answer sent after the commit to a
+  question received before it, and questions still pending, which carry the age of an earlier index.
 - The wait counted from the last question of each node. It misses questions that the leader received and answered
   later, and confirmations given before the age was lowered.
 - The age measured on the monotonic clock of Go alone. It stops while the machine is asleep on Linux and macOS
@@ -32,8 +34,8 @@ Alternatives considered:
 ## Decision
 
 Decision: the confirmation age is at least 4 times the election timeout plus 1 second and at most 30 seconds, each
-confirmation carries its age, the leader's wait is 1.25 times the largest age that an outstanding confirmation carries,
-counted from the commit, the age is the largest of three clocks, and a node whose wall clock differs from the median of
+confirmation carries its age, the leader's wait is 1.25 times the highest age in force at any index of the 37.5 seconds
+before the commit, counted from the commit, the age is the largest of three clocks, and a node whose wall clock differs from the median of
 the voting nodes by more than 10 seconds stops serving, because each of these bounds the
 time in which a node decides with old state or another time, and no setting may widen them past what the model check
 covers.
@@ -47,16 +49,19 @@ covers.
 - A confirmation names the commit index the leader had when it received the question and carries the age in force at
   that index. The node serves with that age. It drops an answer that arrives when its question is already as old as
   the carried age, so a late answer shortens the time the node serves and never lengthens it.
-- The leader reports command i in force on every node when each serving node applied it, or when 1.25 times the
-  largest age that it sent with an index below i during the 37.5 seconds before the commit of i has passed since that
-  commit. A leader elected less than 37.5 seconds ago assumes 30 seconds. The factor is fixed and covers clocks that
+- The leader reports command i in force on every node when each serving node applied it, or when 1.25 times the wait
+  age has passed since the commit of i. The wait age is the highest age in force at any index from the last one
+  committed 37.5 seconds before the commit of i up to i-1. It covers confirmations sent before the commit, answers
+  sent after it, and questions still pending, since each of them carries the age of an index below i. Example: the
+  age rises from 5 to 30 seconds at index j, a question arrives at j, i commits, and the answer goes out after the
+  commit with 30 seconds; the wait age is 30 seconds, not 5. A leader elected less than 37.5 seconds ago assumes 30 seconds. The factor is fixed and covers clocks that
   run at rates up to 25% apart.
 - The age is the largest elapsed time on the monotonic clock of Go, the wall clock, and a clock that counts sleep:
   `CLOCK_BOOTTIME` on Linux, `CLOCK_MONOTONIC` on macOS
   ([`clock_gettime(3)`](https://github.com/apple-oss-distributions/Libc/blob/main/gen/clock_gettime.3)), and
-  [`QueryInterruptTime`](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-queryinterrupttime)
-  on Windows; only the unbiased interrupt time leaves out sleep and hibernation
-  ([interrupt time](https://learn.microsoft.com/en-us/windows/win32/sysinfo/interrupt-time)).
+  `GetTickCount64` on Windows, which Microsoft names for elapsed time that includes sleep and hibernation
+  ([interrupt time](https://learn.microsoft.com/en-us/windows/win32/sysinfo/interrupt-time)). Its steps of 10 to 16
+  milliseconds are small against an age of seconds.
 - Every answer to a heartbeat carries the wall clock time of the node. With 3 or more voting nodes the reference is
   the median of the wall clocks of the voting nodes; with fewer, the leader's clock, and `clock-skew` says that no
   majority can check it. The leader sends its time and its own difference to the reference in every confirmation.

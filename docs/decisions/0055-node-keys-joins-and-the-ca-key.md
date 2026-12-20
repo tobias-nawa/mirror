@@ -54,6 +54,8 @@ Certificates:
 - The names of each node are agreed state. The approval of the join sets them, and a command on the host or an admin
   in the admin web UI changes them. The leader signs only for a member and only `cluster.name` and its agreed names,
   and writes every certificate it signs to the audit log.
+- Node certificates start 1 hour before they are signed, as every certificate of `internal/certs` does: more than the
+  20 seconds two nodes may differ, so a node whose clock is behind still connects and sees `clock-skew`.
 - A node receives the CA key from the leader inside the TLS of the cluster port when it gets a vote, and deletes its
   file when it loses the vote. Serve-only nodes never hold it. A new node deletes the CA that it created at its first
   start when it joins.
@@ -73,8 +75,10 @@ First sights:
   the source `first-download` ([decision 0042](0042-go-checksum-database.md)) the leader downloads the file. Two
   publish times up to 1 hour apart are agreed as the later one, the longer cooldown. Another hash, or publish times
   more than 1 hour apart, refuse the command and raise `first-sight-mismatch`.
-- The leader checks before it appends, off the path of the commit, and checks at most 10 proposals per second from
-  each node. Further proposals wait at the node that made them.
+- The leader checks before it appends, off the path of the commit, and checks at most 10 proposals and 100 MiB of
+  downloads per second from each node; `cache.max_artifact_size` bounds each download. Further proposals wait at the
+  node that made them, in a queue of at most 1000. A full queue, or a wait of 10 seconds, ends the pull with 503 and
+  the reason code `first-sight-busy`.
 - A node serves a file copied from a peer only after it checked it against the hash record and against upstream
   metadata that it fetched itself.
 

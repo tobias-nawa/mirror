@@ -139,6 +139,9 @@ when no standby has caught up, or when the node answered within the last electio
 - The CA key lives on the voting nodes, and on every full node while fewer than three nodes vote. The leader always
   holds it. A node receives the key from the leader inside the TLS of the cluster port when it gets a vote, and
   deletes its file when it loses the vote.
+- Node certificates and server certificates start 1 hour before they are signed, as `internal/certs` dates every
+  certificate back. That is far more than the 20 seconds two nodes may differ, so a node whose clock is behind still
+  connects, and learns of its difference from `clock-skew` and not from a failed handshake.
 - A node without the key gets its node certificate and its server certificate from the leader. The server key lives
   only in memory, so the node asks again at every start and before each renewal (`internal/certs`: 30 days, renewed
   after two thirds). The leader signs only for a member, only agreed names, and writes every certificate it signs to
@@ -193,8 +196,11 @@ or the publish time to the leader as a command.
 - A different hash, or publish times more than 1 hour apart, refuses the command and raises `first-sight-mismatch`.
   The file is not served.
 - The leader checks first and appends after, off the path of the commit: the log never waits for a fetch. It checks at
-  most 10 proposals per second from each node. Further proposals wait at the node that made them, and its pull waits
-  with them, so a member that was taken over cannot make the leader fetch without limit.
+  most 10 proposals and 100 MiB of downloads per second from each node; a download is also bounded by
+  `cache.max_artifact_size`. Further proposals wait at the node that made them, in a queue of at most 1000, and the
+  pull waits with them. A proposal that finds the queue full, or is not checked within 10 seconds, ends the pull with
+  503, `Retry-After: 10`, and the planned reason code `first-sight-busy`. A member that was taken over cannot make
+  the leader fetch without limit, and an honest node with an empty cache waits instead of failing.
 - The leader puts the records that arrive during one disk write into one entry. Applying the command stores the
   value, or keeps the stored one when another node was first.
 - The node then compares: a different hash blocks with `hash-mismatch`. The file leaves the node only after the record
@@ -234,9 +240,9 @@ or the publish time to the leader as a command.
   `CLOCK_BOOTTIME` on Linux ([`clock_gettime(2)`](https://man7.org/linux/man-pages/man2/clock_gettime.2.html)),
   `CLOCK_MONOTONIC` on macOS, which continues while the system is asleep
   ([`clock_gettime(3)`](https://github.com/apple-oss-distributions/Libc/blob/main/gen/clock_gettime.3)), and
-  [`QueryInterruptTime`](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-queryinterrupttime)
-  on Windows. Only the unbiased interrupt time leaves out sleep and hibernation
-  ([interrupt time](https://learn.microsoft.com/en-us/windows/win32/sysinfo/interrupt-time)).
+  `GetTickCount64` on Windows, which Microsoft names for elapsed time that includes sleep and hibernation
+  ([interrupt time](https://learn.microsoft.com/en-us/windows/win32/sysinfo/interrupt-time)). Its steps of 10 to 16
+  milliseconds are small against an age of seconds.
 - A node drops an answer that arrives when its question is already as old as the age the answer carries. A late
   answer therefore shortens the time the node may serve and never lengthens it: whatever the delay, a node serves
   with a confirmation for at most the carried age after it sent the question, and the leader received that question
@@ -266,15 +272,18 @@ or the publish time to the leader as a command.
 ### When a change is in force on every node
 
 The leader reports command i as in force on every node when each node that serves reported that it applied i, or when
-1.25 times the largest age that an outstanding confirmation carries has passed on the leader's clock since i was
-committed ([decision 0058](../decisions/0058-bounds-of-the-serving-rule.md)).
+1.25 times the wait age has passed on the leader's clock since i was committed
+([decision 0058](../decisions/0058-bounds-of-the-serving-rule.md)). The wait age is the highest
+`cluster.confirmation_age` in force at any index from the last one committed 37.5 seconds before the commit of i up to
+i-1; 37.5 seconds is 1.25 times the largest age, 30 seconds.
 
-- An outstanding confirmation names an index below i. It answers a question that the leader received before the
-  commit, also when it answered after it, so the node that holds it stops serving within its carried age after the
-  commit.
-- The leader knows the age that each of its confirmations carried. The largest one is the highest age it sent with an
-  index below i during the 37.5 seconds before the commit, 1.25 times 30 seconds. A lowered age therefore counts only
-  once no confirmation with the old one can be in use.
+- A confirmation without i names an index below i. It answers a question that the leader received before the commit,
+  and it carries the age in force at that index, whether the leader sent it before the commit, sends it after the
+  commit, or still has the question pending. The wait age covers all three, because it takes every index below i into
+  account, not only the answers sent so far.
+- A question that the leader received more than 37.5 seconds before the commit ends its serving time before the
+  commit, so older indexes do not count. A lowered age therefore counts only once no confirmation with the old one can
+  be in use.
 - A leader elected less than 1.25 times 30 seconds ago assumes 30 seconds, the highest value allowed, because it does
   not know what its predecessor answered.
 - The factor is fixed and covers clocks that run at rates up to 25% apart.
@@ -289,6 +298,20 @@ committed ([decision 0058](../decisions/0058-bounds-of-the-serving-rule.md)).
 ```
 
 Until then the screens show `in force on 2 of 3 nodes, mirror-3 stops by 12:00:06.290 at the latest`.
+
+A raised age at the same time, with the answer sent after the commit:
+
+```text
+12:00:00.000  index j commits: cluster.confirmation_age goes from 5 s to 30 s
+12:00:00.010  the question of mirror-3 reaches the leader, whose commit index is j
+12:00:00.040  index i, the revocation, commits
+12:00:00.045  the leader answers the question: index j, age 30 s; then mirror-3 is cut off
+12:00:30.010  mirror-3 stops at the latest: 30 s after it sent the question, which was before 12:00:00.010
+12:00:37.540  the leader reports i in force on every node: the wait age is 30 s, the age at j, so 1.25 times 30 s
+```
+
+An age taken only from the answers sent before the commit would be 5 s and report i in force at 12:00:06.290, while
+mirror-3 still serves without it.
 
 ### Clocks
 
@@ -449,7 +472,7 @@ What a member that was taken over can and cannot do while it is not the leader:
 | forward writes with a client address of its choice | act as a user: the leader checks the session or token of every forwarded write and of every audit log search again |
 | report false session ages and keep a session alive | keep a session past `auth.max_session_age`, which the session record holds |
 | ask for a certificate | get one for a name that is not agreed, or pass as another member: the leader pins each member's public key |
-| propose many first sights | make the leader fetch more than 10 times a second for it, or hold up the log |
+| propose many first sights | make the leader fetch more than 10 times or 100 MiB a second for it, or hold up the log |
 | report a wrong wall clock | move the [reference](#clocks) while a majority of the voting nodes has a correct clock |
 
 After the removal of a node that held the CA key, the CA is rotated (`ca-rotation-needed`). Clients trust the old CA
@@ -689,6 +712,7 @@ Still to build before cluster mode:
 | A restored database never rejoins under its old node id | a restored node has forgotten its votes and commands | the downgrade steps of issue #103 |
 | The agreed tables have a digest, computed in a fixed order over plain values | nodes that differ are found, and a full copy is checked | 06 |
 | Every setting is marked agreed or node; a setting that the nodes must share is agreed | a node with its own value would break the serving rule | 07 and the reference: `[cluster]`, `[drain]`, `[background]` |
+| The reason code `first-sight-busy`, 503, joins the code table of the policy model together with its status in `internal/codes_test.go` | the test refuses a code in the table that the code does not know | [policy model](04-policy-model.md#reason-codes) |
 
 ## Tests before code
 
