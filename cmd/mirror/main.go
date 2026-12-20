@@ -50,7 +50,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		usage(stdout)
 		return exitOK
 	default:
-		fmt.Fprintf(stderr, "mirror: unknown command %q\n\n", args[0])
+		fmt.Fprintf(stderr, "mirror: unknown command \"%s\"\n\n", echoArg(args[0]))
 		usage(stderr)
 		return exitUsage
 	}

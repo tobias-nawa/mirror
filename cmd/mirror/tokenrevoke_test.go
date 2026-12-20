@@ -99,8 +99,31 @@ func TestTokenRevokeNeedsTheConfirmation(t *testing.T) {
 	}
 }
 
+// TestStdinTerminal runs revoke with stdin on the null device, a character device that is not a terminal, and on
+// a pipe: neither is asked, both need --yes.
 func TestStdinTerminal(t *testing.T) {
-	if in, _ := stdinTerminal(); in != os.Stdin {
-		t.Errorf("the answer comes from %v, want stdin", in)
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	defer pw.Close()
+	saved := os.Stdin
+	defer func() { os.Stdin = saved }()
+	for _, f := range []*os.File{null, pr} {
+		os.Stdin = f
+		if in, terminal := stdinTerminal(); in != f || terminal {
+			t.Errorf("%s: terminal %v", f.Name(), terminal)
+		}
+		code, _, errOut := cli("token", "revoke", "0123456789abcdef", "--config", "unused.toml")
+		if code != exitFail || !strings.Contains(errOut, "no terminal to ask; pass --yes") ||
+			strings.Contains(errOut, "Revoke token") {
+			t.Errorf("%s: revoke = %d, %q", f.Name(), code, errOut)
+		}
 	}
 }

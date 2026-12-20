@@ -107,8 +107,8 @@ func checkTokenID(id string) *hostcall.Error {
 		ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 	}
 	if !ok {
-		return invalid(fmt.Sprintf("%q is not a token id: an id has 16 digits 0-9 and a-f, as mirror token list "+
-			"shows", id))
+		// The value is not repeated: it may be the secret part of a token.
+		return invalid("the token id is not valid: an id has 16 digits 0-9 and a-f, as mirror token list shows")
 	}
 	return nil
 }

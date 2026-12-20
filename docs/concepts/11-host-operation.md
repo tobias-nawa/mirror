@@ -398,7 +398,11 @@ host, which may create, list, rotate, and revoke machine tokens and list and rev
 - A mirror that does not exist, an unknown scope, a scope that no token may hold, and a name that breaks the rules of
   `docs/concepts/05-roles-and-auth.md` are refused with exit code 1 and the value in the message. A lifetime is
   named in the form of the config file, such as `400d` or `30h`.
-- A revocation destroys a credential, so the server refuses `token.revoke` without `"confirmed": true`.
+- A revocation destroys a credential, so the server refuses `token.revoke` without `"confirmed": true`. Only a
+  terminal is asked; the null device and a pipe are not terminals.
+- An argument that may be a token (`mirror_pull_`, `mirror_api_`, or 32 hex digits in a row, as in the secret of a
+  token) is refused with exit code 1 before anything else, and no message repeats it. A wrong token id and a wrong
+  value of a switch such as `--yes` are not repeated either.
 - The token is written once, to stdout, and never to stderr, the log, or the audit log. stdout that is a terminal
   gets the token and a line break; a pipe gets the same.
 

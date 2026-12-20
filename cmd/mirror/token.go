@@ -38,7 +38,7 @@ func runToken(args []string, stdout, stderr io.Writer) int {
 		tokenUsage(stdout)
 		return exitOK
 	}
-	fmt.Fprintf(stderr, "mirror: unknown command \"token %s\"\n\n", printable(args[0]))
+	fmt.Fprintf(stderr, "mirror: unknown command \"token %s\"\n\n", echoArg(args[0]))
 	tokenUsage(stderr)
 	return exitUsage
 }
@@ -139,6 +139,9 @@ func tokenIDCommand(name string, set *flag.FlagSet, path *string, args []string,
 // tokenParse parses the flags and returns the exit code when the command ends here, or -1. The flag package has
 // printed the reason of a wrong flag.
 func tokenParse(set *flag.FlagSet, args []string) int {
+	if code := checkFlagArgs(set, args); code >= 0 {
+		return code
+	}
 	switch err := set.Parse(args); {
 	case errors.Is(err, flag.ErrHelp):
 		return exitOK

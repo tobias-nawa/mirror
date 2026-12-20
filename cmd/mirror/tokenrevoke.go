@@ -19,11 +19,9 @@ import (
 // stand in for the terminal.
 var answerIn = stdinTerminal
 
-// stdinTerminal is stdin and whether it is a terminal. /dev/null is a character device as well; it answers nothing,
-// which cancels.
+// stdinTerminal is stdin and whether it is a terminal.
 func stdinTerminal() (io.Reader, bool) {
-	info, err := os.Stdin.Stat()
-	return os.Stdin, err == nil && info.Mode()&os.ModeCharDevice != 0
+	return os.Stdin, isTerminal(os.Stdin)
 }
 
 // tokenRevoke revokes a token. A revocation destroys a credential, so it runs only after y to the question on a
