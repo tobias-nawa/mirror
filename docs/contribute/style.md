@@ -67,7 +67,7 @@ Text on a screen follows the same rules and a few more:
   as a bare label on detail pages and in forms, never in lists.
 - Explanations of terms go on a help page, not on the main screen.
 - No hints, nags, or status the user did not ask for. A running job or an update gets one line.
-- Use short keywords, never a cut-off sentence: "blocked: too new, age 2 days, cooldown 3 days".
+- Use short keywords, never a cut-off sentence: "blocked: too new, age 2 d 6 h, cooldown 3 d".
 - Write the English text first. Every other language follows the next section.
 
 ## Screen text in every language
@@ -121,9 +121,10 @@ The word has two meanings, and each language keeps them apart the same way on ev
 - An English term is a German noun: capitalized (`Token`, `Hash`, `Cooldown`, `Upstream`), and joined to a German
   word with a hyphen so the English part stays readable. The product name stays lower case: `mirror`.
 - Use the term of the table below for each term of [the overview](../concepts/01-overview.md#terms). A new term on a
-  screen adds its row in the pull request that adds the text. Until the gates allow letters outside ASCII
-  ([the languages concept](../concepts/13-languages.md#characters-outside-ascii)), this page writes an umlaut as an
-  HTML entity, such as `&auml;`, which the page shows as the letter.
+  screen adds its row in the pull request that adds the text. This page is ASCII like every Markdown file, so it
+  writes an umlaut as an HTML entity, such as `&auml;`, which the page shows as the letter. Letters outside ASCII
+  belong only in the `<target>` lines of a translation file
+  ([the languages concept](../concepts/13-languages.md#characters-outside-ascii)).
 
 | English | German |
 |---|---|
@@ -140,7 +141,8 @@ The word has two meanings, and each language keeps them apart the same way on ev
 | served, blocked (`status.serve`, `status.block`) | ausgeliefert, gesperrt |
 | block (button) | Sperren |
 | reason, reason code | Grund, Code |
-| allow entry, deny entry | Freigabe, Sperre |
+| allow entry, deny entry | Zulassung, Sperre |
+| release of a version reported as malware, release (button) | Freigabe, Freigeben |
 | exemption, exemption request | Ausnahme, Ausnahmeantrag |
 | feed | Feed |
 | quarantine | Quarant&auml;ne |
@@ -161,7 +163,7 @@ The word has two meanings, and each language keeps them apart the same way on ev
 | audit log | Audit-Log |
 | alert | Alarm |
 | dry run | Probelauf |
-| language, browser | Sprache, Browser |
+| language; the menu entry that follows the browser (`browser`) | Sprache; `Browser` |
 | save, cancel | Speichern, Abbrechen |
 - Numbers, dates, and sizes come from placeholders, with the decimal comma that the code sets. A translator writes no
   number into a text.

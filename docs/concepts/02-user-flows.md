@@ -211,7 +211,7 @@ serves its wheel from 2025-06-12T16:43:05Z.
    of this version on the user web UI. Without that setting it has no link. Whether a client prints the text is
    decided per package type (`docs/concepts/04-policy-model.md`).
 3. The developer opens `blocked-page` on the user web UI, through the link or `package-detail`, after `login`. It
-   shows "blocked: too new, age 2 days, cooldown 3 days", the code `cooldown-active`, the publish time, and the time
+   shows "blocked: too new, age 2 d 1 h, cooldown 3 d", the code `cooldown-active`, the publish time, and the time
    the block ends. Waiting until then needs no action.
 4. The developer chooses "Ask for an exemption" and gives a reason, here "fixes CVE-2024-47081". This creates an
    exemption request: a recorded ask that lets nothing through. The version stays blocked. The developer sees the

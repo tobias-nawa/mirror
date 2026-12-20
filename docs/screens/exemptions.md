@@ -53,7 +53,7 @@ Exemptions > Ask
 Mirror     [npm-main     v]
 Package    [next_______________]
 Version    [16.5.2_____]
-Block      cooldown-active   too new, age 2 days, cooldown 3 days   ends 2026-12-18 18:55 UTC
+Block      cooldown-active   too new, age 2 d 16 h, cooldown 3 d    ends 2026-12-18 18:55 UTC
 Reason     [needed for the release of 2026-12-19__________________________________]
 
 [ Ask ]   [ Cancel ]
@@ -110,7 +110,7 @@ Exemptions > npm-main next 16.5.2
 
 Asked by     carol   2026-12-18 11:20 UTC
 Reason       "needed for the release of 2026-12-19"
-Block        cooldown-active   too new, age 2 days, cooldown 3 days
+Block        cooldown-active   too new, age 2 d 16 h, cooldown 3 d
 Published    2026-12-15 18:55 UTC
 Cooldown     3 days   ends 2026-12-18 18:55 UTC
 Feed         not listed   read 2026-12-18 11:00 UTC

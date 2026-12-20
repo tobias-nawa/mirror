@@ -23,20 +23,24 @@ Decision: a user's language choice is the column `language` of the user record, 
 follows the person to every browser and to both web UIs, every change is a command with an audit log entry, and mirror
 sets no cookie beyond the session cookies.
 
-- The column is `language TEXT NOT NULL DEFAULT 'browser' CHECK (language IN ('browser', 'en', 'de'))`. The operation
-  accepts and stores exactly these values: lower case, no region subtag.
+- The column is `language TEXT REFERENCES user_languages (tag)`; `NULL` means `browser`, the default. The table
+  `user_languages` holds one row per language and works like `audit_kinds`: a row is inserted once and never changed
+  or deleted. A new language is one `INSERT`, with no rebuild of the user table. A nullable column with a foreign
+  key can be added with `ALTER TABLE ... ADD COLUMN`; one with a default other than `NULL` cannot while foreign keys
+  are on ([SQLite, ALTER TABLE](https://www.sqlite.org/lang_altertable.html#alter_table_add_column)).
+- The operation accepts exactly `browser`, `en`, and `de`: lower case, no region subtag.
 - A user sets their own value on either web UI, with no permission of its own, like their own password. No user sets
   it for another user. The operation is in `service/user`; both web UIs call it through `POST /account/language`.
 - A change writes the audit log entry of its own kind, `user.language`, with the old and the new value. A kind of its
   own lets a reader of the audit log filter out language changes from the changes of roles and accounts.
 - Before the login, and while the value is `browser`, the header decides. A stored value that the code does not
-  accept counts as `browser`; with the check on the column this happens only after a downgrade to a release that no
-  longer has the language.
+  accept counts as `browser`. The foreign key keeps such a value out, and a binary older than its database does not
+  start ([decision 0030](0030-migrations-at-start-after-a-backup.md)), so this read is defense in depth.
 
 ## Consequences
 
-- One migration with the web UIs adds the column and the audit log kind `user.language`. A new language adds its tag
-  to the check of the column with a migration.
+- One migration with the web UIs adds the table `user_languages` with `en` and `de`, the column, and the audit log
+  kind `user.language`. A new language adds its row with one `INSERT` in a new migration.
 - The login page and the setup wizard follow the header only; a user's choice shows from the first page after the
   login.
 - The terminal UI does not read the field: it takes its language from the environment of the operator (issue #111).

@@ -51,10 +51,11 @@ A unit of the source file:
 </unit>
 ```
 
-The text holds no unit. `age` and `cooldown` are durations that the caller renders with the plural key `unit.days`,
-so the page shows `too new, age 1 day, cooldown 3 days` and `too new, age 2 days, cooldown 3 days` with one text.
-The age is in whole days, rounded down. In German the target is
-`zu neu, Alter <ph id="age"/>, Cooldown <ph id="cooldown"/>`, which needs no case ending on the values.
+The text holds no unit. `age` and `cooldown` are durations that the caller renders in the short form
+([Dates, times, numbers, and sizes](#dates-times-numbers-and-sizes)), so one text gives
+`too new, age 1 d 6 h, cooldown 3 d` and, for a cooldown of `"12h"`, `too new, age 5 h 20 min, cooldown 12 h`.
+In German the target is `zu neu, Alter <ph id="age"/>, Cooldown <ph id="cooldown"/>`, which needs no case ending on
+the values.
 
 In a target file the same unit has the same `<source>` and a `<target>` after it. When the English text changes, the
 pull request copies the new `<source>` into every target file and translates the `<target>` again. A target file whose
@@ -72,7 +73,7 @@ bytes, with an optional plural suffix `:one` or `:other`. Every key is unique in
 | `<screen>.` | the text of one screen, named like its file in `docs/screens/` | `login.password`, `setup-wizard.code` |
 | `reason.` | the sentence for a reason code or an error code of [the policy model](04-policy-model.md#reason-codes) | `reason.cooldown-active` |
 | `status.` | the status word of a decision, one key per action of the policy: `serve` and `block` | `status.block` (`blocked`) |
-| `unit.` | units and durations, as plurals | `unit.days` |
+| `unit.` | units and durations: plurals and the short duration forms | `unit.days`, `unit.age` |
 
 - The rest of a key names the purpose of the text, not its English words: `login.submit`, not `login.log-in-now`.
   A new English wording keeps the key.
@@ -102,11 +103,13 @@ Translation tools show a `<ph>` as a protected code that a translator can move b
 - A text is plain text, and so is a value. `html/template` escapes both where the page puts them. A text holds no
   markup: a link or a code stands next to a sentence, not inside it.
 - Values from outside mirror, such as a package name or a reason that a user typed, go into a placeholder unchanged.
-  They passed `safetext` where they entered: the audit log refuses a package name, version, file name, or reason
-  with a control or format character, which includes the bidi controls, and a request whose audit log entry cannot
-  be written is refused ([architecture](06-architecture.md#packages)).
-- On a web page the template function escapes the text and each value on its own, and puts each value from outside
-  mirror in a
+  Text that a user typed, and every name and version in an audit log entry, passed `safetext`: it refuses a control
+  or format character, which includes the bidi controls, and a request whose audit log entry cannot be written is
+  refused ([architecture](06-architecture.md#packages)). A name or version that comes only from package metadata,
+  such as a version in the version list of a package, passed the character rules of the adapter of its package type
+  instead.
+- On a web page the template function escapes the text and each value on its own, and puts every value from outside
+  mirror, whichever check it passed, in a
   [`<bdi>` element](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-bdi-element), so a letter
   written right to left, which `safetext` allows, cannot reorder the text around it. The terminal UI removes control
   sequences from such values before it draws ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)).
@@ -154,13 +157,17 @@ defines it.
 The choice is kept in the user record, in the agreed state
 ([decision 0067](../decisions/0067-language-choice-in-the-user-record.md)).
 
-- The column is `language TEXT NOT NULL DEFAULT 'browser' CHECK (language IN ('browser', 'en', 'de'))`, added by a
-  migration with the web UIs (planned). The operation accepts and stores exactly these values: lower case, no region
-  subtag such as `de-AT`. A new language adds its tag to the check in the same pull request.
+- The column is `language TEXT REFERENCES user_languages (tag)`, added by a migration with the web UIs (planned).
+  `NULL` means `browser`, the default. The table `user_languages` holds one row per language, `en` and `de`, and works
+  like `audit_kinds`: a row is inserted once and never changed or deleted. A new language is one `INSERT` in a new
+  migration, with no rebuild of the user table.
+- The operation accepts exactly `browser`, `en`, and `de`: lower case, no region subtag such as `de-AT`. It stores
+  `browser` as `NULL`.
 - A user sets it in the menu under the user name on either web UI ([the frame of every screen](../screens/README.md)).
   It applies to the pages of both web UIs, on every browser where the user logs in.
-- The menu shows each language by its own name, in every UI language: `browser`, `English`, `Deutsch`. A reader who
-  cannot read the current language still finds their own.
+- The menu shows first the entry that follows the browser, in the UI language (`browser`, German `Browser`, key
+  `common.menu.language-browser`), then each language by its own name, in every UI language: `English`, `Deutsch`.
+  A reader who cannot read the current language still finds their own.
 - It belongs to the user's own account, like the password: it needs no permission, and no user sets it for another
   user ([roles and permissions](05-roles-and-auth.md#roles-and-permissions)). It is not a setting, so the user web UI
   may change it.
@@ -176,14 +183,14 @@ The form in the menu sends:
 |---|---|
 | Request | `POST /account/language` on the port of the page, with the session cookie of that port and the checks of [roles and authentication](05-roles-and-auth.md#sessions) against requests from other sites |
 | Fields | `language`: `browser`, `en`, or `de`; `back`: the path of the page the form is on |
-| Success | `303 See Other` to `back`, in the new language. `back` is used only when it starts with one `/`, has no second `/` or `\` after it, and is at most 2048 bytes; any other value leads to `/` |
+| Success | `303 See Other` to `back`, in the new language. `back` is a local path: its first byte is `/`; its second byte, if any, is neither `/` nor `\`; it has no `\` anywhere, no byte below 0x20 and no 0x7F; it has at most 512 bytes. A nested path such as `/packages/npm-main/next` passes. Any other value leads to the start page of that web UI, `/` |
 | Unknown value | `400`, the page again with `! not saved: unknown language. Choose one from the menu.` (key `common.language-unknown`); nothing is written |
 | No quorum, audit log not writable | `503`, the page again with the code and the sentence of `reason.no-quorum` or `reason.audit-unavailable`, the messages of every other change; nothing is written |
 | No session | the login page, as for every route after the login |
 
 The stored value is read with `ParseTag`. A value it does not accept counts as `browser`, and the page follows the
-header. With the check on the column this happens only after a downgrade to a release that no longer has the
-language; the page then stays readable and the next choice of the user replaces the value.
+header. The foreign key keeps such a value out of the database, and a binary older than its database does not start
+([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)), so this read is defense in depth.
 
 ## What is not translated
 
@@ -203,7 +210,7 @@ to the client message, the audit log, and the API, which all carry the same code
 
 ```text
   left-pad  1.3.0   blocked  cooldown-active
-                             too new, age 2 days, cooldown 3 days
+                             too new, age 2 d 6 h, cooldown 3 d
 ```
 
 ## Checks
@@ -246,8 +253,8 @@ mirror uses no locale database: the CLDR data comes with a module outside the st
 | Whole number | `12,345` | `12.345` | `strconv.FormatInt`, then a group mark every three digits from 1,000 up |
 | Decimal number | `1.5` | `1,5` | the decimal mark of the language |
 | Size | `999 B`, `1.5 GB`, `15.2 GB`, `152 GB` | `1,5 GB` | powers of 1000 (`B`, `kB`, `MB`, `GB`, `TB`); one decimal digit below 100, none from 100 up; rounded half up with integers; see the rounding rule below |
-| Duration | `1 day`, `3 days` | `1 Tag`, `3 Tage` | the plural key `unit.days`; a plural key per unit |
-| Short duration, such as the age of a version in a list | `1 d 6 h` | the same | the key `unit.age`; whole days and whole hours, rounded down. `d` and `h` are the symbols for day and hour of the [SI brochure](https://www.bipm.org/en/publications/si-brochure), table 8, and the same in both languages |
+| Duration of whole days, as a label | `1 day`, `3 days` | `1 Tag`, `3 Tage` | the plural key `unit.days` |
+| Short duration: an age, and a duration inside a text | `3 d`, `1 d 6 h`, `12 h`, `5 h 20 min`, `45 min` | the same | the two largest units from days, hours, and minutes, rounded down; a smaller part that is 0 is left out. Keys: `unit.age` (`<days> d <hours> h`), `unit.age-d`, `unit.age-h-min`, `unit.age-h`, `unit.age-min`. `d`, `h`, and `min` are the symbols of the [SI brochure](https://www.bipm.org/en/publications/si-brochure), table 8, and the same in both languages |
 
 - Every time on a page is UTC, in every language. The audit log, the client messages, the APIs, and the config file
   use UTC, so a time on a page names the same moment as the audit log entry of the same event, and a time copied into
@@ -266,6 +273,9 @@ mirror uses no locale database: the CLDR data comes with a module outside the st
   [`<time>` element](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-time-element) whose
   `datetime` attribute holds the full time in [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) form, the same in
   every language.
+- A duration that is not whole days, such as a cooldown of `"36h"` or `"12h"`, uses the short form everywhere, so a
+  cooldown of 12 hours never shows as `0 days`. A text never holds the unit of a duration: `reason.cooldown-active`
+  and `reason.feed-unavailable` take short durations.
 - A number goes into a text through a placeholder. A translator never writes a number or a unit of a value into the
   text.
 - Month and day names are not used: the standard library has them in English only.
@@ -304,7 +314,7 @@ and every file stays ASCII.
    too, or one written right to left needs code first
    ([decision 0068](../decisions/0068-each-language-is-a-row-of-code.md)).
 3. Add the language in `internal/i18n`: a `Tag`, its BCP 47 name, its own name for the language menu, its plural
-   rule, and its row of formats. Add its tag to the check of the column `language` with a migration.
+   rule, and its row of formats. Add its tag to the table `user_languages` with one `INSERT` in a new migration.
 4. Copy `en.xlf` to `<tag>.xlf`, add `trgLang="<tag>"`, and add a `<target>` to every unit.
 5. Add a section for the language to [the style guide](../contribute/style.md#screen-text-in-every-language).
 6. Update the pages that name the languages: this page and `docs/concepts/02-user-flows.md`.
@@ -322,7 +332,7 @@ and every file stays ASCII.
 | Key prefixes | the syntax only | the prefixes above, checked by the same test, with a key `reason.<code>` for every code and `status.<action>` for every action |
 | Languages | `English` and `German` are constants; `trgLang` accepts `de` only | one row per language with tag, plural rule, and formats ([decision 0068](../decisions/0068-each-language-is-a-row-of-code.md)) |
 | Plurals | `one` and `other`, the English and German rule | other categories with a new language that needs them |
-| Language choice | `Match` for the header, `ParseTag` for a chosen tag | the column `language` and the audit log kind `user.language`, the operation in `service/user`, the route `POST /account/language`, `lang`, `Content-Language`, and `Vary` on every page |
+| Language choice | `Match` for the header, `ParseTag` for a chosen tag | the table `user_languages`, the column `language`, and the audit log kind `user.language`, the operation in `service/user`, the route `POST /account/language`, `lang`, `Content-Language`, and `Vary` on every page |
 | Locale names of the terminal | `ParseTag` refuses `de_DE.UTF-8` | a conversion of POSIX locale names, with the terminal UI (issue #111) |
 | Formats | none; `Plural` writes `count` as plain digits, `12345` | the table of formats above, and `count` with the group mark of the language |
 | Gates | refuse German text and non-ASCII characters everywhere | the exception above |

@@ -30,9 +30,9 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  User
 
   Version    Published              Age         Decision   Code              Until
   16.5.3     2026-12-17 05:48 UTC   1 d 6 h     blocked    cooldown-active   2026-12-20 05:48 UTC
-                                                too new, age 1 day, cooldown 3 days
+                                                too new, age 1 d 6 h, cooldown 3 d
   16.5.2     2026-12-15 18:55 UTC   2 d 17 h    blocked    cooldown-active   2026-12-18 18:55 UTC
-                                                too new, age 2 days, cooldown 3 days
+                                                too new, age 2 d 17 h, cooldown 3 d
   16.5.1     2026-12-07 13:04 UTC   10 d 22 h   served     ok
   16.5.0     2026-12-02 16:09 UTC   15 d 19 h   served     ok
   16.4.6     2026-11-09 20:33 UTC   38 d 15 h   served     ok
@@ -53,7 +53,7 @@ Mirrors  Exemptions  Tokens  Client setup
   Mirrors > npm-main > next > 16.5.2
 
   Decision        blocked   cooldown-active   until 2026-12-18 18:55:01 UTC
-                  too new, age 2 days, cooldown 3 days
+                  too new, age 2 d 17 h, cooldown 3 d
   Published       2026-12-15 18:55:01 UTC
   Feed            not listed                   read 11:00 UTC
   Install script  no
@@ -108,7 +108,7 @@ control is on the row. On the user web UI the row is the same, without the link 
 ```text
   Version    Published              Age         Decision   Code              Until
   16.5.3     2026-12-17 05:48 UTC   1 d 6 h     blocked    cooldown-active   2026-12-20 05:48 UTC
-                                                too new, age 1 day, cooldown 3 days
+                                                too new, age 1 d 6 h, cooldown 3 d
   16.5.2     2026-12-15 18:55 UTC   2 d 17 h    served     exemption         2026-12-18 18:55 UTC
                                                 owner carol: needed for the release of 2026-12-19
 ```
@@ -183,9 +183,9 @@ On the user web UI this page shows `plain-crypto-js   not requested on npm-main`
 
   Version    Published              Age         Decision   Code              Until
   16.5.3     2026-12-17 05:48 UTC   1 d 6 h     blocked    cooldown-active   2026-12-20 05:48 UTC
-                                                too new, age 1 day, cooldown 3 days
+                                                too new, age 1 d 6 h, cooldown 3 d
   16.5.2     2026-12-15 18:55 UTC   2 d 17 h    blocked    cooldown-active   2026-12-18 18:55 UTC
-                                                too new, age 2 days, cooldown 3 days
+                                                too new, age 2 d 17 h, cooldown 3 d
   16.5.1     2026-12-07 13:04 UTC   10 d 22 h   served     ok
 ```
 
