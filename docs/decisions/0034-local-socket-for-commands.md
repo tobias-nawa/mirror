@@ -42,4 +42,4 @@ change from the admin API, and no network port and no stored token is needed.
 
 ## Status
 
-Accepted.
+Accepted. On Windows the local socket is a named pipe ([decision 0047](0047-local-socket-names-the-caller-from-the-kernel.md)).
