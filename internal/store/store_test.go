@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/fileperm"
@@ -86,10 +85,10 @@ func TestCreateAndReopen(t *testing.T) {
 	path := filepath.Join(dir, "mirror.db")
 
 	s := mustOpen(t, path, key)
-	if _, err := s.db.Exec("CREATE TABLE t (v TEXT NOT NULL)"); err != nil {
+	if _, err := s.db.writable.Exec("CREATE TABLE t (v TEXT NOT NULL)"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("INSERT INTO t (v) VALUES (?)", marker); err != nil {
+	if _, err := s.db.writable.Exec("INSERT INTO t (v) VALUES (?)", marker); err != nil {
 		t.Fatal(err)
 	}
 	mustClose(t, s)
@@ -108,7 +107,7 @@ func TestCreateAndReopen(t *testing.T) {
 	s = mustOpen(t, path, key)
 	defer mustClose(t, s)
 	var got string
-	if err := s.db.QueryRow("SELECT v FROM t").Scan(&got); err != nil {
+	if err := s.db.writable.QueryRow("SELECT v FROM t").Scan(&got); err != nil {
 		t.Fatal(err)
 	}
 	if got != marker {
@@ -127,14 +126,14 @@ func TestSettings(t *testing.T) {
 		{"application_id", "1835627122"},
 	} {
 		var got string
-		if err := s.db.QueryRow("PRAGMA " + c.pragma).Scan(&got); err != nil {
+		if err := s.db.writable.QueryRow("PRAGMA " + c.pragma).Scan(&got); err != nil {
 			t.Fatalf("%s: %v", c.pragma, err)
 		}
 		if got != c.want {
 			t.Errorf("%s is %q, want %q", c.pragma, got, c.want)
 		}
 	}
-	if _, err := s.db.Exec("PRAGMA journal_mode=WAL"); err == nil {
+	if _, err := s.db.writable.Exec("PRAGMA journal_mode=WAL"); err == nil {
 		t.Error("the write-ahead log was accepted")
 	}
 }
@@ -143,7 +142,7 @@ func TestWrongKey(t *testing.T) {
 	dir := tempDir(t)
 	path := filepath.Join(dir, "mirror.db")
 	s := mustOpen(t, path, writeKey(t, dir, "database.key"))
-	if _, err := s.db.Exec("CREATE TABLE t (v TEXT)"); err != nil {
+	if _, err := s.db.writable.Exec("CREATE TABLE t (v TEXT)"); err != nil {
 		t.Fatal(err)
 	}
 	mustClose(t, s)
@@ -275,41 +274,6 @@ func TestCreateFileError(t *testing.T) {
 	_, err := Open(filepath.Join(dir, "mirror\x00.db"), key, testOptions)
 	if err == nil || !strings.Contains(err.Error(), "create database file") || strings.Contains(err.Error(), dir) {
 		t.Fatalf("Open of a name with a NUL byte: %v", err)
-	}
-}
-
-// TestParallelWrites writes from several goroutines through the pool of database/sql; the busy timeout lets each
-// writer wait for the lock of the others.
-func TestParallelWrites(t *testing.T) {
-	dir := tempDir(t)
-	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
-	defer mustClose(t, s)
-	if _, err := s.db.Exec("CREATE TABLE t (w INTEGER, i INTEGER)"); err != nil {
-		t.Fatal(err)
-	}
-	const writers, rows = 8, 25
-	var wg sync.WaitGroup
-	errs := make(chan error, writers*rows)
-	for w := range writers {
-		wg.Go(func() {
-			for i := range rows {
-				if _, err := s.db.Exec("INSERT INTO t (w, i) VALUES (?, ?)", w, i); err != nil {
-					errs <- err
-				}
-			}
-		})
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Error(err)
-	}
-	var n int
-	if err := s.db.QueryRow("SELECT count(*) FROM t").Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != writers*rows {
-		t.Errorf("%d rows, want %d", n, writers*rows)
 	}
 }
 

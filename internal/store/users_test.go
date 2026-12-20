@@ -86,13 +86,13 @@ func TestPasswordHashSealed(t *testing.T) {
 	a := createUser(t, s, localUser("alice", "admin"))
 	createUser(t, s, localUser("bob", "reader"))
 	var raw []byte
-	if err := s.db.QueryRow("SELECT password_hash FROM users WHERE id = ?", a).Scan(&raw); err != nil {
+	if err := s.db.writable.QueryRow("SELECT password_hash FROM users WHERE id = ?", a).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Contains(raw, []byte("$hash$of$alice")) {
 		t.Fatal("the password hash is stored in plain text")
 	}
-	if _, err := s.db.Exec("UPDATE users SET password_hash = ? WHERE name = 'bob'", raw); err != nil {
+	if _, err := s.db.writable.Exec("UPDATE users SET password_hash = ? WHERE name = 'bob'", raw); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.UserByName(ctx, "bob"); !errors.Is(err, ErrSealedField) {
@@ -101,7 +101,7 @@ func TestPasswordHashSealed(t *testing.T) {
 	if _, err := s.Users(ctx); !errors.Is(err, ErrSealedField) {
 		t.Errorf("Users with a copied hash: %v, want ErrSealedField", err)
 	}
-	if _, err := s.db.Exec("UPDATE users SET password_hash = x'02aa' WHERE name = 'bob'"); err != nil {
+	if _, err := s.db.writable.Exec("UPDATE users SET password_hash = x'02aa' WHERE name = 'bob'"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.UserByName(ctx, "bob"); !errors.Is(err, ErrSealedField) {
@@ -116,13 +116,13 @@ func TestPasswordHashBindsID(t *testing.T) {
 	ctx := context.Background()
 	a := createUser(t, s, localUser("alice", "admin"))
 	createUser(t, s, localUser("bob", "reader"))
-	if _, err := s.db.Exec("UPDATE users SET name = 'carol' WHERE id = ?", a); err != nil {
+	if _, err := s.db.writable.Exec("UPDATE users SET name = 'carol' WHERE id = ?", a); err != nil {
 		t.Fatal(err)
 	}
 	if u, err := s.UserByName(ctx, "carol"); err != nil || u.PasswordHash != "$hash$of$alice" {
 		t.Fatalf("a renamed user: %v", err)
 	}
-	if _, err := s.db.Exec(`UPDATE users SET name = 'alice',
+	if _, err := s.db.writable.Exec(`UPDATE users SET name = 'alice',
 		password_hash = (SELECT password_hash FROM users WHERE id = ?) WHERE name = 'bob'`, a); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestUserChanges(t *testing.T) {
 		CreatedAt: created})
 	// The break-glass admin is not counted among the enabled admins.
 	createUser(t, s, User{Name: "glass", Role: "admin", Kind: UserBreakGlass, PasswordHash: "$g", CreatedAt: created})
-	if _, err := s.db.Exec("INSERT INTO sessions VALUES (x'"+strings.Repeat("ab", 32)+"', ?, 'user', 1, 2)",
+	if _, err := s.db.writable.Exec("INSERT INTO sessions VALUES (x'"+strings.Repeat("ab", 32)+"', ?, 'user', 1, 2)",
 		id); err != nil {
 		t.Fatal(err)
 	}

@@ -196,26 +196,20 @@ func (s *Store) migrate(ctx context.Context, ms []migration, opts Options) error
 
 // apply runs one migration and records it in one transaction, so a failure leaves the database as it was.
 func (s *Store) apply(ctx context.Context, m migration, mirrorVersion string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, migrationsTable); err != nil {
-		return fmt.Errorf("create the table of migrations: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, m.sql); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO schema_migrations (version, sha256, applied_at, mirror_version) VALUES (?, ?, ?, ?)",
-		m.version, m.sum, time.Now().UnixMicro(), mirrorVersion); err != nil {
-		return fmt.Errorf("record the migration: %w", err)
-	}
-	if err := foreignKeyCheck(ctx, tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.inTx(ctx, "the migration", func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, migrationsTable); err != nil {
+			return fmt.Errorf("create the table of migrations: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, m.sql); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO schema_migrations (version, sha256, applied_at, mirror_version) VALUES (?, ?, ?, ?)",
+			m.version, m.sum, time.Now().UnixMicro(), mirrorVersion); err != nil {
+			return fmt.Errorf("record the migration: %w", err)
+		}
+		return foreignKeyCheck(ctx, tx)
+	})
 }
 
 // foreignKeyCheck fails when a row refers to a row that does not exist. SQLite checks foreign keys on each

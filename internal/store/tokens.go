@@ -193,7 +193,7 @@ func (s *Store) Token(ctx context.Context, id string) (Token, error) {
 	return readToken(ctx, s.db, id)
 }
 
-// queryer is what *sql.DB and *sql.Tx have in common for a read of several rows.
+// queryer is what the pool and *sql.Tx have in common for a read of several rows.
 type queryer interface {
 	querier
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)

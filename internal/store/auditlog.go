@@ -53,7 +53,8 @@ type AuditWriter struct {
 }
 
 // WriteAudit runs fn in one transaction and commits it when fn returns nil: for an entry that records no change of
-// agreed state, such as a served file. When fn returns an error, nothing fn wrote stays.
+// agreed state, such as a served file. When fn returns an error, nothing fn wrote stays. As in WriteAgreed, fn must
+// not call another write method of s.
 func (s *Store) WriteAudit(ctx context.Context, fn func(*AuditWriter) error) error {
 	return s.inTx(ctx, "an audit log entry", func(tx *sql.Tx) error { return fn(&AuditWriter{tx: tx}) })
 }
