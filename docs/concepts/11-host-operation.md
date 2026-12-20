@@ -158,7 +158,7 @@ The listener, in `internal/server`:
   `ConnectNamedPipe` on that instance. An owner other than the service account, or a list other than the one it set,
   closes every instance, logs the reason, and stops the local socket until the next start.
 - An instance it cannot create, or one that fails this check, stops the local socket until the next start. The log
-  line has the fixed category `local-socket` and the Windows error, and the alert `local-socket-unavailable` (warning)
+  line has the fixed category `local-socket` and the Windows error, and the alert [`local-socket-unavailable`](12-alerts-and-metrics.md#upkeep-and-capacity) (warning)
   stays raised until the next start. The ports keep serving.
 - It waits for a client with `ConnectNamedPipe` and an `OVERLAPPED` with its own event, so a stop ends the wait with
   `CancelIoEx`. `ERROR_PIPE_CONNECTED` means a client connected before the call and counts as connected. Then it hands
@@ -342,7 +342,7 @@ something write an audit log entry.
 | `mirror blocked list [--mirror <name>]` | the blocked versions with their reason codes (`docs/concepts/04-policy-model.md`) |
 | `mirror cache show [--mirror <name>]` | the use of the cache per mirror against its limits (`docs/concepts/09-storage-and-cache.md`) |
 | `mirror cache evict <mirror> <package> [<version>]` | evicts the blobs of a package or a version; the hash records stay |
-| `mirror alert list`, `mirror alert ack <id>` | the active alerts; acknowledges one |
+| `mirror alert list`, `mirror alert ack <id>... --note <text>` | the active alerts; acknowledges alerts of events with a note ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md), [alerts](12-alerts-and-metrics.md#how-an-alert-ends)) |
 | `mirror quarantine list`, `mirror quarantine delete <id>` | the quarantined files; deletes one, after confirmation |
 | `mirror session list [--user <name>]`, `mirror session end <id>` | the sessions; ends one |
 
@@ -424,9 +424,9 @@ encrypting layer of the database, so it is encrypted with the same key and needs
   before a migration are kept apart, 3 of them (issue #103).
 - The first scheduled backup runs one interval after the start, then every interval. A node of a cluster backs up
   its own database.
-- A backup is refused, with the alert `backup-failed`, when the volume has less free space than twice the size of the
+- A backup is refused, with the alert [`backup-failed`](12-alerts-and-metrics.md#upkeep-and-capacity), when the volume has less free space than twice the size of the
   database.
-- The alert `backup-old` is raised when the newest scheduled or command backup is older than twice
+- The alert [`backup-old`](12-alerts-and-metrics.md#upkeep-and-capacity) is raised when the newest scheduled or command backup is older than twice
   `database.backup_interval`. With the interval `"0"` there is no such alert, and the status page shows `backup off`.
 - The backups lie on the same volume as the database. They are a way back after a failed upgrade, a broken database,
   or a wrong change; a copy on another machine is the task of the operator. The key file belongs in a different place
@@ -451,7 +451,7 @@ never fail because of a backup.
   connection of the backup, and a mutex lets a write and a step take turns. A write then waits for one step at most,
   never for the busy timeout. Only one write runs at a time in any case (`_txlock=immediate`).
 - A step that returns `SQLITE_BUSY` or `SQLITE_LOCKED` is tried again after the pause. A backup that has not finished
-  after 1 hour stops, removes its `.tmp` file, and raises `backup-failed`; the writes are not touched.
+  after 1 hour stops, removes its `.tmp` file, and raises [`backup-failed`](12-alerts-and-metrics.md#upkeep-and-capacity); the writes are not touched.
 - At the end: `Finish`, sync the file, rename it to its name, sync the folder.
 - A `<backup name>.tmp` file left by a crash is removed at the next start, before the database opens. The count of
   `database.backups_kept` and the removal of the oldest backup see only names that end in `.backup`, never a `.tmp`
