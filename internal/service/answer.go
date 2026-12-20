@@ -17,6 +17,7 @@ import (
 // "Errors that are not decisions").
 const (
 	codeDownloadMismatch  = "download-mismatch"
+	codeDownloadInvalid   = "download-invalid"
 	codeBlobDamaged       = "blob-damaged"
 	codeStorageFull       = "storage-full"
 	codeAuditUnavailable  = "audit-unavailable"

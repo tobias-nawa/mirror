@@ -28,6 +28,8 @@ type ops struct {
 	db  *DB
 	ctx context.Context
 
+	// asked is set by the first request of the lookup; a lookup answered from the stored answers sends none.
+	asked       atomic.Bool
 	notFound    atomic.Bool
 	unreachable atomic.Bool
 	misbehavior atomic.Bool
@@ -43,6 +45,7 @@ var _ sumdb.ClientOps = (*ops)(nil)
 
 // ReadRemote fetches a lookup or a tile. A lookup answer must also carry a valid signature of every other key.
 func (o *ops) ReadRemote(path string) ([]byte, error) {
+	o.asked.Store(true)
 	req, err := http.NewRequestWithContext(o.ctx, http.MethodGet, o.db.url+path, nil)
 	if err != nil {
 		return nil, err
