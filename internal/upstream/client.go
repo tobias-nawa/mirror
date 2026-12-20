@@ -152,9 +152,13 @@ func (c *Client) newTransport(headerTimeout time.Duration) *http.Transport {
 	}
 }
 
-// Do sends req and returns the response with a body that stops at the size limit with a *TooLargeError.
-// A refused request returns an error that wraps a *RefusedError.
+// Do sends req and returns the response with a body that stops at the size limit with a *TooLargeError. A read of
+// the body after the whole-request limit, or after the context of req ended, fails with an error that wraps
+// context.DeadlineExceeded or the error of the context. A refused request returns an error that wraps a
+// *RefusedError.
 func (c *Client) Do(req *http.Request) (*http.Response, error) {
+	// The whole-request limit of the body starts before the one of net/http, so it never ends later.
+	end := time.Now().Add(c.http.Timeout)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err
@@ -167,7 +171,7 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 		_ = resp.Body.Close()
 		return nil, &TooLargeError{Limit: c.maxBytes}
 	}
-	resp.Body = newLimitedBody(resp.Body, c.maxBytes)
+	resp.Body = newLimitedBody(req.Context(), resp.Body, c.maxBytes, end)
 	// The first request of the chain is a copy that net/http made with the deadline of the client. Point at the
 	// caller's own request in its place. guard already replaced every request that held a credential.
 	first := resp
