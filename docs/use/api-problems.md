@@ -141,7 +141,11 @@ address and the type.
 503. The database cannot be read while the credential is checked, so mirror cannot tell whether the token is valid.
 The request is refused, never let through.
 
+## node-unreachable
+
+503. The node that runs a job cannot be reached from the node that got the request. Ask again later, or ask the
+node that the answer of the start named.
+
 ## unavailable
 
-503. The call ran past its time limit of 30 seconds: ask for less, such as a shorter time range or a smaller page.
-Or the node that runs a job cannot be reached from the node that got the request: ask again later.
+503. The call ran past its time limit of 30 seconds. Ask for less, such as a shorter time range or a smaller page.

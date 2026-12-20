@@ -2495,7 +2495,7 @@ paths:
       operationId: getAuditVerification
       tags: ["admin-api"]
       summary: "Progress and result of a chain check"
-      description: "The check is node state of the node that runs it. Another node forwards the request over the cluster port to that node, which checks the credential of the caller again before it answers; a node that cannot reach it answers unavailable; on a single node nothing is forwarded. A node keeps a finished check for 24 hours."
+      description: "The check is node state of the node that runs it. Another node forwards the request over the cluster port to that node, which checks the credential of the caller again before it answers; a node that cannot reach it answers node-unreachable; on a single node nothing is forwarded. A node keeps a finished check for 24 hours."
       servers:
         - url: "https://localhost:4477"
       security:
@@ -3100,7 +3100,7 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     Unavailable:
-      description: "setup-mode, no-quorum, audit-unavailable, auth-unavailable, or unavailable"
+      description: "setup-mode, no-quorum, audit-unavailable, auth-unavailable, node-unreachable, or unavailable"
       content:
         application/problem+json:
           schema:
@@ -3191,6 +3191,7 @@ components:
         - "no-quorum"
         - "audit-unavailable"
         - "auth-unavailable"
+        - "node-unreachable"
         - "unavailable"
 
     ReasonCode:

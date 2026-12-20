@@ -200,7 +200,8 @@ Every error is a problem details object, `application/problem+json`
 | `no-quorum` | 503 | the node cannot reach a majority, so it cannot commit a change; code of `docs/concepts/04-policy-model.md` |
 | `audit-unavailable` | 503 | the audit log entry of a change cannot be written; nothing changed |
 | `auth-unavailable` | 503 | the database cannot be read while a credential is checked, so the request is refused (`docs/concepts/05-roles-and-auth.md`); the same code as in `docs/concepts/04-policy-model.md` |
-| `unavailable` | 503 | only these: the call ran past its time limit of 30 seconds, or the node that runs a job cannot be reached |
+| `node-unreachable` | 503 | the node that runs a job cannot be reached from the node that got the request |
+| `unavailable` | 503 | only this: the call ran past its time limit of 30 seconds |
 
 The reason codes of decisions are not errors of the API: a blocked version is a successful answer whose `decision`
 holds the code.
@@ -289,7 +290,7 @@ A call that reads more than a call time limit allows runs as a job on the node t
 A job is node state of the node that runs it, and the answer names that node. A script behind a load balancer reads
 the result from any node: a node that does not run the job forwards the `GET` over the cluster port to the node that
 does, and that node checks the credential of the caller again, with its scopes, before it answers. A node that cannot
-reach it answers 503 `unavailable`. On a single node nothing is forwarded.
+reach it answers 503 `node-unreachable`. On a single node nothing is forwarded.
 
 ## Changes
 
@@ -452,9 +453,10 @@ The schema is the source of truth, and code follows it
 | 9 | The schema itself: it is in the YAML subset, references resolve, operation ids are unique, every path parameter is declared, every operation id that a page in `docs/screens/` names is in the schema, every array has `maxItems`, every operation has the answers 400, 403, and `default`, every operation with `If-Match` has a `GET` for its object, and every operation that is not a `GET` names its audit log kind, which is in the list of `internal/audit` | a finding |
 | 10 | Person only. Each operation of [one operation for every caller](#one-operation-for-every-caller) runs in the core with a token as the caller that holds every scope a token can hold | the operation does not refuse it |
 | 11 | Problem page. `docs/use/api-problems.md` has one heading per code of the schema and no other, and the anchors of `/api/v1` are all still there | a code without a heading, or a heading that was renamed or removed |
-| 12 | Audit kinds. Every operation with `x-mirror-audit-kind` is called, and the test reads the audit log | no entry, another kind, or an entry for `none` |
-| 13 | Cross-origin. Every operation is sent with `Sec-Fetch-Site: cross-site` | another answer than 403 `cross-origin` as problem details |
-| 14 | Secrets and paths. Every secret field is sent with `file:/etc/passwd` and `env:HOME`, every path key with a path | another answer than `secret-reference-refused` or `invalid-request`, or a file was opened |
+| 12 | Jobs. `getAuditVerification` is sent to a node that does not run the job, once with that node reachable and once without | another answer than the job of the running node, or than 503 `node-unreachable` |
+| 13 | Audit kinds. Every operation with `x-mirror-audit-kind` is called, and the test reads the audit log | no entry, another kind, or an entry for `none` |
+| 14 | Cross-origin. Every operation is sent with `Sec-Fetch-Site: cross-site` | another answer than 403 `cross-origin` as problem details |
+| 15 | Secrets and paths. Every secret field is sent with `file:/etc/passwd` and `env:HOME`, every path key with a path | another answer than `secret-reference-refused` or `invalid-request`, or a file was opened |
 
 ### The user flows through the API
 
