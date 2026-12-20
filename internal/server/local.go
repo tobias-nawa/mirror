@@ -18,6 +18,17 @@ import (
 // on the socket). Another connect gets the answer busy.
 const MaxLocalCalls = 16
 
+// lockName is the lock file in the socket folder. The process that holds it owns the folder: one mirror per socket
+// folder (docs/concepts/11-host-operation.md, Checks at the start).
+const lockName = "mirror.lock"
+
+// errLocked is the reason when another process holds the lock file.
+const errLocked = "another mirror uses this socket folder. Stop it first"
+
+// closeWait bounds how long Close lets the calls in progress run before it closes their connections, whatever the
+// context of the caller allows: a call that ignores the end of its context must not hold up a stop.
+var closeWait = 10 * time.Second
+
 // busyTime bounds the write of the busy answer, which the accept loop sends itself: a client that does not read
 // must not stop the loop for longer.
 const busyTime = time.Second
@@ -94,6 +105,7 @@ type Local struct {
 	cfg    LocalConfig
 	log    *slog.Logger
 	path   string
+	lock   io.Closer
 	acc    acceptor
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -115,12 +127,12 @@ func OpenLocal(cfg LocalConfig) (*Local, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	acc, path, err := openAcceptor(cfg)
+	acc, path, lock, err := openAcceptor(cfg)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	l := &Local{cfg: cfg, log: cfg.Log, path: path, acc: acc, ctx: ctx, cancel: cancel,
+	l := &Local{cfg: cfg, log: cfg.Log, path: path, lock: lock, acc: acc, ctx: ctx, cancel: cancel,
 		sem: make(chan struct{}, MaxLocalCalls), exited: make(chan struct{}), conns: map[localConn]struct{}{}}
 	go l.run()
 	return l, nil
@@ -151,14 +163,29 @@ func (l *Local) run() {
 			continue
 		}
 		pause = 0
-		select {
-		case l.sem <- struct{}{}:
+		if l.take(c) {
 			l.serve(c)
-		default:
-			_ = c.SetWriteDeadline(time.Now().Add(busyTime))
-			l.cfg.Handler.Busy(c)
-			_ = c.Close()
+			continue
 		}
+		_ = c.SetWriteDeadline(time.Now().Add(busyTime))
+		l.cfg.Handler.Busy(c)
+		_ = c.Close()
+	}
+}
+
+// overLimit is a connection that can only get the answer busy, such as the 17th instance of the pipe.
+type overLimit interface{ overLimit() }
+
+// take takes a slot for a call on c, or reports that c gets busy.
+func (l *Local) take(c localConn) bool {
+	if _, ok := c.(overLimit); ok {
+		return false
+	}
+	select {
+	case l.sem <- struct{}{}:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -179,10 +206,12 @@ func (l *Local) serve(c localConn) {
 	})
 }
 
-// Close stops taking calls, lets the calls in progress finish until ctx ends, then closes their connections, and
-// removes the socket, or on Windows the file pipe.
+// Close stops taking calls, lets the calls in progress finish until ctx ends or closeWait has passed, then closes
+// their connections, removes the socket, or on Windows the file pipe, and releases the lock file last.
 func (l *Local) Close(ctx context.Context) error {
 	l.once.Do(func() {
+		ctx, cancel := context.WithTimeout(ctx, closeWait)
+		defer cancel()
 		err := l.acc.close()
 		<-l.exited
 		done := make(chan struct{})
@@ -199,7 +228,11 @@ func (l *Local) Close(ctx context.Context) error {
 			err = errors.Join(err, fmt.Errorf("local socket: calls cut off: %w", ctx.Err()))
 		}
 		l.cancel()
-		l.err = errors.Join(err, removeLocal(l.path))
+		err = errors.Join(err, removeLocal(l.path))
+		if l.lock != nil {
+			err = errors.Join(err, l.lock.Close())
+		}
+		l.err = err
 	})
 	return l.err
 }

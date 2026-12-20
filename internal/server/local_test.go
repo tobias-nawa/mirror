@@ -132,13 +132,55 @@ func TestLocalBusy(t *testing.T) {
 		}
 		<-r.started
 	}
+	// The connect over the limit gets busy; on Windows its instance then becomes the free one, so a second
+	// connect over the limit gets busy as well.
+	for i := range 2 {
+		c := dialBusy(t, l)
+		got := make([]byte, len("busy\n"))
+		if _, err := io.ReadFull(c, got); err != nil || string(got) != "busy\n" {
+			t.Errorf("connect %d over the limit: %q, %v", i, got, err)
+		}
+		_ = c.Close()
+	}
+	checkNameHeld(t, l)
+	close(r.release)
+}
+
+func TestLocalOneMirrorPerFolder(t *testing.T) {
+	dir := shortDir(t)
+	l := openTestLocal(t, dir, newRecorder())
+	_, err := OpenLocal(LocalConfig{Dir: dir, Handler: newRecorder(), CheckFolder: noCheck,
+		Answering: func(string) bool { return false }})
+	if err == nil || !strings.Contains(err.Error(), "another mirror uses this socket folder") {
+		t.Fatalf("a second mirror on the folder: %v", err)
+	}
+	if _, err := os.Stat(l.Path()); err != nil {
+		t.Errorf("the second start touched the socket of the first: %v", err)
+	}
+	if err := l.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	l2 := openTestLocal(t, dir, newRecorder())
+	_ = l2.Close(context.Background())
+}
+
+func TestLocalCloseWaitsAtMostABound(t *testing.T) {
+	old := closeWait
+	closeWait = 50 * time.Millisecond
+	t.Cleanup(func() { closeWait = old })
+	r := newRecorder()
+	l := openTestLocal(t, shortDir(t), r)
 	c := dialLocal(t, l)
 	defer c.Close()
-	got, err := io.ReadAll(c)
-	if err != nil || string(got) != "busy\n" {
-		t.Errorf("connect over the limit: %q, %v", got, err)
+	if _, err := c.Write([]byte("x")); err != nil {
+		t.Fatal(err)
 	}
-	close(r.release)
+	<-r.started
+	start := time.Now()
+	if err := l.Close(context.Background()); err == nil || !strings.Contains(err.Error(), "calls cut off") ||
+		time.Since(start) > 5*time.Second {
+		t.Errorf("Close = %v after %v", err, time.Since(start))
+	}
 }
 
 func TestLocalCloseCutsOffCalls(t *testing.T) {

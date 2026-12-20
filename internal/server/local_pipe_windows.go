@@ -20,24 +20,30 @@ var impersonateNamedPipeClient = windows.NewLazySystemDLL("advapi32.dll").NewPro
 
 // accept waits for a client on the free instance with ConnectNamedPipe and the event of the acceptor, so that close
 // ends the wait with CancelIoEx. It creates the next instance before it returns the connected one, so the name always
-// has an instance that this process owns.
+// has an instance that this process owns. When all instances are in use, the connected one is the 17th: it gets
+// busy and then becomes the free instance again (busyConn), so the name never lapses (decision 0047).
 func (a *pipeAcceptor) accept() (localConn, error) {
 	h, err := a.connect()
 	if err != nil {
 		return nil, err
 	}
 	next, err := a.create(false)
-	switch {
-	case errors.Is(err, windows.ERROR_PIPE_BUSY):
-		// All instances are connected: the 17th client gets busy, and the next accept creates the free instance
-		// once that client is gone.
-	case err != nil:
+	limit := errors.Is(err, errInstanceLimit)
+	if err != nil && !limit {
 		_ = windows.CloseHandle(h)
 		return nil, &fatalError{err: err}
 	}
 	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		closeHandles(h, next)
+		return nil, errClosedLocal
+	}
 	a.pending = next
 	a.mu.Unlock()
+	if limit {
+		return &busyConn{a: a, h: h}, nil
+	}
 	f := os.NewFile(uintptr(h), a.name)
 	if f == nil {
 		return nil, &fatalError{err: errors.New("cannot use a connected instance of the pipe")}
@@ -87,11 +93,37 @@ func (a *pipeAcceptor) connect() (windows.Handle, error) {
 		a.pending = windows.InvalidHandle
 		return h, nil
 	}
-	// A client that connected and closed at once (ERROR_NO_DATA) loses its instance; the next accept creates
-	// another one.
-	_ = windows.CloseHandle(h)
-	a.pending = windows.InvalidHandle
+	// A client that connected and closed at once (ERROR_NO_DATA): disconnect the instance and keep it as the free
+	// one, as ConnectNamedPipe requires before the next client. Closing it could leave the name without an instance.
+	if derr := windows.DisconnectNamedPipe(h); derr != nil {
+		_ = windows.CloseHandle(h)
+		a.pending = windows.InvalidHandle
+		return windows.InvalidHandle, &fatalError{err: fmt.Errorf("cannot disconnect an instance of the pipe: %w", derr)}
+	}
 	return windows.InvalidHandle, fmt.Errorf("waiting for a client: %w", err)
+}
+
+// reuse disconnects the instance of a client that got busy and keeps it as the free instance. After close, or when
+// a free instance exists, it closes the instance instead.
+func (a *pipeAcceptor) reuse(h windows.Handle) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	err := windows.DisconnectNamedPipe(h)
+	if err != nil || a.closed || a.pending != windows.InvalidHandle {
+		_ = windows.CloseHandle(h)
+		return err
+	}
+	a.pending = h
+	return nil
+}
+
+// closeHandles closes the handles that are valid.
+func closeHandles(hs ...windows.Handle) {
+	for _, h := range hs {
+		if h != windows.InvalidHandle {
+			_ = windows.CloseHandle(h)
+		}
+	}
 }
 
 // release closes the free instance and the event after close, once no wait uses them. The caller holds the lock.

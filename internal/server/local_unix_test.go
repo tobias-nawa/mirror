@@ -26,6 +26,12 @@ func dialLocal(t *testing.T, l *Local) io.ReadWriteCloser {
 	return c
 }
 
+// dialBusy connects over the limit; the backlog of the socket takes the connect.
+func dialBusy(t *testing.T, l *Local) io.ReadWriteCloser { return dialLocal(t, l) }
+
+// checkNameHeld has nothing to check on Linux and macOS: the socket stays bound while the listener is open.
+func checkNameHeld(*testing.T, *Local) {}
+
 func checkPeer(t *testing.T, p Peer, err error) {
 	t.Helper()
 	if err != nil || p.IDKind != "uid" || p.ID != strconv.Itoa(os.Geteuid()) || p.PID != os.Getpid() {
@@ -127,5 +133,37 @@ func TestLookupGIDByName(t *testing.T) {
 	}
 	if got, err := lookupGID(g.Name); err != nil || got != os.Getgid() {
 		t.Errorf("lookupGID(%q) = %d, %v", g.Name, got, err)
+	}
+}
+
+func TestCallerNamesTheAccount(t *testing.T) {
+	uid := strconv.Itoa(os.Getuid())
+	u, err := user.LookupId(uid)
+	if err != nil {
+		t.Skipf("this account has no name: %v", err)
+	}
+	c := &unixConn{peer: peerFromIDs(uint32(os.Getuid()), int32(os.Getpid()))}
+	if c.peer.Name != "" {
+		t.Errorf("the accept looked up the name")
+	}
+	if p, err := c.Caller(); err != nil || p.Name != u.Username {
+		t.Errorf("Caller = %+v, %v; want %s", p, err, u.Username)
+	}
+}
+
+func TestLockFileRefusesALink(t *testing.T) {
+	dir := shortDir(t)
+	if err := os.Symlink(filepath.Join(dir, "elsewhere"), filepath.Join(dir, lockName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockFolder(dir); err == nil {
+		t.Errorf("a lock file that is a symbolic link was opened")
+	}
+	fifo := shortDir(t)
+	if err := syscall.Mkfifo(filepath.Join(fifo, lockName), 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	if _, err := lockFolder(fifo); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("a lock file that is a FIFO: %v", err)
 	}
 }

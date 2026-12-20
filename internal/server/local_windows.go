@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -36,27 +37,41 @@ const (
 	callRights = "0x120083"
 )
 
-// openAcceptor creates the socket folder when it is missing, runs the checks of the start, creates the first
-// instance of a pipe with a new random name, and writes the name to the file pipe.
-func openAcceptor(cfg LocalConfig) (acceptor, string, error) {
+// openAcceptor creates the socket folder when it is missing, runs the checks of the start, takes the lock file,
+// creates the first instance of a pipe with a new random name, and writes the name to the file pipe.
+func openAcceptor(cfg LocalConfig) (acceptor, string, io.Closer, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return nil, "", fmt.Errorf("cannot read the account mirror runs as: %w", err)
+		return nil, "", nil, fmt.Errorf("cannot read the account mirror runs as: %w", err)
 	}
 	self := user.User.Sid.String()
 	group, err := groupSDDL(cfg.Group)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	if err := createFolder(cfg.Dir, self, group); err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	if err := cfg.CheckFolder(cfg.Dir, cfg.Group); err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
-	file := filepath.Join(cfg.Dir, pipeFile)
+	lock, err := lockFolder(cfg.Dir)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	a, file, err := createPipe(cfg.Dir, self, group)
+	if err != nil {
+		_ = lock.Close()
+		return nil, "", nil, err
+	}
+	return a, file, lock, nil
+}
+
+// createPipe creates the pipe and writes its name to the file pipe. The caller holds the lock file.
+func createPipe(dir, self, group string) (*pipeAcceptor, string, error) {
+	file := filepath.Join(dir, pipeFile)
 	if info, err := os.Lstat(file); err == nil && !info.Mode().IsRegular() {
-		return nil, "", fmt.Errorf("socket folder %s: %s is not a regular file. Remove it", cfg.Dir, file)
+		return nil, "", fmt.Errorf("socket folder %s: %s is not a regular file. Remove it", dir, file)
 	}
 	a, err := newPipeAcceptor(self, group)
 	if err != nil {
@@ -64,9 +79,36 @@ func openAcceptor(cfg LocalConfig) (acceptor, string, error) {
 	}
 	if err := os.WriteFile(file, []byte(a.name), 0o600); err != nil {
 		_ = a.close()
-		return nil, "", fmt.Errorf("socket folder %s: cannot write the name of the pipe: %w", cfg.Dir, err)
+		return nil, "", fmt.Errorf("socket folder %s: cannot write the name of the pipe: %w", dir, err)
 	}
 	return a, file, nil
+}
+
+// lockFolder opens the lock file of the socket folder with no sharing and holds the handle until it is closed, so a
+// second mirror on the same folder stops before it writes the file pipe. A second open with read or write access
+// fails with ERROR_SHARING_VIOLATION while the handle is open, and the system closes it when the process ends
+// (https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew, dwShareMode).
+// FILE_FLAG_OPEN_REPARSE_POINT opens a link itself, which then fails the check of a regular file.
+func lockFolder(dir string) (io.Closer, error) {
+	path := filepath.Join(dir, lockName)
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, fmt.Errorf("socket folder %s: %w", dir, err)
+	}
+	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_ALWAYS,
+		windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		return nil, fmt.Errorf("socket folder %s: %s", dir, errLocked)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("socket folder %s: cannot open the lock file: %w", dir, err)
+	}
+	f := os.NewFile(uintptr(h), path)
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("socket folder %s: %s is not a regular file. Remove it", dir, path)
+	}
+	return f, nil
 }
 
 // groupSDDL returns host.group as a SID string for SDDL, or "" without a group.
@@ -131,6 +173,10 @@ func removeLocal(path string) error {
 	}
 	return nil
 }
+
+// errInstanceLimit is the error of CreateNamedPipe when pipeInstances instances exist. The documentation of
+// CreateNamedPipe names no code for it; the system returns ERROR_PIPE_BUSY, which TestPipeInstanceLimit checks.
+var errInstanceLimit = errors.New("all instances of the pipe are in use")
 
 // pipeAcceptor keeps one free instance of the pipe that waits for a client.
 type pipeAcceptor struct {
@@ -200,6 +246,9 @@ func (a *pipeAcceptor) create(first bool) (windows.Handle, error) {
 		flags |= windows.FILE_FLAG_FIRST_PIPE_INSTANCE
 	}
 	h, err := windows.CreateNamedPipe(name, flags, pipeMode, pipeInstances, pipeBuffer, pipeBuffer, 0, a.sa)
+	if errors.Is(err, windows.ERROR_PIPE_BUSY) {
+		return windows.InvalidHandle, errInstanceLimit
+	}
 	if err != nil {
 		return windows.InvalidHandle, fmt.Errorf("cannot create an instance of the pipe: %w", err)
 	}
