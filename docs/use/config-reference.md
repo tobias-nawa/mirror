@@ -239,7 +239,7 @@ operator of the host.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
-| `host.socket_dir` | path | not set | an absolute path, so that `mirror serve` and every command find the same folder. A folder that holds nothing but the socket; on Linux and macOS the path of the socket, `<socket_dir>/mirror.sock`, has at most 100 bytes. Not set: `mirror-data/run` below the working directory. | `socket_dir = "/run/mirror"` |
+| `host.socket_dir` | path | not set | an absolute path, so that `mirror serve` and every command find the same folder. A folder that holds nothing but the socket and the lock file `mirror.lock`; on Linux and macOS the path of the socket, `<socket_dir>/mirror.sock`, has at most 100 bytes. Not set: `mirror-data/run` below the working directory. | `socket_dir = "/run/mirror"` |
 | `host.group` | string | not set | the name of a group of the operating system, or its number (Linux and macOS) or SID (Windows). Not set: only the service user can open the socket. | `group = "mirror-operators"` |
 | `host.service` | string | `"mirror"` | Windows only: the name of the service, 1 to 64 letters, digits, and `-`. The service runs as `NT SERVICE\<name>`, and every command trusts that account. | `service = "mirror-test"` |
 
@@ -248,6 +248,7 @@ operator of the host.
 - A symbolic link in the path of the folder, a parent folder that another account can write, or a folder of another
   owner stops the start. The checks are in
   [operation on the host](../concepts/11-host-operation.md#checks-at-the-start).
+- One mirror per socket folder: a second `mirror serve` on the same folder stops at the start.
 - Without the key, a command started in another folder finds no socket and says that mirror is not running.
 
 ## API
