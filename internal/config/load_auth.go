@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-var oidcKeys = []string{
+var oidcKeys = withPairs([]string{
 	"issuer", "client_id", "client_secret", "scopes", "role_claim", "role_map", "private_host", "ca_file",
-}
+}, oidcOpeners)
 
 func (l *loader) loadOIDC(root tbl) {
 	r, ok := root.sub("oidc")
@@ -48,6 +48,9 @@ func (l *loader) loadOIDC(root tbl) {
 		return
 	}
 	l.oidcRules(r)
+	for _, op := range o.openings() {
+		r.opener(op)
+	}
 }
 
 // scopes checks oidc.scopes: "openid" is required (OpenID Connect Core 1.0, 3.1.2.1), and an entry is one word.

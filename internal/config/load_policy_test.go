@@ -118,7 +118,11 @@ dry_run = true
 dry_run_until = "2026-12-31T00:00:00Z"
 reason = "see what 7 days would block"
 allow_malware_release = true
+allow_malware_release_reason = "the feed reports false positives for our build tools"
+allow_malware_release_owner = "alice"
 approve_own_request = true
+approve_own_request_reason = "one admin"
+approve_own_request_owner = "alice"
 
 [types.pypi.policy]
 cooldown = "14d"
@@ -130,6 +134,8 @@ private_namespaces = ["@example-corp/*", "example-corp-billing"]
 install_scripts = "block"
 dry_run = true
 dry_run_until = "never"
+dry_run_until_reason = "measure first"
+dry_run_until_owner = "bob"
 reason = "measure first"
 
 [[types.npm.policy.deny]]
@@ -164,6 +170,10 @@ metadata_ttl = "0"
 		check{"policy.approve_own_request", *p.ApproveOwnRequest, true},
 		check{"install_scripts", npm.Policy.InstallScripts, "block"},
 		check{"dry_run_until never", npm.Policy.DryRunUntil.Never, true},
+		check{"dry_run_until owner", npm.Policy.DryRunUntilOwner, "bob"},
+		check{"allow_malware_release reason", p.AllowMalwareReleaseReason,
+			"the feed reports false positives for our build tools"},
+		check{"approve_own_request owner", p.ApproveOwnRequestOwner, "alice"},
 		check{"deny", npm.Policy.Deny[1].Package, "evil-*"},
 		check{"allow version", npm.Policy.Allow[0].Version, ""},
 		check{"private namespaces", npm.PrivateNamespaces, []string{"@example-corp/*", "example-corp-billing"}},

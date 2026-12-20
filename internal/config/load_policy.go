@@ -29,25 +29,34 @@ type level struct {
 	above  time.Duration
 }
 
-var policyKeys = []string{
+var policyKeys = withPairs([]string{
 	"cooldown", "dry_run", "dry_run_until", "install_scripts", "reason", "allow", "deny", "serve_private_namespaces",
-	"allow_malware_release", "approve_own_request",
-}
+	"allow_malware_release", "approve_own_request", "external_sources",
+}, policyOpeners)
 
 // policyLevels is the table of docs/use/config-reference.md, Policy: the levels where each key may stand, in the
-// order global, package type, mirror, package.
-var policyLevels = map[string][4]bool{
-	"cooldown":                 {true, true, true, true},
-	"dry_run":                  {true, true, true, false},
-	"dry_run_until":            {true, true, true, false},
-	"reason":                   {true, true, true, true},
-	"install_scripts":          {false, true, true, false},
-	"allow":                    {false, true, true, false},
-	"deny":                     {false, true, true, false},
-	"serve_private_namespaces": {false, false, true, false},
-	"allow_malware_release":    {true, false, false, false},
-	"approve_own_request":      {true, false, false, false},
-}
+// order global, package type, mirror, package. The reason and the owner of an opener stand where the opener does.
+var policyLevels = func() map[string][4]bool {
+	m := map[string][4]bool{
+		"cooldown":                 {true, true, true, true},
+		"dry_run":                  {true, true, true, false},
+		"dry_run_until":            {true, true, true, false},
+		"reason":                   {true, true, true, true},
+		"install_scripts":          {false, true, true, false},
+		"allow":                    {false, true, true, false},
+		"deny":                     {false, true, true, false},
+		"serve_private_namespaces": {false, false, true, false},
+		"allow_malware_release":    {true, false, false, false},
+		"approve_own_request":      {true, false, false, false},
+		"external_sources":         {false, false, true, false},
+	}
+	for _, k := range policyOpeners {
+		for _, suffix := range pairSuffixes {
+			m[k+suffix] = m[k]
+		}
+	}
+	return m
+}()
 
 // loadPolicyTable reads the policy table under key of r, if the file has it.
 func (l *loader) loadPolicyTable(r tbl, key string, lv level, dst *Policy) {
@@ -69,6 +78,9 @@ func (l *loader) loadPolicy(r tbl, lv level, dst *Policy) {
 	if ok["install_scripts"] {
 		r.oneOf("install_scripts", &dst.InstallScripts, "flag", "block")
 	}
+	if ok["external_sources"] {
+		r.oneOf("external_sources", &dst.ExternalSources, "block", "allow")
+	}
 	if v, set := r.str("reason"); set {
 		if strings.TrimSpace(v) == "" {
 			r.fail("reason", "must not be empty. Say why the table relaxes the policy.")
@@ -87,6 +99,17 @@ func (l *loader) loadPolicy(r tbl, lv level, dst *Policy) {
 		r.optBool("approve_own_request", &dst.ApproveOwnRequest)
 	}
 	r.policyRules(lv, dst)
+	r.policyOpeners(ok, dst)
+}
+
+// policyOpeners reads the reason and the owner of each key of the table that opens a strict default and that its
+// level allows.
+func (r tbl) policyOpeners(ok map[string]bool, p *Policy) {
+	for _, o := range p.openings() {
+		if ok[o.key] {
+			r.opener(o)
+		}
+	}
 }
 
 // policyLevel reports each key that the table has and that its level does not allow, and returns the keys the
@@ -94,25 +117,52 @@ func (l *loader) loadPolicy(r tbl, lv level, dst *Policy) {
 func (r tbl) policyLevel(lv level) map[string]bool {
 	allowed := map[string]bool{}
 	for k, levels := range policyLevels {
-		allowed[k] = levels[lv.kind]
+		allowed[k] = levels[lv.kind] && typeRefusal(k, lv) == ""
 	}
-	noCooldown := lv.kind != levelGlobal && !slices.Contains(typesWithCooldown, lv.typ)
-	allowed["cooldown"] = allowed["cooldown"] && !noCooldown
-	allowed["install_scripts"] = allowed["install_scripts"] && lv.typ == "npm"
 	for _, k := range r.t.Keys() {
 		levels, known := policyLevels[k]
 		switch {
 		case !known || allowed[k]:
-		case k == "cooldown" && noCooldown:
-			r.fail(k, "is not allowed: the package type %s has no cooldown. Remove the key.", lv.typ)
-		case k == "install_scripts" && levels[lv.kind]:
-			r.fail(k, "is not allowed: only the package type npm has install scripts. Remove the key.")
+		case levels[lv.kind]:
+			r.fail(k, "%s", typeRefusal(k, lv))
 		default:
 			r.fail(k, "is not allowed at this level. The table of levels under Policy in the config reference "+
 				"says where it can stand.")
 		}
 	}
 	return allowed
+}
+
+// typeRefusal returns the message for a policy key that the package type of a level below the global one does not
+// have, or "" when the type has it. The global level holds every type.
+func typeRefusal(key string, lv level) string {
+	if lv.kind == levelGlobal {
+		return ""
+	}
+	cooldown := slices.Contains(typesWithCooldown, lv.typ)
+	switch pairBase(key) {
+	case "cooldown":
+		if !cooldown {
+			return fmt.Sprintf("is not allowed: the package type %s has no cooldown. Remove the key.", lv.typ)
+		}
+	case "dry_run", "dry_run_until":
+		// A dry run changes only the publish time check and the cooldown, so for these types it would look like
+		// a setting and change nothing.
+		if !cooldown {
+			return fmt.Sprintf("is not allowed: the package type %s has no cooldown, and a dry run changes only "+
+				"the cooldown. Remove the key.", lv.typ)
+		}
+	case "install_scripts":
+		if lv.typ != "npm" {
+			return "is not allowed: only the package type npm has install scripts. Remove the key."
+		}
+	case "external_sources":
+		if lv.typ != "npm" && lv.typ != "cargo" {
+			return "is not allowed: only the package types npm and cargo check dependencies from outside the " +
+				"registry. Remove the key."
+		}
+	}
+	return ""
 }
 
 // dryRunUntil reads policy.dry_run_until: a time, or "never".
@@ -151,8 +201,6 @@ func (r tbl) policyRules(lv level, p *Policy) {
 	case p.Cooldown != nil && r.t.Has("cooldown") && *p.Cooldown < lv.above:
 		r.fail("cooldown", "is shorter than %q, the cooldown of the level above, and the table has no reason. "+
 			"Add reason = \"...\": a relaxed rule must say why.", formatDuration(lv.above))
-	case len(p.ServePrivateNamespaces) > 0:
-		r.fail("serve_private_namespaces", "is set and the table has no reason. Add reason = \"...\".")
 	}
 }
 
@@ -214,13 +262,13 @@ func (l *loader) servePrivate(r tbl, lv level) []string {
 		if !slices.Contains(declared, ns) {
 			r.fail("serve_private_namespaces", "names an entry that types.%s.private_namespaces does not hold. "+
 				"Write it exactly as there.", lv.typ)
-			return nil
+			return v
 		}
 		k := lv.typ + "\x00" + ns
 		if other, taken := l.served[k]; taken {
 			r.fail("serve_private_namespaces", "names an entry that the mirror %s serves too. One mirror serves "+
 				"a namespace; remove the entry from one of them.", other)
-			return nil
+			return v
 		}
 		l.served[k] = lv.mirror
 	}

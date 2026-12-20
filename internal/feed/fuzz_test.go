@@ -92,7 +92,8 @@ func FuzzCompareSemver(f *testing.F) {
 // FuzzVersionKey checks that the key of a version is a fixed point: a key read again gives itself. Otherwise a
 // listed version and its normalized spelling could get different keys.
 func FuzzVersionKey(f *testing.F) {
-	for _, v := range []string{"v1.2.3+incompatible", "1.0.0-Beta+x", "1.01.0.0-rc.1", "0!1.0-ALPHA-1.post2-dev+L-01", "1.0.0"} {
+	for _, v := range []string{"v1.2.3+incompatible", "1.0.0-Beta+x", "1.01.0.0-rc.1", "0!1.0-ALPHA-1.post2-dev+L-01", "1.0.0",
+		strings.Repeat("1.", 122) + "1crdev"} {
 		f.Add(v)
 	}
 	f.Fuzz(func(t *testing.T, v string) {

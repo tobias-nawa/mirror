@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tobias-nawa/mirror/internal/version"
 )
 
 // fuzzCase turns the fuzz arguments into layers and an input. Bits of flags switch the settings and facts on and
@@ -29,13 +31,23 @@ func (c fuzzCase) normalizer() Normalizer {
 	return []Normalizer{nil, NormalizeExact, NormalizeNPM, NormalizePyPI}[c.bits(24, 2)]
 }
 
+// versionKey is the version key of the package type of the normalizer: Go, npm, or PyPI. Without a normalizer
+// Merge fails, whatever the key.
+func (c fuzzCase) versionKey() VersionKey {
+	return []VersionKey{version.SemVerKey, version.GoKey, version.SemVerKey, version.PEP440Key}[c.bits(24, 2)]
+}
+
 func (c fuzzCase) layers() Layers {
 	now := exampleNow
 	expires := now.Add(time.Duration(c.expSec) * time.Second)
 	l := Layers{Global: DefaultGlobal()}
 	l.Global.AllowMalwareRelease = c.bit(0)
 	l.Type.Kind = TypeKind(c.bits(1, 2))
+	if c.bit(28) {
+		l.Type.Kind = TypeCargo
+	}
 	l.Type.Normalize = c.normalizer()
+	l.Type.DenyKey, l.Type.ExactKey = c.versionKey(), c.versionKey()
 	l.Type.Deny = []Entry{{Package: c.denyPkg, Version: c.denyVersion, Reason: "r"}}
 	if c.bit(3) {
 		l.Mirror.Allow = []Entry{{Package: c.pkg, Reason: "r"}}
@@ -61,6 +73,9 @@ func (c fuzzCase) layers() Layers {
 	if c.bit(11) {
 		l.Mirror.ServePrivateNamespaces = []string{c.denyPkg}
 	}
+	if c.bit(27) {
+		l.Mirror.AllowExternalSources = &Opening{Reason: "r", Owner: "o"}
+	}
 	return l
 }
 
@@ -79,16 +94,21 @@ func (c fuzzCase) input(p *Policy) Input {
 			PublishedKnown: !c.bit(18),
 			Hash:           HashState(c.bits(19, 3)),
 			InstallScript:  c.bit(22),
+			// Bit 26: only npm and Cargo adapters set the fact, but the policy must block it on every type.
+			ExternalSources: c.bit(26),
 		},
 	}
 }
 
-// denyMatches is a second reading of a deny entry, written apart from the code under test.
+// denyMatches is a second reading of a deny entry, written apart from the code under test. The versions are keys.
+// An entry version without "+" also names its variants: the version, "+", and more.
 func denyMatches(entryPkg, entryVersion, pkg, version string) bool {
 	if prefix, ok := strings.CutSuffix(entryPkg, "*"); ok {
 		return entryVersion == "" && strings.HasPrefix(pkg, prefix)
 	}
-	return entryPkg != "" && entryPkg == pkg && (entryVersion == "" || entryVersion == version)
+	base, _, _ := strings.Cut(version, "+")
+	variant := !strings.Contains(entryVersion, "+") && base == entryVersion && version != base
+	return entryPkg != "" && entryPkg == pkg && (entryVersion == "" || entryVersion == version || variant)
 }
 
 // checkServed fails when a served version is not in normalized form or is named by the deny entry after the
@@ -102,7 +122,18 @@ func checkServed(t *testing.T, c fuzzCase, d Decision) {
 	if err != nil {
 		t.Fatalf("served %q although the deny entry %q is refused: %+v", c.pkg, c.denyPkg, d)
 	}
-	if denyMatches(entry, c.denyVersion, c.pkg, c.version) {
+	key := c.versionKey()
+	v, err := key(c.version)
+	if err != nil {
+		t.Fatalf("served %q, whose version %q has no key: %+v", c.pkg, c.version, d)
+	}
+	entryVersion := c.denyVersion
+	if entryVersion != "" {
+		if entryVersion, err = key(entryVersion); err != nil {
+			t.Fatalf("served %q although the deny version %q has no key: %+v", c.pkg, c.denyVersion, d)
+		}
+	}
+	if denyMatches(entry, entryVersion, c.pkg, v) {
 		t.Fatalf("served %q %q, which the deny entry %q %q names: %+v", c.pkg, c.version, c.denyPkg,
 			c.denyVersion, d)
 	}
@@ -119,6 +150,12 @@ func FuzzDecide(f *testing.F) {
 		int64(100), uint32(7))
 	f.Add("event-stream", "3.3.6", "Event_Stream", "3.3.6", uint64(3<<24|0b0100), int64(400000), int64(60),
 		int64(0), uint32(0))
+	f.Add("requests", "1.0.0+Local", "requests", "1.0", uint64(3<<24|0b0100), int64(400000), int64(60),
+		int64(0), uint32(0))
+	f.Add("next", "16.5.2", "x", "", uint64(1<<26|1<<24|0b0100_0000_0000_0000_0010), int64(400000), int64(3600),
+		int64(86400), uint32(0))
+	f.Add("serde", "1.0.0", "x", "", uint64(1<<28|1<<27|1<<26|1<<24|0b0100_0000_0000_0000_0000), int64(400000),
+		int64(3600), int64(86400), uint32(0))
 	f.Fuzz(func(t *testing.T, pkg, version, denyPkg, denyVersion string, flags uint64, pubSeconds, feedSeconds,
 		expSec int64, cooldownSec uint32,
 	) {
@@ -141,6 +178,9 @@ func FuzzDecide(f *testing.F) {
 		}
 		if d.Action == ActionServe {
 			checkServed(t, c, d)
+			if in.Version.ExternalSources && !c.bit(27) {
+				t.Fatalf("served a version with an external source that the mirror does not allow: %+v", d)
+			}
 		}
 		if again := Decide(in); again != d {
 			t.Fatalf("Decide is not deterministic: %+v, then %+v", d, again)
@@ -190,6 +230,8 @@ func richLayers() Layers {
 		Type: TypeLayer{
 			Kind:              TypeNPM,
 			Normalize:         NormalizeNPM,
+			DenyKey:           version.SemVerKey,
+			ExactKey:          version.SemVerKey,
 			PrivateNamespaces: []string{"@acme/*", "@acme/billing-*", "internal"},
 			Deny: []Entry{
 				{Package: "event-stream", Version: "3.3.6", Reason: "r"}, {Package: "evil*", Reason: "r"},

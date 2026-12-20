@@ -56,6 +56,12 @@ func TestParseAccepts(t *testing.T) {
 					t.Fatalf("Parse(%q): %v", tt.path, err)
 				}
 				want := ecosystem.Request{Kind: tt.kind, Package: tt.module, Version: tt.version, Path: tt.path}
+				switch {
+				case strings.HasSuffix(tt.path, "/@v/list"):
+					want.Form = MediaList
+				case tt.kind == ecosystem.KindMetadata:
+					want.Form = MediaInfo
+				}
 				if req != want {
 					t.Fatalf("Parse(%q) = %+v, want %+v", tt.path, req, want)
 				}

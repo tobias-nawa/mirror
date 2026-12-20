@@ -11,13 +11,19 @@ type TypeKind uint8
 // The kinds of package types.
 const (
 	TypeUnknown TypeKind = iota
-	// TypeNPM has a cooldown and the install script check (check 5).
+	// TypeNPM has a cooldown, the install script check, and the external source check (check 5).
 	TypeNPM
-	// TypeWithCooldown is every other package type with a cooldown: Go modules, PyPI, Cargo, Maven, NuGet.
+	// TypeWithCooldown is every other package type with a cooldown and without check 5: Go modules, PyPI, Maven,
+	// NuGet.
 	TypeWithCooldown
 	// TypeWithoutCooldown is OCI and the Linux distribution packages. Decision 0005 fixes their cooldown at none.
 	TypeWithoutCooldown
+	// TypeCargo has a cooldown and the external source check (check 5).
+	TypeCargo
 )
+
+// hasCheckFive reports whether check 5 runs for the package type: npm and Cargo (docs/concepts/04-policy-model.md).
+func (k TypeKind) hasCheckFive() bool { return k == TypeNPM || k == TypeCargo }
 
 // InstallScripts is the setting policy.install_scripts of npm. The zero value is not set on that level.
 type InstallScripts uint8
@@ -37,6 +43,12 @@ type DryRun struct {
 	// Never is the value "never" of policy.dry_run_until: a dry run without an end, which needs a reason.
 	Never  bool
 	Reason string
+}
+
+// Opening is the reason and the owner of a setting that opens a strict default (decision 0029). Both are required.
+type Opening struct {
+	Reason string
+	Owner  string
 }
 
 // Entry is a deny entry or an allow entry.
@@ -72,7 +84,15 @@ type TypeLayer struct {
 	Kind TypeKind
 	// Normalize is the name rule of the package type. Merge applies it to every name in the layers and refuses the
 	// policy when it refuses a name; Decide refuses a name it would change. Nil makes Merge fail.
-	Normalize         Normalizer
+	Normalize Normalizer
+	// DenyKey and ExactKey are the version rules of the package type. Merge turns every version in a deny entry
+	// into its deny key and every version in an allow entry, an exemption, and a release into its exact key, and
+	// refuses the policy when a rule refuses a version; Decide keys the requested version both ways and compares
+	// each entry in its own form. A deny key may join spellings that are separate versions upstream, because a deny
+	// entry that meets more blocks more; an exact key must name the one version the client resolves. Nil makes
+	// Merge fail.
+	DenyKey           VersionKey
+	ExactKey          VersionKey
 	Cooldown          *time.Duration
 	DryRun            *DryRun
 	InstallScripts    InstallScripts
@@ -93,6 +113,9 @@ type MirrorLayer struct {
 	// serves.
 	ServePrivateNamespaces []string
 	MalwareReleases        []Grant
+	// AllowExternalSources is policy.external_sources = "allow" with its reason and owner (decision 0044). Nil is
+	// the default, "block". Only a mirror of npm or Cargo can set it.
+	AllowExternalSources *Opening
 }
 
 // PackageLayer holds the settings of one package on the mirror. The cooldown is the only setting on this level.
@@ -125,8 +148,11 @@ type Policy struct {
 	servedNamespaces    []string
 	releases            []Grant
 	allowMalwareRelease bool
+	allowExternal       bool
 	feedMaxAge          time.Duration
 	normalize           Normalizer
+	denyKey             VersionKey
+	exactKey            VersionKey
 }
 
 // The defaults of the global level, from docs/concepts/03-security-defaults.md: the cooldown of decision 0005 and the
@@ -170,8 +196,11 @@ func Merge(l Layers) (*Policy, error) {
 		servedNamespaces:    l.Mirror.ServePrivateNamespaces,
 		releases:            l.Mirror.MalwareReleases,
 		allowMalwareRelease: l.Global.AllowMalwareRelease,
+		allowExternal:       l.Mirror.AllowExternalSources != nil,
 		feedMaxAge:          l.Global.FeedMaxAge,
 		normalize:           l.Type.Normalize,
+		denyKey:             l.Type.DenyKey,
+		exactKey:            l.Type.ExactKey,
 	}
 	if l.Type.Kind != TypeWithoutCooldown {
 		p.cooldown = *first(l.Mirror.Cooldown, l.Type.Cooldown, l.Global.Cooldown)

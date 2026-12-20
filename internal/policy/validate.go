@@ -30,6 +30,7 @@ var (
 	errPrefixVersion    = errors.New("a name prefix cannot name a version")
 	errDuplicate        = errors.New("package named twice")
 	errVersionStar      = errors.New(`a version cannot hold "*": there are no version ranges`)
+	errExternalType     = errors.New("external sources can be allowed on an npm or Cargo mirror only")
 )
 
 // The names of the levels and lists in error messages. Slices, not maps, so the first error found is always the
@@ -45,8 +46,8 @@ func validate(l Layers) error {
 	if l.Global.Cooldown == nil {
 		return errNoGlobalCooldown
 	}
-	checks := []func(Layers) error{validateDurations, validateDryRuns, validateScripts, validateEntries, validateGrants,
-		validateNamespaces, validatePackages}
+	checks := []func(Layers) error{validateDurations, validateDryRuns, validateScripts, validateExternal,
+		validateEntries, validateGrants, validateNamespaces, validatePackages}
 	for _, check := range checks {
 		if err := check(l); err != nil {
 			return err
@@ -56,7 +57,7 @@ func validate(l Layers) error {
 }
 
 func validateDurations(l Layers) error {
-	if l.Type.Kind == TypeUnknown || l.Type.Kind > TypeWithoutCooldown {
+	if l.Type.Kind == TypeUnknown || l.Type.Kind > TypeCargo {
 		return errUnknownType
 	}
 	if l.Global.FeedMaxAge < 0 {
@@ -129,6 +130,21 @@ func validateScripts(l Layers) error {
 	return nil
 }
 
+// validateExternal checks policy.external_sources = "allow": it opens a strict default, so it needs its reason and
+// its owner (decision 0029), and it exists for the package types with check 5 only (decision 0044).
+func validateExternal(l Layers) error {
+	o := l.Mirror.AllowExternalSources
+	switch {
+	case o == nil:
+		return nil
+	case !l.Type.Kind.hasCheckFive():
+		return errExternalType
+	case strings.TrimSpace(o.Owner) == "" || strings.TrimSpace(o.Reason) == "":
+		return fmt.Errorf("external sources: %w", errEmptyField)
+	}
+	return nil
+}
+
 func validateEntries(l Layers) error {
 	lists := []struct {
 		name  string
@@ -158,10 +174,7 @@ func checkEntry(e Entry, deny bool) error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case strings.Contains(e.Version, "*"):
-		return errVersionStar
-	case prefix && e.Version != "":
+	if prefix && e.Version != "" {
 		return errPrefixVersion
 	}
 	return nil
@@ -203,8 +216,6 @@ func checkGrant(g Grant) error {
 	switch {
 	case g.Version == "":
 		return errEmptyVersion
-	case strings.Contains(g.Version, "*"):
-		return errVersionStar
 	case strings.TrimSpace(g.Owner) == "" || strings.TrimSpace(g.Reason) == "":
 		return errEmptyField
 	case g.Expires.IsZero():

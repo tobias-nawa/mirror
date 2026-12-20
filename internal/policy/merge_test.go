@@ -29,20 +29,21 @@ var mergeRejectCases = []struct {
 }{
 	{"no global cooldown", func(l *Layers) { l.Global.Cooldown = nil }, errNoGlobalCooldown},
 	{"unknown package type", func(l *Layers) { l.Type.Kind = TypeUnknown }, errUnknownType},
-	{"package type out of range", func(l *Layers) { l.Type.Kind = TypeWithoutCooldown + 1 }, errUnknownType},
+	{"package type out of range", func(l *Layers) { l.Type.Kind = TypeCargo + 1 }, errUnknownType},
 	{"negative feed age", func(l *Layers) { l.Global.FeedMaxAge = -1 }, errNegative},
 	{"negative global cooldown", func(l *Layers) { l.Global.Cooldown = &negative }, errNegative},
 	{"negative mirror cooldown", func(l *Layers) { l.Mirror.Cooldown = &negative }, errNegative},
 	{"cooldown with a fraction", func(l *Layers) { l.Type.Cooldown = &fraction }, errFraction},
 	{"cooldown on an OCI type", func(l *Layers) {
-		l.Type = TypeLayer{Kind: TypeWithoutCooldown, Normalize: NormalizeExact, Cooldown: days(1)}
+		l.Type = ociType()
+		l.Type.Cooldown = days(1)
 	}, errNoCooldownType},
 	{"cooldown on an OCI mirror", func(l *Layers) {
-		l.Type = TypeLayer{Kind: TypeWithoutCooldown, Normalize: NormalizeExact}
+		l.Type = ociType()
 		l.Mirror.Cooldown = days(1)
 	}, errNoCooldownType},
 	{"cooldown on an OCI package", func(l *Layers) {
-		l.Type = TypeLayer{Kind: TypeWithoutCooldown, Normalize: NormalizeExact}
+		l.Type = ociType()
 		l.Packages = []PackageLayer{{Package: "pause", Cooldown: days(1)}}
 	}, errNoCooldownType},
 	{"dry run without an end", func(l *Layers) { l.Mirror.DryRun = &DryRun{On: true} }, errNoEnd},
@@ -55,12 +56,28 @@ var mergeRejectCases = []struct {
 	{"install scripts out of range", func(l *Layers) { l.Mirror.InstallScripts = ScriptsBlock + 1 },
 		errScriptsValue},
 	{"install scripts on a Go type", func(l *Layers) {
-		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact, InstallScripts: ScriptsBlock}
+		l.Type = goType()
+		l.Type.InstallScripts = ScriptsBlock
 	}, errScriptsType},
+	{"external sources on a Go type", func(l *Layers) {
+		l.Type = goType()
+		l.Mirror.AllowExternalSources = &Opening{Reason: "r", Owner: "o"}
+	}, errExternalType},
+	{"external sources on an OCI type", func(l *Layers) {
+		l.Type = ociType()
+		l.Mirror.AllowExternalSources = &Opening{Reason: "r", Owner: "o"}
+	}, errExternalType},
+	{"external sources without an owner", func(l *Layers) {
+		l.Mirror.AllowExternalSources = &Opening{Reason: "r", Owner: " "}
+	}, errEmptyField},
+	{"external sources without a reason", func(l *Layers) {
+		l.Mirror.AllowExternalSources = &Opening{Owner: "o"}
+	}, errEmptyField},
 	{"deny entry without a reason", func(l *Layers) { l.Mirror.Deny = []Entry{{Package: "x"}} }, errEmptyField},
 	{"deny entry without a name", func(l *Layers) { l.Type.Deny = []Entry{{Reason: "r"}} }, errNPMName},
 	{"Go deny entry without a name", func(l *Layers) {
-		l.Type = TypeLayer{Kind: TypeWithCooldown, Normalize: NormalizeExact, Deny: []Entry{{Reason: "r"}}}
+		l.Type = goType()
+		l.Type.Deny = []Entry{{Reason: "r"}}
 	}, errEmptyName},
 	{"deny prefix with a version", func(l *Layers) {
 		l.Mirror.Deny = []Entry{{Package: "x*", Version: "1.0.0", Reason: "r"}}

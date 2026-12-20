@@ -14,11 +14,11 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 | 1 | Private namespace | package name; the private namespaces of the package type (`types.<type>.private_namespaces`); the mirror named for the namespace, if any | the name matches and this mirror is not the one named for the namespace: block `private-namespace`, and mirror sends no request to the upstream. On the named mirror the check passes | nothing |
 | 2 | Deny list | package name, version; the deny entries (`policy.deny`) of the package type and of the mirror | an entry matches: block `deny-list` | nothing |
 | 3 | Malware feed | package name, version; the feed entries; the time of the last feed read | the version is listed: block `malware`, and its cached files go to quarantine. A release of this exact version that is in force on the mirror makes the check pass. Not listed, and the feed data is missing or older than the maximum feed age (`feed.max_age`): block `feed-unavailable` | a release of the exact version |
-| 4 | Hash | the hash in the upstream metadata; the hash record | the upstream states no hash: block `hash-missing`. A hash record exists and differs: block `hash-mismatch` and raise an alert | nothing |
-| 5 | Install scripts | the install script flag in the npm metadata; the setting `policy.install_scripts` | the setting is `"block"` and the version is flagged: block `install-script`. With `"flag"`, the default, the check passes and both web UIs mark the version | nothing |
+| 4 | Hash | the hash in the upstream metadata, for a Go module its verified record in the checksum database; the hash record | the upstream states no hash: block `hash-missing`. A hash record exists and differs: block `hash-mismatch` and raise an alert | nothing |
+| 5 | Install scripts and external sources | the install script flag in the npm metadata; the setting `policy.install_scripts`; the dependencies in the npm or Cargo metadata; the setting `policy.external_sources` | the setting is `"block"` and the version is flagged: block `install-script`. With `"flag"`, the default, the check passes and both web UIs mark the version. A dependency comes from outside the registry and `policy.external_sources` is `"block"`, the default: block `external-source` | nothing |
 | 6 | Allow list | package name, version; the allow entries (`policy.allow`) of the package type and of the mirror | an entry matches: serve `allow-list` | |
 | 7 | Exemption | package name, version; the exemptions (`[[exemptions]]`) of the mirror; the current time | an exemption that has not expired matches: serve `exemption` | |
-| 8 | Publish time | the publish time in the upstream metadata | there is none: block `publish-time-missing` | allow entry, exemption, dry run |
+| 8 | Publish time | the stored publish time; without one, the publish time in the upstream metadata | there is none: block `publish-time-missing` | allow entry, exemption, dry run |
 | 9 | Cooldown | publish time; the effective cooldown (`policy.cooldown`); the current time | the age is below the cooldown: block `cooldown-active`. Otherwise: serve `ok` | allow entry, exemption, dry run |
 
 - A node decides a package request only while it holds a confirmation that is at most 5 seconds old by default
@@ -34,13 +34,18 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   the feed lists, on one mirror, with an owner, a reason, and an expiry time: a `[[malware_releases]]` entry. It
   counts only while `policy.allow_malware_release` is on, and that key is off by default (decision 0029). A release
   never names a package, a name prefix, or a version range, and each release raises an alert. It makes check 3 pass
-  and lifts nothing else: the deny list is checked before it, and the hash check, the install script block, and the
-  age checks run after it. A serve decision for a released version carries `malware-release` in place of the code
+  and lifts nothing else: the deny list is checked before it, and the hash check, the blocks of check 5, and the age
+  checks run after it. A serve decision for a released version carries `malware-release` in place of the code
   it would have had.
 - A release never moves a file out of quarantine. mirror fetches the file again from the upstream, and it must match
   the hash record; when the upstream no longer has the file, the request fails with `not-found`. When the release
   ends, the fetched copy goes to quarantine. `docs/concepts/09-storage-and-cache.md` owns this rule.
-- Check 5 runs for npm only. `docs/concepts/03-security-defaults.md` says what the flag covers and what it misses.
+- Check 5 runs for npm and Cargo; the install script flag is npm only. `docs/concepts/03-security-defaults.md` says
+  what the flag covers and what it misses, and which dependencies come from outside the registry
+  ([decision 0044](../decisions/0044-dependencies-outside-the-registry.md)).
+- The npm package document says only that a version has a shrinkwrap file (`_hasShrinkwrap`), not what the file
+  names. Such a version is blocked with `external-source` until the core reads `npm-shrinkwrap.json` from the tarball
+  and checks its entries (TODO(#167)).
 - Checks 6 to 9 are the age checks. They run only when the effective cooldown for the package is greater than 0. OCI
   images and Linux distribution packages have no cooldown
   ([decision 0005](../decisions/0005-default-cooldown.md)), so their walk ends after check 4 with serve `ok`.
@@ -62,6 +67,16 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   every file of the version for as long as the upstream states or sends a hash that differs from the hash record.
 - A hash record is never replaced: no response of an upstream, no setting, no command, and no web UI does it
   (decision 0029). A version whose hash changed for a legitimate reason stays blocked, and users take another version.
+- For a public Go module, the upstream hash is its `h1:` record in the checksum database. mirror uses a record only
+  after the signed tree head and the inclusion and consistency proofs check out; without such a record the file has
+  no upstream hash ([decision 0042](../decisions/0042-go-checksum-database.md)).
+- A Go module under a private namespace, or from an upstream with credentials, is never looked up in the checksum
+  database. Its first download is trusted: its `h1:` hash becomes the hash record, and the audit log records the time
+  and the user or token of the request. Every later download is compared with that record like any other.
+- The first publish time mirror sees for a version, or for a file where the package type gives a time per file, is
+  stored with the hash record and is the input of checks 8 and 9 from then on. A later, different time from the
+  upstream changes nothing; it is written to the audit log and raises the alert `publish-time-changed`
+  ([decision 0043](../decisions/0043-publish-time-pinned-at-first-sight.md)).
 - An OCI tag that points to another digest than the recorded one raises an alert. What the client gets then is open
   decision 5 of `docs/concepts/03-security-defaults.md`.
 - Where a package type gives the publish time per file, as PyPI does with `upload-time`, checks 8 and 9 decide per
@@ -94,6 +109,19 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   and the install script block still apply to it.
 - A name prefix is written with a trailing `*`, in a deny entry and in a private namespace. There are no version
   ranges. How names are normalized and where a prefix may end is decided in the adapter research of each package type.
+- A version is compared in the form its package type compares it. For PyPI that is the key of PEP 440: `1.0`,
+  `1.0.0`, and `v1.0` are one version, and `1.0RC1` is `1.0rc1`. npm takes a SemVer 2.0.0 version without a leading
+  `v` or `=` and ignores build metadata: `1.2.3+build` is `1.2.3`. Go modules take the canonical version with the
+  leading `v`, such as `v1.2.3`. The policy refuses an entry, an exemption, or a release whose version the package
+  type cannot read: an entry in a spelling the client never sends fails to load instead of blocking nothing.
+- A deny entry for a version without a `+` also blocks every variant of it with a `+`: the local versions of PyPI
+  (`1.0` blocks `1.0+ubuntu.1`) and `+incompatible` of Go (`v2.0.0` blocks `v2.0.0+incompatible`). Blocking more
+  is the safe side. An allow entry, an exemption, and a release name only the exact version.
+- Maven resolves a version by the string in its repository path, so `1.0`, `1.0.0`, and `1-ga` are separate
+  versions with their own files, although Maven orders them alike. A deny entry matches every spelling with the same
+  canonical form of Maven's version order, which also joins a few versions Maven orders apart, such as `2-2` and
+  `2ga2`: blocking more is the safe side. An allow entry, an exemption, and a release name the version exactly as
+  written.
 - A version without a publish time is released only by an allow entry or an exemption. When that exemption expires,
   the version is blocked again.
 - By default a request for an exemption is approved by another user than the one who made it. With
@@ -111,6 +139,7 @@ level that has a value gives the effective value. Entries are not looked up this
 | Cooldown for OCI and Linux distribution packages | none | no setting | no setting | no | fixed by decision 0005 |
 | Dry run (`policy.dry_run`, `policy.dry_run_until`) | off | on or off | on or off | never | either way; turned on with an end time, or without an end with a reason |
 | Install scripts (`policy.install_scripts`) | no | npm: flag or block | npm: flag or block | no | stricter only: a mirror cannot go back to flag when its package type blocks |
+| External sources (`policy.external_sources`) | no | no | npm and Cargo: block or allow | no | block by default; allow needs a reason and an owner (decision 0044) |
 | Deny entry (`policy.deny`) | no | yes | yes | the entry names it | adds only: a mirror cannot remove an entry of its package type |
 | Allow entry (`policy.allow`) | no | yes | yes | the entry names it | adds only, and a deny entry on any level wins |
 | Exemption (`[[exemptions]]`) | no | no | yes | one exact version | applies to that mirror only |
@@ -122,7 +151,7 @@ level that has a value gives the effective value. Entries are not looked up this
 
 Entries and private namespaces have no global level, because a name belongs to one package type. A change that makes
 a policy looser (a shorter cooldown, dry run on, an allow entry, an exemption, a release of a reported version, a
-mirror named for a private namespace) needs a reason and is written to the audit log
+mirror named for a private namespace, external sources allowed) needs a reason and is written to the audit log
 ([decision 0017](../decisions/0017-operators-set-their-policy.md), decision 0029).
 `docs/concepts/03-security-defaults.md` holds the default values and `docs/concepts/05-roles-and-auth.md` says who may
 change them.
@@ -144,8 +173,8 @@ can set a dry run without an end, with the value `"never"` and a reason (decisio
 
 A mirror in dry run never serves a version or file that is blocked by the private namespace check, on the deny list,
 in the malware feed without a release, without a hash in the upstream metadata, in conflict with its hash record, or
-stopped by the install script block, and it serves nothing while the feed data or the policy is unavailable or the
-node holds no fresh confirmation. The deny list stays a block because an admin uses it to stop one known package
+stopped by check 5, and it serves nothing while the feed data or the policy is unavailable or the node holds no fresh
+confirmation. The deny list stays a block because an admin uses it to stop one known package
 during an incident.
 
 ## What the client sees
@@ -214,6 +243,7 @@ The codes are stable. The audit log, both web UIs, the client error, the user AP
 | `hash-missing` | block | 4 | the upstream states a hash |
 | `hash-mismatch` | block | 4 | the upstream states and sends the recorded hash again |
 | `install-script` | block | 5 | the setting is `"flag"` again, or the metadata no longer flags the version |
+| `external-source` | block | 5 | the mirror allows external sources, or the metadata no longer names a dependency from outside the registry |
 | `publish-time-missing` | block | 8 | the upstream states a time, or an allow entry or exemption is added |
 | `cooldown-active` | block | 9 | the age reaches the cooldown, or an allow entry or exemption is added |
 
@@ -228,11 +258,16 @@ exemption, and no dry run changes them.
 | `upstream-unavailable` | the upstream cannot be reached or does not answer in time, and the cache cannot answer | `docs/concepts/06-architecture.md` |
 | `size-limit` | a response or a file is larger than its size limit | `docs/concepts/09-storage-and-cache.md` |
 | `download-mismatch` | the downloaded bytes differ from the hash in the upstream metadata; the bytes are discarded | `docs/concepts/09-storage-and-cache.md` |
+| `blob-damaged` | the bytes of a stored file no longer match its hash; the file goes to quarantine, and mirror fetches it again | `docs/concepts/09-storage-and-cache.md` |
 | `quarantined` | the decision is serve, and the stored file is in quarantine | `docs/concepts/09-storage-and-cache.md` |
 | `storage-full` | the file cannot be written because the disk is full | `docs/concepts/09-storage-and-cache.md` |
 | `audit-unavailable` | the audit log entry cannot be written; nothing is sent | `docs/concepts/09-storage-and-cache.md` |
+| `file-host-refused` | the decision is serve, and the metadata names the file on a host that is not the host of the upstream, not a file host the package type declares for that public upstream, and not in `mirrors.<name>.upstream_file_hosts`; mirror does not fetch the file, and the version list leaves it out | [decision 0045](../decisions/0045-file-hosts-of-an-upstream.md) |
+| `auth-unavailable` | the pull token cannot be checked because the database cannot be read; the request is refused, never let through | `docs/concepts/05-roles-and-auth.md` |
 
-`not-found` is the only code that may be answered with the status a client reads as "not here".
+`not-found` is the only code that may be answered with the status a client reads as "not here". A request without a
+valid pull token never reaches these codes: the repository port answers it with `401` and the problem type
+`unauthenticated` (`docs/concepts/05-roles-and-auth.md`).
 
 ## Examples
 

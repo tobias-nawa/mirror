@@ -15,12 +15,7 @@ import (
 // startWarnings records the warnings that mirror logs at every start for a setting that opens a strict default
 // (decision 0019, decision 0029).
 func (l *loader) startWarnings() {
-	for _, p := range []struct {
-		name   string
-		ln     *Listener
-		opened bool
-	}{{"repository", &l.s.Repository, true}, {"user", &l.s.User.Listener, l.s.User.Opened()},
-		{"admin", &l.s.Admin.Listener, l.s.Admin.Opened()}} {
+	for _, p := range l.s.ports() {
 		if p.opened && p.ln.TLS == TLSOff {
 			l.warn(l.s.origin[p.name+".tls"], p.name+`.tls is "off": tokens, passwords, and session cookies cross the `+
 				"network in clear text.")

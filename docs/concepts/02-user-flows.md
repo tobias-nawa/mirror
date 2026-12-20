@@ -53,16 +53,17 @@ planned design; the binary only prints its version today.
    equal. This page and every other page of the two web UIs exist in English and German; the language follows the
    browser, and a user can choose the other one ([decision 0028](../decisions/0028-web-ui-languages.md)).
 5. `setup-wizard`, step 1: the setup code, then name and password of the first admin, a local account.
-6. `setup-wizard`, step 2: the names under which clients reach mirror (`tls.names`), which go into the server
-   certificate, and how TLS runs on each port (`<port>.tls`). The four modes are the CA of mirror, which is
-   preselected, a certificate and key of the operator, a reverse proxy in front of mirror that ends TLS, and plain
-   HTTP.
+6. `setup-wizard`, step 2, read only: the address, port, and TLS mode of each port (`<port>.tls`), and the names in
+   the server certificate (`tls.names`), each with its source, `default` or the config file. These are start
+   settings and live in the config file only
+   ([configuration](07-configuration.md#where-a-setting-lives)); the wizard does not change them.
 7. `setup-wizard`, step 3: the security defaults that are on, read only: login required, cooldown 3 days, block
    without a publish time, every port on loopback. There is nothing to choose. A security admin changes them later on
    `security-defaults`.
 8. `setup-wizard`, step 4, optional: add the first mirror ([flow 2](#2-add-an-upstream-as-a-mirror)).
-9. The wizard ends on `login`. After the login the admin sees `dashboard`. Setup mode ends when the first admin
-   exists; mirror deletes the setup code.
+9. `Finish`. The wizard stores nothing before this step. `Finish` checks the setup code again and runs one
+   operation that creates the admin and, if step 4 has one, the first mirror. Setup mode ends, and mirror deletes
+   the setup code. The wizard ends on `login`; after the login the admin sees `dashboard`.
 
 | What can go wrong | Result |
 |---|---|
@@ -71,7 +72,7 @@ planned design; the binary only prints its version today.
 | One of the ports is in use | mirror does not start; it never runs without a port that is turned on |
 | The browser runs on another machine | no connection: the admin port is on loopback until the operator sets another address for it |
 | The fingerprint in the browser differs from the printed one | the browser is not connected to this mirror; the operator stops and does not enter the setup code |
-| The setup code is wrong | the wizard creates no account |
+| The setup code is wrong | the wizard creates no account; the next try waits as after a failed login ([local accounts](05-roles-and-auth.md#local-accounts)) |
 | Another account on the host opens the wizard first | it cannot read the file with the setup code, so it creates no account |
 | The password breaks a rule of `docs/concepts/05-roles-and-auth.md` | the wizard names the rule and creates no account |
 
@@ -101,7 +102,7 @@ planned design; the binary only prints its version today.
 |---|---|
 | The upstream URL starts with `http://` | rejected. Plain HTTP has a setting, `mirrors.<name>.upstream_plain_http`, only for a host on a private address that an admin named ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) |
 | The upstream host resolves to a loopback, private, or link-local address | rejected, unless an admin named this exact host in `mirrors.<name>.upstream_private_host` (the same decision); the check runs again on every request and every redirect |
-| The name is taken by another mirror, or is not a valid path segment | rejected; nothing is saved |
+| The name is taken by another mirror of any package type, or is not a valid path segment | rejected; nothing is saved. Mirror names are unique among all mirrors |
 | The test request fails: timeout, TLS error, or an answer that is not the protocol of the package type | nothing is saved; the form names the reason (`upstream-unavailable` for a timeout or a TLS error) and shows no raw upstream response |
 | The mirror is defined in the config file | its keys from the file are read only on `mirror-detail`, marked "from the config file" |
 
