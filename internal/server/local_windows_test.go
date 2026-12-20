@@ -80,16 +80,23 @@ func checkNameHeld(t *testing.T, l *Local) {
 	}
 }
 
-// dialName opens the client end of the pipe name.
+// dialName opens the client end of the pipe name. A disconnected instance takes no client until the server calls
+// ConnectNamedPipe on it again; until then the open fails with ERROR_PIPE_BUSY and is tried again, as the command does.
 func dialName(t *testing.T, name string) windows.Handle {
 	t.Helper()
 	p, _ := windows.UTF16PtrFromString(name)
-	h, err := windows.CreateFile(p, windows.FILE_READ_DATA|windows.FILE_WRITE_DATA, 0, nil, windows.OPEN_EXISTING,
-		windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IDENTIFICATION, 0)
-	if err != nil {
-		t.Fatal(err)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		h, err := windows.CreateFile(p, windows.FILE_READ_DATA|windows.FILE_WRITE_DATA, 0, nil, windows.OPEN_EXISTING,
+			windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IDENTIFICATION, 0)
+		if err == nil {
+			return h
+		}
+		if !errors.Is(err, windows.ERROR_PIPE_BUSY) || time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	return h
 }
 
 func selfSID(t *testing.T) *windows.SID {
@@ -240,13 +247,19 @@ func TestPipeReusesAnInstanceAfterAClientLeft(t *testing.T) {
 	if a.pending != free {
 		t.Fatalf("the instance was not kept as the free one")
 	}
+	done := make(chan error, 1)
+	go func() {
+		c, err := a.accept()
+		if err == nil {
+			_ = c.Close()
+		}
+		done <- err
+	}()
 	h := dialName(t, a.name)
 	defer windows.CloseHandle(h)
-	c, err := a.accept()
-	if err != nil {
+	if err := <-done; err != nil {
 		t.Fatalf("accept on the reused instance: %v", err)
 	}
-	_ = c.Close()
 }
 
 func TestLockFileRefusesALink(t *testing.T) {
