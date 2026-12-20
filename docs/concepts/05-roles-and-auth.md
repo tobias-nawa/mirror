@@ -21,7 +21,9 @@ Planned design: none of this is built yet. Which numbers are settings is in
   ([decision 0015](../decisions/0015-three-ports.md)). The admin port refuses the login of a reader or a developer.
 - A request without a valid credential gets `401` on every port. The exceptions are the login pages, the bare
   `/livez` and `/readyz` of the repository port and the user port
-  ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)), and a mirror with
+  ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)), the CA certificate
+  (`getCaCertificate`: public, because a client needs it before it has a token; `docs/concepts/08-api.md`), and a
+  mirror with
   `mirrors.<name>.pull_without_token`; the audit log then names the address in place of a token
   ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). The user port and the admin port have
   no such setting.
@@ -60,6 +62,7 @@ a route. A security admin or admin who logs in on the user port gets only what t
 | Acknowledge an alert of an event, with a note, in the admin web UI; never an alert of an own action, and never with a token ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md)) | `alerts.write` | admin | - | - | yes | yes |
 | Read the audit log (who pulled what, who changed what) | `audit.read` | admin | - | - | yes | yes |
 | Read detailed health and the status endpoint with the active alerts | `status.read` | admin | - | - | yes | yes |
+| Read every setting and every list entry: policy, deny and allow entries, private namespaces, exemptions, releases, pins; a secret only as its reference ([decision 0064](../decisions/0064-settings-read-scope.md)) | `settings.read` | admin | - | - | yes | yes |
 | Read metrics, with a token only ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | `metrics.read` | metrics | - | - | yes | yes |
 | Download a quarantined file for analysis; delete it | `quarantine.read`, `quarantine.write` | admin | - | - | yes | yes |
 | Manage mirrors: add, change, remove, set upstream credentials | `mirrors.write` | admin | - | - | - | yes |
@@ -67,6 +70,8 @@ a route. A security admin or admin who logs in on the user port gets only what t
 | Manage users and their roles; end the sessions of another user | `users.write` | admin | - | - | - | yes |
 | Manage machine tokens; list and revoke the tokens of other users, never rotate them | `tokens.write` | admin | - | - | - | yes |
 | Change login settings: local accounts, OIDC, break-glass admin | `auth.write` | admin | - | - | - | yes |
+| List users with their role and state, never a password ([decision 0063](../decisions/0063-the-api-reads-users-and-tokens-and-changes-neither.md)) | `users.read` | admin | - | - | - | yes |
+| List the tokens of every user and the machine tokens, never a value ([decision 0063](../decisions/0063-the-api-reads-users-and-tokens-and-changes-neither.md)) | `tokens.read` | admin | - | - | - | yes |
 
 Where least privilege (LP) and separation of duties (SoD) apply:
 
