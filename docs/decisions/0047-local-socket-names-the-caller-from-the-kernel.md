@@ -42,12 +42,17 @@ service account and without a race on a process id.
 
 - Linux and macOS keep the Unix domain socket of decision 0034 in a folder that only the service user and one group
   can open.
-- On Windows the pipe gets a random name at each start, `FILE_FLAG_FIRST_PIPE_INSTANCE`,
-  `PIPE_REJECT_REMOTE_CLIENTS`, and a descriptor that names the service account as owner and grants read and write
-  of data to `SYSTEM`, `Administrators`, and the group, one right at a time. A file in the socket folder, which only
-  the service account can write, holds the name.
-- The client opens the pipe at the identification level and refuses a pipe whose owner is not the owner of the
-  socket folder.
+- On Windows the pipe gets a random name at each start, `FILE_FLAG_FIRST_PIPE_INSTANCE` on its first instance,
+  `PIPE_REJECT_REMOTE_CLIENTS` on every instance, and a descriptor that names the service account as owner and grants
+  read and write of data to `SYSTEM`, `Administrators`, and the group, one right at a time. The listener always keeps
+  one free instance, so the name never lapses, and checks the owner and the access list of every new instance. A file
+  in the socket folder, which only the service account can write, holds the name. The server opens the impersonated
+  token with `OpenAsSelf`, which the identification level needs.
+- The client opens the pipe at the identification level. On every system it checks the socket folder and its parents
+  before it sends anything, and it knows the service user from a fixed source: on Linux and macOS the owner of the
+  socket folder, whose parents only `root` or that owner can change; on Windows the virtual account
+  `NT SERVICE\mirror`, because any account may create a folder in `C:\ProgramData`. An owner equal to the caller is
+  accepted.
 - A call whose account cannot be read is refused.
 - `golang.org/x/sys/unix` may be imported in files with the suffix `_darwin.go`, as `golang.org/x/sys/windows` may in
   files with the suffix `_windows.go` ([decision 0025](0025-windows-acl-with-x-sys.md)). Both are packages of the
@@ -59,8 +64,11 @@ service account and without a race on a process id.
 - Windows has a second transport. Its listener lives in `internal/server` and its dialer in `internal/hostcall`, in
   files with the suffix `_windows.go`; the gate that allows one dial with the network `unix` in `internal/hostcall`
   also allows opening the pipe there.
-- `golang.org/x/sys/windows` has no function for `ImpersonateNamedPipeClient`; mirror calls it from `advapi32.dll`.
-  Impersonation acts on a thread, so the goroutine is locked to its thread while it reads the account.
+- `golang.org/x/sys/windows` v0.50.0 has no function for `ImpersonateNamedPipeClient` or `WaitNamedPipe`; mirror
+  calls them from `advapi32.dll` and `kernel32.dll`. Impersonation acts on a thread, so the goroutine is locked to its
+  thread while it reads the account.
+- The pipe is opened with `FILE_FLAG_OVERLAPPED`, so `os.NewFile` gives it deadlines (Go 1.25 and later) and a stop
+  can end the wait for a client.
 - The details are in `docs/concepts/11-host-operation.md`. Each system gets tests: the account in the entry is the
   account of the caller, and a caller outside the group is refused by the system.
 

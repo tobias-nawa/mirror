@@ -186,6 +186,7 @@ SHA-256 fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 | A key that needs a restart has another value | The reload is refused as a whole and names the key. Exit code 3. After a reload, the running settings always equal the file. |
 | mirror is not running | The command says so. Exit code 5. |
 | The caller may not open the socket | The command says so and names the group. Exit code 1. |
+| The running mirror was started with another file | The command names both paths, with symbolic links resolved, and nothing changes. Exit code 1. |
 | The file is unchanged | `reloaded <path>: no change`, exit code 0. |
 
 - `mirror config reload --check` answers whether the running mirror can reload the file. It runs steps 1 and 2 and
@@ -305,7 +306,7 @@ the same socket ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)
 | `mirror token create --kind pull --name <name> [--mirror <name>]... [--expires <duration>]` | Creates a machine pull token for all mirrors, or for the named ones. It expires after `auth.token_expiry` unless `--expires` says otherwise. | the token on stdout and nothing else there; its ID and expiry on stderr | the token a second time: no command, log, or API shows it again |
 | `mirror token create --kind api --name <name> --scope <scope>... [--expires <duration>]` | Creates a machine API token with the named scopes. Exit 1 for a scope that no token may hold. | as above | as above |
 | `mirror token rotate <id>` | Creates the successor of a machine token. The old one works for `auth.token_rotation_overlap` more. Exit 1 for a personal token: only its owner rotates it. | the new token on stdout | the old token |
-| `mirror token list` | Lists the tokens, also expired and revoked ones. | ID, name, kind, scopes, mirrors, created, expires, last used | a token or its hash |
+| `mirror token list` | Lists the tokens, also expired, revoked, and rotated ones. | ID, name, kind, owner (`machine` or the user name), created by, scopes, mirrors, created, expires, last used, state (`active`, `expired`, `revoked`, `rotated`) | a token or its hash |
 | `mirror token revoke <id>` | Revokes a token from the next request on. Exit 1 if the ID is unknown. | `revoked <id>` | |
 | `mirror user add <name> --role <role>` | Creates a local account. Asks for the password twice on the terminal without echo, or reads it from stdin with `--password-stdin`. Exit 1 if the name exists or the role is unknown. | `added <name>` | the password; no flag takes one, because the process list and the shell history would show it |
 | `mirror user list` | Lists the users. | name, role, state, kind of login, last login | a password hash |

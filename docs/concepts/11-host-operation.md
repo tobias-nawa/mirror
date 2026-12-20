@@ -14,12 +14,13 @@ Three groups work with mirror. Each has its own way in, and no way is a back doo
 | Group | Works with | Proves identity with | Does |
 |---|---|---|---|
 | Operators of the host | the commands and the terminal UI, through the local socket | the operating system account, as a member of the operator group | installs, starts, and stops mirror; writes and reloads the config file; reads the state of the service and the machine; backups, certificates, updates, cluster nodes |
-| Admins | the admin web UI and the admin API, on the admin port | a login or an API token (`docs/concepts/05-roles-and-auth.md`) | policy, mirrors, users, tokens, exemptions, the audit log, alerts |
+| Admins | the admin web UI and the admin API, on the admin port | a login or an API token (`docs/concepts/05-roles-and-auth.md`) | policy, mirrors, exemptions, the audit log, alerts; users and tokens in the admin web UI, while the admin API only reads them (`docs/concepts/08-api.md`, issue #156) |
 | Users and systems | the user web UI and the user API on the user port; package clients on the repository port | a login, an API token, or a pull token | read why a version is blocked, ask for an exemption, manage their own tokens, pull packages |
 
 - One person can be in more than one group. The groups are ways in, not people.
-- The local socket carries the same service calls as the admin API
-  ([decision 0034](../decisions/0034-local-socket-for-commands.md)). An operator can do on the host what an admin can do on the admin port, and the things in the next table.
+- The local socket carries the calls of the admin API, and also the changes of users and tokens, which no API token
+  may make ([decision 0034](../decisions/0034-local-socket-for-commands.md)). An operator can do on the host what an
+  admin can do on the admin port, and the things in the next table.
 - The terminal UI shows the service and the machine: load, memory, disk, reachability, backups, certificates,
   updates, and the cluster. Numbers of the policy, such as blocked versions or exemptions, belong to the admin web UI
   ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)).
@@ -57,16 +58,22 @@ unknown keys.
 
 | Planned key | Type | Default | Allowed values | Change takes effect |
 |---|---|---|---|---|
-| `host.socket_dir` | path | `"mirror-data/run"` | a folder that holds nothing but the socket; the full path of the socket at most 100 bytes | restart |
+| `host.socket_dir` | path | `"mirror-data/run"` below the working directory, as the other default paths | in the file, an absolute path only, so that the server and every command find the same folder whatever their working directory; a relative path is an error of `mirror config check` and stops the start. The installer writes the path of the table below. A folder that holds nothing but the socket; the full path of the socket at most 100 bytes. | restart |
 | `host.group` | string | not set | the name of a group of the operating system, or its number (Linux and macOS) or SID (Windows). Not set: only the service user can open the socket. | restart |
+
+Without the key, `mirror serve` and the commands use `mirror-data/run` below their working directory; a command
+started in another folder then finds no socket and says that mirror is not running.
 
 | System | Socket | Socket folder the installer sets | Group the installer creates | Rights |
 |---|---|---|---|---|
 | Linux | `/run/mirror/mirror.sock` | `/run/mirror`, created by systemd at each start (`RuntimeDirectory=mirror`, `RuntimeDirectoryMode=0750`, [systemd.exec(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)) | `mirror-operators` | folder: owner the service user, group `host.group`, mode 0750; socket: the same owner and group, mode 0660 |
 | macOS | `/Library/Application Support/mirror/run/mirror.sock` | `/Library/Application Support/mirror/run`, created once by the installer | `mirror-operators` | the same as on Linux |
-| Windows | the pipe `\\.\pipe\mirror-<32 hex digits>`, a new random name at each start; the file `pipe` in the socket folder holds the name | `C:\ProgramData\mirror\run`, created once by the installer | a local group `mirror-operators` | folder: an access list with inheritance from the parent off, full control for the service account, `SYSTEM`, and `Administrators`, read for `host.group`; pipe: see [Windows](#windows) |
+| Windows | the pipe `\\.\pipe\mirror-<32 hex digits>`, a new random name at each start; the file `pipe` in the socket folder holds the name | `C:\ProgramData\mirror\run`, created once by the installer, with `C:\ProgramData\mirror`; the installer refuses a folder that exists with another owner | a local group `mirror-operators` | both folders: owner the service account `NT SERVICE\mirror`; an access list with inheritance from the parent off, full control for the service account, `SYSTEM`, and `Administrators`, read for `host.group`; pipe: see [Windows](#windows) |
 
 - Without `host.group` the folder has mode 0700 and the socket 0600; on Windows the group has no entry.
+- On Windows the service runs as the virtual account `NT SERVICE\mirror` of the service `mirror`, which needs no
+  password and has no rights beyond what the access lists grant it
+  ([service accounts](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-service-accounts)).
 - Every command reads the same config file as `mirror serve`, from `--config` or `MIRROR_CONFIG`
   (`docs/concepts/07-configuration.md`), and so finds the same socket.
 - The installer makes the service user a member of the group, so mirror can give the folder that group.
@@ -86,12 +93,26 @@ and the reason.
 | Kind | the folder is a folder, not a symbolic link; a `mirror.sock` in it is a socket | the folder is a folder, not a link or a junction; `pipe` in it is a regular file |
 | Owner | the folder belongs to the service user | the folder belongs to the service account |
 | Rights | mirror sets the group to `host.group` and the mode to 0750 (0700 without a group) before it creates the socket, because systemd creates the folder anew at each start; a folder it cannot set stops the start | the access list names no account or group other than those of the table above; mirror does not change an existing list |
-| Group | `host.group` exists in `/etc/group`, or is a number | `host.group` resolves to a SID |
-| Parents | no parent folder can be written by an account other than `root` and the service user, unless `root` owns it and it has the sticky bit, so the folder cannot be replaced | no account other than `SYSTEM`, `Administrators`, `TrustedInstaller`, and the service account has `FILE_DELETE_CHILD` on a parent folder or `DELETE` on the socket folder, so the folder cannot be replaced |
+| Group | `host.group` resolves with [`user.LookupGroup`](https://pkg.go.dev/os/user#LookupGroup), or is a number | `host.group` resolves to a SID |
+| Parents | every parent folder up to `/` belongs to `root` or to the service user, and none can be written by group or others; no part of the path is a symbolic link | every parent folder up to the drive belongs to `SYSTEM`, `Administrators`, `TrustedInstaller`, or the service account; no other account has `FILE_DELETE_CHILD`, `WRITE_DAC`, or `WRITE_OWNER` on a parent, or `DELETE` on the socket folder |
 | Path | the socket path is at most 100 bytes: `sun_path` holds 108 bytes on Linux ([unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html)) and 104 on macOS ([sys/un.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/un.h)), each with the closing zero byte | none |
-| Another mirror | a `mirror.sock` exists and a process answers on it. A socket with no process behind it is removed. | the pipe is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`; a name in use stops the start |
+| Another mirror | a `mirror.sock` exists and a process answers on it. A socket with no process behind it is removed. | the first pipe instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`; a name in use stops the start |
 
 At a stop, mirror removes the socket and, on Windows, the file `pipe`.
+
+### Which socket the client trusts
+
+A command may send a password and receives new tokens, so it checks the socket before it sends anything. It runs the
+checks of the start on the folder and its parents (kind, owner, rights, parents) on all three systems, then:
+
+| System | The service user is | The client refuses |
+|---|---|---|
+| Linux, macOS | the owner of the socket folder. Every parent belongs to `root` or to that owner and is writable by nobody else, so only `root` or that account placed the folder. | a socket file with another owner than the folder; a server whose account (`SO_PEERCRED` or `LOCAL_PEERCRED` of the connected socket) differs from the owner of the folder |
+| Windows | the virtual account `NT SERVICE\mirror` (its SID from `LookupAccountName`), `SYSTEM`, or the account of the caller. Any account may create a folder in `C:\ProgramData`, so the owner alone proves nothing; a folder created by another account carries that account as owner. | a socket folder or a parent owned by any other account; a pipe whose owner differs from the owner of the socket folder |
+
+- An owner equal to the caller is accepted on every system: the caller is then the service user, as a developer who
+  runs `mirror serve` in a shell.
+- A refusal ends with exit code 1, names the folder and the account found, and sends nothing.
 
 ### Windows
 
@@ -101,21 +122,38 @@ from `golang.org/x/sys/windows`:
 | Setting | Value | Why |
 |---|---|---|
 | Name | `\\.\pipe\mirror-` and 16 bytes from `crypto/rand` in hex, new at each start | a local account cannot create the pipe first and so stop the start |
-| Open mode | `PIPE_ACCESS_DUPLEX`, `FILE_FLAG_FIRST_PIPE_INSTANCE` | a second instance under the same name fails while mirror holds the first |
-| Pipe mode | `PIPE_TYPE_BYTE`, `PIPE_READMODE_BYTE`, `PIPE_WAIT`, `PIPE_REJECT_REMOTE_CLIENTS` | the pipe answers no client from another machine |
-| Instances | 16 | the limit of open connections below |
+| Open mode | `PIPE_ACCESS_DUPLEX` and `FILE_FLAG_OVERLAPPED` on every instance; `FILE_FLAG_FIRST_PIPE_INSTANCE` on the first instance only | the first instance fails when the name exists; a later instance with that flag would fail with `ERROR_ACCESS_DENIED` |
+| Pipe mode | `PIPE_TYPE_BYTE`, `PIPE_READMODE_BYTE`, `PIPE_WAIT`, `PIPE_REJECT_REMOTE_CLIENTS` on every instance | the pipe answers no client from another machine |
+| Instances | 17: up to 16 calls and one instance that waits for the next client | the limit of open connections below |
 | Security descriptor | owner the service account; the service account full control; `SYSTEM`, `Administrators`, and `host.group` `FILE_READ_DATA`, `FILE_WRITE_DATA`, `FILE_READ_ATTRIBUTES`, `READ_CONTROL`, and `SYNCHRONIZE`; nothing for `Everyone`, the anonymous account, or the network | the default descriptor gives read access to `Everyone` and the anonymous account, and `FILE_GENERIC_WRITE` holds `FILE_CREATE_PIPE_INSTANCE`, so the rights are named one by one ([named pipe security](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)) |
+
+The listener, in `internal/server`:
+
+- It always keeps one free instance that waits for a client. When a client connects, it creates the next instance
+  before it serves the connected one, so the name never has no instance and no other process can take it.
+- It reads the owner and the access list of every new instance with `GetSecurityInfo`. An owner other than the
+  service account, or a list other than the one it set, closes every instance, logs the reason, and stops the local
+  socket until the next start.
+- It waits for a client with `ConnectNamedPipe` and an `OVERLAPPED` with its own event, so a stop ends the wait with
+  `CancelIoEx`. `ERROR_PIPE_CONNECTED` means a client connected before the call and counts as connected. Then it hands
+  the handle to [`os.NewFile`](https://pkg.go.dev/os#NewFile): since Go 1.25 a handle opened with
+  `FILE_FLAG_OVERLAPPED` gets the deadlines of `os.File` ([Go 1.25 release notes](https://go.dev/doc/go1.25#os)), which
+  carry the time limits of [Calls on the socket](#calls-on-the-socket).
 
 The client of the pipe, in `internal/hostcall`:
 
 1. Reads the pipe name from the file `pipe` in the socket folder. The file is missing: mirror is not running. The
    file cannot be read: the account is not in the group.
 2. Opens the pipe with [CreateFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew),
-   `GENERIC_READ | GENERIC_WRITE`, `OPEN_EXISTING`, and `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`. The server
-   can then learn the account but cannot act as it
-   ([impersonation levels](https://learn.microsoft.com/en-us/windows/win32/secauthz/impersonation-levels)).
-3. Reads the owner of the pipe and of the socket folder with `GetSecurityInfo` and refuses a pipe whose owner differs.
-   A process that created a pipe under that name gets no password or token from the command.
+   `GENERIC_READ | GENERIC_WRITE`, `OPEN_EXISTING`, `FILE_FLAG_OVERLAPPED`, and
+   `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`. The server can then learn the account but cannot act as it
+   ([impersonation levels](https://learn.microsoft.com/en-us/windows/win32/secauthz/impersonation-levels)). On
+   `ERROR_PIPE_BUSY` it waits up to 5 seconds with `WaitNamedPipe` and tries once more.
+3. Runs the checks of [Which socket the client trusts](#which-socket-the-client-trusts). A process that created a pipe
+   under that name gets no password or token from the command.
+
+`golang.org/x/sys/windows` v0.50.0 has neither `ImpersonateNamedPipeClient` nor `WaitNamedPipe`. mirror loads the
+first from `advapi32.dll` and the second (`WaitNamedPipeW`) from `kernel32.dll` with `windows.NewLazySystemDLL`.
 
 ### Who is calling
 
@@ -126,16 +164,18 @@ The client of the pipe, in `internal/hostcall`:
 |---|---|---|
 | Linux | at accept: `SO_PEERCRED` gives the user id, group id, and process id that were in force at `connect`, through `syscall.GetsockoptUcred` of the standard library | [unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html), [syscall](https://pkg.go.dev/syscall?GOOS=linux#GetsockoptUcred) |
 | macOS | at accept: `LOCAL_PEERCRED` at level `SOL_LOCAL` gives the effective user id and groups through `unix.GetsockoptXucred` of `golang.org/x/sys/unix`, and `LOCAL_PEERPID` the process id through `unix.GetsockoptInt` | [sys/un.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/un.h), [x/sys/unix](https://pkg.go.dev/golang.org/x/sys/unix?GOOS=darwin#GetsockoptXucred) |
-| Windows | after the request is read: `ImpersonateNamedPipeClient` on a goroutine locked to its thread, `OpenThreadToken` with `TOKEN_QUERY`, `GetTokenUser` for the SID, then `RevertToSelf`. `GetNamedPipeClientProcessId` gives the process id. | [ImpersonateNamedPipeClient](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-impersonatenamedpipeclient), [runtime.LockOSThread](https://pkg.go.dev/runtime#LockOSThread) |
+| Windows | after the request is read: `ImpersonateNamedPipeClient` on a goroutine locked to its thread, `OpenThreadToken` with `TOKEN_QUERY` and `OpenAsSelf` true, `GetTokenUser` for the SID, then `RevertToSelf`. `GetNamedPipeClientProcessId` gives the process id. | [ImpersonateNamedPipeClient](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-impersonatenamedpipeclient), [OpenThreadToken](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-openthreadtoken), [runtime.LockOSThread](https://pkg.go.dev/runtime#LockOSThread) |
 
 - On Windows the server reads the request first, because the pipe impersonates the sender of the last message read.
-  The identification level needs no `SeImpersonatePrivilege` (same page). `golang.org/x/sys/windows` has no function
-  for `ImpersonateNamedPipeClient`; mirror calls it from `advapi32.dll` through `windows.NewLazySystemDLL`. A thread
-  whose `RevertToSelf` failed stays locked, so it ends with its goroutine and serves no other call.
+  The identification level needs no `SeImpersonatePrivilege` (same page). At that level the thread cannot open its
+  own token in its impersonated context, so `OpenAsSelf` makes the access check against the process. A client that
+  asks for the anonymous level gets refused: its token cannot be opened. A thread whose `RevertToSelf` failed stays
+  locked, so it ends with its goroutine and serves no other call.
 - A call whose account cannot be read is refused, with the reason, and nothing runs.
 - The name of the account: [`os/user`](https://pkg.go.dev/os/user) `LookupId` on Linux and macOS, `LookupAccount`
-  of the SID on Windows (`DOMAIN\name`). Built without cgo, `os/user` reads `/etc/passwd` on Linux and macOS, so an
-  account of a directory service may have no name.
+  of the SID on Windows (`DOMAIN\name`). Built without cgo, `os/user` reads `/etc/passwd` and `/etc/group` on Linux,
+  so an account of a directory service may have no name there; on macOS it asks the system library, which knows the
+  directory service.
 - No call is refused because the name is unknown: the rights of the folder and the pipe decided who may connect.
   The account decides nothing about rights. Whoever can open the socket is an operator
   (`docs/concepts/05-roles-and-auth.md`).
@@ -151,11 +191,11 @@ One connection carries one call. The format is internal and changes with the bin
 | Request | one frame from the client: `{"protocol": 1, "version": "<version> (<commit>)", "call": "<name>", "args": {...}, "confirmed": false}` |
 | Answer | zero or more frames `{"frame": "item", "item": {...}}` or `{"frame": "progress", "done": <n>, "total": <n>}`, then one frame `{"frame": "end", "exit": <code>, "error": {"code": "<code>", "message": "<text>"}}`. The server closes the connection after it. |
 | Size | a request frame at most 64 KiB, an answer frame at most 1 MiB. The reader closes the connection at a larger length, before it reads the body. |
-| JSON | an unknown field, a field of the wrong type, and data after the object are refused (`json.Decoder.DisallowUnknownFields`). |
-| Version | the server reads `protocol` and `version` first. These two fields keep their name and type in every release. A different value is refused with the code `version-mismatch`, and the message names both versions. This happens after a new binary is installed and before the service restarted. |
+| Version | the server decodes the frame twice. The first pass reads only `protocol` and `version` and ignores every other field; these two fields keep their name and type in every release. A different value is refused with the code `version-mismatch`, and the message names both versions. This happens after a new binary is installed and before the service restarted. |
+| JSON | the second pass decodes the whole request strictly: an unknown field, a field of the wrong type, and data after the object are refused (`json.Decoder.DisallowUnknownFields`). |
 | Confirmation | a call that destroys something or stops serving runs only with `"confirmed": true`. The command sets it after the question or with `--yes`. |
 | Time | the request must arrive within 5 seconds of the connect. While a call runs, the server sends a frame at least every 5 seconds; a client that gets no frame for 30 seconds ends with exit code 1. A write that the client does not read for 30 seconds closes the connection. |
-| Connections | at most 16 at once. Another connect gets an end frame with the code `busy`; on Windows the pipe has no free instance, and the client waits up to 5 seconds (`WaitNamedPipe`). |
+| Connections | at most 16 calls at once. Another connect gets an end frame with the code `busy`. On Windows the 17th instance answers with `busy`; a client that finds no free instance waits up to 5 seconds (`WaitNamedPipe`). |
 | Secrets | a password travels in the request and a new token in an item frame. The server never logs `args` or an item; its log line names the call, the account, and the result. |
 
 The calls are named after the operations of `service/admin`, such as `token.create`, `token.list`, `token.revoke`,
@@ -218,12 +258,13 @@ cluster port. The calls of this page add four kinds, each with a migration: `bac
 | Case | Message on stderr | Exit code |
 |---|---|---|
 | No socket, or no process answers on it; on Windows no file `pipe`, or no pipe of that name | `mirror is not running: no answer on /run/mirror/mirror.sock. Start it with the service manager or mirror serve.` | 5 |
-| The folder or the socket cannot be opened | `cannot open /run/mirror/mirror.sock: permission denied. Ask for membership in the group mirror-operators.` | 1 |
-| The folder can be written by another account, or the owner of the pipe differs from the owner of the folder | `refused /run/mirror/mirror.sock: the folder can be written by other accounts. Fix the rights of the folder.` | 1 |
+| The folder or the socket cannot be opened | `cannot open /run/mirror/mirror.sock: permission denied. Ask for membership in the group mirror-operators, then log in again: a new group counts from the next login.` | 1 |
+| The socket fails a check of [Which socket the client trusts](#which-socket-the-client-trusts) | `refused /run/mirror/mirror.sock: /run can be written by other accounts. Fix the rights of the folder.` | 1 |
+| The server runs with another config file (`config reload` only) | `mirror on /run/mirror/mirror.sock runs with /etc/mirror/mirror.toml, not /etc/mirror/test.toml. Nothing changed.` | 1 |
 | The server runs another version | `mirror 0.4.2 runs, this command is 0.4.1. Use the binary of the service, or restart the service.` | 1 |
 
-On Linux and macOS the client checks the socket folder as the start does (owner, parents, kind) before it connects,
-because it may send a password.
+The server answers `config.reload` with the absolute path of the file it was started with. The command compares it
+with its own, both with symbolic links resolved, before the server changes anything.
 
 ### Exit codes
 
@@ -285,12 +326,19 @@ The token commands of `docs/concepts/07-configuration.md`, through the socket. T
 host, which may create, list, rotate, and revoke machine tokens and list and revoke every other token
 (`auth.Allow`). No command creates a personal token: a personal token is created by its owner after a login.
 
+- A machine token belongs to no user. Its creator is recorded as the actor of the call, `local:<name>`, and the list
+  shows it as the owner `machine` with `created by local:<name>`. Every operator and every admin can revoke it.
+- `CreateToken`, `RotateToken`, and `RevokeToken` of `auth.Manager` append their audit log entry through
+  `Agreed.AuditLog` in the transaction that writes the token, so no token changes without its entry
+  ([decision 0027](../decisions/0027-audit-log-in-the-database.md)). Today they write no entry (`TODO(#27)` in
+  `internal/auth`); the token commands need this first.
+
 | Command | Call | Prints | Audit log entry |
 |---|---|---|---|
 | `mirror token create --kind pull --name <name> [--mirror <name>]... [--expires <duration>]` | `token.create` | the token on stdout, one line, and nothing else there; `created <id>, expires <date>` on stderr. With `--json`, one object with `id`, `name`, `kind`, `mirrors`, `expires`, and `token` on stdout. | `token.create`, with the id, name, kind, mirrors, and expiry as notes |
 | `mirror token create --kind api --name <name> --scope <scope>... [--expires <duration>]` | `token.create` | as above, with `scopes` | as above, with the scopes |
 | `mirror token rotate <id>` | `token.rotate` | the new token on stdout, as `create`. Exit code 1 for a personal token: only its owner rotates it. | `token.rotate`, with both ids |
-| `mirror token list` | `token.list` | one line per token, also expired, revoked, and rotated ones: id, name, kind, owner (`machine` or the user name), scopes, mirrors, created, expires, last used, state (`active`, `expired`, `revoked`, `rotated`) | none |
+| `mirror token list` | `token.list` | one line per token, also expired, revoked, and rotated ones: id, name, kind, owner (`machine` or the user name), created by (`local:<name>`, `user:<name>`), scopes, mirrors, created, expires, last used, state (`active`, `expired`, `revoked`, `rotated`) | none |
 | `mirror token revoke <id>` | `token.revoke` | `revoked <id>`; for a token that is revoked already, `revoked <id> on <date>`, exit code 0, and no entry | `token.revoke` |
 
 - `<duration>` has the form of the config file (`"90d"`, `"12h"`) and must be at most `auth.token_max_expiry`;
@@ -328,8 +376,8 @@ alerts      0
 ### Backups
 
 mirror writes a backup of the database on a schedule, before a migration, and when `mirror backup create` runs
-([decision 0048](../decisions/0048-scheduled-backups-of-the-database.md)). A backup is a copy made with `VACUUM INTO`
-through the encrypting layer of the database, so it is encrypted with the same key and needs the key file to be read.
+([decision 0048](../decisions/0048-scheduled-backups-of-the-database.md)). Every backup is written through the
+encrypting layer of the database, so it is encrypted with the same key and needs the key file to be read.
 
 | Planned key | Type | Default | Allowed values | Change takes effect |
 |---|---|---|---|---|
@@ -351,20 +399,69 @@ through the encrypting layer of the database, so it is encrypted with the same k
   or a wrong change; a copy on another machine is the task of the operator. The key file belongs in a different place
   than the copy.
 
+#### A backup next to the writes
+
+The database runs with `journal_mode=DELETE` and a busy timeout of 5 seconds (`internal/store`). A copy that holds
+the read lock for its whole run would make every write wait, and a write that waits 5 seconds fails. A write must
+never fail because of a backup.
+
+- The backup before a migration keeps `VACUUM INTO`: it runs at the start, before any port opens, with no other
+  writer.
+- The scheduled and the command backups use the online backup API of SQLite
+  ([sqlite3_backup_step](https://www.sqlite.org/c3ref/backup_finish.html)), which `modernc.org/sqlite` offers as
+  `NewBackup`, `Backup.Step`, and `Backup.Finish` on its connection, reached through `sql.Conn.Raw`. The target is
+  a file `<backup name>.tmp`, created private, opened through the encrypting layer with the same key.
+- Each step copies 256 pages (1 MiB at the default page size of 4096 bytes) and holds the shared lock of the source
+  only for that step (same page). After each step the backup waits 10 ms, so a waiting write gets the lock.
+- A write on another connection makes SQLite start the backup over at the next step; a write on the connection of
+  the backup updates the copy as well (same page). So while a backup runs, the store sends every write through the
+  connection of the backup, and a mutex lets a write and a step take turns. A write then waits for one step at most,
+  never for the busy timeout. Only one write runs at a time in any case (`_txlock=immediate`).
+- A step that returns `SQLITE_BUSY` or `SQLITE_LOCKED` is tried again after the pause. A backup that has not finished
+  after 1 hour stops, removes its `.tmp` file, and raises `backup-failed`; the writes are not touched.
+- At the end: `Finish`, sync the file, rename it to its name, sync the folder.
+- Test: a database of 2 GiB, and a writer that appends 200 audit log entries per second during a backup. No write
+  fails, no write waits longer than 1 second, the backup finishes, and it opens with the key, passes
+  `PRAGMA integrity_check`, and holds every entry that was committed before `Finish`.
+
 ### Restore
 
 `mirror backup restore <name>` is the way back after a failed upgrade
 ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)).
 
-1. It refuses while a process answers on the socket or holds the storage folder.
-2. It refuses a name that `mirror backup list` does not show, and a backup whose schema is newer than the binary.
-3. It renames the current database to `<database file>.replaced.<time>` next to it and never deletes it. The audit
-   log entries written after the backup are in that file.
-4. It copies the backup in place and writes the file `restored` next to it: the backup, the kept file, the time, and
-   the operating system account of the caller.
-5. The next `mirror serve` reads `restored`, writes the entry `backup.restore` with that account, and removes the
-   file. A `restored` file that cannot be read stops the start. The command itself never opens the database.
-6. A node of a cluster gets a new node id when it rejoins (`docs/concepts/06-architecture.md`).
+It is the one command that opens a database file itself, because a node that cannot start must still be
+restorable ([decision 0048](../decisions/0048-scheduled-backups-of-the-database.md)). It opens only the backup,
+read-only, and only while it holds the storage lock.
+
+1. It runs as the service user, or as `root` or an Administrator; any other account is refused. As `root` it gives
+   every file it creates the owner of the folder of the database (`os.Chown`) and mode 0600 before it writes to it; a
+   failed chown stops it. On Windows a file it creates gets the access list of that folder, as every file of
+   `fileperm.Create` does.
+2. It takes the storage lock that `mirror serve` holds for its whole run: the file `layout-version` in the storage
+   folder, locked with `flock(LOCK_EX|LOCK_NB)` on Linux and macOS and opened with share mode 0 on Windows
+   (`internal/blob`). A lock that is held means mirror runs: exit code 1. It keeps the lock until it ends, so mirror
+   cannot start during a restore.
+3. It refuses a name that `mirror backup list` does not show. It opens the backup read-only through the encrypting
+   layer with the key file and reads its schema version from the table of applied migrations. A backup that the key
+   does not open, or whose schema is newer than the binary, is refused.
+4. It removes a `<database file>.restore.tmp` left by an earlier run, copies the backup to that name, and syncs it.
+5. It writes the file `restored`, mode 0600: the backup, the name of the kept file, the time, and the operating system
+   account of the caller. It syncs the file and the folder.
+6. It renames the current database to `<database file>.replaced.<time>`, and a `<database file>-journal` with it to
+   `<database file>.replaced.<time>-journal`: a journal next to the restored database would be rolled into it. It
+   never deletes them. The audit log entries written after the backup are in that file.
+7. It renames the `.tmp` file to the database file and syncs the folder.
+
+At the next start, `mirror serve` reads `restored`, writes the entry `backup.restore` with that account, and removes
+the file. A `restored` file that cannot be read stops the start. A `.restore.tmp` file, or a `restored` file without a
+database file, means the restore did not finish, and the start stops. The message names the backup when `restored`
+names it:
+
+```text
+a restore did not finish: mirror.db.restore.tmp exists. Run mirror backup restore <backup> again.
+```
+
+A node of a cluster gets a new node id when it rejoins (`docs/concepts/06-architecture.md`).
 
 ### Audit export
 
