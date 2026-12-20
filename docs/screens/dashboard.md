@@ -20,7 +20,7 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  User
 
   Alerts 2
 ! hash-mismatch    npm-main  lodash 4.18.1                 2026-12-18 09:14 UTC   [ Acknowledge ]
-  update           0.5.0 available                         2026-12-18 03:00 UTC   [ Acknowledge ]
+  update-available 0.5.0 available                         2026-12-18 03:00 UTC
 
   Requests         2 open                                                           Exemptions >
 
@@ -57,9 +57,9 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  User
 
 ```text
   Alerts 3
-! feed-unavailable feed 26 h old, max 24 h                 2026-12-18 10:00 UTC   [ Acknowledge ]
-! storage-full     free disk 9.8%, min 10%                 2026-12-18 10:42 UTC   [ Acknowledge ]
-! upstream         pypi-html: upstream-unavailable         2026-12-18 11:48 UTC   [ Acknowledge ]
+! feed-unavailable npm: feed 26 h old, max 24 h            2026-12-18 10:00 UTC
+! storage-full     free disk 9.8%, min 10%                 2026-12-18 10:42 UTC
+  upstream-unavailable pypi-html                           2026-12-18 11:48 UTC
 
   Requests         2 open                                                           Exemptions >
 
@@ -86,7 +86,7 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  User
 
 | Element | Shows | Value from | Action |
 |---|---|---|---|
-| Alerts | active alerts, newest first: kind, object, time; `!` and `danger` for a block or a failed check | the alerts of the status ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)); the alert list is issue #109 | `Acknowledge` hides the alert for every admin and writes the audit log; scope `alerts.write`, held by security admin and admin ([roles and permissions](../concepts/05-roles-and-auth.md#roles-and-permissions)) |
+| Alerts | active alerts, newest first: kind, object, time; `!` and `danger` for a critical alert | the alerts of the status ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md), [alerts and metrics](../concepts/12-alerts-and-metrics.md)) | `Acknowledge`, only on an alert of an event: asks for a note, ends the alert for every admin, and writes the audit log; scope `alerts.write`, held by security admin and admin, never on an alert of the user's own action ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md)). An alert of a measured state ends by itself and has no button |
 | Requests | open exemption requests | the store | link to `exemptions`, open requests first |
 | Blocks, 24 h | count per reason code in the last 24 hours; only codes with a count | the audit log ([reason codes](../concepts/04-policy-model.md#reason-codes)) | a code is a link to `audit-log`, filtered by that code; `Audit log >` without a filter |
 | Feed | time of the last feed read, and the maximum age; `!` when the data is missing or older | `feed.max_age`; the feed | none. With old data every version is blocked with `feed-unavailable` |
@@ -112,7 +112,7 @@ The page shows numbers of one node. What a cluster adds is issue #110.
 | `dashboard.alerts` | Alerts <count> |
 | `dashboard.acknowledge` | Acknowledge |
 | `dashboard.alert.update` | <version> available |
-| `dashboard.alert.feed-old` | feed <age> h old, max <max> h |
+| `dashboard.alert.feed-old` | <type>: feed <age> h old, max <max> h |
 | `dashboard.alert.storage-full` | free disk <free>, min <min> |
 | `dashboard.requests` | Requests |
 | `dashboard.requests-open` | <count> open |
