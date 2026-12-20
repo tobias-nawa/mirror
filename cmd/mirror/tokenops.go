@@ -35,6 +35,7 @@ var _ hostapi.TokenOps = tokenOps{}
 
 func (n *node) tokenOps() tokenOps {
 	return tokenOps{accounts: n.accounts, st: n.st, log: n.log, mirror: func(name string) bool {
+		// TODO(#218): read the settings under the reload guard once a reload can replace them.
 		_, ok := n.settings.Mirrors[name]
 		return ok
 	}}
