@@ -120,6 +120,11 @@ func TestStatusUsage(t *testing.T) {
 
 func TestStatusRefusesAFolderOfLinks(t *testing.T) {
 	dir := socketDir(t)
+	// On Windows the client reads the file pipe before it checks the folder, and the closed server removed it.
+	name := `\\.\pipe\mirror-` + strings.Repeat("0", 32)
+	if err := os.WriteFile(filepath.Join(dir, hostcall.PipeFile), []byte(name), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	link := filepath.Join(filepath.Dir(dir), "link")
 	if err := os.Symlink(dir, link); err != nil {
 		t.Skipf("cannot create a symbolic link: %v", err)

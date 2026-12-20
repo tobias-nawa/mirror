@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -42,7 +43,9 @@ func safeDir(t *testing.T, check func(string) error) string {
 			reasons = append(reasons, err)
 			continue
 		}
-		if len(filepath.Join(dir, SocketName)) > 100 {
+		// The limit of sun_path holds on Linux and macOS only; on Windows the long test names of the temp folder
+		// would otherwise push every test to the fallback folders.
+		if runtime.GOOS != "windows" && len(filepath.Join(dir, SocketName)) > 100 {
 			reasons = append(reasons, errors.New(dir+" is too long"))
 			continue
 		}
