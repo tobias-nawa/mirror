@@ -221,7 +221,9 @@ Start settings of the node. The metrics port is for a monitoring system and is o
 
 - The metrics port always uses TLS, with the server certificate from the CA of mirror. It has no plain HTTP.
 - Every request needs a token with the scope `metrics.read` (`docs/concepts/05-roles-and-auth.md`).
-- No metric names a package, a user, a token, or a client address. The alerts are the topic of issue #109.
+- No metric names a package, a user, a token, a client address, or a mirror
+  ([decision 0053](../decisions/0053-metric-labels-from-fixed-sets.md)). The metrics and the alerts are listed in
+  [alerts and metrics](../concepts/12-alerts-and-metrics.md).
 - Detailed health and the status endpoint with the active alerts are on the admin port, behind a login or a token
   with the scope `status.read`.
 

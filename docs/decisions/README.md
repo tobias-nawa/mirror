@@ -74,6 +74,9 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0046](0046-malware-feed-archive-on-disk.md) | The malware feed reads its export archive from a private temp file | accepted |
 | [0047](0047-local-socket-names-the-caller-from-the-kernel.md) | The local socket learns the caller from the kernel, and on Windows it is a named pipe | accepted |
 | [0048](0048-scheduled-backups-of-the-database.md) | mirror backs up its database on a schedule, by default once a day | accepted |
+| [0051](0051-alerts-are-acknowledged-by-a-person.md) | An alert is acknowledged by a person, never by a token | accepted |
+| [0052](0052-mirror-sends-no-alert-itself.md) | mirror sends no alert itself | accepted |
+| [0053](0053-metric-labels-from-fixed-sets.md) | Metric labels take their values only from sets the code fixes | accepted |
 | [0067](0067-language-choice-in-the-user-record.md) | A user's language choice is a field of the user record | accepted |
 | [0068](0068-each-language-is-a-row-of-code.md) | Each language of the UIs is a row of code and one translation file | accepted |
 
