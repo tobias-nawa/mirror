@@ -49,7 +49,7 @@ a route. A security admin or admin who logs in on the user port gets only what t
 | Action | Scope | Port | reader | developer | security admin | admin |
 |---|---|---|---|---|---|---|
 | See mirrors, packages, versions, and each decision with its reason (why a version is blocked); open the client setup page | `packages.read` | user, admin | yes | yes | yes | yes |
-| Change one's own password; end one's own sessions; create, rotate, and revoke one's own tokens | none | user, admin | yes | yes | yes | yes |
+| Change one's own password; choose one's own language; end one's own sessions; create, rotate, and revoke one's own tokens | none | user, admin | yes | yes | yes | yes |
 | Pull packages, with a pull token of one's own | `pull` | repository | - | yes | yes | yes |
 | Ask for an exemption; see and withdraw one's own requests | `exemptions.request` | user, admin | - | yes | yes | yes |
 | Approve or reject a request of another user, with an expiry; revoke an exemption | `exemptions.approve` | admin | - | - | yes | yes |
