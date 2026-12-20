@@ -60,20 +60,24 @@ unknown keys.
 |---|---|---|---|---|
 | `host.socket_dir` | path | `"mirror-data/run"` below the working directory, as the other default paths | in the file, an absolute path only, so that the server and every command find the same folder whatever their working directory; a relative path is an error of `mirror config check` and stops the start. The installer writes the path of the table below. A folder that holds nothing but the socket; the full path of the socket at most 100 bytes. | restart |
 | `host.group` | string | not set | the name of a group of the operating system, or its number (Linux and macOS) or SID (Windows). Not set: only the service user can open the socket. | restart |
+| `host.service` | string | `"mirror"` | Windows only: the name of the service, 1 to 64 letters, digits, and `-`. The service runs as `NT SERVICE\<name>`, and every command trusts that account. The installer writes the key when it installs a service under another name. | restart |
 
 Without the key, `mirror serve` and the commands use `mirror-data/run` below their working directory; a command
-started in another folder then finds no socket and says that mirror is not running.
+started in another folder then finds no socket and says that mirror is not running. The client trusts that folder
+only under a narrower rule ([Which socket the client trusts](#which-socket-the-client-trusts)).
 
 | System | Socket | Socket folder the installer sets | Group the installer creates | Rights |
 |---|---|---|---|---|
 | Linux | `/run/mirror/mirror.sock` | `/run/mirror`, created by systemd at each start (`RuntimeDirectory=mirror`, `RuntimeDirectoryMode=0750`, [systemd.exec(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)) | `mirror-operators` | folder: owner the service user, group `host.group`, mode 0750; socket: the same owner and group, mode 0660 |
 | macOS | `/Library/Application Support/mirror/run/mirror.sock` | `/Library/Application Support/mirror/run`, created once by the installer | `mirror-operators` | the same as on Linux |
-| Windows | the pipe `\\.\pipe\mirror-<32 hex digits>`, a new random name at each start; the file `pipe` in the socket folder holds the name | `C:\ProgramData\mirror\run`, created once by the installer, with `C:\ProgramData\mirror`; the installer refuses a folder that exists with another owner | a local group `mirror-operators` | both folders: owner the service account `NT SERVICE\mirror`; an access list with inheritance from the parent off, full control for the service account, `SYSTEM`, and `Administrators`, read for `host.group`; pipe: see [Windows](#windows) |
+| Windows | the pipe `\\.\pipe\mirror-<32 hex digits>`, a new random name at each start; the file `pipe` in the socket folder holds the name | `C:\ProgramData\mirror\run`, created once by the installer, with `C:\ProgramData\mirror`; under another service name that name replaces `mirror` in both; the installer refuses a folder that exists with another owner | a local group `mirror-operators` | both folders: owner the service account `NT SERVICE\<host.service>`; an access list with inheritance from the parent off, full control for the service account, `SYSTEM`, and `Administrators`, read for `host.group`; pipe: see [Windows](#windows) |
 
 - Without `host.group` the folder has mode 0700 and the socket 0600; on Windows the group has no entry.
-- On Windows the service runs as the virtual account `NT SERVICE\mirror` of the service `mirror`, which needs no
-  password and has no rights beyond what the access lists grant it
+- On Windows the service runs as the virtual account `NT SERVICE\<service name>`, by default `NT SERVICE\mirror`. It
+  needs no password and has no rights beyond what the access lists grant it
   ([service accounts](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-service-accounts)).
+  A second service under another name, for a second mirror on the same machine, gets its own account, its own
+  folders, and its own `host.service`; neither service can open the folders of the other.
 - Every command reads the same config file as `mirror serve`, from `--config` or `MIRROR_CONFIG`
   (`docs/concepts/07-configuration.md`), and so finds the same socket.
 - The installer makes the service user a member of the group, so mirror can give the folder that group.
@@ -98,6 +102,14 @@ and the reason.
 | Path | the socket path is at most 100 bytes: `sun_path` holds 108 bytes on Linux ([unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html)) and 104 on macOS ([sys/un.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/un.h)), each with the closing zero byte | none |
 | Another mirror | a `mirror.sock` exists and a process answers on it. A socket with no process behind it is removed. | the first pipe instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`; a name in use stops the start |
 
+A symbolic link in the path stops the start with a message that names the link and its target, so the operator
+can write the target in its place:
+
+```text
+mirror: socket folder /var/run/mirror: /var/run is a symbolic link to /run.
+Set host.socket_dir to a path without links, such as /run/mirror.
+```
+
 At a stop, mirror removes the socket and, on Windows, the file `pipe`.
 
 ### Which socket the client trusts
@@ -108,10 +120,21 @@ checks of the start on the folder and its parents (kind, owner, rights, parents)
 | System | The service user is | The client refuses |
 |---|---|---|
 | Linux, macOS | the owner of the socket folder. Every parent belongs to `root` or to that owner and is writable by nobody else, so only `root` or that account placed the folder. | a socket file with another owner than the folder; a server whose account (`SO_PEERCRED` or `LOCAL_PEERCRED` of the connected socket) differs from the owner of the folder |
-| Windows | the virtual account `NT SERVICE\mirror` (its SID from `LookupAccountName`), `SYSTEM`, or the account of the caller. Any account may create a folder in `C:\ProgramData`, so the owner alone proves nothing; a folder created by another account carries that account as owner. | a socket folder or a parent owned by any other account; a pipe whose owner differs from the owner of the socket folder |
+| Windows | the virtual account `NT SERVICE\<host.service>` (its SID from `LookupAccountName`), `SYSTEM`, or the account of the caller. Any account may create a folder in `C:\ProgramData`, so the owner alone proves nothing; a folder created by another account carries that account as owner. | a socket folder owned by any other account; a parent owned by an account other than `SYSTEM`, `Administrators`, `TrustedInstaller`, the service account, or the caller, which is the parent rule of the start with the caller added; a pipe whose owner differs from the owner of the socket folder |
 
 - An owner equal to the caller is accepted on every system: the caller is then the service user, as a developer who
   runs `mirror serve` in a shell.
+- Without `host.socket_dir` the folder is `mirror-data/run` below the working directory, and its parents are
+  folders of users, such as a home folder. The client then accepts the folder only when it belongs to the caller or
+  to `root` (on Windows the caller, `SYSTEM`, or `Administrators`), and the parents follow the rule of the table
+  with the caller in place of the service user. Any other owner is refused:
+
+  ```text
+  mirror: the socket folder mirror-data/run belongs to alice, not to you or root.
+  Set host.socket_dir in the config file, or run the command in the folder that holds mirror-data.
+  ```
+
+- A symbolic link in the path is refused with the message of the start.
 - A refusal ends with exit code 1, names the folder and the account found, and sends nothing.
 
 ### Windows
@@ -131,9 +154,12 @@ The listener, in `internal/server`:
 
 - It always keeps one free instance that waits for a client. When a client connects, it creates the next instance
   before it serves the connected one, so the name never has no instance and no other process can take it.
-- It reads the owner and the access list of every new instance with `GetSecurityInfo`. An owner other than the
-  service account, or a list other than the one it set, closes every instance, logs the reason, and stops the local
-  socket until the next start.
+- It reads the owner and the access list of every new instance with `GetSecurityInfo`, before it calls
+  `ConnectNamedPipe` on that instance. An owner other than the service account, or a list other than the one it set,
+  closes every instance, logs the reason, and stops the local socket until the next start.
+- An instance it cannot create, or one that fails this check, stops the local socket until the next start. The log
+  line has the fixed category `local-socket` and the Windows error, and the alert `local-socket-unavailable` (warning)
+  stays raised until the next start. The ports keep serving.
 - It waits for a client with `ConnectNamedPipe` and an `OVERLAPPED` with its own event, so a stop ends the wait with
   `CancelIoEx`. `ERROR_PIPE_CONNECTED` means a client connected before the call and counts as connected. Then it hands
   the handle to [`os.NewFile`](https://pkg.go.dev/os#NewFile): since Go 1.25 a handle opened with
@@ -148,7 +174,9 @@ The client of the pipe, in `internal/hostcall`:
    `GENERIC_READ | GENERIC_WRITE`, `OPEN_EXISTING`, `FILE_FLAG_OVERLAPPED`, and
    `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`. The server can then learn the account but cannot act as it
    ([impersonation levels](https://learn.microsoft.com/en-us/windows/win32/secauthz/impersonation-levels)). On
-   `ERROR_PIPE_BUSY` it waits up to 5 seconds with `WaitNamedPipe` and tries once more.
+   `ERROR_PIPE_BUSY`, when all 17 instances are in use, it waits up to 5 seconds with `WaitNamedPipe` and tries
+   once more. A second `ERROR_PIPE_BUSY` or a wait that runs out ends the command with `mirror is busy, try again`
+   and exit code 1, the same as the code `busy`.
 3. Runs the checks of [Which socket the client trusts](#which-socket-the-client-trusts). A process that created a pipe
    under that name gets no password or token from the command.
 
@@ -326,8 +354,11 @@ The token commands of `docs/concepts/07-configuration.md`, through the socket. T
 host, which may create, list, rotate, and revoke machine tokens and list and revoke every other token
 (`auth.Allow`). No command creates a personal token: a personal token is created by its owner after a login.
 
-- A machine token belongs to no user. Its creator is recorded as the actor of the call, `local:<name>`, and the list
-  shows it as the owner `machine` with `created by local:<name>`. Every operator and every admin can revoke it.
+- A machine token belongs to no user. Its creator is recorded with it as `created_by`, from the actor of the call:
+  `local:<name>` for a command, `user:<id>` for an admin. The list shows it as the owner `machine` with
+  `created by local:<name>`. Every operator and every admin can revoke it.
+- A request made with a machine token is a request of that token, with the actor `token:<id>`, limited to its
+  scopes. The creator lends it no rights (`docs/concepts/05-roles-and-auth.md`).
 - `CreateToken`, `RotateToken`, and `RevokeToken` of `auth.Manager` append their audit log entry through
   `Agreed.AuditLog` in the transaction that writes the token, so no token changes without its entry
   ([decision 0027](../decisions/0027-audit-log-in-the-database.md)). Today they write no entry (`TODO(#27)` in
@@ -338,9 +369,11 @@ host, which may create, list, rotate, and revoke machine tokens and list and rev
 | `mirror token create --kind pull --name <name> [--mirror <name>]... [--expires <duration>]` | `token.create` | the token on stdout, one line, and nothing else there; `created <id>, expires <date>` on stderr. With `--json`, one object with `id`, `name`, `kind`, `mirrors`, `expires`, and `token` on stdout. | `token.create`, with the id, name, kind, mirrors, and expiry as notes |
 | `mirror token create --kind api --name <name> --scope <scope>... [--expires <duration>]` | `token.create` | as above, with `scopes` | as above, with the scopes |
 | `mirror token rotate <id>` | `token.rotate` | the new token on stdout, as `create`. Exit code 1 for a personal token: only its owner rotates it. | `token.rotate`, with both ids |
-| `mirror token list` | `token.list` | one line per token, also expired, revoked, and rotated ones: id, name, kind, owner (`machine` or the user name), created by (`local:<name>`, `user:<name>`), scopes, mirrors, created, expires, last used, state (`active`, `expired`, `revoked`, `rotated`) | none |
+| `mirror token list` | `token.list` | one line per token, also expired, revoked, and rotated ones: id, name, kind, owner (`machine` or the user name), created by (`local:<name>`, or for `user:<id>` the user name), scopes, mirrors, created, expires, last used, state (`active`, `expired`, `revoked`, `rotated`) | none |
 | `mirror token revoke <id>` | `token.revoke` | `revoked <id>`; for a token that is revoked already, `revoked <id> on <date>`, exit code 0, and no entry | `token.revoke` |
 
+- The list shows a stored `user:<id>` as the current name of that user; the record keeps the id, so a renamed user
+  stays the creator. With `--json` the object has both, `created_by` and `created_by_name`.
 - `<duration>` has the form of the config file (`"90d"`, `"12h"`) and must be at most `auth.token_max_expiry`;
   without it the token expires after `auth.token_expiry` ([config reference](../use/config-reference.md)).
 - A mirror that does not exist, an unknown scope, a scope that no token may hold, and a name that breaks the rules of
@@ -420,6 +453,9 @@ never fail because of a backup.
 - A step that returns `SQLITE_BUSY` or `SQLITE_LOCKED` is tried again after the pause. A backup that has not finished
   after 1 hour stops, removes its `.tmp` file, and raises `backup-failed`; the writes are not touched.
 - At the end: `Finish`, sync the file, rename it to its name, sync the folder.
+- A `<backup name>.tmp` file left by a crash is removed at the next start, before the database opens. The count of
+  `database.backups_kept` and the removal of the oldest backup see only names that end in `.backup`, never a `.tmp`
+  file.
 - Test: a database of 2 GiB, and a writer that appends 200 audit log entries per second during a backup. No write
   fails, no write waits longer than 1 second, the backup finishes, and it opens with the key, passes
   `PRAGMA integrity_check`, and holds every entry that was committed before `Finish`.

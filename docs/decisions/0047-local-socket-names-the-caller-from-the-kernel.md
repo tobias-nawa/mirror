@@ -51,8 +51,11 @@ service account and without a race on a process id.
 - The client opens the pipe at the identification level. On every system it checks the socket folder and its parents
   before it sends anything, and it knows the service user from a fixed source: on Linux and macOS the owner of the
   socket folder, whose parents only `root` or that owner can change; on Windows the virtual account
-  `NT SERVICE\mirror`, because any account may create a folder in `C:\ProgramData`. An owner equal to the caller is
-  accepted.
+  `NT SERVICE\<service name>`, by default `NT SERVICE\mirror`, because any account may create a folder in
+  `C:\ProgramData`. That narrow list applies to the socket folder; its parents follow the parent rule of the start,
+  with the caller added. An owner equal to the caller is accepted.
+- Without a configured socket folder the client trusts the default folder below its working directory only when the
+  caller or `root` owns it, and otherwise names the owner and refuses.
 - A call whose account cannot be read is refused.
 - `golang.org/x/sys/unix` may be imported in files with the suffix `_darwin.go`, as `golang.org/x/sys/windows` may in
   files with the suffix `_windows.go` ([decision 0025](0025-windows-acl-with-x-sys.md)). Both are packages of the
