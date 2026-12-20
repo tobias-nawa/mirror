@@ -357,7 +357,7 @@ admin web UI also offers what the user web UI offers. A screen may add an action
 | Change one's own password | user | `mirror user set-password <name>`, run by the operator |
 | See every setting and where it comes from | admin | `mirror config show` |
 | Remove a mirror, an entry, or a value that was added in the admin web UI | admin | the admin API; without it `ignore_settings = true` under `[database]` takes all of them out of force |
-| Acknowledge an alert of an event | admin | `mirror alert ack <id>` on the local socket; no route of the admin API ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md)) |
+| Acknowledge one or more alerts of events, with a note | admin | `mirror alert ack <id>... --note <text>` on the local socket; no route of the admin API ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md)) |
 | Evict a blob, delete a quarantined file | admin | the admin API; commands are the topic of issue #100 |
 | End one's own session | user, admin | none |
 | End the sessions of another user | admin | none: no token holds `users.write`; commands are the topic of issue #100 |

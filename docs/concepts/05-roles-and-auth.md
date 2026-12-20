@@ -90,8 +90,8 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 |---|---|---|---|---|
 | Personal pull token | repository port | `pull`, for all mirrors or for named mirrors | a user | that user (developer or higher) |
 | Machine pull token | repository port | `pull`, for all mirrors or for named mirrors | nobody; it has a name such as `ci-runner-1` | an admin, or the command line |
-| Personal API token | user API, admin API | a subset of what the owner's role may do | a user | that user; with any scope other than `packages.read` and `exemptions.request`, on the admin port only |
-| Machine API token | user API, admin API, metrics port | any scopes except `exemptions.approve` and `packages.release` | nobody; it has a name such as `siem-export` | an admin, or the command line |
+| Personal API token | user API, admin API | a subset of what the owner's role may do, without `users.write`, `tokens.write`, `auth.write`, and `alerts.write` | a user | that user; with any scope other than `packages.read` and `exemptions.request`, on the admin port only |
+| Machine API token | user API, admin API, metrics port | any scopes except `exemptions.approve`, `packages.release`, `users.write`, `tokens.write`, `auth.write`, and `alerts.write` | nobody; it has a name such as `siem-export` | an admin, or the command line |
 
 - A personal token never does more than its owner may do at that moment, and stops working when the owner is disabled.
   Disabling a user revokes every token of the user and ends the user's sessions; enabling the user again restores

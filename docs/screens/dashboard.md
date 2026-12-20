@@ -74,6 +74,33 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  User
   mirror           0.4.0
 ```
 
+## Acknowledge
+
+`Acknowledge` on a row opens this form with that alert selected. It lists every active alert that needs an
+acknowledgment, so one note can cover several.
+
+```text
+  Acknowledge alerts
+
+  [x] hash-mismatch     npm-main  lodash 4.18.1                 2026-12-18 09:14 UTC
+  [x] hash-mismatch     npm-main  lodash 4.18.0                 2026-12-18 09:15 UTC
+  [ ] break-glass-login                                         2026-12-18 09:20 UTC
+
+  Note  [ compared both hashes with the registry; the 4.18 files were replaced upstream  ]
+        required, at most 1,000 bytes
+
+  [ Acknowledge 2 ]  [ Cancel ]
+```
+
+Refused, each on its own line above the form; the other selected alerts are acknowledged:
+
+```text
+! break-glass-login: you caused this event; another admin or the operator acknowledges it
+! failover-address-conflict: another host answered 4 min ago; acknowledge after 10 min without an answer
+! disk-low ends when its condition ends and cannot be acknowledged
+! Write a note of what you checked, at most 1,000 bytes
+```
+
 ## From the config file
 
 ```text
@@ -87,6 +114,7 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  User
 | Element | Shows | Value from | Action |
 |---|---|---|---|
 | Alerts | active alerts, newest first: kind, object, time; `!` and `danger` for a critical alert | the alerts of the status ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md), [alerts and metrics](../concepts/12-alerts-and-metrics.md)) | `Acknowledge`, only on an alert of an event: asks for a note, ends the alert for every admin, and writes the audit log; scope `alerts.write`, held by security admin and admin, never on an alert of the user's own action ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md)). An alert of a measured state ends by itself and has no button |
+| Acknowledge form | the active alerts that need an acknowledgment, the selected ones checked; the note | the alerts of the status | `Acknowledge <n>` acknowledges the selected alerts with one note and writes one audit log entry `alert.acknowledge` for each ([alerts and metrics](../concepts/12-alerts-and-metrics.md#how-an-alert-ends)). Refused per alert: an alert of an event the user caused, an alert of a measured state, a `failover-address-conflict` before another host was silent for 10 minutes; for all: a missing note or one over 1,000 bytes |
 | Requests | open exemption requests | the store | link to `exemptions`, open requests first |
 | Blocks, 24 h | count per reason code in the last 24 hours; only codes with a count | the audit log ([reason codes](../concepts/04-policy-model.md#reason-codes)) | a code is a link to `audit-log`, filtered by that code; `Audit log >` without a filter |
 | Feed | time of the last feed read, and the maximum age; `!` when the data is missing or older | `feed.max_age`; the feed | none. With old data every version is blocked with `feed-unavailable` |
@@ -111,6 +139,15 @@ The page shows numbers of one node. What a cluster adds is issue #110.
 |---|---|
 | `dashboard.alerts` | Alerts <count> |
 | `dashboard.acknowledge` | Acknowledge |
+| `dashboard.ack.title` | Acknowledge alerts |
+| `dashboard.ack.note` | Note |
+| `dashboard.ack.note-hint` | required, at most 1,000 bytes |
+| `dashboard.ack.submit` | Acknowledge <count> |
+| `dashboard.ack.cancel` | Cancel |
+| `dashboard.ack.refused-own` | <kind>: you caused this event; another admin or the operator acknowledges it |
+| `dashboard.ack.refused-measured` | <kind> ends when its condition ends and cannot be acknowledged |
+| `dashboard.ack.refused-failover` | failover-address-conflict: another host answered <minutes> min ago; acknowledge after 10 min without an answer |
+| `dashboard.ack.note-required` | Write a note of what you checked, at most 1,000 bytes |
 | `dashboard.alert.update` | <version> available |
 | `dashboard.alert.feed-old` | <type>: feed <age> h old, max <max> h |
 | `dashboard.alert.storage-full` | free disk <free>, min <min> |

@@ -17,17 +17,20 @@ Alternatives considered:
 ## Decision
 
 Decision: an alert is acknowledged only by a logged-in security admin or admin in the admin web UI, or by the operator
-of the host with a command on the local socket, never with a token and never by the user whose own action raised it,
-because an acknowledgment states that a person read a possible attack, and a stolen token or account must not silence
+of the host with a command on the local socket, never with a token and never by the principal whose own action caused
+one of its events, because an acknowledgment states that a person read a possible attack, and a stolen token or account must not silence
 the alert of its own use.
 
 - No token holds `alerts.write`, as no token holds `users.write`, `tokens.write`, or `auth.write`
   ([roles](../concepts/05-roles-and-auth.md)). The admin API has no route that acknowledges an alert. It lists alerts
   with `status.read`.
-- The operator acknowledges with `mirror alert ack <id>` on the local socket
+- The operator acknowledges with `mirror alert ack <id>... --note <text>` on the local socket
   ([decision 0034](0034-local-socket-for-commands.md)). The audit log entry names the operating system user.
-- Every acknowledgment carries a note of what the person checked. The note goes into the audit log entry
-  `alert.acknowledge`.
+- The own-action check looks at every event folded into the alert. A principal is a user of mirror, or the operating
+  system user that the audit log entry of a command names. `break-glass-login` folds nothing, so each attempt is
+  checked on its own.
+- Every acknowledgment carries a note of what the person checked, at most 1,000 bytes. One note can cover several
+  alerts; each alert gets its own audit log entry `alert.acknowledge`.
 - Only an alert of an event can be acknowledged. An alert of a measured state ends when the state ends; a request to
   acknowledge it is refused.
 - An acknowledgment lifts nothing: a blocked version stays blocked.
@@ -35,7 +38,8 @@ the alert of its own use.
 ## Consequences
 
 - A ticket system cannot close an alert. It reads alerts with `status.read`, and a person acknowledges.
-- An installation with one person acknowledges an alert of its own action on the host, with `mirror alert ack`.
+- An installation with one person acknowledges the alert of an action in the web UI on the host, with
+  `mirror alert ack`, and the alert of a command on the host in the admin web UI: the principals differ.
 - The schema of the admin API has no operation that acknowledges an alert.
 - Follow-up work: `internal/auth` adds `alerts.write` to the scopes that no token may hold.
 
