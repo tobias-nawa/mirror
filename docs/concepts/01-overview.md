@@ -111,7 +111,7 @@ server ([decision 0032](../decisions/0032-built-in-database-only.md)).
 | operator | The person who runs mirror on its host: installs it, writes the config file, and uses the commands and the terminal UI. |
 | setup code | A one-time secret that mirror writes to a file on the host at the first start. The setup wizard asks for it before it creates the first admin. |
 | audit log | The append-only record of decisions, changes, and downloads. |
-| alert | An audit log entry that mirror shows to admins until one of them acknowledges it. A monitoring system reads active alerts from the status endpoint or the metrics port ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)). |
+| alert | A condition that needs a person, recorded in the audit log. mirror shows it to admins until the condition is gone or, for an event such as a changed hash, until one of them acknowledges it. A monitoring system reads active alerts from the status endpoint or the metrics port ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md), [alerts and metrics](12-alerts-and-metrics.md)). |
 | dry run | A policy mode that records what would be blocked and blocks nothing. |
 | repository port | The server that package clients use. Read only. |
 | user port | The server for the user web UI and the user API: what a reader or a developer may do. Nothing on it changes settings. |

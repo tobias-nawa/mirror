@@ -147,8 +147,8 @@ The TLS mode of a port ([decision 0019](../decisions/0019-tls-on-by-default.md))
   ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)). The keys of cluster mode are listed in
   [cluster mode](../concepts/10-cluster-mode.md#settings) and come here when it is built. In a cluster the server
   certificate carries `cluster.name` and the names agreed for the node; `tls.names` is only compared with them.
-- The language of a web UI follows the browser, and a user can choose another one
-  ([decision 0028](../decisions/0028-web-ui-languages.md)). It has no key.
+- The language of a web UI follows the browser, and a user can choose another one, kept in their user record
+  ([languages](../concepts/13-languages.md#how-the-language-is-chosen)). It has no key.
 
 The CA of mirror, used by every port in the mode `"mirror-ca"`
 ([configuration](../concepts/07-configuration.md#the-ca-of-mirror)):
@@ -223,7 +223,9 @@ Start settings of the node. The metrics port is for a monitoring system and is o
 
 - The metrics port always uses TLS, with the server certificate from the CA of mirror. It has no plain HTTP.
 - Every request needs a token with the scope `metrics.read` (`docs/concepts/05-roles-and-auth.md`).
-- No metric names a package, a user, a token, or a client address. The alerts are the topic of issue #109.
+- No metric names a package, a user, a token, a client address, or a mirror
+  ([decision 0053](../decisions/0053-metric-labels-from-fixed-sets.md)). The metrics and the alerts are listed in
+  [alerts and metrics](../concepts/12-alerts-and-metrics.md).
 - Detailed health and the status endpoint with the active alerts are on the admin port, behind a login or a token
   with the scope `status.read`.
 
