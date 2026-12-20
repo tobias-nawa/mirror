@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"time"
 )
 
@@ -162,6 +163,10 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	if endUnknown(req, resp) {
+		_ = resp.Body.Close()
+		return nil, &RefusedError{Reason: ErrUnknownLength.Error(), cause: ErrUnknownLength}
+	}
 	if resp.ContentLength > c.maxBytes {
 		_ = resp.Body.Close()
 		return nil, &TooLargeError{Limit: c.maxBytes}
@@ -175,6 +180,17 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 	}
 	first.Request = req
 	return resp, nil
+}
+
+// endUnknown reports whether resp is a success whose body ends only where the connection closes: no Content-Length
+// and no chunked transfer coding (https://www.rfc-editor.org/rfc/rfc9112#section-6.3, rule 8). crypto/tls reads a
+// connection that closes without close_notify at a record boundary as a clean end (readRecordOrCCS in
+// https://go.dev/src/crypto/tls/conn.go), so a cut body would look complete. net/http gives such a body the length
+// -1 and a response without a body the length 0, except that a response to HEAD keeps the length of its header.
+func endUnknown(req *http.Request, resp *http.Response) bool {
+	success := resp.StatusCode >= 200 && resp.StatusCode <= 299
+	return success && req.Method != http.MethodHead && resp.ContentLength < 0 &&
+		!slices.Contains(resp.TransferEncoding, "chunked")
 }
 
 // Get sends a GET request for rawURL.
