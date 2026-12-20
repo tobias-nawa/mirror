@@ -21,7 +21,9 @@ Planned design: none of this is built yet. Which numbers are settings is in
   ([decision 0015](../decisions/0015-three-ports.md)). The admin port refuses the login of a reader or a developer.
 - A request without a valid credential gets `401` on every port. The exceptions are the login pages, the bare
   `/livez` and `/readyz` of the repository port and the user port
-  ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)), and a mirror with
+  ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)), the CA certificate
+  (`getCaCertificate`: public, because a client needs it before it has a token; `docs/concepts/08-api.md`), and a
+  mirror with
   `mirrors.<name>.pull_without_token`; the audit log then names the address in place of a token
   ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). The user port and the admin port have
   no such setting.

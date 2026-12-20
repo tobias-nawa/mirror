@@ -143,4 +143,5 @@ The request is refused, never let through.
 
 ## unavailable
 
-503. The call ran past its time limit of 30 seconds. Ask for less, such as a shorter time range or a smaller page.
+503. The call ran past its time limit of 30 seconds: ask for less, such as a shorter time range or a smaller page.
+Or the node that runs a job cannot be reached from the node that got the request: ask again later.

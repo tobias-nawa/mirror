@@ -26,7 +26,8 @@ Dashboard  Mirrors  Exemptions 2  Quarantine 3  Audit log  Tokens  Storage  User
 
   Upstream on a private address
   Private host    [________________________]
-  CA file         [________________________]
+  CA certificates [-----BEGIN CERTIFICATE-----________________________]  [ Upload .pem ]
+                  [____________________________________________________]
                   [ ] Plain HTTP
 
   Repository port [ ] Pulls without token
@@ -139,7 +140,7 @@ When the file sets the cooldown of the package type, the effective value names i
 | Path | the path that clients use; follows type and name as they are typed | type, name, `repository.port` | none |
 | Upstream | a field for the base address | `mirrors.<name>.upstream`; `https` unless plain HTTP is checked; no user, password, query, or fragment | |
 | Private host | the host of the upstream, written again; only for an upstream on a private address | `mirrors.<name>.upstream_private_host` | opens a strict default ([settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default)) |
-| CA file | a path on the host to the certificate authority of that host | `mirrors.<name>.upstream_ca_file`; only with a private host | |
+| CA certificates | a text area for the certificates of the certificate authority of that host, in PEM: pasted, or read from a `.pem` file that the browser uploads. Never a path on the host | `upstream_ca_pem`, stored in the database; 1 to 10 `CERTIFICATE` blocks, 64 KiB at most; any other PEM block, such as a private key, is refused; only with a private host. `mirrors.<name>.upstream_ca_file` is set only in the config file; a mirror from the file shows its path read only ([API](../concepts/08-api.md#requests-and-answers)) | `Upload .pem` fills the text area and sends nothing until `Save` |
 | Plain HTTP | only with a private host | `mirrors.<name>.upstream_plain_http` | mirror warns at every start |
 | Pulls without token | off | `mirrors.<name>.pull_without_token` | opens a strict default; mirror warns at every start when the repository port listens on an address that is not loopback |
 | Upstream credentials | not on the form | `upstream_auth`, `upstream_user`, `upstream_secret` ship with [decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md) (planned) | |
@@ -178,7 +179,8 @@ inherited; they change on `storage`.
 | `mirror-add.upstream` | Upstream |
 | `mirror-add.private` | Upstream on a private address |
 | `mirror-add.private-host` | Private host |
-| `mirror-add.ca-file` | CA file |
+| `mirror-add.ca-pem` | CA certificates |
+| `mirror-add.ca-upload` | Upload .pem |
 | `mirror-add.plain-http` | Plain HTTP |
 | `mirror-add.repository-port` | Repository port |
 | `mirror-add.pull-without-token` | Pulls without token |

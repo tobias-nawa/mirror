@@ -200,7 +200,7 @@ Every error is a problem details object, `application/problem+json`
 | `no-quorum` | 503 | the node cannot reach a majority, so it cannot commit a change; code of `docs/concepts/04-policy-model.md` |
 | `audit-unavailable` | 503 | the audit log entry of a change cannot be written; nothing changed |
 | `auth-unavailable` | 503 | the database cannot be read while a credential is checked, so the request is refused (`docs/concepts/05-roles-and-auth.md`); the same code as in `docs/concepts/04-policy-model.md` |
-| `unavailable` | 503 | only this: the call ran past its time limit of 30 seconds |
+| `unavailable` | 503 | only these: the call ran past its time limit of 30 seconds, or the node that runs a job cannot be reached |
 
 The reason codes of decisions are not errors of the API: a blocked version is a successful answer whose `decision`
 holds the code.
@@ -269,7 +269,7 @@ GET /api/v1/audit?package=axios&version=1.14.1&limit=100&cursor=<next_cursor of 
 | Order | `sort` names one field from the list the schema allows for that route; `-` in front sorts descending. Ties are broken by the id, so a page never repeats or skips an item that existed when the first page was read |
 | Filters | named query parameters, exact match; `prefix` for a name prefix; `since` and `until` for a time range, `since` included and `until` excluded |
 | Total count | none: counting the audit log costs as much as reading it |
-| `etag` | each item of a list whose objects a route changes or removes carries the `ETag` of its own `GET`, so a script can send `If-Match` without reading each item again |
+| `etag` | each item of a list whose objects a route changes or removes carries the `ETag` of its own `GET`, always, so a script can send `If-Match` without reading each item again |
 
 The audit log is listed in the order of its id, newest first: the id grows by one with each entry of the database
 of the node that answers (`internal/audit`). An entry is named on every node by its node id and sequence number,
@@ -286,8 +286,10 @@ A call that reads more than a call time limit allows runs as a job on the node t
 | Chain check of the audit log | `verifyAuditChain`: 202 with `Location` | `getAuditVerification`: state, entries checked so far, and the report; kept for 24 hours | one per node; another start gets 409 `job-running` with the path of the running check |
 | Export of the audit log | `exportAuditEntries`: the answer streams the lines | the answer itself | 2 per node and 1 per token; another gets 429 `rate-limited` |
 
-A job is node state. Only the node that runs it knows it, so a script behind a load balancer reads the result from
-the address of that node, which the answer names.
+A job is node state of the node that runs it, and the answer names that node. A script behind a load balancer reads
+the result from any node: a node that does not run the job forwards the `GET` over the cluster port to the node that
+does, and that node checks the credential of the caller again, with its scopes, before it answers. A node that cannot
+reach it answers 503 `unavailable`. On a single node nothing is forwarded.
 
 ## Changes
 
@@ -392,7 +394,7 @@ The four new kinds come with the migration that adds them to the table `audit_ki
 | Request headers | 64 KiB | `MaxHeaderBytes` in `internal/server` |
 | Time to read the headers, the whole request | 10 seconds, 60 seconds | `internal/server` |
 | Time for one API call | 30 seconds, then 503 `unavailable`; the export of the audit log has the 30 minutes of the write timeout of `internal/server` | fixed |
-| Versions in one `checkVersions` call | 500 | fixed |
+| Versions in one `checkVersions` call | 500; the call counts as one request per 100 versions, rounded up | fixed |
 | Jobs | one chain check per node; 2 exports per node and 1 per token | fixed ([jobs](#jobs)) |
 | Page size | 1 to 500, 100 by default; the store reads at most 1000 audit entries at once | fixed; `internal/store` |
 | Export of the audit log | 1,000,000 entries; more get 400 and nothing is written | `ExportLimit` in `internal/audit` |
@@ -403,7 +405,7 @@ The four new kinds come with the migration that adds them to the table `audit_ki
 
 - The token rate is the one limit with a key: a script that checks a large lock file, or a monitoring system that
   asks often, may need more. `api.rate_limit` takes 1 to 1000 requests per second, and the burst is five times the
-  rate. A call of `checkVersions` counts as one request.
+  rate. A call of `checkVersions` counts as one request per 100 versions, rounded up: 500 versions count as 5.
 - Only a request whose credential fails counts toward the 401 lockout: a wrong, unknown, expired, or revoked token.
   A request without a credential, a refused scope, and a 404 do not count, so a client that probes routes cannot lock
   out an address it shares with others.
