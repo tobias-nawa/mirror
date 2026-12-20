@@ -57,7 +57,8 @@ of every table.
 
 - A value that the file sets for an agreed setting is applied through the same path as a change from the admin API, at
   the start and at a reload. It stays marked as set by the file.
-- A single node is a cluster of one. What several nodes do with a file each is defined with cluster mode (issue #110).
+- A single node is a cluster of one. In a cluster a reload proposes the agreed settings of the file of that node, and
+  a start does not ([cluster mode](10-cluster-mode.md#agreed-settings-in-the-file-of-each-node)).
 - The cluster port has no key. It is the one listener that is not a start setting: an operator opens it with a command
   or in the terminal UI ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)).
 
@@ -155,7 +156,7 @@ the audit log. Tokens, passwords, and session cookies then cross the network in 
 | Question | Answer |
 |---|---|
 | When is it created | `mirror serve` creates the CA certificate and the CA key at the first start, when the folder of `tls.ca_dir` holds neither. One file without the other stops the start. |
-| What do clients get | one file, the CA certificate. `mirror config ca` prints its path and fingerprint. The CA key never leaves the host. |
+| What do clients get | one file, the CA certificate. `mirror config ca` prints its path and fingerprint. The CA key never leaves the host, except to a voting node of the same cluster ([decision 0055](../decisions/0055-ca-key-on-the-voting-nodes.md)). |
 | What does the start print | at every start the path and the SHA-256 fingerprint of the CA certificate, so the first connection can be checked; at the first start also that the CA was created |
 | Which names does the server certificate carry | those of `tls.names`. A client that uses another name gets a certificate error. |
 | Which address do clients use | `repository.public_url`, which the client setup page shows. Without it, the first name of `tls.names` with `repository.port`. |

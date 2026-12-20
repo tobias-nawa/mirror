@@ -72,6 +72,14 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0044](0044-dependencies-outside-the-registry.md) | A version with a dependency from outside the registry is blocked by default | accepted |
 | [0045](0045-file-hosts-of-an-upstream.md) | mirror fetches a file only from the upstream and its known file hosts | accepted |
 | [0046](0046-malware-feed-archive-on-disk.md) | The malware feed reads its export archive from a private temp file | accepted |
+| [0055](0055-ca-key-on-the-voting-nodes.md) | The key of the CA lives on the voting nodes of a cluster | accepted |
+| [0056](0056-agreed-settings-from-the-files-of-several-nodes.md) | In a cluster, a reload proposes the agreed settings of a node's file, and a start does not | accepted |
+| [0057](0057-audit-log-copied-to-the-voting-nodes.md) | The audit log entries of every node are copied to the voting nodes | accepted |
+| [0058](0058-bounds-of-the-serving-rule.md) | The confirmation age is at most 30 seconds, and the wait of the leader is fixed | accepted |
+| [0059](0059-cluster-version-raised-by-a-person.md) | A release runs with its cluster version and the one before, and a person raises it | accepted |
+| [0060](0060-model-check-with-tla-tools.md) | The design of cluster mode is model checked with the TLA+ tools | accepted |
+| [0061](0061-logins-and-sessions-in-a-cluster.md) | In a cluster, the leader counts failed logins, and nodes share the last use of sessions | accepted |
+| [0062](0062-failed-voting-node-replaced-by-a-person.md) | A person gives the vote of a failed voting node to a standby | accepted |
 
 ## Open decisions
 

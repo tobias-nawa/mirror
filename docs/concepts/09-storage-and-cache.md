@@ -96,7 +96,8 @@ mirror-data/
   node is a cluster of one, and each node of a cluster has its own storage folder.
 - Blobs, their database entries (uses and serve times), and the progress of the scrub are node state. Hash records
   and quarantine marks are agreed state: they change only through the apply function of
-  `docs/concepts/06-architecture.md`. How nodes copy files between them is a matter of issue #110.
+  `docs/concepts/06-architecture.md`. How nodes copy files between them is in
+  [cluster mode](10-cluster-mode.md#copying-often-requested-files-between-nodes).
 - A lookup starts in the database, from mirror, package, version, and file to the hash. A hash that a client sends,
   such as an OCI digest, finds a blob only if the mirror of that request uses it. A blob without a database entry is
   never served.

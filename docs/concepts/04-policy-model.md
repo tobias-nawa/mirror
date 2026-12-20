@@ -24,8 +24,8 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 - A node decides a package request only while it holds a confirmation that is at most 5 seconds old by default
   ([decision 0037](../decisions/0037-a-node-serves-only-with-a-fresh-confirmation.md)). Without one it
   decides nothing: every package request, also for a version list, gets the error `no-quorum`. A single node confirms
-  itself, so the check always passes there. The cluster is the matter of
-  [#110](https://github.com/tobias-nawa/mirror/issues/110).
+  itself, so the check always passes there. The cluster is defined in
+  [cluster mode](10-cluster-mode.md#the-serving-rule).
 - A private namespace is blocked on every mirror by default. `policy.serve_private_namespaces` on one mirror names
   the namespaces that this mirror serves from an internal upstream, and every other mirror of the package type keeps
   blocking them ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)). On the named mirror,
