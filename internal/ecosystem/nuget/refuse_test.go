@@ -21,6 +21,7 @@ func TestRefuse(t *testing.T) {
 		{ecosystem.CodeUpstreamUnavailable, 502},
 		{ecosystem.CodeSizeLimit, 502},
 		{"download-mismatch", 502},
+		{"download-invalid", 502},
 		{"no-quorum", 503},
 		{"storage-full", 503},
 		{"cooldown-active", 403},
