@@ -7,6 +7,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -62,5 +63,51 @@ func TestUpgradeWithAlertsWriteToken(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "no token holds alerts.write") {
 		t.Errorf("a new token with alerts.write after the upgrade: %v", err)
+	}
+}
+
+// TestUpgradeAddsTheReadScopes opens a database of schema version 6, which refuses the read scopes, and checks that
+// the upgrade keeps its tokens and takes settings.read, users.read, and tokens.read, and still refuses a scope that
+// no token holds.
+func TestUpgradeAddsTheReadScopes(t *testing.T) {
+	s, dir := rawStore(t)
+	ctx := context.Background()
+	ms, err := loadMigrations(migrationFiles, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migrate(ctx, ms[:6], testOptions); err != nil {
+		t.Fatal(err)
+	}
+	create := func(st *Store, tk Token) error {
+		return write(st, func(ctx context.Context, a *Agreed) error { return a.CreateToken(ctx, tk) })
+	}
+	if err := create(s, sampleToken("m1", 0, "api", "audit.read")); err != nil {
+		t.Fatal(err)
+	}
+	if err := create(s, sampleToken("m2", 0, "api", "users.read")); err == nil {
+		t.Fatal("schema version 6 took users.read")
+	}
+	path := s.path
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	up, err := Open(path, filepath.Join(dir, "database.key"), testOptions)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer mustClose(t, up)
+	if got, err := up.Token(ctx, "m1"); err != nil || !slices.Equal(got.Scopes, []string{"audit.read"}) {
+		t.Errorf("the old token after the upgrade: %v, %v", got.Scopes, err)
+	}
+	for i, scope := range []string{"settings.read", "users.read", "tokens.read"} {
+		if err := create(up, sampleToken("n"+strconv.Itoa(i), 0, "api", scope)); err != nil {
+			t.Errorf("%s after the upgrade: %v", scope, err)
+		}
+	}
+	for i, scope := range []string{"users.write", "alerts.write", "made.up"} {
+		if err := create(up, sampleToken("x"+strconv.Itoa(i), 0, "api", scope)); err == nil {
+			t.Errorf("%s after the upgrade: no error", scope)
+		}
 	}
 }
