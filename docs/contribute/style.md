@@ -67,8 +67,106 @@ Text on a screen follows the same rules and a few more:
   as a bare label on detail pages and in forms, never in lists.
 - Explanations of terms go on a help page, not on the main screen.
 - No hints, nags, or status the user did not ask for. A running job or an update gets one line.
-- Use short keywords, never a cut-off sentence: "blocked: too new, 2 of 3 days".
-- Screens are English only.
+- Use short keywords, never a cut-off sentence: "blocked: too new, age 2 d 6 h, cooldown 3 d".
+- Write the English text first. Every other language follows the next section.
+
+## Screen text in every language
+
+The web UIs and the terminal UI exist in English and German
+([decision 0028](../decisions/0028-web-ui-languages.md)); how the text is stored and chosen is in
+[the languages concept](../concepts/13-languages.md). The rules for screen text above hold in every language, and these
+too:
+
+- Short labels. A label is a keyword or a short noun phrase in every language. When the translation does not fit the
+  space of the English text, find a shorter word; never cut it off. The terminal UI is checked at 80 columns in every
+  language.
+- The term a native reader expects in software. Use the word that operating systems and common software in that
+  language use for the same thing, not the first word of a dictionary.
+- No word-for-word translation. Translate the meaning of the whole text, in the word order of the language, and move
+  the placeholders where they belong. Never build a sentence from two keys: word order and grammar differ.
+- One word for one thing. A term of [the overview](../concepts/01-overview.md#terms) has one translation per
+  language, on every screen. The same English word with two meanings gets two keys.
+- Codes and names stay as they are: reason codes, config keys, role and scope names, commands, package names,
+  versions, and paths.
+- No markup in a text. A link or a code stands next to the sentence.
+
+### Terms that stay English
+
+A term stays English in every language when both hold: the user meets the same word in a code, a config key, or a
+command, and software in other languages commonly uses the English word for it. Every other term is translated.
+
+| Term | Where the user meets the English word |
+|---|---|
+| `mirror` | the product, the command `mirror`, and the config table `[mirrors.<name>]` |
+| `token` | the commands `mirror token`, the scope `tokens.write`, and the config keys `auth.token_expiry` and `auth.token_max_expiry` |
+| `hash` | the reason codes `hash-mismatch` and `hash-missing`, next to the name of the algorithm (`sha256`) |
+| `cooldown` | the config key `policy.cooldown` and the reason code `cooldown-active` |
+| `upstream` | the config keys `mirrors.<name>.upstream`, `mirrors.<name>.upstream_private_host`, and the others that start with it |
+| Names of package types and protocols: `npm`, `PyPI`, `Go`, `Cargo`, `Maven`, `NuGet`, `OCI`, `TLS`, `OIDC`, `HTTPS` | proper names, written as their projects write them |
+
+### The product and a configured mirror
+
+The word has two meanings, and each language keeps them apart the same way on every screen:
+
+| Meaning | English | German |
+|---|---|---|
+| The product and the command | `mirror`, always lower case, also at the start of a label | `mirror`, always lower case |
+| One mirror an admin configured | a mirror, `Mirrors` as a label: "the mirror npm-main" | ein Mirror, plural Mirrors, a German noun: "Mirror npm-main" |
+
+### German
+
+- No form of address where a keyword is enough. Where a sentence needs one, use the formal `Sie`.
+- A button or a menu entry is the infinitive of the verb (`Speichern`), as German software writes it.
+- Write the umlauts and the sharp s. Never replace them with two ASCII letters.
+- An English term is a German noun: capitalized (`Token`, `Hash`, `Cooldown`, `Upstream`), and joined to a German
+  word with a hyphen so the English part stays readable. The product name stays lower case: `mirror`.
+- Use the term of the table below for each term of [the overview](../concepts/01-overview.md#terms). A new term on a
+  screen adds its row in the pull request that adds the text. This page is ASCII like every Markdown file, so it
+  writes an umlaut as an HTML entity, such as `&auml;`, which the page shows as the letter. Letters outside ASCII
+  belong only in the `<target>` lines of a translation file
+  ([the languages concept](../concepts/13-languages.md#characters-outside-ascii)).
+
+| English | German |
+|---|---|
+| mirror (the product) | mirror |
+| a mirror (configured) | Mirror, plural Mirrors |
+| package, package type | Paket, Pakettyp |
+| version, file | Version, Datei |
+| upstream | Upstream |
+| metadata | Metadaten |
+| publish time, published | Ver&ouml;ffentlichungszeit, ver&ouml;ffentlicht |
+| policy | Richtlinie |
+| cooldown | Cooldown |
+| decision | Entscheidung |
+| served, blocked (`status.serve`, `status.block`) | ausgeliefert, gesperrt |
+| block (button) | Sperren |
+| reason, reason code | Grund, Code |
+| allow entry, deny entry | Zulassung, Sperre |
+| release of a version reported as malware, release (button) | Freigabe, Freigeben |
+| exemption, exemption request | Ausnahme, Ausnahmeantrag |
+| feed | Feed |
+| quarantine | Quarant&auml;ne |
+| private namespace | privater Namensraum |
+| hash, hash record | Hash, Hash-Eintrag |
+| cache, pin, eviction | Cache, Anheften, Verdr&auml;ngung |
+| storage | Speicher |
+| dashboard | &Uuml;bersicht |
+| user, role | Benutzer, Rolle |
+| session | Sitzung |
+| password | Passwort |
+| log in, log out | Anmelden, Abmelden |
+| token, pull token, API token | Token, Pull-Token, API-Token |
+| setup code | Einrichtungscode |
+| client setup | Client-Einrichtung |
+| setting | Einstellung |
+| security | Sicherheit |
+| audit log | Audit-Log |
+| alert | Alarm |
+| dry run | Probelauf |
+| language; the menu entry that follows the browser (`browser`) | Sprache; `Browser` |
+| save, cancel | Speichern, Abbrechen |
+- Numbers, dates, and sizes come from placeholders, with the decimal comma that the code sets. A translator writes no
+  number into a text.
 
 ## Avoiding AI-generated prose
 
