@@ -98,6 +98,17 @@ func TestClientNoFolder(t *testing.T) {
 	}
 }
 
+func TestAnsweringFailsClosed(t *testing.T) {
+	dir := safeDir(t, serverCheck)
+	if Answering(filepath.Join(dir, "none")) {
+		t.Errorf("Answering is true for a missing socket")
+	}
+	// A path longer than sun_path fails with EINVAL, which proves nothing about a process: count it as live.
+	if !Answering(filepath.Join(dir, strings.Repeat("s", 200))) {
+		t.Errorf("Answering is false for an error other than ECONNREFUSED or ENOENT")
+	}
+}
+
 func TestClientSocketWithoutAProcess(t *testing.T) {
 	dir := safeDir(t, serverCheck)
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, SocketName), Net: "unix"})

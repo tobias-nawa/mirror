@@ -162,17 +162,20 @@ func TestPipeClientFolderThatNamesEveryone(t *testing.T) {
 }
 
 func TestPipeClientParentThatEveryoneCanChange(t *testing.T) {
-	base := safeDir(t, serverCheck)
-	parent := filepath.Join(base, "p")
-	if err := mkPrivate(t, parent, "(A;;0x40;;;WD)"); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(parent, "run")
-	if err := mkPrivate(t, dir, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := CheckServerFolder(dir, ""); err == nil || !strings.Contains(err.Error(), "can be changed by") {
-		t.Errorf("CheckServerFolder = %v", err)
+	// 0x40 is FILE_DELETE_CHILD, 0x10000 DELETE: each lets Everyone replace the socket folder.
+	for _, mask := range []string{"0x40", "0x10000"} {
+		base := safeDir(t, serverCheck)
+		parent := filepath.Join(base, "p")
+		if err := mkPrivate(t, parent, "(A;;"+mask+";;;WD)"); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(parent, "run")
+		if err := mkPrivate(t, dir, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckServerFolder(dir, ""); err == nil || !strings.Contains(err.Error(), "can be changed by") {
+			t.Errorf("%s for Everyone on a parent: CheckServerFolder = %v", mask, err)
+		}
 	}
 }
 

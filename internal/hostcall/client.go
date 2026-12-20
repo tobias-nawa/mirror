@@ -178,7 +178,8 @@ func decodeFrame(body []byte) (Frame, error) {
 	ok := false
 	switch f.Frame {
 	case FrameItem:
-		ok = len(f.Item) > 0
+		// A JSON null leaves Item as the text null, which would read as an empty item.
+		ok = len(f.Item) > 0 && string(f.Item) != "null"
 	case FrameProgress:
 		ok = f.Done != nil && f.Total != nil
 	case FrameEnd:

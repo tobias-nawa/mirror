@@ -21,9 +21,9 @@ import (
 // folder, also one the account may not open.
 const fileDeleteChild = 0x40
 
-// parentRights are the rights on a parent that let an account replace the socket folder: delete an entry, change the
-// access list, or take the folder. GENERIC_ALL holds them all.
-const parentRights = fileDeleteChild | windows.WRITE_DAC | windows.WRITE_OWNER | windows.GENERIC_ALL
+// parentRights are the rights on a parent that let an account replace the socket folder: delete an entry, delete or
+// rename the parent itself (DELETE), change the access list, or take the folder. GENERIC_ALL holds them all.
+const parentRights = fileDeleteChild | windows.DELETE | windows.WRITE_DAC | windows.WRITE_OWNER | windows.GENERIC_ALL
 
 // The accounts the rules name.
 type accounts struct {

@@ -121,3 +121,35 @@ func TestQuoteIfOdd(t *testing.T) {
 		}
 	}
 }
+
+// FuzzDecodeFrame feeds the client hostile answer frames: decodeFrame must never panic, and a frame it accepts has a
+// known kind with the fields that kind needs.
+func FuzzDecodeFrame(f *testing.F) {
+	for _, s := range []string{`{"frame":"item","item":{"node":"n1"}}`, `{"frame":"progress","done":1,"total":2}`,
+		`{"frame":"end","exit":0}`, `{"frame":"end","exit":1,"error":{"code":"busy","message":"x"}}`,
+		`{"frame":"end","exit":1,"error":{}}`, `{"frame":"other"}`, `{"frame":"item","item":null}`, `[]`, `{}{}`} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, body []byte) {
+		fr, err := decodeFrame(body)
+		if err != nil {
+			return
+		}
+		switch fr.Frame {
+		case FrameItem:
+			if len(fr.Item) == 0 || string(fr.Item) == "null" {
+				t.Errorf("an item frame without an item passed: %q", body)
+			}
+		case FrameProgress:
+			if fr.Done == nil || fr.Total == nil {
+				t.Errorf("a progress frame without counts passed: %q", body)
+			}
+		case FrameEnd:
+			if fr.Exit == nil || (fr.Error != nil && fr.Error.Code == "") {
+				t.Errorf("an end frame without exit or code passed: %q", body)
+			}
+		default:
+			t.Errorf("a frame of the kind %q passed", fr.Frame)
+		}
+	})
+}

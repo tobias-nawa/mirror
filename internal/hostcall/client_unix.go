@@ -40,18 +40,12 @@ func (c *Client) open(ctx context.Context) (conn, error) {
 		return nil, &RefusedError{Path: path, Reason: fmt.Sprintf("the socket belongs to %s, the folder to %s",
 			userName(o.uid), userName(owner)), Fix: fixRights}
 	}
-	d := net.Dialer{Timeout: RequestTime}
-	nc, err := d.DialContext(ctx, "unix", path)
+	uc, err := dialUnix(ctx, path, RequestTime)
 	if err != nil {
 		return nil, c.openError(path, err)
 	}
-	uc, ok := nc.(*net.UnixConn)
-	if !ok {
-		_ = nc.Close()
-		return nil, fmt.Errorf("cannot connect to %s: not a Unix domain socket", path)
-	}
 	if err := checkServer(uc, owner); err != nil {
-		_ = nc.Close()
+		_ = uc.Close()
 		return nil, &RefusedError{Path: path, Reason: err.Error(), Fix: fixRights}
 	}
 	return uc, nil
@@ -104,13 +98,30 @@ func (c *Client) openError(path string, err error) error {
 	return fmt.Errorf("cannot open %s: %w", path, err)
 }
 
-// Answering reports whether a process accepts a connection on the socket at path. The start uses it to tell a
-// running mirror from a socket that a crash left behind.
-func Answering(path string) bool {
-	nc, err := net.DialTimeout("unix", path, time.Second)
+// dialUnix connects to the socket at path within timeout. The command and the probe of the start share it.
+func dialUnix(ctx context.Context, path string, timeout time.Duration) (*net.UnixConn, error) {
+	d := net.Dialer{Timeout: timeout}
+	nc, err := d.DialContext(ctx, "unix", path)
 	if err != nil {
-		return false
+		return nil, err
 	}
-	_ = nc.Close()
-	return true
+	uc, ok := nc.(*net.UnixConn)
+	if !ok {
+		_ = nc.Close()
+		return nil, fmt.Errorf("cannot connect to %s: not a Unix domain socket", path)
+	}
+	return uc, nil
+}
+
+// Answering reports whether a process may still answer on the socket at path. The start uses it to tell a running
+// mirror from a socket that a crash left behind. Only a refused connect (ECONNREFUSED) or a missing socket (ENOENT)
+// proves that no process listens (unix(7), connect(2)); any other error, such as EAGAIN for a full backlog, counts
+// as a live server, so the start fails closed.
+func Answering(path string) bool {
+	uc, err := dialUnix(context.Background(), path, time.Second)
+	if err == nil {
+		_ = uc.Close()
+		return true
+	}
+	return !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, syscall.ENOENT)
 }
