@@ -16,7 +16,9 @@ func TestActorForms(t *testing.T) {
 	}{
 		{User(42), "user:42"},
 		{Token("t1"), "token:t1"},
-		{Local("ops"), "local:ops"},
+		{Local("ops", "1000"), "local:ops"},
+		{Local("", "1000"), "local:1000"},
+		{Local("o\x00ps", "S-1-5-21-1-2-3-1001"), "local:S-1-5-21-1-2-3-1001"},
 		{Client(netip.MustParseAddr("::ffff:198.51.100.7")), "address:198.51.100.7"},
 		{Client(netip.MustParseAddr("2001:db8::1")), "address:2001:db8::1"},
 		{System, "system"},

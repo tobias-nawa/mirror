@@ -90,7 +90,7 @@ func TestNoSecretInTheLog(t *testing.T) {
 		"file":             func(e *Event) { e.File = token },
 		"mirror":           func(e *Event) { e.Mirror = token },
 		"actor":            func(e *Event) { e.Actor = Token(token) },
-		"operator":         func(e *Event) { e.Actor = Local(token) },
+		"operator":         func(e *Event) { e.Actor = Local("", token) },
 		"change value":     func(e *Event) { e.Changes = []Change{{Key: "k", New: token}} },
 		"change key":       func(e *Event) { e.Changes = []Change{{Key: token}} },
 		"note":             func(e *Event) { e.Notes = []Note{{Name: "token", Value: token}} },
@@ -107,7 +107,7 @@ func TestNoSecretInTheLog(t *testing.T) {
 			t.Errorf("%s: Append: %v, want %v without the secret", name, err, ErrSecret)
 		}
 	}
-	e := Event{Time: start, Kind: SettingChange, Actor: Local("ops"), Port: LocalSocket,
+	e := Event{Time: start, Kind: SettingChange, Actor: Local("ops", "1000"), Port: LocalSocket,
 		Changes: []Change{
 			{Key: "mirrors.npm-internal.upstream_secret", Old: "", New: token, Secret: true},
 			{Key: "oidc.client_secret", Old: secret, New: secret + "2", Secret: true},

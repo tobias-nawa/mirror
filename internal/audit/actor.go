@@ -44,8 +44,15 @@ func User(id int64) Actor {
 // id has the form of a token.
 func Token(id string) Actor { return Actor{text: tokenPrefix + id} }
 
-// Local is the operator on the host, named by the operating system user of the local socket (decision 0034).
-func Local(osUser string) Actor { return Actor{text: localPrefix + osUser} }
+// Local is the operator on the host, named by the operating system account of the caller of the local socket
+// (decision 0034, docs/concepts/11-host-operation.md, What goes to the audit log): local:<name>, or local:<id> with
+// the user id (Linux and macOS) or the SID (Windows) when the name is unknown or breaks the text rules of the log.
+func Local(name, id string) Actor {
+	if name != "" && checkText("the name of the account", name, maxActorID-len(localPrefix)) == nil {
+		return Actor{text: localPrefix + name}
+	}
+	return Actor{text: localPrefix + id}
+}
 
 // Client is the address of a client that pulled without a token (decision 0029).
 func Client(addr netip.Addr) Actor {

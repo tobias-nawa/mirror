@@ -88,6 +88,13 @@ version = 1
 # port = 20477
 # addresses = ["127.0.0.1"]
 
+# The local socket for the commands. Its folder and group decide who can operate mirror on this host.
+[host]
+# example: socket_dir = "/run/mirror"
+# example: group = "mirror-operators"
+# Windows only: the name of the service. It runs as NT SERVICE\<service>.
+# service = "mirror"
+
 # Policy for every mirror. The same keys can be set per package type and per mirror, and the cooldown per package:
 # tables [types.<type>.policy], [mirrors.<name>.policy], and [mirrors.<name>.packages."<package>".policy].
 [policy]

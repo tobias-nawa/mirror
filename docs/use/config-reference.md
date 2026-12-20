@@ -162,7 +162,7 @@ A table of the file holds start settings of the node or agreed settings
 
 | Kind | Tables |
 |---|---|
-| start setting of the node | `[storage]`, `[database]`, `[repository]`, `[user]`, `[admin]`, `[tls]`, `[log]`, `[metrics]` |
+| start setting of the node | `[storage]`, `[database]`, `[repository]`, `[user]`, `[admin]`, `[tls]`, `[log]`, `[metrics]`, `[host]` |
 | agreed setting | `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[malware_releases]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]`, `[update]` |
 
 | Class | Changed where | In force |
@@ -184,6 +184,7 @@ A table of the file holds start settings of the node or agreed settings
 | `public_url`, `web_ui`, `api` | reload | The routes of a port are built again and replaced as a whole. |
 | `log.level`, `log.format` | reload | |
 | `metrics.enabled`, `metrics.port`, `metrics.addresses` | reload | The metrics listener is opened or closed like every other listener. |
+| `host.socket_dir`, `host.group`, `host.service` | restart | The socket is opened once, at start. A command finds the running mirror through the folder in the file. |
 | `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[malware_releases]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]`, `[update]` | live | |
 
 `mirror config reload --check` asks the running mirror whether it can reload the file, and changes nothing.
@@ -226,6 +227,25 @@ Start settings of the node. The metrics port is for a monitoring system and is o
   [alerts and metrics](../concepts/12-alerts-and-metrics.md).
 - Detailed health and the status endpoint with the active alerts are on the admin port, behind a login or a token
   with the scope `status.read`.
+
+## The local socket
+
+Start settings of the node. Commands and the terminal UI reach the running mirror through a local socket in the socket
+folder ([operation on the host](../concepts/11-host-operation.md#the-local-socket)). Whoever can open the socket is an
+operator of the host.
+
+| Key | Type | Default | Allowed values | Example |
+|---|---|---|---|---|
+| `host.socket_dir` | path | not set | an absolute path, so that `mirror serve` and every command find the same folder. A folder that holds nothing but the socket; on Linux and macOS the path of the socket, `<socket_dir>/mirror.sock`, has at most 100 bytes. Not set: `mirror-data/run` below the working directory. | `socket_dir = "/run/mirror"` |
+| `host.group` | string | not set | the name of a group of the operating system, or its number (Linux and macOS) or SID (Windows). Not set: only the service user can open the socket. | `group = "mirror-operators"` |
+| `host.service` | string | `"mirror"` | Windows only: the name of the service, 1 to 64 letters, digits, and `-`. The service runs as `NT SERVICE\<name>`, and every command trusts that account. | `service = "mirror-test"` |
+
+- mirror sets the group of the folder to `host.group` and its mode to 0750, or 0700 without a group, on Linux and
+  macOS. The socket gets mode 0660, or 0600 without a group.
+- A symbolic link in the path of the folder, a parent folder that another account can write, or a folder of another
+  owner stops the start. The checks are in
+  [operation on the host](../concepts/11-host-operation.md#checks-at-the-start).
+- Without the key, a command started in another folder finds no socket and says that mirror is not running.
 
 ## Policy
 
@@ -786,6 +806,13 @@ version = 1
 # enabled = false
 # port = 20477
 # addresses = ["127.0.0.1"]
+
+# The local socket for the commands. Its folder and group decide who can operate mirror on this host.
+[host]
+# example: socket_dir = "/run/mirror"
+# example: group = "mirror-operators"
+# Windows only: the name of the service. It runs as NT SERVICE\<service>.
+# service = "mirror"
 
 # Policy for every mirror. The same keys can be set per package type and per mirror, and the cooldown per package:
 # tables [types.<type>.policy], [mirrors.<name>.policy], and [mirrors.<name>.packages."<package>".policy].
