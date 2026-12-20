@@ -164,7 +164,9 @@ The listener, in `internal/server`:
   checks it). The client of the 17th instance gets an end frame with the code `busy`. When that client closed its
   end, or after 1 second, the listener calls `DisconnectNamedPipe` and keeps the instance as the free one. A client
   that connected and closed before `ConnectNamedPipe` (`ERROR_NO_DATA`) leaves its instance the same way. The
-  listener closes an instance only after a call, while the free instance exists, or at a stop.
+  listener closes an instance only after a call, while the free instance exists, or at a stop. A disconnected
+  instance takes a client only after the next `ConnectNamedPipe`; a client that comes earlier gets `ERROR_PIPE_BUSY`
+  and tries again.
 - It reads the owner and the access list of every new instance with `GetSecurityInfo`, before it calls
   `ConnectNamedPipe` on that instance. An owner other than the service account, or a list other than the one it set,
   closes every instance, logs the reason, and stops the local socket until the next start.
