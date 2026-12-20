@@ -33,7 +33,7 @@ mirror config reload                           # apply a changed file to the run
 |---|---|---|
 | Built-in defaults | a value for every setting; `docs/concepts/03-security-defaults.md` lists the ones that protect | a release |
 | Config file | any setting, never a user or a token | an editor, then `mirror config reload` |
-| Database | settings the file does not set; users and tokens | the admin web UI, the admin API, `mirror user`, `mirror token`; in force from the next request |
+| Database | settings the file does not set; users and tokens | settings: the admin web UI and the admin API; users and tokens: the web UIs, `mirror user`, and `mirror token`, never an API ([decision 0063](../decisions/0063-the-api-reads-users-and-tokens-and-changes-neither.md)); in force from the next request |
 
 - The path of the file comes from `--config <path>` or, without the flag, from the environment variable
   `MIRROR_CONFIG`. mirror looks in no other place, so a file left in some folder cannot change the policy.

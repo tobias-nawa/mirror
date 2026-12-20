@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 #
 # Schema of the user API and the admin API, written by hand (docs/decisions/0010-admin-api-versioning.md). The rules
-# behind it are in docs/concepts/08-api.md. The file uses the YAML subset of open decision 4 of that page.
+# behind it are in docs/concepts/08-api.md. The file uses the YAML subset of decision 0066.
 
 openapi: "3.1.1"
 info:
@@ -318,7 +318,7 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
-  /api/v1/mirrors/{mirror}/packages/{package}:
+  /api/v1/mirrors/{mirror}/package:
     parameters:
       - $ref: "#/components/parameters/Mirror"
       - $ref: "#/components/parameters/Package"
@@ -348,7 +348,7 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
-  /api/v1/mirrors/{mirror}/packages/{package}/versions:
+  /api/v1/mirrors/{mirror}/versions:
     parameters:
       - $ref: "#/components/parameters/Mirror"
       - $ref: "#/components/parameters/Package"
@@ -392,7 +392,7 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
-  /api/v1/mirrors/{mirror}/packages/{package}/versions/{version}:
+  /api/v1/mirrors/{mirror}/version:
     parameters:
       - $ref: "#/components/parameters/Mirror"
       - $ref: "#/components/parameters/Package"
@@ -776,6 +776,7 @@ paths:
       servers:
         - url: "https://localhost:4477"
       security:
+        - apiToken: ["settings.read"]
         - apiToken: ["exemptions.approve"]
       parameters:
         - name: mirror
@@ -874,6 +875,7 @@ paths:
       servers:
         - url: "https://localhost:4477"
       security:
+        - apiToken: ["settings.read"]
         - apiToken: ["exemptions.approve"]
       responses:
         "200":
@@ -986,7 +988,7 @@ paths:
       servers:
         - url: "https://localhost:4477"
       security:
-        - apiToken: ["policy.write"]
+        - apiToken: ["settings.read"]
         - apiToken: ["packages.block"]
       parameters:
         - $ref: "#/components/parameters/EntryType"
@@ -1024,7 +1026,6 @@ paths:
       servers:
         - url: "https://localhost:4477"
       security:
-        - apiToken: ["policy.write"]
         - apiToken: ["packages.block"]
       requestBody:
         required: true
@@ -1073,7 +1074,7 @@ paths:
       servers:
         - url: "https://localhost:4477"
       security:
-        - apiToken: ["policy.write"]
+        - apiToken: ["settings.read"]
         - apiToken: ["packages.block"]
       responses:
         "200":
@@ -1104,7 +1105,7 @@ paths:
       servers:
         - url: "https://localhost:4477"
       security:
-        - apiToken: ["policy.write"]
+        - apiToken: ["packages.block"]
       parameters:
         - $ref: "#/components/parameters/IfMatch"
       responses:
@@ -1137,6 +1138,7 @@ paths:
       servers:
         - url: "https://localhost:4477"
       security:
+        - apiToken: ["settings.read"]
         - apiToken: ["policy.write"]
       parameters:
         - $ref: "#/components/parameters/EntryType"
@@ -1222,6 +1224,7 @@ paths:
       servers:
         - url: "https://localhost:4477"
       security:
+        - apiToken: ["settings.read"]
         - apiToken: ["policy.write"]
       responses:
         "200":
@@ -1285,6 +1288,7 @@ paths:
       servers:
         - url: "https://localhost:4477"
       security:
+        - apiToken: ["settings.read"]
         - apiToken: ["policy.write"]
       parameters:
         - $ref: "#/components/parameters/EntryType"
@@ -1399,6 +1403,7 @@ paths:
       servers:
         - url: "https://localhost:4477"
       security:
+        - apiToken: ["settings.read"]
         - apiToken: ["packages.release"]
       parameters:
         - name: mirror
@@ -1432,7 +1437,7 @@ paths:
       operationId: createMalwareRelease
       tags: ["admin-api"]
       summary: "Release one exact version that the feed reports"
-      description: "Only while policy.allow_malware_release is on; otherwise release-not-allowed. The owner is the caller. Each release raises an alert. The file is fetched again and never comes out of quarantine. A machine token cannot hold packages.release."
+      description: "Only while policy.allow_malware_release is on; otherwise release-not-allowed. Owner, reason, and expiry are required. Each release raises an alert. The file is fetched again and never comes out of quarantine. A machine token cannot hold packages.release."
       servers:
         - url: "https://localhost:4477"
       security:
@@ -1514,11 +1519,11 @@ paths:
       operationId: listSettings
       tags: ["admin-api"]
       summary: "Every setting with its value and where it comes from"
-      description: "The same content as mirror config show. A secret shows as its reference or (set in the database). The scope is open decision 2 of docs/concepts/08-api.md."
+      description: "Every key with its value, source, kind, and class. A secret shows as its reference or as (set in the database), never as its value."
       servers:
         - url: "https://localhost:4477"
       security:
-        - apiToken: ["status.read"]
+        - apiToken: ["settings.read"]
       parameters:
         - name: prefix
           in: query
@@ -1608,6 +1613,7 @@ paths:
       servers:
         - url: "https://localhost:4477"
       security:
+        - apiToken: ["settings.read"]
         - apiToken: ["cache.write"]
       parameters:
         - name: mirror
@@ -1839,10 +1845,10 @@ paths:
           in: query
           schema:
             $ref: "#/components/schemas/PackageName"
-        - name: code
+        - name: cause
           in: query
           schema:
-            $ref: "#/components/schemas/ReasonCode"
+            $ref: "#/components/schemas/QuarantineCause"
         - name: sort
           in: query
           schema:
@@ -1974,7 +1980,8 @@ paths:
     get:
       operationId: listAuditEntries
       tags: ["admin-api"]
-      summary: "Audit log entries, newest first"
+      summary: "Audit log entries of the node that answers, newest first"
+      description: "The order is the id, which grows by one with each entry of this database. Reading writes no entry. No total count: counting costs as much as reading."
       servers:
         - url: "https://localhost:4477"
       security:
@@ -1982,46 +1989,13 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Since"
         - $ref: "#/components/parameters/Until"
-        - name: kind
-          in: query
-          schema:
-            $ref: "#/components/schemas/AuditKind"
-        - name: mirror
-          in: query
-          schema:
-            $ref: "#/components/schemas/MirrorName"
-        - name: package
-          in: query
-          schema:
-            $ref: "#/components/schemas/PackageName"
-        - name: version
-          in: query
-          schema:
-            $ref: "#/components/schemas/VersionName"
-        - name: code
-          in: query
-          schema:
-            $ref: "#/components/schemas/ReasonCode"
-        - name: user
-          in: query
-          schema:
-            $ref: "#/components/schemas/UserName"
-        - name: token
-          in: query
-          description: "The id of a token, never its value"
-          schema:
-            $ref: "#/components/schemas/Id"
-        - name: client_address
-          in: query
-          schema:
-            type: string
-            maxLength: 45
-        - name: sort
-          in: query
-          schema:
-            type: string
-            enum: ["time", "-time"]
-            default: "-time"
+        - $ref: "#/components/parameters/AuditKindFilter"
+        - $ref: "#/components/parameters/AuditCodeFilter"
+        - $ref: "#/components/parameters/AuditMirrorFilter"
+        - $ref: "#/components/parameters/AuditPackageFilter"
+        - $ref: "#/components/parameters/AuditVersionFilter"
+        - $ref: "#/components/parameters/AuditActorFilter"
+        - $ref: "#/components/parameters/AuditAddressFilter"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -2042,13 +2016,14 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
-  /api/v1/audit/{id}:
+  /api/v1/audit/{node}/{seq}:
     parameters:
-      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/Node"
+      - $ref: "#/components/parameters/Seq"
     get:
       operationId: getAuditEntry
       tags: ["admin-api"]
-      summary: "One audit log entry"
+      summary: "One audit log entry, named by its node and its sequence number"
       servers:
         - url: "https://localhost:4477"
       security:
@@ -2073,12 +2048,97 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
+  /api/v1/audit/export:
+    get:
+      operationId: exportAuditEntries
+      tags: ["admin-api"]
+      summary: "The entries of the filter as JSON Lines, the oldest first, then the head of every node"
+      description: "The same lines as the export of the admin web UI: one AuditEntry per line, then one AuditHead per node, whatever the filter selects. The export ends at the newest entry that existed when it started. More than 1,000,000 matching entries get invalid-request and nothing is written; export a shorter time. The call time limit of the API does not apply."
+      servers:
+        - url: "https://localhost:4477"
+      security:
+        - apiToken: ["audit.read"]
+      parameters:
+        - $ref: "#/components/parameters/Since"
+        - $ref: "#/components/parameters/Until"
+        - $ref: "#/components/parameters/AuditKindFilter"
+        - $ref: "#/components/parameters/AuditCodeFilter"
+        - $ref: "#/components/parameters/AuditMirrorFilter"
+        - $ref: "#/components/parameters/AuditPackageFilter"
+        - $ref: "#/components/parameters/AuditVersionFilter"
+        - $ref: "#/components/parameters/AuditActorFilter"
+        - $ref: "#/components/parameters/AuditAddressFilter"
+      responses:
+        "200":
+          description: "One JSON object per line"
+          headers:
+            Content-Disposition:
+              description: "attachment; filename=mirror-audit-<node>-<time>.jsonl"
+              schema:
+                type: string
+          content:
+            application/jsonl:
+              schema:
+                type: string
+              x-mirror-line-schema:
+                oneOf:
+                  - $ref: "#/components/schemas/AuditEntry"
+                  - $ref: "#/components/schemas/AuditHead"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /api/v1/audit/verify:
+    post:
+      operationId: verifyAuditChain
+      tags: ["admin-api"]
+      summary: "Check the hash chain of each node over a time range"
+      description: "Changes nothing and writes no entry, so it takes no If-Match. The body is a query: a POST because the heads of an earlier export can be many. Each head must still be in its chain with the same hash; a head that is gone shows an entry that was removed from the end of a chain (decision 0027)."
+      servers:
+        - url: "https://localhost:4477"
+      security:
+        - apiToken: ["audit.read"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuditVerifyRequest"
+      responses:
+        "200":
+          description: "The result of the check"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditVerifyReport"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
   /api/v1/status:
     get:
       operationId: getStatus
       tags: ["admin-api"]
       summary: "Detailed health: the state of each check and the active alerts"
-      description: "The status endpoint of decision 0039, for a monitoring system."
+      description: "The status endpoint of decision 0039, for a monitoring system. Always 200 while the node can answer, also with a critical alert. The cluster alerts and the node alerts of the node that answers; a monitoring system asks every node. The list of alert codes and checks is issue #109."
       servers:
         - url: "https://localhost:4477"
       security:
@@ -2103,7 +2163,7 @@ paths:
     get:
       operationId: listAlerts
       tags: ["admin-api"]
-      summary: "Alerts, active ones first"
+      summary: "Alerts, also the ones that ended, newest first"
       servers:
         - url: "https://localhost:4477"
       security:
@@ -2139,27 +2199,21 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
-  /api/v1/alerts/{id}/acknowledge:
+  /api/v1/alerts/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
-    post:
-      operationId: acknowledgeAlert
+    get:
+      operationId: getAlert
       tags: ["admin-api"]
-      summary: "Acknowledge an active alert"
-      description: "The scope alerts.write is open decision 2 of docs/concepts/08-api.md."
-      x-mirror-open-decision: 2
+      summary: "One alert"
+      description: "No route acknowledges an alert: a logged-in security admin or admin does in the admin web UI, or the operator with mirror alert ack on the local socket (decision 0051)."
       servers:
         - url: "https://localhost:4477"
       security:
-        - apiToken: ["alerts.write"]
-      parameters:
-        - $ref: "#/components/parameters/IfMatch"
+        - apiToken: ["status.read"]
       responses:
         "200":
-          description: "The acknowledged alert"
-          headers:
-            ETag:
-              $ref: "#/components/headers/ETag"
+          description: "The alert"
           content:
             application/json:
               schema:
@@ -2172,12 +2226,28 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
-        "412":
-          $ref: "#/components/responses/PreconditionFailed"
-        "428":
-          $ref: "#/components/responses/PreconditionRequired"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /api/v1/me:
+    get:
+      operationId: getMe
+      tags: ["user-api"]
+      summary: "The token of this request: its scopes, its expiry, and its owner"
+      description: "Any valid API token, without a scope. It answers only about the token that calls, so a script can check what it may do and when its token expires. Never the token value."
+      security:
+        - apiToken: []
+      responses:
+        "200":
+          description: "The caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "429":
           $ref: "#/components/responses/RateLimited"
         "503":
@@ -2187,9 +2257,8 @@ paths:
     get:
       operationId: listUsers
       tags: ["admin-api"]
-      summary: "Users and their roles; never a password or its hash"
-      description: "Option b of open decision 1 of docs/concepts/08-api.md. Users are changed in the admin web UI and with mirror user."
-      x-mirror-open-decision: 1
+      summary: "Users with their role and state; never a password or its hash"
+      description: "Decision 0063. Users are added and changed in the admin web UI and with mirror user, never through the API."
       servers:
         - url: "https://localhost:4477"
       security:
@@ -2203,7 +2272,17 @@ paths:
           in: query
           schema:
             $ref: "#/components/schemas/UserState"
+        - name: kind
+          in: query
+          schema:
+            $ref: "#/components/schemas/UserKind"
         - $ref: "#/components/parameters/Prefix"
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: ["name", "-name", "created_at", "-created_at"]
+            default: "name"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -2224,18 +2303,13 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
-  /api/v1/users/{name}:
+  /api/v1/users/{id}:
     parameters:
-      - name: name
-        in: path
-        required: true
-        schema:
-          $ref: "#/components/schemas/UserName"
+      - $ref: "#/components/parameters/UserIdPath"
     get:
       operationId: getUser
       tags: ["admin-api"]
-      summary: "One user"
-      x-mirror-open-decision: 1
+      summary: "One user, by the id that audit log entries name as user:<id>"
       servers:
         - url: "https://localhost:4477"
       security:
@@ -2264,9 +2338,8 @@ paths:
     get:
       operationId: listTokens
       tags: ["admin-api"]
-      summary: "Tokens, also expired and revoked ones; never a token value or its hash"
-      description: "Option b of open decision 1 of docs/concepts/08-api.md. Tokens are created, rotated, and revoked in the web UIs and with mirror token."
-      x-mirror-open-decision: 1
+      summary: "Tokens of every user and the machine tokens, also expired, rotated, and revoked ones"
+      description: "Decision 0063. Never a token value or its hash. Tokens are created, rotated, and revoked in the web UIs and with mirror token, never through the API."
       servers:
         - url: "https://localhost:4477"
       security:
@@ -2278,8 +2351,14 @@ paths:
             $ref: "#/components/schemas/TokenKind"
         - name: owner
           in: query
+          description: "The id of a user. Not together with machine."
           schema:
-            $ref: "#/components/schemas/UserName"
+            $ref: "#/components/schemas/UserId"
+        - name: machine
+          in: query
+          description: "true: only machine tokens; false: only personal tokens."
+          schema:
+            type: boolean
         - name: state
           in: query
           schema:
@@ -2288,7 +2367,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: ["expires_at", "-expires_at", "name", "-name"]
+            enum: ["expires_at", "-expires_at", "name", "-name", "created_at", "-created_at"]
             default: "expires_at"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -2312,12 +2391,11 @@ paths:
 
   /api/v1/tokens/{id}:
     parameters:
-      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/TokenIdPath"
     get:
       operationId: getToken
       tags: ["admin-api"]
       summary: "One token, by its id"
-      x-mirror-open-decision: 1
       servers:
         - url: "https://localhost:4477"
       security:
@@ -2342,46 +2420,6 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
-  /api/v1/sessions:
-    get:
-      operationId: listSessions
-      tags: ["admin-api"]
-      summary: "Sessions of the user web UI and the admin web UI"
-      description: "Option b of open decision 1 of docs/concepts/08-api.md. A session is ended in the web UI."
-      x-mirror-open-decision: 1
-      servers:
-        - url: "https://localhost:4477"
-      security:
-        - apiToken: ["users.read"]
-      parameters:
-        - name: user
-          in: query
-          schema:
-            $ref: "#/components/schemas/UserName"
-        - name: port
-          in: query
-          schema:
-            $ref: "#/components/schemas/WebPort"
-        - $ref: "#/components/parameters/Limit"
-        - $ref: "#/components/parameters/Cursor"
-      responses:
-        "200":
-          description: "One page of sessions"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SessionPage"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-        "503":
-          $ref: "#/components/responses/Unavailable"
-
 components:
   securitySchemes:
     apiToken:
@@ -2399,15 +2437,16 @@ components:
         $ref: "#/components/schemas/MirrorName"
     Package:
       name: package
-      in: path
+      in: query
       required: true
-      description: "The exact package name as one path segment; a / in the name is written %2F (open decision 5 of docs/concepts/08-api.md)."
+      description: "The exact package name. A / or an @ is written as it is; a + is a plus sign, never a space (docs/concepts/08-api.md, Package names in the query)."
       schema:
         $ref: "#/components/schemas/PackageName"
     Version:
       name: version
-      in: path
+      in: query
       required: true
+      description: "One exact version, read like package: a + is a plus sign."
       schema:
         $ref: "#/components/schemas/VersionName"
     Id:
@@ -2422,10 +2461,76 @@ components:
       required: true
       schema:
         $ref: "#/components/schemas/Sha256"
+    UserIdPath:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/UserId"
+    TokenIdPath:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/TokenId"
+    Node:
+      name: node
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/NodeId"
+    Seq:
+      name: seq
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    AuditKindFilter:
+      name: kind
+      in: query
+      schema:
+        $ref: "#/components/schemas/AuditKind"
+    AuditCodeFilter:
+      name: code
+      in: query
+      description: "A reason code, or the code of a block that a dry run did not apply."
+      schema:
+        $ref: "#/components/schemas/ReasonCode"
+    AuditMirrorFilter:
+      name: mirror
+      in: query
+      schema:
+        $ref: "#/components/schemas/MirrorName"
+    AuditPackageFilter:
+      name: package
+      in: query
+      description: "The exact package name, read as in the parameter Package."
+      schema:
+        $ref: "#/components/schemas/PackageName"
+    AuditVersionFilter:
+      name: version
+      in: query
+      description: "One exact version; a pattern or a range gets invalid-request."
+      schema:
+        $ref: "#/components/schemas/VersionName"
+    AuditActorFilter:
+      name: actor
+      in: query
+      description: "The actor in its stored form, such as user:12 or token:<token id>; never a token value."
+      schema:
+        $ref: "#/components/schemas/ActorText"
+    AuditAddressFilter:
+      name: address
+      in: query
+      description: "The IP address of a client, without a port and a zone."
+      schema:
+        type: string
+        maxLength: 45
     Limit:
       name: limit
       in: query
-      description: "Items per page. A value outside 1 to 500 gets invalid-request."
+      description: "Items per page. A value outside 1 to 500 gets invalid-request, not a smaller page."
       schema:
         type: integer
         minimum: 1
@@ -2593,7 +2698,7 @@ components:
         type:
           type: string
           format: uri
-          description: "One URI per code; the form is open decision 3 of docs/concepts/08-api.md."
+          description: "One URI per code, the same on every installation and in every version of /api/v1 (decision 0065). It identifies the problem; a client compares it and does not have to fetch it."
           pattern: "^https://github\\.com/tobias-nawa/mirror/blob/main/docs/use/api-problems\\.md#[a-z][a-z-]*$"
         status:
           type: integer
@@ -2661,7 +2766,7 @@ components:
 
     ReasonCode:
       type: string
-      description: "Reason codes and error codes of docs/concepts/04-policy-model.md."
+      description: "Reason codes of decisions and codes of errors that are not decisions (docs/concepts/04-policy-model.md)."
       x-mirror-extensible: true
       enum:
         - "ok"
@@ -2678,20 +2783,39 @@ components:
         - "hash-missing"
         - "hash-mismatch"
         - "install-script"
+        - "external-source"
         - "publish-time-missing"
         - "cooldown-active"
         - "not-found"
         - "upstream-unavailable"
         - "size-limit"
         - "download-mismatch"
+        - "blob-damaged"
         - "quarantined"
         - "storage-full"
         - "audit-unavailable"
+        - "file-host-refused"
+        - "auth-unavailable"
 
     Id:
       type: string
       description: "Opaque id. An entry from the config file has an id derived from its key, the same on every read."
       pattern: "^[A-Za-z0-9_-]{1,64}$"
+
+    UserId:
+      type: integer
+      description: "The id of a user; audit log entries name the user as user:<id>."
+      minimum: 1
+
+    TokenId:
+      type: string
+      description: "The id part of a token, mirror_<kind>_<id>_<secret>. Logs and the audit log name a token by it; it reveals nothing of the secret."
+      pattern: "^[0-9a-f]{16}$"
+
+    NodeId:
+      type: string
+      description: "The id of a node: 1 to 64 lower-case letters, digits, and hyphens."
+      pattern: "^[a-z0-9-]{1,64}$"
 
     Sha256:
       type: string
@@ -2718,8 +2842,15 @@ components:
 
     Reason:
       type: string
+      description: "Text a person wrote: 1 to 4096 bytes of UTF-8, without a control character and without a token, the rule of the audit log. The server counts bytes; maxLength is the bound in characters."
       minLength: 1
-      maxLength: 1000
+      maxLength: 4096
+
+    Owner:
+      type: string
+      description: "The person who answers for an entry or an opened default, as in the config file; the rule of Reason."
+      minLength: 1
+      maxLength: 4096
 
     MirrorName:
       type: string
@@ -2728,18 +2859,20 @@ components:
 
     PackageName:
       type: string
+      description: "The exact name as the adapter of the package type writes it, such as @acme/billing-client or golang.org/x/crypto; at most 1024 bytes."
       minLength: 1
-      maxLength: 300
+      maxLength: 1024
 
     VersionName:
       type: string
+      description: "One exact version, such as 1.3.0 or v2.0.0+incompatible; at most 256 bytes."
       minLength: 1
-      maxLength: 200
+      maxLength: 256
 
     UserName:
       type: string
-      minLength: 1
-      maxLength: 200
+      description: "1 to 64 ASCII letters, digits, and . _ - @; names differ in more than case."
+      pattern: "^[A-Za-z0-9._@-]{1,64}$"
 
     PackageType:
       type: string
@@ -2753,29 +2886,30 @@ components:
 
     Scope:
       type: string
-      description: "Scopes of docs/concepts/05-roles-and-auth.md. alerts.write, users.read, and tokens.read are open decisions 1 and 2 of docs/concepts/08-api.md."
+      description: "Scopes of docs/concepts/05-roles-and-auth.md. No token holds users.write, tokens.write, auth.write, or alerts.write (decisions 0051 and 0063); they are listed because a role grants them. A machine token holds neither exemptions.approve nor packages.release."
       x-mirror-extensible: true
       enum:
-        - "pull"
         - "packages.read"
+        - "pull"
         - "exemptions.request"
         - "exemptions.approve"
         - "packages.block"
         - "packages.release"
         - "policy.write"
+        - "alerts.write"
         - "audit.read"
         - "status.read"
         - "metrics.read"
+        - "settings.read"
         - "quarantine.read"
         - "quarantine.write"
         - "mirrors.write"
         - "cache.write"
+        - "users.read"
+        - "tokens.read"
         - "users.write"
         - "tokens.write"
         - "auth.write"
-        - "alerts.write"
-        - "users.read"
-        - "tokens.read"
 
     SettingSource:
       type: string
@@ -2807,7 +2941,7 @@ components:
 
     PolicyTable:
       type: object
-      description: "A policy table at the level of a mirror."
+      description: "A policy table at the level of a mirror. A key that opens a strict default takes its <key>_reason and <key>_owner in the same table (docs/use/config-reference.md)."
       additionalProperties: false
       properties:
         cooldown:
@@ -2820,16 +2954,33 @@ components:
             - $ref: "#/components/schemas/Time"
             - type: string
               const: "never"
+        dry_run_until_reason:
+          description: "Only with dry_run_until never."
+          $ref: "#/components/schemas/Reason"
+        dry_run_until_owner:
+          $ref: "#/components/schemas/Owner"
         install_scripts:
           type: string
           enum: ["flag", "block"]
+        external_sources:
+          description: "Only for a mirror of the type npm or cargo."
+          type: string
+          enum: ["block", "allow"]
+        external_sources_reason:
+          $ref: "#/components/schemas/Reason"
+        external_sources_owner:
+          $ref: "#/components/schemas/Owner"
         reason:
           $ref: "#/components/schemas/Reason"
         serve_private_namespaces:
           type: array
           items:
             type: string
-            maxLength: 300
+            maxLength: 1024
+        serve_private_namespaces_reason:
+          $ref: "#/components/schemas/Reason"
+        serve_private_namespaces_owner:
+          $ref: "#/components/schemas/Owner"
 
     CacheTable:
       type: object
@@ -2856,8 +3007,9 @@ components:
 
     Mirror:
       type: object
+      description: "The keys of mirrors.<name> (docs/use/config-reference.md). Each key that opens a strict default comes with its <key>_reason and <key>_owner."
       additionalProperties: false
-      required: ["name", "type", "upstream", "upstream_auth", "upstream_secret_set", "upstream_plain_http", "pull_without_token", "path", "from_file", "policy", "cache"]
+      required: ["name", "type", "upstream", "upstream_auth", "upstream_secret_set", "upstream_plain_http", "upstream_file_hosts", "pull_without_token", "path", "from_file", "policy", "cache"]
       properties:
         name:
           $ref: "#/components/schemas/MirrorName"
@@ -2879,8 +3031,28 @@ components:
           type: string
         upstream_plain_http:
           type: boolean
+        upstream_file_hosts:
+          type: array
+          items:
+            type: string
         pull_without_token:
           type: boolean
+        upstream_private_host_reason:
+          $ref: "#/components/schemas/Reason"
+        upstream_private_host_owner:
+          $ref: "#/components/schemas/Owner"
+        upstream_plain_http_reason:
+          $ref: "#/components/schemas/Reason"
+        upstream_plain_http_owner:
+          $ref: "#/components/schemas/Owner"
+        upstream_file_hosts_reason:
+          $ref: "#/components/schemas/Reason"
+        upstream_file_hosts_owner:
+          $ref: "#/components/schemas/Owner"
+        pull_without_token_reason:
+          $ref: "#/components/schemas/Reason"
+        pull_without_token_owner:
+          $ref: "#/components/schemas/Owner"
         path:
           type: string
           description: "The path on the repository port, such as /npm/npmjs/."
@@ -2902,6 +3074,7 @@ components:
 
     MirrorCreate:
       type: object
+      description: "The rules of each key are those of mirrors.<name> in docs/use/config-reference.md, checked as at the start."
       additionalProperties: false
       required: ["name", "type", "upstream"]
       properties:
@@ -2931,8 +3104,29 @@ components:
           maxLength: 4096
         upstream_plain_http:
           type: boolean
+        upstream_file_hosts:
+          type: array
+          items:
+            type: string
+            maxLength: 253
         pull_without_token:
           type: boolean
+        upstream_private_host_reason:
+          $ref: "#/components/schemas/Reason"
+        upstream_private_host_owner:
+          $ref: "#/components/schemas/Owner"
+        upstream_plain_http_reason:
+          $ref: "#/components/schemas/Reason"
+        upstream_plain_http_owner:
+          $ref: "#/components/schemas/Owner"
+        upstream_file_hosts_reason:
+          $ref: "#/components/schemas/Reason"
+        upstream_file_hosts_owner:
+          $ref: "#/components/schemas/Owner"
+        pull_without_token_reason:
+          $ref: "#/components/schemas/Reason"
+        pull_without_token_owner:
+          $ref: "#/components/schemas/Owner"
         policy:
           $ref: "#/components/schemas/PolicyTable"
         cache:
@@ -2966,8 +3160,45 @@ components:
           maxLength: 4096
         upstream_plain_http:
           type: ["boolean", "null"]
+        upstream_file_hosts:
+          type: ["array", "null"]
+          items:
+            type: string
+            maxLength: 253
         pull_without_token:
           type: ["boolean", "null"]
+        upstream_private_host_reason:
+          oneOf:
+            - $ref: "#/components/schemas/Reason"
+            - type: "null"
+        upstream_private_host_owner:
+          oneOf:
+            - $ref: "#/components/schemas/Owner"
+            - type: "null"
+        upstream_plain_http_reason:
+          oneOf:
+            - $ref: "#/components/schemas/Reason"
+            - type: "null"
+        upstream_plain_http_owner:
+          oneOf:
+            - $ref: "#/components/schemas/Owner"
+            - type: "null"
+        upstream_file_hosts_reason:
+          oneOf:
+            - $ref: "#/components/schemas/Reason"
+            - type: "null"
+        upstream_file_hosts_owner:
+          oneOf:
+            - $ref: "#/components/schemas/Owner"
+            - type: "null"
+        pull_without_token_reason:
+          oneOf:
+            - $ref: "#/components/schemas/Reason"
+            - type: "null"
+        pull_without_token_owner:
+          oneOf:
+            - $ref: "#/components/schemas/Owner"
+            - type: "null"
 
     Settings:
       type: object
@@ -3052,7 +3283,8 @@ components:
         source:
           $ref: "#/components/schemas/EntrySource"
         created_by:
-          $ref: "#/components/schemas/Actor"
+          description: "Absent for an entry from the config file."
+          $ref: "#/components/schemas/ActorText"
         created_at:
           $ref: "#/components/schemas/Time"
 
@@ -3181,6 +3413,7 @@ components:
 
     ExemptionCreate:
       type: object
+      description: "A grant without a request: an own approval of the caller, only while policy.approve_own_request is on (docs/concepts/05-roles-and-auth.md)."
       additionalProperties: false
       required: ["mirror", "package", "version", "owner", "reason", "expires"]
       properties:
@@ -3191,7 +3424,7 @@ components:
         version:
           $ref: "#/components/schemas/VersionName"
         owner:
-          $ref: "#/components/schemas/UserName"
+          $ref: "#/components/schemas/Owner"
         reason:
           $ref: "#/components/schemas/Reason"
         expires:
@@ -3211,7 +3444,7 @@ components:
         version:
           $ref: "#/components/schemas/VersionName"
         owner:
-          $ref: "#/components/schemas/UserName"
+          $ref: "#/components/schemas/Owner"
         reason:
           $ref: "#/components/schemas/Reason"
         expires:
@@ -3221,10 +3454,13 @@ components:
         source:
           $ref: "#/components/schemas/EntrySource"
         request_id:
+          description: "The request it approved; absent for a grant without a request and for an entry from the config file."
           $ref: "#/components/schemas/Id"
-        created_by:
-          $ref: "#/components/schemas/Actor"
-        created_at:
+        requested_by:
+          $ref: "#/components/schemas/ActorText"
+        approved_by:
+          $ref: "#/components/schemas/ActorText"
+        approved_at:
           $ref: "#/components/schemas/Time"
 
     ExemptionPatch:
@@ -3239,7 +3475,7 @@ components:
     MalwareReleaseCreate:
       type: object
       additionalProperties: false
-      required: ["mirror", "package", "version", "reason", "expires"]
+      required: ["mirror", "package", "version", "owner", "reason", "expires"]
       properties:
         mirror:
           $ref: "#/components/schemas/MirrorName"
@@ -3247,9 +3483,12 @@ components:
           $ref: "#/components/schemas/PackageName"
         version:
           $ref: "#/components/schemas/VersionName"
+        owner:
+          $ref: "#/components/schemas/Owner"
         reason:
           $ref: "#/components/schemas/Reason"
         expires:
+          description: "In the future."
           $ref: "#/components/schemas/Time"
 
     MalwareRelease:
@@ -3266,7 +3505,7 @@ components:
         version:
           $ref: "#/components/schemas/VersionName"
         owner:
-          $ref: "#/components/schemas/UserName"
+          $ref: "#/components/schemas/Owner"
         reason:
           $ref: "#/components/schemas/Reason"
         expires:
@@ -3280,7 +3519,10 @@ components:
           description: "The feed ids that report the version, such as MAL-2025-46969."
           items:
             type: string
-        created_at:
+        released_by:
+          description: "Absent for an entry from the config file."
+          $ref: "#/components/schemas/ActorText"
+        released_at:
           $ref: "#/components/schemas/Time"
 
     PinCreate:
@@ -3308,12 +3550,14 @@ components:
         package:
           $ref: "#/components/schemas/PackageName"
         version:
+          description: "Absent: every cached version."
           $ref: "#/components/schemas/VersionName"
         source:
           $ref: "#/components/schemas/EntrySource"
-        created_by:
-          $ref: "#/components/schemas/Actor"
-        created_at:
+        pinned_by:
+          description: "Absent for a pin from the config file."
+          $ref: "#/components/schemas/ActorText"
+        pinned_at:
           $ref: "#/components/schemas/Time"
 
     Package:
@@ -3665,33 +3909,43 @@ components:
         pinned:
           type: boolean
 
+    QuarantineCause:
+      type: string
+      description: "malware: the feed reports the version. blob-damaged: the stored bytes no longer match the hash that names the blob; mirror fetches the file again."
+      enum: ["malware", "blob-damaged"]
+
     QuarantinedFile:
       type: object
       additionalProperties: false
-      required: ["sha256", "code", "quarantined_at", "present"]
+      required: ["sha256", "cause", "moved_at", "present"]
       properties:
         sha256:
           description: "The sha256 of the bytes found."
           $ref: "#/components/schemas/Sha256"
+        cause:
+          $ref: "#/components/schemas/QuarantineCause"
+        expected_sha256:
+          description: "Only with blob-damaged: the name of the damaged blob."
+          $ref: "#/components/schemas/Sha256"
         size:
           type: integer
           minimum: 0
-        code:
-          description: "Why the file is in quarantine, such as malware or hash-mismatch."
-          $ref: "#/components/schemas/ReasonCode"
-        mirror:
-          $ref: "#/components/schemas/MirrorName"
+        type:
+          description: "Only with malware, as the quarantine mark names it."
+          $ref: "#/components/schemas/PackageType"
         package:
           $ref: "#/components/schemas/PackageName"
         version:
           $ref: "#/components/schemas/VersionName"
-        file:
+        report:
           type: string
-        feed_entries:
+          description: "Only with malware: the id of the feed entry, such as MAL-2025-46969."
+        mirrors:
           type: array
+          description: "The mirrors that used the file when it was moved."
           items:
-            type: string
-        quarantined_at:
+            $ref: "#/components/schemas/MirrorName"
+        moved_at:
           $ref: "#/components/schemas/Time"
         present:
           type: boolean
@@ -3699,192 +3953,439 @@ components:
 
     AuditKind:
       type: string
-      description: "The kind of event; the list is owned by the audit log (docs/concepts/06-architecture.md)."
+      description: "The kind of an entry. The audit log owns the list (internal/audit, table audit_kinds); a new kind comes with a migration."
       x-mirror-extensible: true
-      maxLength: 100
-      examples: ["package.serve", "package.block", "setting.change", "exemption.approve", "token.revoke", "login"]
+      enum:
+        - "alert.acknowledge"
+        - "cache.evict"
+        - "cache.pin"
+        - "cache.unpin"
+        - "cluster.port-close"
+        - "cluster.port-open"
+        - "config.reload"
+        - "config.start"
+        - "exemption.approve"
+        - "exemption.ask"
+        - "exemption.grant"
+        - "exemption.reject"
+        - "exemption.revoke"
+        - "exemption.withdraw"
+        - "feed.update"
+        - "login"
+        - "login.fail"
+        - "logout"
+        - "malware.mark"
+        - "malware.release"
+        - "mirror.add"
+        - "mirror.change"
+        - "mirror.remove"
+        - "package.block"
+        - "package.first-download"
+        - "package.serve"
+        - "policy.allow"
+        - "policy.allow-remove"
+        - "policy.deny"
+        - "policy.deny-remove"
+        - "publish-time.change"
+        - "quarantine.delete"
+        - "quarantine.download"
+        - "session.end"
+        - "setting.change"
+        - "token.create"
+        - "token.revoke"
+        - "token.rotate"
+        - "user.change"
+        - "user.create"
+        - "user.disable"
+        - "user.enable"
+        - "user.password"
 
-    Actor:
-      type: object
-      additionalProperties: false
-      required: ["kind"]
-      properties:
-        kind:
-          type: string
-          description: "address: a pull without a token; operator: a call on the local socket; system: a job of mirror."
-          enum: ["user", "token", "operator", "address", "system"]
-        user:
-          $ref: "#/components/schemas/UserName"
-        token_id:
-          $ref: "#/components/schemas/Id"
-        token_name:
-          type: string
-        os_user:
-          type: string
-          description: "The operating system user of a call on the local socket, where the system reports it."
+    ActorText:
+      type: string
+      description: "Who acted, in the stored form of the audit log: user:<user id>, token:<token id>, local:<operating system user> for a call on the local socket, address:<client address> for a pull without a token, or system for a job of mirror."
+      maxLength: 300
+      pattern: "^(system|user:[1-9][0-9]*|token:[0-9a-f]{16}|local:.+|address:[0-9A-Fa-f:.]+)$"
 
     Change:
       type: object
       additionalProperties: false
-      required: ["key"]
+      required: ["key", "old", "new"]
       properties:
         key:
           type: string
         old:
-          description: "Absent when the key had no value; (secret) for a secret."
+          type: string
+          description: "Empty when the key had no value; (secret) for a secret."
         new:
-          description: "Absent when the value was removed; (secret) for a secret."
+          type: string
+          description: "Empty when the value was removed; (secret) for a secret."
+        secret:
+          type: boolean
+          description: "Present and true when the values are a secret."
+
+    Note:
+      type: object
+      description: "One named fact of an entry, such as the id of an alert or the two times of a changed publish time."
+      additionalProperties: false
+      required: ["name", "value"]
+      properties:
+        name:
+          type: string
+        value:
+          type: string
+          description: "(secret) for a secret, such as the password of a failed login."
+        secret:
+          type: boolean
+
+    AuditDetails:
+      type: object
+      additionalProperties: false
+      properties:
+        changes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Change"
+        notes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Note"
 
     AuditEntry:
       type: object
+      description: "One entry, in the form of a line of the export. An empty string means that the field does not apply. Only an answer of the API adds actor_name and actor_owner; an export line never has them."
       additionalProperties: false
-      required: ["id", "node", "sequence", "previous_hash", "time", "kind", "actor"]
+      required: ["record", "id", "node", "seq", "time", "kind", "actor", "port", "address", "mirror", "package", "version", "file", "code", "would_block", "reason", "details", "prev_sha256", "sha256"]
       properties:
-        id:
-          $ref: "#/components/schemas/Id"
-        node:
+        record:
           type: string
-        sequence:
+          const: "entry"
+        id:
           type: integer
           minimum: 1
-          description: "Sequence number of the entry on its node."
-        previous_hash:
-          $ref: "#/components/schemas/Sha256"
+          description: "The place of the entry in the database of the node that answers; it grows by one with each entry."
+        node:
+          $ref: "#/components/schemas/NodeId"
+        seq:
+          type: integer
+          minimum: 1
+          description: "The number of the entry on its node, from 1 without a gap."
         time:
           $ref: "#/components/schemas/Time"
         kind:
           $ref: "#/components/schemas/AuditKind"
         actor:
-          $ref: "#/components/schemas/Actor"
+          $ref: "#/components/schemas/ActorText"
+        actor_name:
+          type: string
+          description: "The name of the user or the token of actor, where one is known now."
+        actor_owner:
+          description: "For a personal token: the name of its owner."
+          $ref: "#/components/schemas/UserName"
         port:
           type: string
-          enum: ["repository", "user", "admin", "socket"]
-        client_address:
+          description: "local: the local socket. Empty for a job of mirror."
+          enum: ["", "repository", "user", "admin", "local"]
+        address:
           type: string
+          maxLength: 64
+        mirror:
+          type: string
+          maxLength: 128
+        package:
+          type: string
+        version:
+          type: string
+        file:
+          type: string
+        code:
+          type: string
+          description: "A reason code (ReasonCode), or empty."
+          pattern: "^[a-z0-9-]{0,64}$"
+        would_block:
+          type: string
+          description: "With dry-run: the code of the block that did not apply."
+          pattern: "^[a-z0-9-]{0,64}$"
+        reason:
+          type: string
+          description: "The reason a person wrote for a change."
+        details:
+          $ref: "#/components/schemas/AuditDetails"
+        prev_sha256:
+          description: "The hash of the entry before it on the same node; 64 zeros for the first."
+          $ref: "#/components/schemas/Sha256"
+        sha256:
+          $ref: "#/components/schemas/Sha256"
+
+    AuditHead:
+      type: object
+      description: "The newest entry of a node when an export was written; the last lines of an export."
+      additionalProperties: false
+      required: ["record", "node", "seq", "sha256"]
+      properties:
+        record:
+          type: string
+          const: "head"
+        node:
+          $ref: "#/components/schemas/NodeId"
+        seq:
+          type: integer
+          minimum: 1
+        sha256:
+          $ref: "#/components/schemas/Sha256"
+
+    AuditRef:
+      type: object
+      description: "Names one audit log entry on every node; getAuditEntry reads it."
+      additionalProperties: false
+      required: ["node", "seq"]
+      properties:
+        node:
+          $ref: "#/components/schemas/NodeId"
+        seq:
+          type: integer
+          minimum: 1
+
+    AuditVerifyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        since:
+          $ref: "#/components/schemas/Time"
+        until:
+          $ref: "#/components/schemas/Time"
+        heads:
+          type: array
+          description: "The heads of an earlier export."
+          maxItems: 10000
+          items:
+            $ref: "#/components/schemas/AuditHead"
+
+    AuditVerifyReport:
+      type: object
+      additionalProperties: false
+      required: ["whole", "checked"]
+      properties:
+        whole:
+          type: boolean
+          description: "Every chain in the range is whole, and every head is still in its chain."
+        checked:
+          type: integer
+          minimum: 0
+          description: "Entries whose hash was checked, up to the break of each node."
+        first:
+          $ref: "#/components/schemas/Time"
+        last:
+          $ref: "#/components/schemas/Time"
+        break:
+          $ref: "#/components/schemas/AuditBreak"
+
+    AuditBreak:
+      type: object
+      description: "The earliest entry by time that does not fit the chain of its node."
+      additionalProperties: false
+      required: ["node", "seq", "time", "missing", "problem"]
+      properties:
+        node:
+          $ref: "#/components/schemas/NodeId"
+        seq:
+          type: integer
+          minimum: 1
+        time:
+          description: "The time of the entry; for a missing entry, the time of the newest entry of the node that is left."
+          $ref: "#/components/schemas/Time"
+        missing:
+          type: boolean
+          description: "The chain ends before a known head: entries were removed from its end."
+        problem:
+          type: string
+
+    AlertState:
+      type: string
+      description: "active; acknowledged by a person; cleared when its condition ended."
+      enum: ["active", "acknowledged", "cleared"]
+
+    AlertKind:
+      type: string
+      description: "Stable, kebab-case. Where a reason code names the same condition, the kind is that code. The list of kinds is issue #109."
+      x-mirror-extensible: true
+      pattern: "^[a-z][a-z0-9-]{0,63}$"
+      examples: ["hash-mismatch", "feed-unavailable", "storage-full", "token-expiring", "break-glass-login", "checksum-database-misbehavior"]
+
+    AlertSubject:
+      type: object
+      description: "What the alert is about, from a fixed list of fields per kind. Never a setting value or a secret reference."
+      additionalProperties: false
+      properties:
         mirror:
           $ref: "#/components/schemas/MirrorName"
+        type:
+          $ref: "#/components/schemas/PackageType"
         package:
           $ref: "#/components/schemas/PackageName"
         version:
           $ref: "#/components/schemas/VersionName"
         file:
           type: string
-        code:
-          $ref: "#/components/schemas/ReasonCode"
-        dry_run_code:
-          $ref: "#/components/schemas/ReasonCode"
-        reason:
+        hash:
           type: string
-        changes:
-          type: array
-          items:
-            $ref: "#/components/schemas/Change"
-        alert_id:
-          $ref: "#/components/schemas/Id"
-
-    AlertState:
-      type: string
-      enum: ["active", "acknowledged", "cleared"]
-
-    AlertKind:
-      type: string
-      description: "The list of alerts is defined with issue #109."
-      x-mirror-extensible: true
-      maxLength: 100
-      examples: ["hash-mismatch", "feed-stale", "storage-full", "update-available", "malware-release", "break-glass-login"]
+        found:
+          type: string
+        port:
+          type: string
+        certificate:
+          type: string
+        setting:
+          type: string
+          description: "The key of a setting, never its value."
+        token:
+          $ref: "#/components/schemas/TokenId"
+        node:
+          type: string
+        value:
+          type: string
+        limit:
+          type: string
 
     Alert:
       type: object
       additionalProperties: false
-      required: ["id", "kind", "state", "raised_at", "message"]
+      required: ["id", "kind", "severity", "scope", "state", "node", "needs_ack", "count", "raised_at", "last_seen_at", "subject", "message"]
       properties:
         id:
           $ref: "#/components/schemas/Id"
         kind:
           $ref: "#/components/schemas/AlertKind"
+        severity:
+          type: string
+          enum: ["critical", "warning", "info"]
+        scope:
+          type: string
+          description: "node: the condition is on one node. cluster: the condition is in the agreed state, and every node shows the alert."
+          enum: ["node", "cluster"]
         state:
           $ref: "#/components/schemas/AlertState"
+        node:
+          type: string
+          description: "The name of the node that raised it."
+        needs_ack:
+          type: boolean
+          description: "An alert of an event: it stays active until a person acknowledges it."
+        count:
+          type: integer
+          minimum: 1
+          description: "Events folded into the alert while it was active."
         raised_at:
           $ref: "#/components/schemas/Time"
-        message:
+        last_seen_at:
+          $ref: "#/components/schemas/Time"
+        ended_at:
+          description: "When it was cleared or acknowledged."
+          $ref: "#/components/schemas/Time"
+        acknowledged_by:
+          $ref: "#/components/schemas/ActorText"
+        note:
+          description: "The note of the acknowledgment."
           type: string
         audit_entry:
-          $ref: "#/components/schemas/Id"
-        acknowledged_by:
-          $ref: "#/components/schemas/UserName"
-        acknowledged_at:
-          $ref: "#/components/schemas/Time"
-        cleared_at:
-          $ref: "#/components/schemas/Time"
+          description: "The audit log entry of the event that raised it, where there is one."
+          $ref: "#/components/schemas/AuditRef"
+        subject:
+          $ref: "#/components/schemas/AlertSubject"
+        message:
+          type: string
+          description: "One line in English: what happened, why, and what to do."
 
     Check:
       type: object
       additionalProperties: false
-      required: ["name", "state"]
+      required: ["name", "state", "since"]
       properties:
         name:
           type: string
           x-mirror-extensible: true
-          examples: ["database", "storage", "feed", "quorum", "certificate"]
+          examples: ["serving", "integrity", "access", "feed", "upstreams", "storage", "database", "certificates", "update", "cluster"]
         state:
           type: string
-          enum: ["ok", "warn", "fail"]
+          description: "The most severe state of the active alerts of the check; off: the check does not run."
+          enum: ["ok", "info", "warning", "critical", "off"]
+        since:
+          description: "The time of the last change of the state."
+          $ref: "#/components/schemas/Time"
         message:
           type: string
-        since:
-          $ref: "#/components/schemas/Time"
+          description: "Present when the state is not ok."
 
     Status:
       type: object
       additionalProperties: false
-      required: ["node", "mirror_version", "time", "ready", "checks", "alerts"]
+      required: ["node", "mirror_version", "time", "ready", "checks", "alerts", "truncated"]
       properties:
         node:
           type: string
+          description: "The name of the node that answers."
         mirror_version:
           type: string
         time:
           $ref: "#/components/schemas/Time"
         ready:
           type: boolean
-          description: "The same answer as /readyz: this node may serve now."
+          description: "The answer of /readyz: whether this node may answer package requests now."
         checks:
           type: array
+          description: "Every check, always in the list."
           items:
             $ref: "#/components/schemas/Check"
         alerts:
           type: array
-          description: "The active alerts."
+          description: "The active alerts: the cluster alerts and the node alerts of this node, the most severe first, then the oldest."
+          maxItems: 500
           items:
             $ref: "#/components/schemas/Alert"
+        truncated:
+          type: boolean
+          description: "true when more than 500 alerts are active."
 
     UserState:
       type: string
       enum: ["enabled", "disabled"]
 
+    UserKind:
+      type: string
+      description: "How the user logs in."
+      enum: ["local", "oidc", "break-glass"]
+
     User:
       type: object
-      description: "Never a password or its hash."
+      description: "Never a password, a password hash, a session id, or an OIDC subject."
       additionalProperties: false
-      required: ["name", "role", "state", "login"]
+      required: ["id", "name", "role", "kind", "state", "must_change_password", "created_at", "sessions"]
       properties:
+        id:
+          $ref: "#/components/schemas/UserId"
         name:
           $ref: "#/components/schemas/UserName"
         role:
+          description: "For an OIDC user, the role of the last login, worked out from its groups."
           $ref: "#/components/schemas/Role"
+        kind:
+          $ref: "#/components/schemas/UserKind"
         state:
           $ref: "#/components/schemas/UserState"
-        login:
-          type: string
-          enum: ["local", "oidc", "break-glass"]
+        must_change_password:
+          type: boolean
+          description: "An admin set the password; the user changes it at the next login."
         password_disabled:
           type: boolean
-          description: "Local accounts: 100 failed logins in a row disabled the password."
+          description: "Local accounts: 100 failed logins in a row disabled the password until an admin sets a new one."
         created_at:
           $ref: "#/components/schemas/Time"
         last_login_at:
           description: "Node state: the last login this node saw."
           $ref: "#/components/schemas/Time"
+        sessions:
+          type: integer
+          minimum: 0
+          description: "Sessions on both ports that have not reached auth.max_session_age; the idle timeout can end one earlier."
 
     TokenKind:
       type: string
@@ -3892,48 +4393,75 @@ components:
 
     TokenState:
       type: string
+      description: "rotated: a successor exists; the token works until grace_until. A revocation wins over every other state."
       enum: ["active", "rotated", "expired", "revoked"]
+
+    TokenName:
+      type: string
+      description: "1 to 64 ASCII letters, digits, and . _ - @."
+      pattern: "^[A-Za-z0-9._@-]{1,64}$"
+
+    UserRef:
+      type: object
+      additionalProperties: false
+      required: ["id", "name"]
+      properties:
+        id:
+          $ref: "#/components/schemas/UserId"
+        name:
+          $ref: "#/components/schemas/UserName"
 
     Token:
       type: object
-      description: "Never the token value or its hash."
+      description: "Never the token value or the hash of its secret."
       additionalProperties: false
-      required: ["id", "name", "kind", "scopes", "created_at", "expires_at", "state"]
+      required: ["id", "name", "kind", "scopes", "created_by", "created_at", "expires_at", "state"]
       properties:
         id:
-          $ref: "#/components/schemas/Id"
+          $ref: "#/components/schemas/TokenId"
         name:
-          type: string
+          $ref: "#/components/schemas/TokenName"
         kind:
           $ref: "#/components/schemas/TokenKind"
         owner:
           description: "Absent for a machine token."
-          $ref: "#/components/schemas/UserName"
+          $ref: "#/components/schemas/UserRef"
         scopes:
           type: array
+          description: "A pull token has pull and nothing else."
           items:
             $ref: "#/components/schemas/Scope"
         mirrors:
           type: array
-          description: "Pull tokens: the mirrors the token may read; absent means all."
+          description: "Pull tokens: the mirrors the token is limited to; absent means every mirror."
           items:
             $ref: "#/components/schemas/MirrorName"
+        created_by:
+          $ref: "#/components/schemas/ActorText"
         created_at:
           $ref: "#/components/schemas/Time"
         expires_at:
           $ref: "#/components/schemas/Time"
+        revoked_at:
+          $ref: "#/components/schemas/Time"
+        rotated_from:
+          description: "The token this one replaced by rotation."
+          $ref: "#/components/schemas/TokenId"
+        replaced_by:
+          description: "After a rotation: the id of the successor."
+          $ref: "#/components/schemas/TokenId"
+        grace_until:
+          description: "After a rotation: the end of the overlap (auth.token_rotation_overlap)."
+          $ref: "#/components/schemas/Time"
         state:
           $ref: "#/components/schemas/TokenState"
-        successor:
-          description: "After a rotation: the id of the new token."
-          $ref: "#/components/schemas/Id"
         last_used_at:
           description: "Node state: the last use this node saw."
           $ref: "#/components/schemas/Time"
 
     TokenCreated:
       type: object
-      description: "The one shape that holds a token value: the answer that creates a token, in the web UIs and the commands. No route of this schema returns it (open decision 1 of docs/concepts/08-api.md)."
+      description: "The one shape that holds a token value: the answer of the web UI and of the command that create or rotate a token, shown once. No route of this schema returns it (decision 0063)."
       additionalProperties: false
       required: ["token", "value"]
       properties:
@@ -3942,34 +4470,19 @@ components:
         value:
           type: string
           description: "Shown once, never again."
-          pattern: "^mirror_(pull|api)_[A-Za-z0-9_-]+$"
+          pattern: "^mirror_(pull|api)_[0-9a-f]{16}_[0-9a-f]{64}$"
 
-    WebPort:
-      type: string
-      enum: ["user", "admin"]
-
-    Session:
+    Me:
       type: object
-      description: "The id names the session and cannot be used as a cookie."
+      description: "The token of the request, and the role its owner has now. A personal token never does more than that role."
       additionalProperties: false
-      required: ["id", "user", "port", "created_at", "expires_at"]
+      required: ["token"]
       properties:
-        id:
-          $ref: "#/components/schemas/Id"
-        user:
-          $ref: "#/components/schemas/UserName"
-        port:
-          $ref: "#/components/schemas/WebPort"
-        created_at:
-          $ref: "#/components/schemas/Time"
-        expires_at:
-          description: "The end by auth.max_session_age; the idle timeout can end it earlier."
-          $ref: "#/components/schemas/Time"
-        last_request_at:
-          description: "Node state."
-          $ref: "#/components/schemas/Time"
-        client_address:
-          type: string
+        token:
+          $ref: "#/components/schemas/Token"
+        role:
+          description: "Absent for a machine token."
+          $ref: "#/components/schemas/Role"
 
     MirrorPage:
       type: object
@@ -4160,17 +4673,5 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Token"
-        next_cursor:
-          type: string
-
-    SessionPage:
-      type: object
-      additionalProperties: false
-      required: ["items"]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/Session"
         next_cursor:
           type: string

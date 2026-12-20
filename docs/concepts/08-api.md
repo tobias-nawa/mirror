@@ -4,9 +4,10 @@ The rules for the user API and the admin API: which port serves which route, ver
 lists, changes, and limits. The schema of both APIs is [`api/openapi.yaml`](../../api/openapi.yaml)
 ([decision 0010](../decisions/0010-admin-api-versioning.md)).
 
-Planned design: no API route exists yet, and the binary serves no port. The terms are defined in
-`docs/concepts/01-overview.md`, roles and scopes in `docs/concepts/05-roles-and-auth.md`, reason codes in
-`docs/concepts/04-policy-model.md`, and config keys in `docs/use/config-reference.md`.
+Planned design: no route of the user API or the admin API exists yet; the repository port serves the package
+endpoints. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
+`docs/concepts/05-roles-and-auth.md`, reason codes in `docs/concepts/04-policy-model.md`, and config keys in
+`docs/use/config-reference.md`.
 
 ## Ports and paths
 
@@ -20,8 +21,8 @@ Planned design: no API route exists yet, and the binary serves no port. The term
 - The schema has one `servers` entry for the user port and one for the admin port. An operation of the admin API
   names only the admin port; an operation of the user API names both.
 - Everything under `/api/` belongs to the API of the port. Every other path, except the bare health routes, belongs
-  to the web UI. With `user.api` or `admin.api` set to `false`, `/api/` answers 404, and with `web_ui` set to
-  `false`, the other paths answer 404 ([decision 0015](../decisions/0015-three-ports.md)).
+  to the web UI. With `user.api` or `admin.api` set to `false`, `/api/` answers 404, and with `user.web_ui` or
+  `admin.web_ui` set to `false`, the other paths answer 404 ([decision 0015](../decisions/0015-three-ports.md)).
 - `admin.api` switches both APIs on the admin port; `user.api` switches only the user API on the user port.
 - The user API is also on the admin port, so a script needs one address for everything its scopes allow.
 - The admin API never exists on the user port or the repository port
@@ -29,16 +30,39 @@ Planned design: no API route exists yet, and the binary serves no port. The term
   admin API the methods that change something, such as `POST /api/v1/mirrors`. On the user port such a method gets
   405 with an `Allow` header. The test in `docs/concepts/06-architecture.md` checks every admin route on the other
   routers.
-- The caller's own things are under `/api/v1/me/`. The same things of every user are admin API routes without
+- The caller's own things are under `/api/v1/me`. The same things of every user are admin API routes without
   `me`, such as `/api/v1/exemption-requests`.
-- The web UIs do not call the API: they call the same operations of the core
-  ([decision 0002](../decisions/0002-server-rendered-web-ui.md)). The commands and the terminal UI use the local
-  socket, whose format is internal ([decision 0034](../decisions/0034-local-socket-for-commands.md)). The APIs are for
-  scripts and monitoring systems.
+- The commands and the terminal UI use the local socket, whose format is internal
+  ([decision 0034](../decisions/0034-local-socket-for-commands.md)). The APIs are for scripts and monitoring systems.
 - The status endpoint is `GET /api/v1/status` on the admin port, with the scope `status.read`
   ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)). It holds the detailed health:
   the state of each check and the active alerts. The admin port has no bare health route
   (`docs/concepts/06-architecture.md`).
+
+### One operation for every caller
+
+A web UI, its API, and a command on the local socket call the same operation of the core
+(`docs/concepts/06-architecture.md`, [decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)). The web UIs
+render HTML on the server and do not call the API ([decision 0002](../decisions/0002-server-rendered-web-ui.md)), but
+they have no path of their own:
+
+- Each action of a screen is one operation of `service/user` or `service/admin`. Where the action has a route, the
+  operation id of the schema names it, and the screens in `docs/screens/` use that id.
+- The permission check is in the operation, through `auth`, never in a handler. The caller is a person with a
+  session, a token, or the operator of the host, and the operation decides with the same rules for all three.
+- An action that needs a person has an operation and no route. The operation refuses a token as the caller, so a
+  route would answer 403 to every request
+  ([decision 0063](../decisions/0063-the-api-reads-users-and-tokens-and-changes-neither.md)).
+
+| Operation without a route | Caller |
+|---|---|
+| Change one's own password; log out; end one's own sessions | the person, in the web UI of the port |
+| Create or rotate one's own token; revoke one's own token | the person, in the web UI; the value of a new token is shown once |
+| Create, rotate, or revoke a machine token; revoke the token of another user | an admin in the admin web UI, or the operator with `mirror token` |
+| Add a user; change a role; set a one-time password; mark a password compromised; disable, enable, or remove a user; end the sessions of a user | an admin in the admin web UI, or the operator with `mirror user` |
+| Change the login settings: `[auth]`, `[oidc]`, the break-glass admin | an admin in the admin web UI, or the operator |
+| Acknowledge an alert | a security admin or admin in the admin web UI, or the operator with `mirror alert ack` (decision 0051, issue #109) |
+| First admin and setup | the setup wizard with the setup code, or the operator with `mirror user add` |
 
 ### Package endpoints
 
@@ -54,7 +78,8 @@ The package endpoints follow the protocol of each package type and are not part 
 | Mirror name | checked against the syntax of `mirrors.<name>`; a wrong one gets the refusal of the adapter with `not-found` |
 | `<path>` and query | passed to the core decoded and unparsed; the adapter parses the path, and no upstream is asked for a path it does not know |
 | Token | one `Authorization` header, `Bearer <token>` or `Basic` with the token as the password ([RFC 6750](https://www.rfc-editor.org/rfc/rfc6750#section-2.1), [RFC 7617](https://www.rfc-editor.org/rfc/rfc7617#section-2)); two headers or an unreadable one get 401 before the core runs |
-| Errors | in the format of the package type, with the reason code (`docs/concepts/04-policy-model.md`), not as problem details |
+| 401 | plain text with one fixed message and two challenges, `Bearer realm="mirror"` and `Basic realm="mirror"` |
+| Errors | in the format of the package type, with the reason code (`docs/concepts/04-policy-model.md`), not as problem details of this API |
 | Health | `/livez` and `/readyz` are answered by `internal/server` before the router ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)) |
 
 ## Versions
@@ -65,11 +90,12 @@ The package endpoints follow the protocol of each package type and are not part 
 | Removing or renaming a route or a field; another type or meaning of a field; a new required request field; fewer accepted values; another success status; another problem `type` for the same case | not allowed: needs `/api/v2` |
 
 - Clients ignore fields they do not know and accept new values of enums that the schema marks with
-  `x-mirror-extensible: true`: reason codes, problem codes, audit kinds, alert kinds, and check names. A client treats
-  an unknown decision code as a block.
+  `x-mirror-extensible: true`: reason codes, problem codes, scopes, audit kinds, alert kinds, and check names. A
+  client treats an unknown decision code as a block.
 - `info.version` of the schema is `1.<minor>.<patch>` while the paths are `/api/v1`. An additive change raises the
   minor number.
-- A breaking change adds `/api/v2` next to `/api/v1`. Both are served until the sunset date of v1.
+- A breaking change adds `/api/v2` next to `/api/v1`. Both are served until the sunset date of v1, which is at least
+  12 months and at least two releases after the release that deprecates v1, whichever is later.
 - From the release that deprecates v1, or one route of it, every answer of it carries `Deprecation` with the date of
   the deprecation as a structured field date, such as `Deprecation: @1798761600`
   ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745#section-2.1), section 2.1), and
@@ -85,14 +111,32 @@ The package endpoints follow the protocol of each package type and are not part 
 |---|---|
 | Body of a request | `application/json`, UTF-8; a `PATCH` takes `application/merge-patch+json` ([RFC 7396](https://www.rfc-editor.org/rfc/rfc7396)), where `null` removes a value from the database. Another type gets 415 |
 | Unknown field, a member name twice, a value of another type | 400: nothing is converted, as in the config file (`docs/concepts/07-configuration.md`). A misspelled field would otherwise leave a value unchanged without a message |
-| Unknown query parameter | 400. A misspelled filter would otherwise return every entry |
+| Unknown query parameter, or one parameter twice | 400. A misspelled filter would otherwise return every entry |
 | Field names | the config key, where one exists: `upstream_private_host`, `cooldown`, `expires`. A setting is named by its full path, such as `types.npm.policy.cooldown` |
+| Text a person writes | a reason, an owner, a note: 1 to 4096 bytes of UTF-8 without a control character and without a token, the rule of the audit log (`internal/safetext`). A text the audit log would refuse is refused before anything changes |
 | Durations, sizes, percent | strings in the syntax of the config file: `"3d"`, `"50GB"`, `"10%"`. Counts of bytes are integers |
 | Times | RFC 3339 in UTC with `Z` ([RFC 3339](https://www.rfc-editor.org/rfc/rfc3339#section-5.6)) |
-| Answer | `application/json`, except the CA certificate (`application/pem-certificate-chain`, [RFC 8555](https://www.rfc-editor.org/rfc/rfc8555#section-9.1)) and a quarantined file (`application/octet-stream`) |
+| Answer | `application/json`, except the CA certificate (`application/pem-certificate-chain`, [RFC 8555](https://www.rfc-editor.org/rfc/rfc8555#section-9.1)), a quarantined file (`application/octet-stream`), and the export of the audit log (`application/jsonl`, one JSON object per line) |
 | Headers on every answer | `Cache-Control: no-store`, because answers name users, tokens, and addresses; `X-Content-Type-Options: nosniff` |
 | Download of a quarantined file | `Content-Disposition: attachment` with the sha256 as the file name; no name from the upstream reaches a header |
 | Upstreams | no API call fetches from an upstream. Versions, files, and decisions come from stored metadata and the current policy. The one exception is the test request when a mirror is added (`docs/concepts/02-user-flows.md`, flow 2) |
+
+### Package names in the query
+
+A package name is a query parameter, never a path segment: `golang.org/x/crypto` and `@acme/billing-client` hold a
+`/`, and every Go module path does.
+
+```text
+GET /api/v1/mirrors/go-main/versions?package=golang.org/x/crypto
+GET /api/v1/mirrors/npm-main/version?package=@acme/billing-client&version=2.1.0
+GET /api/v1/mirrors/go-main/version?package=github.com/acme/tool&version=v2.0.0%2Bincompatible
+```
+
+| Rule | Reason |
+|---|---|
+| `getPackage`, `listVersions`, and `getVersion` take `package` and, for one version, `version` from the query | a `/` written as `%2F` in a path segment is decoded or refused by many reverse proxies, which would break these routes in TLS mode `proxy`; `/` and `@` are allowed in a query without escaping ([RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#section-3.4), section 3.4) |
+| The query is decoded as in RFC 3986: `%XX` is one byte, `+` is a plus sign, never a space | form encoding turns `+` into a space, which would change `v2.0.0+incompatible`; no package name and no version holds a space. A client that writes `%2B` gets the same result |
+| The name is compared exactly, as the adapter of the type writes it | a lookup never finds a second package by case or by normalization |
 
 ## Errors
 
@@ -101,12 +145,12 @@ Every error is a problem details object, `application/problem+json`
 
 | Member | Content |
 |---|---|
-| `type` | an absolute URI, one per code, the same on every installation; the form is [open decision 3](#3-form-of-the-problem-type). RFC 9457 recommends absolute URIs and allows URIs that do not resolve (section 3.1.1) |
+| `type` | `https://github.com/tobias-nawa/mirror/blob/main/docs/use/api-problems.md#<code>`, one per code, the same on every installation ([decision 0065](../decisions/0065-problem-types-under-the-repository-address.md)) |
 | `status` | the HTTP status of the answer |
 | `title` | a fixed English text per code; it never changes between occurrences (section 3.1.3) |
 | `detail` | what happened, why, and what to do ([style](../contribute/style.md#error-messages-and-screen-text)) |
 | `code` | extension member: the code that `type` ends in |
-| `errors` | extension member of `invalid-request`: one entry per field, with a JSON pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) and a message |
+| `errors` | extension member of `invalid-request`: one entry per field, with a JSON pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) or the name of a query parameter, and a message |
 | `existing` | extension member of `already-exists`: the path of the object that has the key |
 
 - A client ignores extension members it does not know (RFC 9457, section 3.2).
@@ -114,11 +158,12 @@ Every error is a problem details object, `application/problem+json`
   (`docs/concepts/06-architecture.md`, `i18n`).
 - No answer holds a stack, a database error, a host path the caller did not send, or text of an upstream response
   (RFC 9457, section 5; `docs/concepts/04-policy-model.md`).
+- The page `docs/use/api-problems.md`, with one heading per code, comes with the first route (issue #30).
 
 | Code | Status | When |
 |---|---|---|
-| `invalid-request` | 400 | syntax, unknown field or parameter, a value outside its range, a missing `reason` where a change relaxes the policy |
-| `unauthenticated` | 401 | no token, an unknown, expired, or revoked token, or a pull token; with `WWW-Authenticate: Bearer` ([RFC 6750](https://www.rfc-editor.org/rfc/rfc6750#section-3)) |
+| `invalid-request` | 400 | syntax, unknown field or parameter, a value outside its range, a text the audit log refuses, a missing `reason` where a change relaxes the policy, an export of more than 1,000,000 entries |
+| `unauthenticated` | 401 | no token, an unknown, expired, or revoked token, or a pull token; with `WWW-Authenticate: Bearer realm="mirror"` ([RFC 6750](https://www.rfc-editor.org/rfc/rfc6750#section-3)) |
 | `forbidden` | 403 | the token lacks a scope the route needs; `detail` names the scope |
 | `session-on-api` | 403 | the request carries a session cookie of mirror |
 | `own-request` | 403 | the approver made the request, and `policy.approve_own_request` is off |
@@ -143,7 +188,7 @@ Every error is a problem details object, `application/problem+json`
 | `setup-mode` | 503 | no user exists yet ([flow 1](02-user-flows.md#1-first-start-and-setup)) |
 | `no-quorum` | 503 | the node cannot reach a majority, so it cannot commit a change; code of `docs/concepts/04-policy-model.md` |
 | `audit-unavailable` | 503 | the audit log entry of a change cannot be written; nothing changed |
-| `unavailable` | 503 | the database cannot be read while a credential is checked (`docs/concepts/05-roles-and-auth.md`) |
+| `unavailable` | 503 | the database cannot be read while a credential is checked (`docs/concepts/05-roles-and-auth.md`), or a call ran past its time limit |
 
 The reason codes of decisions are not errors of the API: a blocked version is a successful answer whose `decision`
 holds the code.
@@ -152,7 +197,7 @@ holds the code.
 
 | API | Credential | Scopes |
 |---|---|---|
-| user API, on the user port and the admin port | API token, `mirror_api_<id>_<secret>` | `packages.read`, `exemptions.request` |
+| user API, on the user port and the admin port | API token, `mirror_api_<id>_<secret>` | `packages.read`, `exemptions.request`; `getMe` needs a valid token and no scope |
 | admin API, admin port only | API token | the scope each operation names in the schema |
 | status endpoint | API token | `status.read` |
 | package endpoints | pull token | `pull`, not in the schema |
@@ -169,10 +214,25 @@ holds the code.
 - The admin web UI shows the status after a login; the status endpoint of the API takes only a token.
 - While no user exists, every API route answers `setup-mode`. Setup runs in the setup wizard or with
   `mirror user add` ([flow 1](02-user-flows.md#1-first-start-and-setup)).
-- No route reads or changes a password, creates or rotates a token, or changes login settings. 05 keeps them for a
-  logged-in person and the local socket: no token holds `users.write`, `tokens.write`, or `auth.write`, and the
-  actions on one's own password, sessions, and tokens have no scope. Read routes for users, tokens, and sessions are
-  [open decision 1](#1-users-tokens-and-sessions-in-the-api).
+
+### Users, tokens, and sessions
+
+[Decision 0063](../decisions/0063-the-api-reads-users-and-tokens-and-changes-neither.md):
+
+| Route | Scope | Holds |
+|---|---|---|
+| `getMe`, `GET /api/v1/me` | none: any valid API token | the token of the request with its scopes, mirrors, and expiry, and the role of its owner now |
+| `listUsers`, `getUser` | `users.read` | id, name, role, kind of login, state, whether a password change is due, the count of open sessions, the last login on this node |
+| `listTokens`, `getToken` | `tokens.read` | id, name, kind, owner, scopes, mirrors, expiry, revocation, rotation, the last use on this node |
+
+- `users.read` and `tokens.read` belong to the role admin, like `users.write` and `tokens.write`. A machine token can
+  hold them, so an inventory script needs no person.
+- No route creates, rotates, or revokes a token, changes a user or a password, lists or ends a session, or changes
+  the login settings. No token holds `users.write`, `tokens.write`, or `auth.write`, and the actions on one's own
+  password, sessions, and tokens need the person ([one operation for every caller](#one-operation-for-every-caller)).
+- A token value appears in one answer: the page of the web UI or the output of the command that creates or rotates
+  the token. The schema keeps its shape, `TokenCreated`, so that both show the same fields; no route returns it.
+- Sessions have no route: their client addresses and times stay in the admin web UI and the audit log.
 
 ### Cross-origin requests
 
@@ -198,19 +258,23 @@ GET /api/v1/audit?package=axios&version=1.14.1&limit=100&cursor=<next_cursor of 
 | Filters | named query parameters, exact match; `prefix` for a name prefix; `since` and `until` for a time range, `since` included and `until` excluded |
 | Total count | none: counting the audit log costs as much as reading it |
 
-The audit log sorts by time and then by node and sequence number (`docs/concepts/06-architecture.md`), newest first
-by default.
+The audit log is listed in the order of its id, newest first: the id grows by one with each entry of the database
+of the node that answers (`internal/audit`). An entry is named on every node by its node id and sequence number,
+which `getAuditEntry` takes. `exportAuditEntries` writes the lines of the export of the admin web UI, the oldest
+first and then the head of each node, and `verifyAuditChain` checks the hash chains against the heads of an earlier
+export ([decision 0027](../decisions/0027-audit-log-in-the-database.md)).
 
 ## Changes
 
 | Step | Rule | Source |
 |---|---|---|
-| Read | every answer with one object carries a strong `ETag`. It comes from the applied index of the last command that changed the object, so every node of a cluster sends the same value for the same state | [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-8.8.3), section 8.8.3 |
+| Read | every answer with one object that can change carries a strong `ETag`. It comes from the applied index of the last command that changed the object, so every node of a cluster sends the same value for the same state | [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-8.8.3), section 8.8.3 |
 | Change | `PATCH`, `DELETE`, and every action such as `approve` need `If-Match` with that value. `If-Match: *` is refused | section 13.1.1 |
 | Stale value | 412 `precondition-failed`; nothing changed. The client reads again and decides again | section 15.5.13 |
 | No `If-Match` | 428 `precondition-required` | [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585#section-3), section 3 |
 | Create | `POST` to the list, 201 with `Location`, `ETag`, and the object. Every object has a natural key (a mirror its name, an entry its level, package, and version, an exemption request its requester, mirror, package, and version), so a repeated `POST` gets 409 `already-exists` and creates nothing twice | section 10.2.2 |
 | Delete | 204; a second `DELETE` gets 404. Evicting a blob takes no `If-Match`: a blob is node state and has no `ETag` | section 9.2.2 |
+| Read with a body | `verifyAuditChain` is a `POST` that changes nothing and writes no entry; it takes no `If-Match` | |
 
 - A change runs the seven steps of `docs/concepts/06-architecture.md`: the change and its audit log entry are one
   transaction. A 2xx answer means the change is committed. On several nodes the write is passed to the leader
@@ -220,19 +284,42 @@ by default.
   ([which value wins](07-configuration.md#which-value-wins)).
 - A change that relaxes the policy needs `reason` in the same request
   ([decision 0017](../decisions/0017-operators-set-their-policy.md)). For settings this is the key `policy.reason` of
-  the same level.
+  the same level. A key that opens a strict default needs its own `<key>_reason` and `<key>_owner` in the same request
+  ([settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default)).
 - Settings are one object, `/api/v1/settings`, with one member per key, read with `GET` and changed with a merge
   patch. Every key needs the scope that owns its table: `policy.write` for a `policy` table at any level, `[feed]`,
   and `[update]`; `cache.write` for a `cache` table; `mirrors.write` for the keys of a mirror outside those two
   tables, which `updateMirror` changes too. The keys of `[oidc]` and `[auth]` need `auth.write`, which no token holds,
   so they change only in the admin web UI and the config file. Start settings of the node are read only. The answer
   of `GET` gives every key its value, its source (`default`, `file`, or `database`), its kind (`node` or `agreed`),
-  and its class (`live`, `reload`, or `restart`), as `mirror config show` does.
+  and its class (`live`, `reload`, or `restart`, as `docs/use/config-reference.md` lists them).
 - The lists that are merged by entry (`docs/concepts/07-configuration.md`) are routes of their own: deny entries,
   allow entries, private namespaces, exemptions, releases of reported versions, and pins. An entry is added and
   removed, never edited, except the expiry of an exemption, which can only move earlier.
 - A new mirror takes its `policy` and `cache` tables in the same request, so it starts with them. Later changes to
   them go through the settings.
+
+### Scopes of reads
+
+[Decision 0064](../decisions/0064-settings-read-scope.md):
+
+| Read | Scope |
+|---|---|
+| Settings (`listSettings`) | `settings.read` |
+| Deny entries | `settings.read` or `packages.block` |
+| Allow entries, private namespaces | `settings.read` or `policy.write` |
+| Exemptions | `settings.read` or `exemptions.approve` |
+| Releases of reported versions | `settings.read` or `packages.release` |
+| Pins | `settings.read` or `cache.write` |
+| Requests for an exemption of every user | `exemptions.approve` |
+| Quarantined files | `quarantine.read` |
+| Storage and blobs | `status.read` or `cache.write` |
+| Status and alerts | `status.read` |
+| Audit log, export, chain check | `audit.read` |
+
+- `settings.read` belongs to security admin and admin, and a machine token can hold it. It reads every setting and
+  every list entry, with each secret as its reference or `(set in the database)`, and changes nothing.
+- A token that changes a list can also read that list, so a script that blocks a package can check its entry.
 
 ## Limits
 
@@ -241,32 +328,34 @@ by default.
 | Request body | 1 MiB; more gets 413 | `MaxBodyBytes` in `internal/server`, which every port has |
 | Request headers | 64 KiB | `MaxHeaderBytes` in `internal/server` |
 | Time to read the headers, the whole request | 10 seconds, 60 seconds | `internal/server` |
-| Time for one API call | 30 seconds, then 503 `unavailable` | starting value |
-| Page size | 500 | starting value |
-| Text of a `reason` | 1 to 1000 characters | starting value |
-| Requests per API token | 20 per second, bursts of 100; more get 429 with `Retry-After` ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3), section 10.2.3; [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585#section-4), section 4) | starting value |
-| Requests per client address that fail with 401 | 10 per minute; more get 429 until the minute has passed | starting value |
+| Time for one API call | 30 seconds, then 503 `unavailable`; the export of the audit log has the 30 minutes of the write timeout of `internal/server` | fixed |
+| Page size | 1 to 500, 100 by default; the store reads at most 1000 audit entries at once | fixed; `internal/store` |
+| Export of the audit log | 1,000,000 entries; more get 400 and nothing is written | `ExportLimit` in `internal/audit` |
+| Text a person writes | 4096 bytes | `MaxReason` in `internal/safetext` |
+| Requests per API token | 20 per second, bursts of 100; more get 429 with `Retry-After` ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3), section 10.2.3; [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585#section-4), section 4) | fixed |
+| Requests per client address that fail with 401 | 10 per minute; then 429 for 5 minutes | fixed |
 
-The starting values are [open decision 6](#6-starting-values). The request limits of the repository port are not
-part of this page.
+The fixed values are not keys of the config file. A key comes when a measurement shows that an installation needs
+another value. The request limits of the repository port are not part of this page.
 
 ## What is never returned
 
 | Value | Instead |
 |---|---|
-| A token | only in the answer that creates it: the web UI page and the command (`docs/concepts/05-roles-and-auth.md`). Later answers carry its id and name |
+| A token | only in the answer that creates or rotates it: the web UI page and the command (`docs/concepts/05-roles-and-auth.md`). Later answers carry its id and name |
 | Hash of a token, a password, a session id, or the break-glass secret | nothing; no answer has a field for them |
-| Session id | a session is named by a separate id that cannot be used as a cookie |
+| Session id, OIDC subject | nothing; a user carries the count of its open sessions |
 | `mirrors.<name>.upstream_secret`, `oidc.client_secret` | the field is write only; an answer has `upstream_secret_set: true`, and the settings show `(set in the database)` or the reference, which names a file or a variable and not the secret |
 | Old and new value of a secret in an audit log entry | `(secret)` |
 | CA key, database key, setup code | nothing; no route reads them (`docs/concepts/03-security-defaults.md`) |
 | Text of an upstream response | nothing; an error names the upstream host and the code |
-| Client address | only in audit log entries and sessions, with `audit.read` or the scope of the session route |
+| Client address | only in audit log entries, with `audit.read` |
 
 ## Contract tests
 
 The schema is the source of truth, and code follows it
-([decision 0010](../decisions/0010-admin-api-versioning.md)).
+([decision 0010](../decisions/0010-admin-api-versioning.md)). The tests read the schema with the reader of
+[decision 0066](../decisions/0066-schema-read-by-own-yaml-subset-reader.md).
 
 | # | Test | Fails when |
 |---|---|---|
@@ -274,11 +363,12 @@ The schema is the source of truth, and code follows it
 | 2 | Ports. The test of `docs/concepts/06-architecture.md` sends every admin route to the repository, user, and metrics routers | a handler answers instead of 404 or 405 |
 | 3 | Answers. For every operation a handler test with a fake core sends a valid request and the documented failures, and validates status, content type, headers, and body against the schema | an answer has a field, a status, or a problem code that the schema does not have, or misses a required one |
 | 4 | Problems. Every code in the table of [Errors](#errors) is in the schema, and every problem an answer carries has a `type` from that list | a code without a type, or the other way round |
-| 5 | Scopes. Every operation names its scopes, and the test calls it with a token that has every scope but those | the call does not get 403 `forbidden` |
+| 5 | Scopes. Every operation names its scopes, and the test calls it with a token that has every scope but those; an operation with an empty list is called without a token | the call does not get 403 `forbidden`, or 401 without a token |
 | 6 | Secrets. A test creates objects with known secrets and scans every answer of every operation for them | a secret, a token, or a hash appears |
 | 7 | Changes. Every `PATCH`, `DELETE`, and action is sent without `If-Match` and with a stale one | another answer than 428 or 412, or a change |
 | 8 | Flows. The table below, as a test that runs each flow against the handlers | a step has no operation |
-| 9 | The schema itself: references resolve, operation ids are unique, every path parameter is declared, and the file uses only the YAML subset of [open decision 4](#4-how-go-code-reads-the-schema) | a finding |
+| 9 | The schema itself: it is in the YAML subset, references resolve, operation ids are unique, every path parameter is declared, and every operation id that a page in `docs/screens/` names is in the schema | a finding |
+| 10 | Person only. Each operation of [one operation for every caller](#one-operation-for-every-caller) runs in the core with a token as the caller that holds every scope a token can hold | the operation does not refuse it |
 
 ### The user flows through the API
 
@@ -286,75 +376,7 @@ The schema is the source of truth, and code follows it
 |---|---|
 | 1. First start and setup | none: the setup wizard or `mirror user add`; the API answers `setup-mode` until then |
 | 2. Add an upstream as a mirror | `createMirror` (with the test request), `getMirror`, `listMirrors`, `updateSettings` for a later policy change |
-| 3. Connect a client | `getClientSetup`, `getCaCertificate`. Tokens: web UI or `mirror token create`, see [open decision 1](#1-users-tokens-and-sessions-in-the-api) |
+| 3. Connect a client | `getClientSetup`, `getCaCertificate`. Tokens: web UI or `mirror token create`; a script checks its own token with `getMe` |
 | 4. A version is blocked | `getVersion`, `createMyExemptionRequest`, `listMyExemptionRequests`, `listExemptionRequests`, `approveExemptionRequest` or `rejectExemptionRequest` |
-| 5. Incident response | `getPackage`, `listVersions`, `createDenyEntry`, `listAuditEntries`, `listQuarantinedFiles`, `getQuarantinedFileContent`. Revoking a token: web UI or `mirror token revoke` |
-| 6. Headless operation | `listAuditEntries`, `getStatus`, `listAlerts`, `acknowledgeAlert`, `getStorage`, `evictBlob`, `listSettings` |
-
-## Open decisions
-
-### 1. Users, tokens, and sessions in the API
-
-05 says that no token holds `users.write`, `tokens.write`, or `auth.write`, and that a session cookie is refused on
-API routes. 07 lists the admin API as a way to end a session and to change users and tokens.
-
-| Option | Trade-off |
-|---|---|
-| a. No route for users, tokens, sessions, or login settings, as 05 says | the strictest; a monitoring system cannot list tokens near their expiry, and the 14-day alert of 05 has to do that |
-| b. Read routes only, under two new scopes `users.read` and `tokens.read` that only the role admin has; changes stay in the web UIs and on the local socket | a SIEM can match audit entries to users and list tokens; a leaked token with these scopes reveals user names, roles, token names, and client addresses of sessions, and no secret |
-| c. Routes that change users and tokens, with a session cookie | breaks the rule of 05 that each credential works in one place |
-
-Recommendation: b. The schema holds the read routes of b, marked `x-mirror-open-decision: 1`, and the shapes of a
-user, a token, a new token, and a session, which the web UIs and the commands show the same way. With a, the routes
-go and the shapes stay; 07 then needs the rows "End a session" and "Database" corrected.
-
-### 2. Scopes that 05 does not name
-
-| Action | Proposal | Reason |
-|---|---|---|
-| Acknowledge an alert | a new scope `alerts.write`, for security admin and admin | `status.read` reads; acknowledging hides an alert from every admin, which a monitoring token must not do |
-| Read the settings | `status.read` | every value is free of secrets, and the security admin needs them to judge an alert |
-| Read the lists of the admin API: entries, exemptions, releases, pins, quarantine, storage | the scope that changes the list; for storage also `status.read` | no new read scope per list |
-
-Recommendation: as proposed. The schema uses these scopes now; 05 gets the rows with the decision.
-
-### 3. Form of the problem type
-
-| Option | Trade-off |
-|---|---|
-| a. `https://github.com/tobias-nawa/mirror/blob/main/docs/use/api-problems.md#<code>`, a page with one heading per code | resolves to a description; ties the identity of every problem to the repository host, and moving the repository breaks every `type` |
-| b. A domain of the project, `https://<domain>/problems/<code>` | stable and owned; the project has no domain yet |
-| c. `about:blank` and only the `code` member | no URI to own; RFC 9457 then means "no semantics beyond the status code", so the code is no longer the identity |
-
-Recommendation: a, until the project has a domain; the switch to b is a breaking change and waits for `/api/v2`. The
-schema uses form a.
-
-### 4. How Go code reads the schema
-
-The contract tests need the schema in Go, and the standard library has no YAML parser and no JSON Schema validator.
-
-| Option | Trade-off |
-|---|---|
-| a. Own code for a strict YAML subset (block maps and lists, plain and double-quoted scalars, one-line lists of scalars, comments; no anchors, tags, or text blocks), and a validator for the JSON Schema keywords the schema uses | no dependency, the same path as the config file ([decision 0020](../decisions/0020-config-file-format.md)); two readers of our own to test and fuzz |
-| b. The file in JSON syntax, which is YAML too; read with `encoding/json` | no parser to write; the file is harder to review, and the license header needs a line the test cuts off |
-| c. A YAML module and a validator module | least code; two dependencies in the test tree |
-
-Recommendation: a. The schema is written in that subset today, and gate 9 checks it.
-
-### 5. Package names with a `/`
-
-npm scopes and Go module paths have a `/`: `@acme/billing-client`, `golang.org/x/crypto`.
-
-| Option | Trade-off |
-|---|---|
-| a. One path segment, the `/` written as `%2F`: `/api/v1/mirrors/golang/packages/golang.org%2Fx%2Fcrypto` | the Go router keeps `%2F` inside a segment ([ServeMux](https://pkg.go.dev/net/http#ServeMux)); a reverse proxy that decodes `%2F` breaks these routes, and the port in mode `proxy` depends on it |
-| b. A query parameter: `/api/v1/mirrors/golang/versions?package=golang.org/x/crypto` | no proxy changes it; the routes no longer name the object in the path |
-
-Recommendation: a, with the proxy setting in the docs of mode `proxy`. The schema uses a.
-
-### 6. Starting values
-
-Page size, `reason` length, call time, and the rate limits in [Limits](#limits) have no source. Open: the values,
-whether they become keys of the config file, and how long `/api/v1` stays after `/api/v2` ships. Recommendation:
-fixed values until a measurement shows the need for a key, and at least 12 months, or two releases, whichever is
-longer, between `Deprecation` and `Sunset`.
+| 5. Incident response | `getPackage`, `listVersions`, `createDenyEntry`, `listAuditEntries`, `listQuarantinedFiles`, `getQuarantinedFileContent`, `listTokens` to find the tokens of a user. Revoking a token: web UI or `mirror token revoke` |
+| 6. Headless operation | `listAuditEntries`, `exportAuditEntries`, `verifyAuditChain`, `getStatus`, `listAlerts`, `getStorage`, `evictBlob`, `listSettings`. Acknowledging an alert: `mirror alert ack` |
