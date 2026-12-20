@@ -31,6 +31,7 @@ paths:
       operationId: listMirrors
       tags: ["user-api"]
       summary: "List the mirrors"
+      description: "Each mirror in the shape of getMirror."
       security:
         - apiToken: ["packages.read"]
       parameters:
@@ -63,11 +64,14 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     post:
       operationId: createMirror
       tags: ["admin-api"]
+      x-mirror-audit-kind: "mirror.add"
       summary: "Add a mirror"
-      description: "Checks the input, sends one test request to the upstream through the SSRF-safe client, and stores the mirror. The policy table needs policy.write and the cache table cache.write in addition."
+      description: "Checks the input, sends one test request to the upstream through the SSRF-safe client, and stores the mirror. The policy table needs policy.write and the cache table cache.write in addition. Location is the path of getMirrorConfig."
       servers:
         - url: "https://localhost:4477"
       security:
@@ -89,7 +93,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Mirror"
+                $ref: "#/components/schemas/MirrorConfig"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -108,6 +112,8 @@ paths:
           $ref: "#/components/responses/UpstreamCheckFailed"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/mirrors/{mirror}:
     parameters:
@@ -115,15 +121,13 @@ paths:
     get:
       operationId: getMirror
       tags: ["user-api"]
-      summary: "One mirror with its effective policy and cache settings"
+      summary: "One mirror as a client sees it"
+      description: "The name, the type, the path, whether a pull needs a token, the state of the upstream on this node, and the effective policy values without their levels, as the user web UI shows them (docs/screens/mirror-detail.md). The upstream address, its user, the private host, the CA, the file hosts, owners, and reasons need getMirrorConfig on the admin port."
       security:
         - apiToken: ["packages.read"]
       responses:
         "200":
           description: "The mirror"
-          headers:
-            ETag:
-              $ref: "#/components/headers/ETag"
           content:
             application/json:
               schema:
@@ -140,9 +144,50 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
+
+  /api/v1/mirrors/{mirror}/config:
+    parameters:
+      - $ref: "#/components/parameters/Mirror"
+    get:
+      operationId: getMirrorConfig
+      tags: ["admin-api"]
+      summary: "Every key of a mirror, with the effective policy and cache settings and their levels"
+      description: "The upstream, its user, the private host, the CA, the file hosts, and the reasons and owners of opened defaults; the admin web UI shows the same (docs/screens/mirror-detail.md). A secret is never returned. The ETag is a hash of the whole answer, so it changes when an inherited value changes. updateMirror and deleteMirror take it in If-Match."
+      servers:
+        - url: "https://localhost:4477"
+      security:
+        - apiToken: ["settings.read"]
+        - apiToken: ["mirrors.write"]
+      responses:
+        "200":
+          description: "The keys of the mirror"
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MirrorConfig"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     patch:
       operationId: updateMirror
       tags: ["admin-api"]
+      x-mirror-audit-kind: "mirror.change"
       summary: "Change the keys of a mirror"
       description: "A merge patch of the keys of mirrors.<name>. null removes the value from the database. A key from the config file gets set-in-file. The policy and cache of the mirror are changed through updateSettings."
       servers:
@@ -166,7 +211,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Mirror"
+                $ref: "#/components/schemas/MirrorConfig"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -191,9 +236,12 @@ paths:
           $ref: "#/components/responses/UpstreamCheckFailed"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     delete:
       operationId: deleteMirror
       tags: ["admin-api"]
+      x-mirror-audit-kind: "mirror.remove"
       summary: "Remove a mirror"
       description: "The hash records and the audit log entries of the mirror stay. Its uses of blobs end, and the next cleanup run removes blobs no other mirror uses."
       servers:
@@ -223,6 +271,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/mirrors/{mirror}/client-setup:
     parameters:
@@ -253,15 +303,16 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/ca-certificate:
     get:
       operationId: getCaCertificate
       tags: ["user-api"]
       summary: "The CA certificate of mirror, for clients to trust"
-      description: "Public. The CA key is never returned."
-      security:
-        - apiToken: ["packages.read"]
+      description: "Public: no token, because a client needs the certificate before it trusts the port and before it has a token, and the certificate is no secret. A token that is sent is not checked. The CA key is never returned."
+      security: []
       responses:
         "200":
           description: "The CA certificate in PEM"
@@ -269,14 +320,16 @@ paths:
             application/pem-certificate-chain:
               schema:
                 type: string
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "403":
           $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/mirrors/{mirror}/packages:
     parameters:
@@ -317,6 +370,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/mirrors/{mirror}/package:
     parameters:
@@ -347,6 +402,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/mirrors/{mirror}/versions:
     parameters:
@@ -391,6 +448,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/mirrors/{mirror}/version:
     parameters:
@@ -422,6 +481,51 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
+
+  /api/v1/mirrors/{mirror}/version-checks:
+    parameters:
+      - $ref: "#/components/parameters/Mirror"
+    post:
+      operationId: checkVersions
+      tags: ["user-api"]
+      summary: "The decisions for up to 500 versions of one mirror at once"
+      description: "For a lock file: one call instead of one getVersion per line, and one request for the rate limit. Changes nothing, asks no upstream, writes no audit log entry, and takes no If-Match. A version that mirror has no metadata for comes back with found false."
+      x-mirror-audit-kind: "none"
+      security:
+        - apiToken: ["packages.read"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VersionCheckRequest"
+      responses:
+        "200":
+          description: "One result per requested version, in the order of the request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionCheckResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/me/exemption-requests:
     get:
@@ -461,9 +565,12 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     post:
       operationId: createMyExemptionRequest
       tags: ["user-api"]
+      x-mirror-audit-kind: "exemption.ask"
       summary: "Ask for an exemption for one exact version"
       description: "A recorded ask that lets nothing through. Only a block with cooldown-active or publish-time-missing can be lifted; any other decision gets not-exemptable."
       security:
@@ -504,6 +611,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/me/exemption-requests/{id}:
     parameters:
@@ -536,6 +645,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/me/exemption-requests/{id}/withdraw:
     parameters:
@@ -543,6 +654,7 @@ paths:
     post:
       operationId: withdrawMyExemptionRequest
       tags: ["user-api"]
+      x-mirror-audit-kind: "exemption.withdraw"
       summary: "Withdraw one of the caller's own open requests"
       security:
         - apiToken: ["exemptions.request"]
@@ -576,6 +688,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/exemption-requests:
     get:
@@ -628,6 +742,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/exemption-requests/{id}:
     parameters:
@@ -662,6 +778,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/exemption-requests/{id}/approve:
     parameters:
@@ -669,6 +787,7 @@ paths:
     post:
       operationId: approveExemptionRequest
       tags: ["admin-api"]
+      x-mirror-audit-kind: "exemption.approve"
       summary: "Approve a request with an expiry time"
       description: "Creates an exemption for exactly the version of the request, owned by the requester. The requester cannot approve, unless policy.approve_own_request is on; each such approval raises an alert. A machine token cannot hold exemptions.approve."
       servers:
@@ -715,6 +834,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/exemption-requests/{id}/reject:
     parameters:
@@ -722,6 +843,7 @@ paths:
     post:
       operationId: rejectExemptionRequest
       tags: ["admin-api"]
+      x-mirror-audit-kind: "exemption.reject"
       summary: "Reject a request with a reason"
       servers:
         - url: "https://localhost:4477"
@@ -767,6 +889,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/exemptions:
     get:
@@ -820,9 +944,12 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     post:
       operationId: createExemption
       tags: ["admin-api"]
+      x-mirror-audit-kind: "exemption.grant"
       summary: "Grant an exemption without a request"
       servers:
         - url: "https://localhost:4477"
@@ -864,6 +991,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/exemptions/{id}:
     parameters:
@@ -899,9 +1028,12 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     patch:
       operationId: shortenExemption
       tags: ["admin-api"]
+      x-mirror-audit-kind: "exemption.shorten"
       summary: "Move the expiry of an exemption earlier"
       description: "A later expiry gets invalid-request: a longer exemption is a new decision."
       servers:
@@ -948,9 +1080,12 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     delete:
       operationId: revokeExemption
       tags: ["admin-api"]
+      x-mirror-audit-kind: "exemption.revoke"
       summary: "Revoke an exemption"
       servers:
         - url: "https://localhost:4477"
@@ -979,6 +1114,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/deny-entries:
     get:
@@ -1018,9 +1155,12 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     post:
       operationId: createDenyEntry
       tags: ["admin-api"]
+      x-mirror-audit-kind: "policy.deny"
       summary: "Block a package, a name prefix, or one exact version"
       description: "In force from the next request. Needs no second person. The package does not have to be known to mirror."
       servers:
@@ -1063,6 +1203,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/deny-entries/{id}:
     parameters:
@@ -1098,9 +1240,12 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     delete:
       operationId: deleteDenyEntry
       tags: ["admin-api"]
+      x-mirror-audit-kind: "policy.deny-remove"
       summary: "Remove a deny entry"
       servers:
         - url: "https://localhost:4477"
@@ -1129,6 +1274,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/allow-entries:
     get:
@@ -1168,9 +1315,12 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     post:
       operationId: createAllowEntry
       tags: ["admin-api"]
+      x-mirror-audit-kind: "policy.allow"
       summary: "Let a package or one exact version through before its cooldown ends"
       description: "Lifts the publish time check and the cooldown and nothing else. The reason is required."
       servers:
@@ -1213,6 +1363,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/allow-entries/{id}:
     parameters:
@@ -1248,9 +1400,12 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     delete:
       operationId: deleteAllowEntry
       tags: ["admin-api"]
+      x-mirror-audit-kind: "policy.allow-remove"
       summary: "Remove an allow entry"
       servers:
         - url: "https://localhost:4477"
@@ -1279,6 +1434,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/private-namespaces:
     get:
@@ -1315,9 +1472,12 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     post:
       operationId: createPrivateNamespace
       tags: ["admin-api"]
+      x-mirror-audit-kind: "namespace.add"
       summary: "Declare a name or a name prefix as internal"
       description: "The mirror that serves it from an internal upstream is named in the setting mirrors.<name>.policy.serve_private_namespaces."
       servers:
@@ -1358,13 +1518,49 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/private-namespaces/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getPrivateNamespace
+      tags: ["admin-api"]
+      summary: "One private namespace"
+      servers:
+        - url: "https://localhost:4477"
+      security:
+        - apiToken: ["settings.read"]
+        - apiToken: ["policy.write"]
+      responses:
+        "200":
+          description: "One private namespace"
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrivateNamespace"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     delete:
       operationId: deletePrivateNamespace
       tags: ["admin-api"]
+      x-mirror-audit-kind: "namespace.remove"
       summary: "Remove a private namespace"
       description: "A namespace that a mirror still names in serve_private_namespaces gets wrong-state."
       servers:
@@ -1394,6 +1590,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/malware-releases:
     get:
@@ -1433,9 +1631,12 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     post:
       operationId: createMalwareRelease
       tags: ["admin-api"]
+      x-mirror-audit-kind: "malware.release"
       summary: "Release one exact version that the feed reports"
       description: "Only while policy.allow_malware_release is on; otherwise release-not-allowed. Owner, reason, and expiry are required. Each release raises an alert. The file is fetched again and never comes out of quarantine. A machine token cannot hold packages.release."
       servers:
@@ -1478,13 +1679,49 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/malware-releases/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getMalwareRelease
+      tags: ["admin-api"]
+      summary: "One release of a reported version"
+      servers:
+        - url: "https://localhost:4477"
+      security:
+        - apiToken: ["settings.read"]
+        - apiToken: ["packages.release"]
+      responses:
+        "200":
+          description: "One release of a reported version"
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MalwareRelease"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     delete:
       operationId: deleteMalwareRelease
       tags: ["admin-api"]
+      x-mirror-audit-kind: "malware.release-remove"
       summary: "End a release before its expiry"
       servers:
         - url: "https://localhost:4477"
@@ -1513,6 +1750,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/settings:
     get:
@@ -1555,9 +1794,12 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     patch:
       operationId: updateSettings
       tags: ["admin-api"]
+      x-mirror-audit-kind: "setting.change"
       summary: "Change agreed settings that the config file does not set"
       description: "A merge patch with one member per key path; null removes the value from the database. Each key needs the scope of its table (docs/concepts/08-api.md, Changes). A key from the file gets set-in-file, a start setting start-setting, and every key settings-ignored while database.ignore_settings is true. A change that relaxes the policy needs policy.reason of the same level in the same patch. Either every key changes or none."
       servers:
@@ -1604,6 +1846,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/pins:
     get:
@@ -1640,9 +1884,12 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     post:
       operationId: createPin
       tags: ["admin-api"]
+      x-mirror-audit-kind: "cache.pin"
       summary: "Keep a package or one version in the cache"
       description: "Fetches nothing and changes no decision. A mirror with cache.mode off gets pinned."
       servers:
@@ -1685,13 +1932,49 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/pins/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getPin
+      tags: ["admin-api"]
+      summary: "One pin"
+      servers:
+        - url: "https://localhost:4477"
+      security:
+        - apiToken: ["settings.read"]
+        - apiToken: ["cache.write"]
+      responses:
+        "200":
+          description: "One pin"
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Pin"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     delete:
       operationId: deletePin
       tags: ["admin-api"]
+      x-mirror-audit-kind: "cache.unpin"
       summary: "Remove a pin"
       servers:
         - url: "https://localhost:4477"
@@ -1720,6 +2003,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/storage:
     get:
@@ -1739,6 +2024,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Storage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -1747,6 +2034,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/storage/blobs:
     get:
@@ -1796,6 +2085,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/storage/blobs/{sha256}:
     parameters:
@@ -1803,6 +2094,7 @@ paths:
     delete:
       operationId: evictBlob
       tags: ["admin-api"]
+      x-mirror-audit-kind: "cache.evict"
       summary: "Evict a blob from the cache of this node"
       description: "Ends every use of the blob. The hash record, the metadata, and the audit log stay. A pinned blob gets pinned. No If-Match: a blob is node state and has no ETag; a second call gets not-found."
       servers:
@@ -1826,6 +2118,45 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
+
+  /api/v1/storage/blobs/{sha256}/uses:
+    parameters:
+      - $ref: "#/components/parameters/Sha256"
+    get:
+      operationId: listBlobUses
+      tags: ["admin-api"]
+      summary: "The files of mirrors that use a blob on this node"
+      servers:
+        - url: "https://localhost:4477"
+      security:
+        - apiToken: ["status.read"]
+        - apiToken: ["cache.write"]
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: "One page of uses"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlobUsePage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/quarantine:
     get:
@@ -1874,6 +2205,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/quarantine/{sha256}:
     parameters:
@@ -1908,9 +2241,12 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
     delete:
       operationId: deleteQuarantinedFile
       tags: ["admin-api"]
+      x-mirror-audit-kind: "quarantine.delete"
       summary: "Delete a quarantined file on every node"
       servers:
         - url: "https://localhost:4477"
@@ -1937,6 +2273,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/quarantine/{sha256}/content:
     parameters:
@@ -1944,6 +2282,7 @@ paths:
     get:
       operationId: getQuarantinedFileContent
       tags: ["admin-api"]
+      x-mirror-audit-kind: "quarantine.download"
       summary: "Download a quarantined file for analysis"
       description: "The bytes as stored, after their hash was checked. Content-Disposition is attachment with the sha256 as the file name. The download is written to the audit log."
       servers:
@@ -1975,6 +2314,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/audit:
     get:
@@ -2015,6 +2356,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/audit/{node}/{seq}:
     parameters:
@@ -2047,13 +2390,15 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/audit/export:
     get:
       operationId: exportAuditEntries
       tags: ["admin-api"]
       summary: "The entries of the filter as JSON Lines, the oldest first, then the head of every node"
-      description: "The same lines as the export of the admin web UI: one AuditEntry per line, then one AuditHead per node, whatever the filter selects. The export ends at the newest entry that existed when it started. More than 1,000,000 matching entries get invalid-request and nothing is written; export a shorter time. The call time limit of the API does not apply."
+      description: "The same lines as the export of the admin web UI: one AuditEntry per line, then one AuditHead per node, whatever the filter selects. The export ends at the newest entry that existed when it started. More than 1,000,000 matching entries get invalid-request and nothing is written; export a shorter time. The call time limit of the API does not apply. At most 2 exports run at once on a node, and 1 per token; another gets rate-limited with Retry-After."
       servers:
         - url: "https://localhost:4477"
       security:
@@ -2094,13 +2439,16 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
-  /api/v1/audit/verify:
+  /api/v1/audit/verifications:
     post:
       operationId: verifyAuditChain
       tags: ["admin-api"]
-      summary: "Check the hash chain of each node over a time range"
-      description: "Changes nothing and writes no entry, so it takes no If-Match. The body is a query: a POST because the heads of an earlier export can be many. Each head must still be in its chain with the same hash; a head that is gone shows an entry that was removed from the end of a chain (decision 0027)."
+      summary: "Start a check of the hash chain of each node over a time range"
+      description: "The check reads every entry of the range, which can take minutes, so it runs as a job on the node that got the request: 202 with Location, then getAuditVerification on the same node. One check runs at a time on a node; another request gets job-running with the path of the running check in existing. It changes nothing and writes no audit log entry, so it takes no If-Match. Each head must still be in its chain with the same hash; a head that is gone shows an entry that was removed from the end of a chain (decision 0027)."
+      x-mirror-audit-kind: "none"
       servers:
         - url: "https://localhost:4477"
       security:
@@ -2112,18 +2460,23 @@ paths:
             schema:
               $ref: "#/components/schemas/AuditVerifyRequest"
       responses:
-        "200":
-          description: "The result of the check"
+        "202":
+          description: "The check started"
+          headers:
+            Location:
+              $ref: "#/components/headers/Location"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AuditVerifyReport"
+                $ref: "#/components/schemas/AuditVerification"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/TooLarge"
         "415":
@@ -2132,6 +2485,42 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
+
+  /api/v1/audit/verifications/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getAuditVerification
+      tags: ["admin-api"]
+      summary: "Progress and result of a chain check"
+      description: "Node state: only the node that runs the check knows it; another node answers not-found. A node keeps a finished check for 24 hours."
+      servers:
+        - url: "https://localhost:4477"
+      security:
+        - apiToken: ["audit.read"]
+      responses:
+        "200":
+          description: "The check"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditVerification"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/status:
     get:
@@ -2150,6 +2539,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Status"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -2158,6 +2549,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/alerts:
     get:
@@ -2198,6 +2591,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/alerts/{id}:
     parameters:
@@ -2230,6 +2625,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/me:
     get:
@@ -2246,12 +2643,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Me"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/users:
     get:
@@ -2302,6 +2705,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/users/{id}:
     parameters:
@@ -2333,6 +2738,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/tokens:
     get:
@@ -2388,6 +2795,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
   /api/v1/tokens/{id}:
     parameters:
@@ -2419,6 +2828,8 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/Internal"
 
 components:
   securitySchemes:
@@ -2593,7 +3004,7 @@ components:
 
   headers:
     ETag:
-      description: "Strong entity tag from the applied index of the last change of the object (RFC 9110, section 8.8.3)."
+      description: "Strong entity tag (RFC 9110, section 8.8.3): the first 32 hex digits of the sha256 of the answer, without the member etag and without the members marked x-mirror-node-state. Every node sends the same value for the same state, and a changed inherited value changes it."
       schema:
         type: string
     Location:
@@ -2608,7 +3019,7 @@ components:
 
   responses:
     BadRequest:
-      description: "invalid-request"
+      description: "invalid-request or secret-reference-refused"
       content:
         application/problem+json:
           schema:
@@ -2625,7 +3036,7 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     Forbidden:
-      description: "forbidden, session-on-api, or own-request"
+      description: "forbidden, session-on-api, own-request, or cross-origin"
       content:
         application/problem+json:
           schema:
@@ -2637,7 +3048,7 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     Conflict:
-      description: "already-exists, wrong-state, set-in-file, settings-ignored, start-setting, not-exemptable, release-not-allowed, or pinned"
+      description: "already-exists, wrong-state, set-in-file, settings-ignored, start-setting, not-exemptable, release-not-allowed, pinned, or job-running"
       content:
         application/problem+json:
           schema:
@@ -2682,7 +3093,13 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     Unavailable:
-      description: "setup-mode, no-quorum, audit-unavailable, or unavailable"
+      description: "setup-mode, no-quorum, audit-unavailable, auth-unavailable, or unavailable"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Internal:
+      description: "internal: a bug; the log of the node has the details, the answer has none. Every operation can answer it."
       content:
         application/problem+json:
           schema:
@@ -2714,12 +3131,13 @@ components:
           $ref: "#/components/schemas/ProblemCode"
         errors:
           type: array
-          description: "Only with invalid-request."
+          maxItems: 100
+          description: "Only with invalid-request: at most 100 fields; a request with more errors names the first 100."
           items:
             $ref: "#/components/schemas/FieldError"
         existing:
           type: string
-          description: "Only with already-exists: the path of the object that has the key."
+          description: "Only with already-exists and job-running: the path of the object that has the key, or of the running job."
 
     FieldError:
       type: object
@@ -2737,10 +3155,12 @@ components:
       x-mirror-extensible: true
       enum:
         - "invalid-request"
+        - "secret-reference-refused"
         - "unauthenticated"
         - "forbidden"
         - "session-on-api"
         - "own-request"
+        - "cross-origin"
         - "not-found"
         - "method-not-allowed"
         - "already-exists"
@@ -2751,6 +3171,7 @@ components:
         - "not-exemptable"
         - "release-not-allowed"
         - "pinned"
+        - "job-running"
         - "precondition-failed"
         - "request-too-large"
         - "unsupported-media-type"
@@ -2762,6 +3183,7 @@ components:
         - "setup-mode"
         - "no-quorum"
         - "audit-unavailable"
+        - "auth-unavailable"
         - "unavailable"
 
     ReasonCode:
@@ -2820,6 +3242,11 @@ components:
     Sha256:
       type: string
       pattern: "^[0-9a-f]{64}$"
+
+    ETagValue:
+      type: string
+      description: "The ETag that the GET of this one object returns, for If-Match. A list item carries it, so a script can delete or change an item of a list without reading it again."
+      pattern: "^\"[0-9a-f]{32}\"$"
 
     Time:
       type: string
@@ -2974,6 +3401,7 @@ components:
           $ref: "#/components/schemas/Reason"
         serve_private_namespaces:
           type: array
+          maxItems: 100
           items:
             type: string
             maxLength: 1024
@@ -3007,9 +3435,69 @@ components:
 
     Mirror:
       type: object
+      description: "A mirror as a client and the user web UI see it. Everything else is in MirrorConfig, on the admin port."
+      additionalProperties: false
+      required: ["name", "type", "path", "pull_without_token", "upstream_state", "policy"]
+      properties:
+        name:
+          $ref: "#/components/schemas/MirrorName"
+        type:
+          $ref: "#/components/schemas/PackageType"
+        path:
+          type: string
+          description: "The path on the repository port, such as /npm/npmjs/. getClientSetup gives the whole address and the client settings."
+        pull_without_token:
+          type: boolean
+          description: "false: a pull needs a pull token."
+        upstream_state:
+          $ref: "#/components/schemas/UpstreamState"
+        policy:
+          $ref: "#/components/schemas/PolicyView"
+
+    UpstreamState:
+      type: object
+      description: "The last fetch from the upstream on the node that answers; node state. The address of the upstream is not part of it."
+      additionalProperties: false
+      required: ["state"]
+      x-mirror-node-state: true
+      properties:
+        state:
+          type: string
+          enum: ["ok", "no-request", "upstream-unavailable"]
+        last_fetch_at:
+          $ref: "#/components/schemas/Time"
+        since:
+          description: "With upstream-unavailable: since when."
+          $ref: "#/components/schemas/Time"
+
+    PolicyView:
+      type: object
+      description: "The effective policy values of a mirror, without their levels and without reasons and owners."
+      additionalProperties: false
+      required: ["cooldown", "dry_run", "install_scripts"]
+      properties:
+        cooldown:
+          $ref: "#/components/schemas/Duration"
+        dry_run:
+          type: boolean
+        dry_run_until:
+          oneOf:
+            - $ref: "#/components/schemas/Time"
+            - type: string
+              const: "never"
+        install_scripts:
+          type: string
+          enum: ["flag", "block"]
+        external_sources:
+          description: "Only for a mirror of the type npm or cargo."
+          type: string
+          enum: ["block", "allow"]
+
+    MirrorConfig:
+      type: object
       description: "The keys of mirrors.<name> (docs/use/config-reference.md). Each key that opens a strict default comes with its <key>_reason and <key>_owner."
       additionalProperties: false
-      required: ["name", "type", "upstream", "upstream_auth", "upstream_secret_set", "upstream_plain_http", "upstream_file_hosts", "pull_without_token", "path", "from_file", "policy", "cache"]
+      required: ["name", "type", "upstream", "upstream_auth", "upstream_secret_set", "upstream_plain_http", "upstream_file_hosts", "pull_without_token", "path", "from_file", "policy", "cache", "etag"]
       properties:
         name:
           $ref: "#/components/schemas/MirrorName"
@@ -3029,10 +3517,15 @@ components:
           type: string
         upstream_ca_file:
           type: string
+          description: "Set only in the config file: no request sets it, and no API field is ever read as a path on the host."
+        upstream_ca_pem:
+          type: string
+          description: "The certificates of upstream_ca_pem, as stored in the database. They are public."
         upstream_plain_http:
           type: boolean
         upstream_file_hosts:
           type: array
+          maxItems: 20
           items:
             type: string
         pull_without_token:
@@ -3058,6 +3551,7 @@ components:
           description: "The path on the repository port, such as /npm/npmjs/."
         from_file:
           type: array
+          maxItems: 200
           description: "Keys of this mirror that the config file sets; they are read only."
           items:
             type: string
@@ -3071,6 +3565,8 @@ components:
           description: "The effective cache settings of the mirror."
           additionalProperties:
             $ref: "#/components/schemas/EffectiveValue"
+        etag:
+          $ref: "#/components/schemas/ETagValue"
 
     MirrorCreate:
       type: object
@@ -3095,17 +3591,20 @@ components:
           type: string
           writeOnly: true
           maxLength: 4096
-          description: "Stored encrypted per field; never returned."
+          description: "The literal secret, stored encrypted per field and never returned. A value that starts with file: or env: gets secret-reference-refused: no API field is ever read as a path or a variable of the host."
         upstream_private_host:
           type: string
           maxLength: 253
-        upstream_ca_file:
+        upstream_ca_pem:
           type: string
-          maxLength: 4096
+          maxLength: 65536
+          pattern: "^-----BEGIN CERTIFICATE-----"
+          description: "The certificates of a certificate authority for upstream_private_host, as PEM content: 1 to 10 CERTIFICATE blocks, 64 KiB at most, stored in the database. Any other PEM block, such as a private key, gets invalid-request. The API never takes a path: upstream_ca_file is set only in the config file, and a mirror whose file sets it gets set-in-file."
         upstream_plain_http:
           type: boolean
         upstream_file_hosts:
           type: array
+          maxItems: 20
           items:
             type: string
             maxLength: 253
@@ -3152,16 +3651,20 @@ components:
           type: ["string", "null"]
           writeOnly: true
           maxLength: 4096
+          description: "The literal secret, stored encrypted per field and never returned. A value that starts with file: or env: gets secret-reference-refused: no API field is ever read as a path or a variable of the host."
         upstream_private_host:
           type: ["string", "null"]
           maxLength: 253
-        upstream_ca_file:
+        upstream_ca_pem:
           type: ["string", "null"]
-          maxLength: 4096
+          maxLength: 65536
+          pattern: "^-----BEGIN CERTIFICATE-----"
+          description: "The certificates of a certificate authority for upstream_private_host, as PEM content: 1 to 10 CERTIFICATE blocks, 64 KiB at most, stored in the database. Any other PEM block, such as a private key, gets invalid-request. The API never takes a path: upstream_ca_file is set only in the config file, and a mirror whose file sets it gets set-in-file."
         upstream_plain_http:
           type: ["boolean", "null"]
         upstream_file_hosts:
           type: ["array", "null"]
+          maxItems: 20
           items:
             type: string
             maxLength: 253
@@ -3234,7 +3737,7 @@ components:
 
     SettingsPatch:
       type: object
-      description: "Merge patch: one member per key path, the value in the type of the key, or null to remove the value from the database."
+      description: "Merge patch: one member per key path, the value in the type of the key, or null to remove the value from the database. A key of the type path, such as mirrors.<name>.upstream_ca_file, gets invalid-request: a path is set only in the config file. A key of the type secret reference takes the literal secret; a value that starts with file: or env: gets secret-reference-refused."
       minProperties: 1
       maxProperties: 200
       propertyNames:
@@ -3287,6 +3790,8 @@ components:
           $ref: "#/components/schemas/ActorText"
         created_at:
           $ref: "#/components/schemas/Time"
+        etag:
+          $ref: "#/components/schemas/ETagValue"
 
     AllowEntryCreate:
       type: object
@@ -3340,6 +3845,8 @@ components:
           $ref: "#/components/schemas/MirrorName"
         source:
           $ref: "#/components/schemas/EntrySource"
+        etag:
+          $ref: "#/components/schemas/ETagValue"
 
     ExemptionRequestState:
       type: string
@@ -3348,6 +3855,7 @@ components:
 
     ExemptionRequestCreate:
       type: object
+      description: "The key is the requester, mirror, package, and version among open requests: a second open request for the same version gets already-exists; a closed one does not count."
       additionalProperties: false
       required: ["mirror", "package", "version", "reason"]
       properties:
@@ -3393,6 +3901,8 @@ components:
           $ref: "#/components/schemas/Reason"
         exemption_id:
           $ref: "#/components/schemas/Id"
+        etag:
+          $ref: "#/components/schemas/ETagValue"
 
     Approval:
       type: object
@@ -3413,7 +3923,7 @@ components:
 
     ExemptionCreate:
       type: object
-      description: "A grant without a request: an own approval of the caller, only while policy.approve_own_request is on (docs/concepts/05-roles-and-auth.md)."
+      description: "A grant without a request: an own approval of the caller, only while policy.approve_own_request is on (docs/concepts/05-roles-and-auth.md). The key is the mirror, package, and version among active exemptions; an expired or revoked one does not count."
       additionalProperties: false
       required: ["mirror", "package", "version", "owner", "reason", "expires"]
       properties:
@@ -3462,6 +3972,8 @@ components:
           $ref: "#/components/schemas/ActorText"
         approved_at:
           $ref: "#/components/schemas/Time"
+        etag:
+          $ref: "#/components/schemas/ETagValue"
 
     ExemptionPatch:
       type: object
@@ -3516,6 +4028,7 @@ components:
           $ref: "#/components/schemas/EntrySource"
         feed_entries:
           type: array
+          maxItems: 100
           description: "The feed ids that report the version, such as MAL-2025-46969."
           items:
             type: string
@@ -3524,6 +4037,8 @@ components:
           $ref: "#/components/schemas/ActorText"
         released_at:
           $ref: "#/components/schemas/Time"
+        etag:
+          $ref: "#/components/schemas/ETagValue"
 
     PinCreate:
       type: object
@@ -3559,6 +4074,8 @@ components:
           $ref: "#/components/schemas/ActorText"
         pinned_at:
           $ref: "#/components/schemas/Time"
+        etag:
+          $ref: "#/components/schemas/ETagValue"
 
     Package:
       type: object
@@ -3637,8 +4154,12 @@ components:
           $ref: "#/components/schemas/Decision"
         files:
           type: array
+          description: "At most 1000 files; files_truncated says when the version has more. No package type of version 1 has that many files in one version."
+          maxItems: 1000
           items:
             $ref: "#/components/schemas/File"
+        files_truncated:
+          type: boolean
         feed:
           $ref: "#/components/schemas/FeedResult"
         install_script:
@@ -3657,6 +4178,57 @@ components:
         expires:
           $ref: "#/components/schemas/Time"
 
+    VersionCheckRequest:
+      type: object
+      additionalProperties: false
+      required: ["items"]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/VersionRef"
+
+    VersionRef:
+      type: object
+      additionalProperties: false
+      required: ["package", "version"]
+      properties:
+        package:
+          $ref: "#/components/schemas/PackageName"
+        version:
+          $ref: "#/components/schemas/VersionName"
+
+    VersionCheckResult:
+      type: object
+      additionalProperties: false
+      required: ["items"]
+      properties:
+        items:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/VersionCheck"
+
+    VersionCheck:
+      type: object
+      additionalProperties: false
+      required: ["package", "version", "found"]
+      properties:
+        package:
+          $ref: "#/components/schemas/PackageName"
+        version:
+          $ref: "#/components/schemas/VersionName"
+        found:
+          type: boolean
+          description: "mirror holds metadata for the version. false: no decision; a client that asks for it starts a fetch."
+        published:
+          $ref: "#/components/schemas/Time"
+        decision:
+          description: "Present when found is true."
+          $ref: "#/components/schemas/Decision"
+
     File:
       type: object
       additionalProperties: false
@@ -3673,6 +4245,7 @@ components:
           $ref: "#/components/schemas/Time"
         hashes:
           type: array
+          maxItems: 8
           description: "As the upstream metadata states them."
           items:
             $ref: "#/components/schemas/Hash"
@@ -3708,6 +4281,7 @@ components:
           type: boolean
         entries:
           type: array
+          maxItems: 100
           items:
             type: string
         read_at:
@@ -3724,6 +4298,7 @@ components:
           type: boolean
         signs:
           type: array
+          maxItems: 10
           items:
             type: string
             x-mirror-extensible: true
@@ -3746,6 +4321,7 @@ components:
           type: boolean
         snippets:
           type: array
+          maxItems: 20
           items:
             $ref: "#/components/schemas/Snippet"
         ca:
@@ -3804,8 +4380,12 @@ components:
           $ref: "#/components/schemas/CacheUse"
         mirrors:
           type: array
+          description: "The 500 mirrors that use the most bytes; mirrors_truncated says when there are more."
+          maxItems: 500
           items:
             $ref: "#/components/schemas/MirrorCacheUse"
+        mirrors_truncated:
+          type: boolean
         quarantine:
           type: object
           additionalProperties: false
@@ -3887,9 +4467,12 @@ components:
         stored_at:
           $ref: "#/components/schemas/Time"
         uses:
-          type: array
-          items:
-            $ref: "#/components/schemas/BlobUse"
+          type: integer
+          minimum: 0
+          description: "How many files of mirrors use the blob; listBlobUses lists them."
+        pinned:
+          type: boolean
+          description: "At least one use is pinned."
 
     BlobUse:
       type: object
@@ -3942,14 +4525,20 @@ components:
           description: "Only with malware: the id of the feed entry, such as MAL-2025-46969."
         mirrors:
           type: array
-          description: "The mirrors that used the file when it was moved."
+          maxItems: 100
+          description: "The mirrors that used the file when it was moved, at most 100; mirrors_truncated says when there were more."
           items:
             $ref: "#/components/schemas/MirrorName"
+        mirrors_truncated:
+          type: boolean
         moved_at:
           $ref: "#/components/schemas/Time"
         present:
           type: boolean
           description: "The node that answers holds a copy."
+          x-mirror-node-state: true
+        etag:
+          $ref: "#/components/schemas/ETagValue"
 
     AuditKind:
       type: string
@@ -4039,14 +4628,17 @@ components:
 
     AuditDetails:
       type: object
+      description: "An entry holds at most 1000 changes and 100 notes; an event with more changes writes one entry per 1000 changes."
       additionalProperties: false
       properties:
         changes:
           type: array
+          maxItems: 1000
           items:
             $ref: "#/components/schemas/Change"
         notes:
           type: array
+          maxItems: 100
           items:
             $ref: "#/components/schemas/Note"
 
@@ -4159,6 +4751,34 @@ components:
           maxItems: 10000
           items:
             $ref: "#/components/schemas/AuditHead"
+
+    AuditVerification:
+      type: object
+      additionalProperties: false
+      required: ["id", "node", "state", "started_at", "started_by", "checked"]
+      x-mirror-node-state: true
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        node:
+          $ref: "#/components/schemas/NodeId"
+        state:
+          type: string
+          description: "failed: the database could not be read; the check found nothing about the chain."
+          enum: ["running", "done", "failed"]
+        started_at:
+          $ref: "#/components/schemas/Time"
+        started_by:
+          $ref: "#/components/schemas/ActorText"
+        finished_at:
+          $ref: "#/components/schemas/Time"
+        checked:
+          type: integer
+          minimum: 0
+          description: "Entries checked so far."
+        report:
+          description: "Present when the state is done."
+          $ref: "#/components/schemas/AuditVerifyReport"
 
     AuditVerifyReport:
       type: object
@@ -4279,13 +4899,8 @@ components:
         last_seen_at:
           $ref: "#/components/schemas/Time"
         ended_at:
-          description: "When it was cleared or acknowledged."
+          description: "When it was cleared or acknowledged. Who acknowledged and the note are never returned to a token; the admin web UI and the local socket show them, and the audit log entry alert.acknowledge holds them (docs/concepts/12-alerts-and-metrics.md, Who sees an acknowledgment)."
           $ref: "#/components/schemas/Time"
-        acknowledged_by:
-          $ref: "#/components/schemas/ActorText"
-        note:
-          description: "The note of the acknowledgment."
-          type: string
         audit_entry:
           description: "The audit log entry of the event that raised it, where there is one."
           $ref: "#/components/schemas/AuditRef"
@@ -4332,6 +4947,7 @@ components:
           description: "The answer of /readyz: whether this node may answer package requests now."
         checks:
           type: array
+          maxItems: 50
           description: "Every check, always in the list."
           items:
             $ref: "#/components/schemas/Check"
@@ -4428,12 +5044,14 @@ components:
           $ref: "#/components/schemas/UserRef"
         scopes:
           type: array
+          maxItems: 32
           description: "A pull token has pull and nothing else."
           items:
             $ref: "#/components/schemas/Scope"
         mirrors:
           type: array
-          description: "Pull tokens: the mirrors the token is limited to; absent means every mirror."
+          maxItems: 100
+          description: "Pull tokens: the mirrors the token is limited to, at most 100; absent means every mirror."
           items:
             $ref: "#/components/schemas/MirrorName"
         created_by:
@@ -4491,10 +5109,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/Mirror"
         next_cursor:
           type: string
+          maxLength: 512
 
     PackagePage:
       type: object
@@ -4503,10 +5123,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/Package"
         next_cursor:
           type: string
+          maxLength: 512
 
     VersionPage:
       type: object
@@ -4515,10 +5137,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/VersionSummary"
         next_cursor:
           type: string
+          maxLength: 512
 
     ExemptionRequestPage:
       type: object
@@ -4527,10 +5151,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/ExemptionRequest"
         next_cursor:
           type: string
+          maxLength: 512
 
     ExemptionPage:
       type: object
@@ -4539,10 +5165,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/Exemption"
         next_cursor:
           type: string
+          maxLength: 512
 
     DenyEntryPage:
       type: object
@@ -4551,10 +5179,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/DenyEntry"
         next_cursor:
           type: string
+          maxLength: 512
 
     AllowEntryPage:
       type: object
@@ -4563,10 +5193,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/AllowEntry"
         next_cursor:
           type: string
+          maxLength: 512
 
     PrivateNamespacePage:
       type: object
@@ -4575,10 +5207,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/PrivateNamespace"
         next_cursor:
           type: string
+          maxLength: 512
 
     MalwareReleasePage:
       type: object
@@ -4587,10 +5221,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/MalwareRelease"
         next_cursor:
           type: string
+          maxLength: 512
 
     PinPage:
       type: object
@@ -4599,10 +5235,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/Pin"
         next_cursor:
           type: string
+          maxLength: 512
 
     BlobPage:
       type: object
@@ -4611,10 +5249,26 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/Blob"
         next_cursor:
           type: string
+          maxLength: 512
+
+    BlobUsePage:
+      type: object
+      additionalProperties: false
+      required: ["items"]
+      properties:
+        items:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/BlobUse"
+        next_cursor:
+          type: string
+          maxLength: 512
 
     QuarantinedFilePage:
       type: object
@@ -4623,10 +5277,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/QuarantinedFile"
         next_cursor:
           type: string
+          maxLength: 512
 
     AuditEntryPage:
       type: object
@@ -4635,10 +5291,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/AuditEntry"
         next_cursor:
           type: string
+          maxLength: 512
 
     AlertPage:
       type: object
@@ -4647,10 +5305,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/Alert"
         next_cursor:
           type: string
+          maxLength: 512
 
     UserPage:
       type: object
@@ -4659,10 +5319,12 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/User"
         next_cursor:
           type: string
+          maxLength: 512
 
     TokenPage:
       type: object
@@ -4671,7 +5333,9 @@ components:
       properties:
         items:
           type: array
+          maxItems: 500
           items:
             $ref: "#/components/schemas/Token"
         next_cursor:
           type: string
+          maxLength: 512

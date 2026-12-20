@@ -22,7 +22,9 @@ that clients compare, and a page under that address explains the code to a perso
 
 - The `code` member repeats the last part of `type`, so a script can switch on a short word.
 - mirror never fetches the URI, and a client does not have to.
-- The page `docs/use/api-problems.md` comes with the first route of the API.
+- The page [docs/use/api-problems.md](../use/api-problems.md) has one heading per code, and its anchors never change
+  within `/api/v1`. A contract test fails when a code has no heading, or when a heading of `/api/v1` was renamed or
+  removed.
 
 ## Consequences
 

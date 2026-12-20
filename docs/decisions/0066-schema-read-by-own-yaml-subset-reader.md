@@ -23,11 +23,13 @@ a subset reader is small, and the config file takes the same path ([decision 002
   scalars in square brackets; comments. No anchor, alias, tag, block scalar, flow map, single-quoted scalar, or second
   document. A key appears once per map.
 - The validator knows the keywords the schema uses: `type`, `enum`, `const`, `pattern`, `minimum`, `maximum`,
-  `minLength`, `maxLength`, `maxItems`, `minProperties`, `maxProperties`, `required`, `properties`,
+  `minLength`, `maxLength`, `minItems`, `maxItems`, `minProperties`, `maxProperties`, `required`, `properties`,
   `additionalProperties`, `items`, `oneOf`, `propertyNames`, and `$ref`. A keyword it does not know fails the test,
   so the schema cannot use one that is not checked. The annotations `description`, `examples`, `default`, `format`,
   `writeOnly`, `contentMediaType`, and the `x-mirror-` extensions carry no check.
 - The reader and the validator are used by tests only; no code of the server imports them.
+- No external OpenAPI validator comes into the repository: the contract tests of `docs/concepts/08-api.md` check
+  what such a tool would, and the rules of this project that it would not know.
 
 ## Consequences
 

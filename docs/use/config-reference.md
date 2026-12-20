@@ -224,6 +224,17 @@ Start settings of the node. The metrics port is for a monitoring system and is o
 - Detailed health and the status endpoint with the active alerts are on the admin port, behind a login or a token
   with the scope `status.read`.
 
+## API
+
+Planned: the API and its one key come with the first route of the API (issue #30). Until then the key is not in a
+table of this page, and a file with an `[api]` table does not start.
+
+- `api.rate_limit` will be an agreed setting of the type integer, default `20`, allowed `1` to `1000`: the requests
+  per second that one API token may make on one node. The burst is five times the rate, and more requests get 429
+  `rate-limited`. Example: `rate_limit = 50`.
+
+The other limits of the API are fixed ([the API concept](../concepts/08-api.md#limits)).
+
 ## Policy
 
 Agreed settings.

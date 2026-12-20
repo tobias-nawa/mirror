@@ -34,6 +34,8 @@ endpoints. The terms are defined in `docs/concepts/01-overview.md`, roles and sc
   `me`, such as `/api/v1/exemption-requests`.
 - The commands and the terminal UI use the local socket, whose format is internal
   ([decision 0034](../decisions/0034-local-socket-for-commands.md)). The APIs are for scripts and monitoring systems.
+- `getCaCertificate` is the one route without a token: a client needs the CA certificate before it trusts the port
+  and before it has a token, and the certificate is no secret.
 - The status endpoint is `GET /api/v1/status` on the admin port, with the scope `status.read`
   ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)). It holds the detailed health:
   the state of each check and the active alerts. The admin port has no bare health route
@@ -58,10 +60,10 @@ they have no path of their own:
 |---|---|
 | Change one's own password; log out; end one's own sessions | the person, in the web UI of the port |
 | Create or rotate one's own token; revoke one's own token | the person, in the web UI; the value of a new token is shown once |
-| Create, rotate, or revoke a machine token; revoke the token of another user | an admin in the admin web UI, or the operator with `mirror token` |
+| Create, rotate, or revoke a machine token; revoke the token of another user | an admin in the admin web UI, or the operator with `mirror token`; on a host without a web UI, incident response revokes a token with `mirror token revoke` on the local socket |
 | Add a user; change a role; set a one-time password; mark a password compromised; disable, enable, or remove a user; end the sessions of a user | an admin in the admin web UI, or the operator with `mirror user` |
 | Change the login settings: `[auth]`, `[oidc]`, the break-glass admin | an admin in the admin web UI, or the operator |
-| Acknowledge an alert | a security admin or admin in the admin web UI, or the operator with `mirror alert ack` (decision 0051, issue #109) |
+| Acknowledge an alert | a security admin or admin in the admin web UI, or the operator with `mirror alert ack` ([decision 0051](https://github.com/tobias-nawa/mirror/blob/main/docs/decisions/0051-alerts-are-acknowledged-by-a-person.md)) |
 | First admin and setup | the setup wizard with the setup code, or the operator with `mirror user add` |
 
 ### Package endpoints
@@ -119,6 +121,10 @@ The package endpoints follow the protocol of each package type and are not part 
 | Answer | `application/json`, except the CA certificate (`application/pem-certificate-chain`, [RFC 8555](https://www.rfc-editor.org/rfc/rfc8555#section-9.1)), a quarantined file (`application/octet-stream`), and the export of the audit log (`application/jsonl`, one JSON object per line) |
 | Headers on every answer | `Cache-Control: no-store`, because answers name users, tokens, and addresses; `X-Content-Type-Options: nosniff` |
 | Download of a quarantined file | `Content-Disposition: attachment` with the sha256 as the file name; no name from the upstream reaches a header |
+| Secrets | a field that holds a secret, such as `upstream_secret`, takes the literal secret, and no answer returns it. A value that starts with `file:` or `env:` gets `secret-reference-refused`: a caller of the API must not make mirror read a file or a variable of the host |
+| Paths on the host | no API field is ever read as a path on the host. A key of the type path, such as `mirrors.<name>.upstream_ca_file`, is set only in the config file and gets `invalid-request` in a request. The API takes the CA of an upstream as PEM content, `upstream_ca_pem`: 1 to 10 certificates, at most 64 KiB, stored in the database; any other PEM block, such as a private key, is refused |
+| Arrays | every array of the schema has `maxItems`. A list that can grow without a bound is a paged route of its own, such as `listBlobUses`; an answer that cuts a list says so in a `*_truncated` field |
+| Audit log | each operation that changes something names the kind of its audit log entry in `x-mirror-audit-kind` ([audit log entries](#audit-log-entries)) |
 | Upstreams | no API call fetches from an upstream. Versions, files, and decisions come from stored metadata and the current policy. The one exception is the test request when a mirror is added (`docs/concepts/02-user-flows.md`, flow 2) |
 
 ### Package names in the query
@@ -151,22 +157,25 @@ Every error is a problem details object, `application/problem+json`
 | `detail` | what happened, why, and what to do ([style](../contribute/style.md#error-messages-and-screen-text)) |
 | `code` | extension member: the code that `type` ends in |
 | `errors` | extension member of `invalid-request`: one entry per field, with a JSON pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) or the name of a query parameter, and a message |
-| `existing` | extension member of `already-exists`: the path of the object that has the key |
+| `existing` | extension member of `already-exists` and `job-running`: the path of the object that has the key, or of the running job |
 
 - A client ignores extension members it does not know (RFC 9457, section 3.2).
 - `title`, `detail`, and the codes are not translated: scripts and searches need one fixed text
   (`docs/concepts/06-architecture.md`, `i18n`).
 - No answer holds a stack, a database error, a host path the caller did not send, or text of an upstream response
   (RFC 9457, section 5; `docs/concepts/04-policy-model.md`).
-- The page `docs/use/api-problems.md`, with one heading per code, comes with the first route (issue #30).
+- [API problems](../use/api-problems.md) has one heading per code. Its anchors are the ends of the `type` URIs and
+  never change within `/api/v1`.
 
 | Code | Status | When |
 |---|---|---|
-| `invalid-request` | 400 | syntax, unknown field or parameter, a value outside its range, a text the audit log refuses, a missing `reason` where a change relaxes the policy, an export of more than 1,000,000 entries |
+| `invalid-request` | 400 | syntax, unknown field or parameter, a value outside its range, a text the audit log refuses, a missing `reason` where a change relaxes the policy, a key of the type path, an export of more than 1,000,000 entries |
+| `secret-reference-refused` | 400 | a secret field holds a value that starts with `file:` or `env:` |
 | `unauthenticated` | 401 | no token, an unknown, expired, or revoked token, or a pull token; with `WWW-Authenticate: Bearer realm="mirror"` ([RFC 6750](https://www.rfc-editor.org/rfc/rfc6750#section-3)) |
 | `forbidden` | 403 | the token lacks a scope the route needs; `detail` names the scope |
 | `session-on-api` | 403 | the request carries a session cookie of mirror |
 | `own-request` | 403 | the approver made the request, and `policy.approve_own_request` is off |
+| `cross-origin` | 403 | `http.CrossOriginProtection` refused the request; its deny handler answers with this problem |
 | `not-found` | 404 | no route, or no object with that name or id; the same code as in `docs/concepts/04-policy-model.md` |
 | `method-not-allowed` | 405 | the path exists for other methods; with `Allow` |
 | `already-exists` | 409 | an object with the same key exists |
@@ -177,18 +186,20 @@ Every error is a problem details object, `application/problem+json`
 | `not-exemptable` | 409 | the version is served, or blocked with a code that an exemption does not lift; `detail` names the code |
 | `release-not-allowed` | 409 | `policy.allow_malware_release` is off, or the feed does not list the version |
 | `pinned` | 409 | the blob is pinned, or `cache.mode` would become `off` while the mirror has pins |
+| `job-running` | 409 | a chain check already runs on this node; `existing` is its path |
 | `precondition-failed` | 412 | `If-Match` does not match the current `ETag` |
 | `request-too-large` | 413 | the body is over the limit |
 | `unsupported-media-type` | 415 | the body is not JSON, or a `PATCH` is not a merge patch |
 | `precondition-required` | 428 | a change without `If-Match` |
-| `rate-limited` | 429 | over the rate limit; with `Retry-After` |
+| `rate-limited` | 429 | over a rate limit, or too many exports at once; with `Retry-After` |
 | `internal` | 500 | a bug; the log has the details, the answer has none |
 | `upstream-check-failed` | 502 | the test request of a new mirror got an answer that is not the protocol of its package type |
 | `upstream-unavailable` | 502 | the test request timed out or failed at TLS; code of `docs/concepts/04-policy-model.md` |
 | `setup-mode` | 503 | no user exists yet ([flow 1](02-user-flows.md#1-first-start-and-setup)) |
 | `no-quorum` | 503 | the node cannot reach a majority, so it cannot commit a change; code of `docs/concepts/04-policy-model.md` |
 | `audit-unavailable` | 503 | the audit log entry of a change cannot be written; nothing changed |
-| `unavailable` | 503 | the database cannot be read while a credential is checked (`docs/concepts/05-roles-and-auth.md`), or a call ran past its time limit |
+| `auth-unavailable` | 503 | the database cannot be read while a credential is checked, so the request is refused (`docs/concepts/05-roles-and-auth.md`); the same code as in `docs/concepts/04-policy-model.md` |
+| `unavailable` | 503 | only this: the call ran past its time limit of 30 seconds |
 
 The reason codes of decisions are not errors of the API: a blocked version is a successful answer whose `decision`
 holds the code.
@@ -197,7 +208,7 @@ holds the code.
 
 | API | Credential | Scopes |
 |---|---|---|
-| user API, on the user port and the admin port | API token, `mirror_api_<id>_<secret>` | `packages.read`, `exemptions.request`; `getMe` needs a valid token and no scope |
+| user API, on the user port and the admin port | API token, `mirror_api_<id>_<secret>` | `packages.read`, `exemptions.request`; `getMe` needs a valid token and no scope; `getCaCertificate` needs no token |
 | admin API, admin port only | API token | the scope each operation names in the schema |
 | status endpoint | API token | `status.read` |
 | package endpoints | pull token | `pull`, not in the schema |
@@ -238,7 +249,7 @@ holds the code.
 
 | Route | Rule |
 |---|---|
-| API | no ambient credential: the token is in a header that a browser does not add by itself, and cookies are refused. [`http.CrossOriginProtection`](https://pkg.go.dev/net/http#CrossOriginProtection) still wraps every route of the port, as `docs/concepts/05-roles-and-auth.md` says. A script sends neither `Sec-Fetch-Site` nor `Origin`, and the type lets such a request through ("Requests without Sec-Fetch-Site or Origin headers are currently assumed to be either same-origin or non-browser requests") |
+| API | no ambient credential: the token is in a header that a browser does not add by itself, and cookies are refused. [`http.CrossOriginProtection`](https://pkg.go.dev/net/http#CrossOriginProtection) still wraps every route of the port, as `docs/concepts/05-roles-and-auth.md` says. A script sends neither `Sec-Fetch-Site` nor `Origin`, and the type lets such a request through ("Requests without Sec-Fetch-Site or Origin headers are currently assumed to be either same-origin or non-browser requests"). A refused request gets 403 `cross-origin` as problem details, from the handler that `SetDenyHandler` sets |
 | Web UI | the session cookie of the port. Every rule of the section "Sessions" in `docs/concepts/05-roles-and-auth.md` applies: `http.CrossOriginProtection` without trusted origins or bypass patterns, a request with a cookie and neither header is refused, no state change by `GET`, `HEAD`, or `OPTIONS` |
 | Both | no CORS headers, so a page of another origin, the other port included, cannot read an answer |
 
@@ -257,24 +268,37 @@ GET /api/v1/audit?package=axios&version=1.14.1&limit=100&cursor=<next_cursor of 
 | Order | `sort` names one field from the list the schema allows for that route; `-` in front sorts descending. Ties are broken by the id, so a page never repeats or skips an item that existed when the first page was read |
 | Filters | named query parameters, exact match; `prefix` for a name prefix; `since` and `until` for a time range, `since` included and `until` excluded |
 | Total count | none: counting the audit log costs as much as reading it |
+| `etag` | each item of a list whose objects a route changes or removes carries the `ETag` of its own `GET`, so a script can send `If-Match` without reading each item again |
 
 The audit log is listed in the order of its id, newest first: the id grows by one with each entry of the database
 of the node that answers (`internal/audit`). An entry is named on every node by its node id and sequence number,
 which `getAuditEntry` takes. `exportAuditEntries` writes the lines of the export of the admin web UI, the oldest
-first and then the head of each node, and `verifyAuditChain` checks the hash chains against the heads of an earlier
-export ([decision 0027](../decisions/0027-audit-log-in-the-database.md)).
+first and then the head of each node, and `verifyAuditChain` starts a check of the hash chains against the heads of
+an earlier export ([decision 0027](../decisions/0027-audit-log-in-the-database.md)).
+
+### Jobs
+
+A call that reads more than a call time limit allows runs as a job on the node that got it:
+
+| Job | Start | Result | At once |
+|---|---|---|---|
+| Chain check of the audit log | `verifyAuditChain`: 202 with `Location` | `getAuditVerification`: state, entries checked so far, and the report; kept for 24 hours | one per node; another start gets 409 `job-running` with the path of the running check |
+| Export of the audit log | `exportAuditEntries`: the answer streams the lines | the answer itself | 2 per node and 1 per token; another gets 429 `rate-limited` |
+
+A job is node state. Only the node that runs it knows it, so a script behind a load balancer reads the result from
+the address of that node, which the answer names.
 
 ## Changes
 
 | Step | Rule | Source |
 |---|---|---|
-| Read | every answer with one object that can change carries a strong `ETag`. It comes from the applied index of the last command that changed the object, so every node of a cluster sends the same value for the same state | [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-8.8.3), section 8.8.3 |
+| Read | every object that a route changes or removes has a `GET` of its own, and its answer carries a strong `ETag`: the first 32 hex digits of the sha256 of the answer, without `etag` and without the members that the schema marks as node state. Every node sends the same value for the same state, and a changed inherited value, such as the cooldown of the package type in the answer of `getMirrorConfig`, changes it | [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-8.8.3), section 8.8.3 |
 | Change | `PATCH`, `DELETE`, and every action such as `approve` need `If-Match` with that value. `If-Match: *` is refused | section 13.1.1 |
 | Stale value | 412 `precondition-failed`; nothing changed. The client reads again and decides again | section 15.5.13 |
 | No `If-Match` | 428 `precondition-required` | [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585#section-3), section 3 |
-| Create | `POST` to the list, 201 with `Location`, `ETag`, and the object. Every object has a natural key (a mirror its name, an entry its level, package, and version, an exemption request its requester, mirror, package, and version), so a repeated `POST` gets 409 `already-exists` and creates nothing twice | section 10.2.2 |
+| Create | `POST` to the list, 201 with `Location`, `ETag`, and the object. Every object has a natural key (a mirror its name; an entry its level, package, and version; an open exemption request its requester, mirror, package, and version; an active exemption its mirror, package, and version), so a repeated `POST` gets 409 `already-exists` and creates nothing twice. A closed request or an expired or revoked exemption does not count | section 10.2.2 |
 | Delete | 204; a second `DELETE` gets 404. Evicting a blob takes no `If-Match`: a blob is node state and has no `ETag` | section 9.2.2 |
-| Read with a body | `verifyAuditChain` is a `POST` that changes nothing and writes no entry; it takes no `If-Match` | |
+| Read with a body | `checkVersions` and `verifyAuditChain` are a `POST` that changes nothing and writes no entry; they take no `If-Match` | |
 
 - A change runs the seven steps of `docs/concepts/06-architecture.md`: the change and its audit log entry are one
   transaction. A 2xx answer means the change is committed. On several nodes the write is passed to the leader
@@ -299,12 +323,49 @@ export ([decision 0027](../decisions/0027-audit-log-in-the-database.md)).
 - A new mirror takes its `policy` and `cache` tables in the same request, so it starts with them. Later changes to
   them go through the settings.
 
+### Audit log entries
+
+Every change writes one audit log entry in the same transaction ([decision 0027](../decisions/0027-audit-log-in-the-database.md)).
+The schema names its kind in `x-mirror-audit-kind`; `none` marks a `POST` that changes nothing.
+
+| Operation | Kind | Note |
+|---|---|---|
+| `createMirror` | `mirror.add` | |
+| `updateMirror` | `mirror.change` | |
+| `deleteMirror` | `mirror.remove` | |
+| `createMyExemptionRequest` | `exemption.ask` | |
+| `withdrawMyExemptionRequest` | `exemption.withdraw` | |
+| `approveExemptionRequest` | `exemption.approve` | |
+| `rejectExemptionRequest` | `exemption.reject` | |
+| `createExemption` | `exemption.grant` | |
+| `shortenExemption` | `exemption.shorten` | new kind, with a migration |
+| `revokeExemption` | `exemption.revoke` | |
+| `createDenyEntry` | `policy.deny` | |
+| `deleteDenyEntry` | `policy.deny-remove` | |
+| `createAllowEntry` | `policy.allow` | |
+| `deleteAllowEntry` | `policy.allow-remove` | |
+| `createPrivateNamespace` | `namespace.add` | new kind, with a migration |
+| `deletePrivateNamespace` | `namespace.remove` | new kind, with a migration |
+| `createMalwareRelease` | `malware.release` | |
+| `deleteMalwareRelease` | `malware.release-remove` | new kind, with a migration |
+| `updateSettings` | `setting.change` | one entry per request, with every changed key |
+| `createPin` | `cache.pin` | |
+| `deletePin` | `cache.unpin` | |
+| `evictBlob` | `cache.evict` | |
+| `deleteQuarantinedFile` | `quarantine.delete` | |
+| `getQuarantinedFileContent` | `quarantine.download` | a read that writes an entry |
+
+The four new kinds come with the migration that adds them to the table `audit_kinds`, before the first route
+(`internal/audit`).
+
 ### Scopes of reads
 
 [Decision 0064](../decisions/0064-settings-read-scope.md):
 
 | Read | Scope |
 |---|---|
+| A mirror as a client sees it (`listMirrors`, `getMirror`, `checkVersions`): name, type, path, pull token, upstream state, policy values | `packages.read`, both ports |
+| Every key of a mirror (`getMirrorConfig`): upstream, upstream user, private host, CA, file hosts, owners, reasons, levels | `settings.read` or `mirrors.write`, admin port |
 | Settings (`listSettings`) | `settings.read` |
 | Deny entries | `settings.read` or `packages.block` |
 | Allow entries, private namespaces | `settings.read` or `policy.write` |
@@ -313,9 +374,10 @@ export ([decision 0027](../decisions/0027-audit-log-in-the-database.md)).
 | Pins | `settings.read` or `cache.write` |
 | Requests for an exemption of every user | `exemptions.approve` |
 | Quarantined files | `quarantine.read` |
-| Storage and blobs | `status.read` or `cache.write` |
-| Status and alerts | `status.read` |
+| Storage, blobs, and the uses of a blob | `status.read` or `cache.write` |
+| Status and alerts, without who acknowledged and the note ([who sees an acknowledgment](#what-is-never-returned)) | `status.read` |
 | Audit log, export, chain check | `audit.read` |
+| The CA certificate (`getCaCertificate`) | none |
 
 - `settings.read` belongs to security admin and admin, and a machine token can hold it. It reads every setting and
   every list entry, with each secret as its reference or `(set in the database)`, and changes nothing.
@@ -329,14 +391,28 @@ export ([decision 0027](../decisions/0027-audit-log-in-the-database.md)).
 | Request headers | 64 KiB | `MaxHeaderBytes` in `internal/server` |
 | Time to read the headers, the whole request | 10 seconds, 60 seconds | `internal/server` |
 | Time for one API call | 30 seconds, then 503 `unavailable`; the export of the audit log has the 30 minutes of the write timeout of `internal/server` | fixed |
+| Versions in one `checkVersions` call | 500 | fixed |
+| Jobs | one chain check per node; 2 exports per node and 1 per token | fixed ([jobs](#jobs)) |
 | Page size | 1 to 500, 100 by default; the store reads at most 1000 audit entries at once | fixed; `internal/store` |
 | Export of the audit log | 1,000,000 entries; more get 400 and nothing is written | `ExportLimit` in `internal/audit` |
 | Text a person writes | 4096 bytes | `MaxReason` in `internal/safetext` |
-| Requests per API token | 20 per second, bursts of 100; more get 429 with `Retry-After` ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3), section 10.2.3; [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585#section-4), section 4) | fixed |
-| Requests per client address that fail with 401 | 10 per minute; then 429 for 5 minutes | fixed |
+| Requests per API token | 20 per second, bursts of 100, per node; more get 429 with `Retry-After` ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3), section 10.2.3; [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585#section-4), section 4) | `api.rate_limit` ([config reference](../use/config-reference.md#api)) |
+| Requests per client address whose credential fails | 10 per minute, per node; then 429 for 5 minutes | fixed |
 
-The fixed values are not keys of the config file. A key comes when a measurement shows that an installation needs
-another value. The request limits of the repository port are not part of this page.
+- The token rate is the one limit with a key: a script that checks a large lock file, or a monitoring system that
+  asks often, may need more. `api.rate_limit` takes 1 to 1000 requests per second, and the burst is five times the
+  rate. A call of `checkVersions` counts as one request.
+- Only a request whose credential fails counts toward the 401 lockout: a wrong, unknown, expired, or revoked token.
+  A request without a credential, a refused scope, and a 404 do not count, so a client that probes routes cannot lock
+  out an address it shares with others.
+- The client address is the one of [the three servers](../use/config-reference.md#the-three-servers): behind a proxy
+  in `trusted_proxies` it comes from `X-Forwarded-For`, never from a client that is not in that list. IPv6 addresses
+  count per /64 prefix, because one host can use every address of its prefix.
+- The table of addresses holds at most 10,000 entries; when it is full, the oldest entry is dropped. Each node keeps
+  its own table and its own token rates: a cluster of three nodes behind a load balancer lets a token make up to three
+  times the rate.
+- The other values are fixed. A key comes when a measurement shows that an installation needs another value. The
+  request limits of the repository port are not part of this page.
 
 ## What is never returned
 
@@ -350,6 +426,8 @@ another value. The request limits of the repository port are not part of this pa
 | CA key, database key, setup code | nothing; no route reads them (`docs/concepts/03-security-defaults.md`) |
 | Text of an upstream response | nothing; an error names the upstream host and the code |
 | Client address | only in audit log entries, with `audit.read` |
+| Who acknowledged an alert, and the note | never to a token: `status.read` sees the state `acknowledged` and the time. The admin web UI and the local socket show them, and the audit log entry `alert.acknowledge` holds them ([decision 0051](https://github.com/tobias-nawa/mirror/blob/main/docs/decisions/0051-alerts-are-acknowledged-by-a-person.md)) |
+| The address of the upstream, its user, the private host, the CA, owners, and reasons | not with `packages.read`: only `getMirrorConfig` on the admin port returns them |
 
 ## Contract tests
 
@@ -363,20 +441,24 @@ The schema is the source of truth, and code follows it
 | 2 | Ports. The test of `docs/concepts/06-architecture.md` sends every admin route to the repository, user, and metrics routers | a handler answers instead of 404 or 405 |
 | 3 | Answers. For every operation a handler test with a fake core sends a valid request and the documented failures, and validates status, content type, headers, and body against the schema | an answer has a field, a status, or a problem code that the schema does not have, or misses a required one |
 | 4 | Problems. Every code in the table of [Errors](#errors) is in the schema, and every problem an answer carries has a `type` from that list | a code without a type, or the other way round |
-| 5 | Scopes. Every operation names its scopes, and the test calls it with a token that has every scope but those; an operation with an empty list is called without a token | the call does not get 403 `forbidden`, or 401 without a token |
+| 5 | Scopes. Every operation names its scopes, and the test calls it with a token that has every scope but those, and without a token. `getCaCertificate`, the one operation without a requirement, is called without a token | the call does not get 403 `forbidden`, or 401 without a token; the public operation does not answer 200 |
 | 6 | Secrets. A test creates objects with known secrets and scans every answer of every operation for them | a secret, a token, or a hash appears |
 | 7 | Changes. Every `PATCH`, `DELETE`, and action is sent without `If-Match` and with a stale one | another answer than 428 or 412, or a change |
 | 8 | Flows. The table below, as a test that runs each flow against the handlers | a step has no operation |
-| 9 | The schema itself: it is in the YAML subset, references resolve, operation ids are unique, every path parameter is declared, and every operation id that a page in `docs/screens/` names is in the schema | a finding |
+| 9 | The schema itself: it is in the YAML subset, references resolve, operation ids are unique, every path parameter is declared, every operation id that a page in `docs/screens/` names is in the schema, every array has `maxItems`, every operation has the answers 400, 403, and `default`, every operation with `If-Match` has a `GET` for its object, and every operation that is not a `GET` names its audit log kind, which is in the list of `internal/audit` | a finding |
 | 10 | Person only. Each operation of [one operation for every caller](#one-operation-for-every-caller) runs in the core with a token as the caller that holds every scope a token can hold | the operation does not refuse it |
+| 11 | Problem page. `docs/use/api-problems.md` has one heading per code of the schema and no other, and the anchors of `/api/v1` are all still there | a code without a heading, or a heading that was renamed or removed |
+| 12 | Audit kinds. Every operation with `x-mirror-audit-kind` is called, and the test reads the audit log | no entry, another kind, or an entry for `none` |
+| 13 | Cross-origin. Every operation is sent with `Sec-Fetch-Site: cross-site` | another answer than 403 `cross-origin` as problem details |
+| 14 | Secrets and paths. Every secret field is sent with `file:/etc/passwd` and `env:HOME`, every path key with a path | another answer than `secret-reference-refused` or `invalid-request`, or a file was opened |
 
 ### The user flows through the API
 
 | Flow of `docs/concepts/02-user-flows.md` | Operations |
 |---|---|
 | 1. First start and setup | none: the setup wizard or `mirror user add`; the API answers `setup-mode` until then |
-| 2. Add an upstream as a mirror | `createMirror` (with the test request), `getMirror`, `listMirrors`, `updateSettings` for a later policy change |
+| 2. Add an upstream as a mirror | `createMirror` (with the test request), `getMirrorConfig`, `getMirror`, `listMirrors`, `updateSettings` for a later policy change |
 | 3. Connect a client | `getClientSetup`, `getCaCertificate`. Tokens: web UI or `mirror token create`; a script checks its own token with `getMe` |
 | 4. A version is blocked | `getVersion`, `createMyExemptionRequest`, `listMyExemptionRequests`, `listExemptionRequests`, `approveExemptionRequest` or `rejectExemptionRequest` |
-| 5. Incident response | `getPackage`, `listVersions`, `createDenyEntry`, `listAuditEntries`, `listQuarantinedFiles`, `getQuarantinedFileContent`, `listTokens` to find the tokens of a user. Revoking a token: web UI or `mirror token revoke` |
-| 6. Headless operation | `listAuditEntries`, `exportAuditEntries`, `verifyAuditChain`, `getStatus`, `listAlerts`, `getStorage`, `evictBlob`, `listSettings`. Acknowledging an alert: `mirror alert ack` |
+| 5. Incident response | `getPackage`, `listVersions`, `checkVersions` for a lock file, `createDenyEntry`, `listAuditEntries`, `listQuarantinedFiles`, `getQuarantinedFileContent`, `listTokens` to find the tokens of a user. Revoking a token: web UI or `mirror token revoke` on the local socket |
+| 6. Headless operation | `listAuditEntries`, `exportAuditEntries`, `verifyAuditChain` and `getAuditVerification`, `getStatus`, `listAlerts`, `getStorage`, `evictBlob`, `listSettings`. Acknowledging an alert: `mirror alert ack` |

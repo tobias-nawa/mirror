@@ -24,6 +24,10 @@ of the configuration.
 - A secret shows as its reference or as `(set in the database)`, never as its value.
 - Storage and blobs are read with `status.read` or `cache.write`, requests for an exemption with
   `exemptions.approve`, quarantined files with `quarantine.read`.
+- `packages.read` sees a mirror as a client does: its name, type, path, whether a pull needs a token, the state of
+  its upstream, and its policy values. Every other key of a mirror, such as the upstream address and user, the
+  private host, the CA, the file hosts, and owners and reasons, is read with `settings.read` or `mirrors.write` on the
+  admin port (`getMirrorConfig`), because they describe the internal network and the people behind each exception.
 
 ## Consequences
 

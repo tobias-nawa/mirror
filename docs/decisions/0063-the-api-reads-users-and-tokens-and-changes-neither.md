@@ -42,7 +42,9 @@ or renew a token would outlive the revocation that is meant to end it.
   pipeline can check the scopes and the expiry of its own token.
 - A leaked token with `users.read` or `tokens.read` reveals user names, roles, token names, and expiry dates, and no
   secret; with `audit.read` most of this is visible already.
-- Revoking a leaked token stays in the web UI and on the local socket.
+- Revoking a leaked token stays in the web UI and on the local socket. No token gets a scope that only revokes:
+  such a token could still cut off every pipeline at once. Incident response on a host without a web UI uses
+  `mirror token revoke` on the local socket, which needs a shell on the host and no token.
 - Follow-up work: a migration adds `users.read` and `tokens.read` to the scopes a token can hold (table
   `token_scopes`), and `internal/auth` adds both scopes with the role admin. The contract test checks that each
   person-only operation refuses a token.

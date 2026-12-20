@@ -258,8 +258,14 @@ client_secret = "env:MIRROR_OIDC_CLIENT_SECRET"
 - `mirror serve` creates the key file with mode 0600 at the first start, when neither the database nor the key file
   exists. The installer may create it earlier. A database without its key file stops the start: a new key could not
   read it.
-- A secret that an admin enters in the admin web UI, for a key the file does not set, is stored in the database and
-  encrypted per field ([decision 0032](../decisions/0032-built-in-database-only.md)).
+- A secret that an admin enters in the admin web UI or sends through the admin API, for a key the file does not set,
+  is stored in the database and encrypted per field ([decision 0032](../decisions/0032-built-in-database-only.md)).
+  There it is always the secret itself: a value that starts with `file:` or `env:` is refused
+  (`secret-reference-refused`), because a caller must not make mirror read a file or a variable of the host. Only the
+  config file holds secret references.
+- No value from the web UI or the API is read as a path on the host. A key of the type path, such as
+  `mirrors.<name>.upstream_ca_file`, is set only in the config file. The web UI and the API take the CA of an upstream
+  as PEM content (`upstream_ca_pem`, at most 64 KiB), which is stored in the database (`docs/concepts/08-api.md`).
 - On Windows the permission check reads the owner and the access control list of the file
   ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)). The owner must be the user who runs mirror,
   SYSTEM, or Administrators, and every entry that allows a right other than `SYNCHRONIZE` must name one of them.
