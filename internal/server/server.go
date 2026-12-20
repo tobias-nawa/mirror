@@ -25,6 +25,7 @@ type Server struct {
 	handler http.Handler
 	readyFn func() bool
 	log     *slog.Logger
+	listen  listenFunc
 	// serving is true while the listeners are open. Requests on connections that are still open after it turned
 	// false get 503.
 	serving atomic.Bool
@@ -56,7 +57,8 @@ func New(cfg Config, handler http.Handler, ready func() bool, log *slog.Logger) 
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{handler: handler, readyFn: ready, log: log, cfg: c, want: true, drains: map[*generation]struct{}{}}, nil
+	return &Server{handler: handler, readyFn: ready, log: log, listen: listenTCP, cfg: c, want: true,
+		drains: map[*generation]struct{}{}}, nil
 }
 
 // Start opens a listener on every address and serves. A failure to bind any of them closes the others and returns
@@ -221,7 +223,7 @@ func (s *Server) open(cfg Config) (*generation, []*socket, error) {
 			socks = append(socks, old)
 			continue
 		}
-		sock, err := bind(a, cfg.Port)
+		sock, err := bind(s.listen, a, cfg.Port)
 		if err != nil {
 			for _, f := range fresh {
 				_ = f.ln.Close() // run has not started on it

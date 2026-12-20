@@ -14,7 +14,7 @@ import (
 // startSocket binds a socket on 127.0.0.1 and runs its accept loop.
 func startSocket(t *testing.T) *socket {
 	t.Helper()
-	sock, err := bind(loopback, 0)
+	sock, err := bind(listenTCP, loopback, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

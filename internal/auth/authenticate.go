@@ -92,14 +92,19 @@ func (m *Manager) owner(ctx context.Context, t store.Token) (Person, error) {
 	return Person{ID: u.ID, Name: u.Name, Role: role, BreakGlass: u.Kind == store.UserBreakGlass}, nil
 }
 
-// parseScopes reads the stored scopes of token name. One scope this version does not know refuses the whole token,
-// never a token cut down to the scopes that are known.
+// parseScopes reads the stored scopes of token name. One scope this version does not know, or one that no token may
+// hold, such as alerts.write in a row an older build wrote, refuses the whole token, never a token cut down to the
+// other scopes.
 func parseScopes(name string, stored []string) ([]Scope, error) {
 	out := make([]Scope, 0, len(stored))
 	for _, v := range stored {
 		s, err := ParseScope(v)
 		if err != nil {
 			return nil, fmt.Errorf("%w: token %s: %v; the whole token is refused", ErrUnauthenticated, name, err)
+		}
+		if personOnly(s) {
+			return nil, fmt.Errorf("%w: token %s holds %s, which no token may hold; the whole token is refused",
+				ErrUnauthenticated, name, s)
 		}
 		out = append(out, s)
 	}
