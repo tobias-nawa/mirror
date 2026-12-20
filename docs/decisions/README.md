@@ -53,7 +53,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0025](0025-windows-acl-with-x-sys.md) | File permissions on Windows are set and read with golang.org/x/sys | accepted |
 | [0026](0026-encrypt-blobs-from-private-upstreams.md) | Files from upstreams with credentials are stored encrypted | accepted |
 | [0027](0027-audit-log-in-the-database.md) | The audit log is a table in the database | accepted |
-| [0028](0028-web-ui-languages.md) | The web UIs are in English and German, from XLIFF files inside the binary | accepted |
+| [0028](0028-web-ui-languages.md) | The web UIs are in English and German, from XLIFF files inside the binary | accepted; the consequence on new languages is replaced by 0068 |
 | [0029](0029-settings-that-open-a-strict-default.md) | Which strict defaults have a setting | accepted |
 | [0030](0030-migrations-at-start-after-a-backup.md) | Database migrations run at start, forward only, after a backup | accepted |
 | [0031](0031-updates-are-installed-by-a-person.md) | mirror reports a new version, and a person installs it | accepted |
@@ -72,6 +72,8 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0044](0044-dependencies-outside-the-registry.md) | A version with a dependency from outside the registry is blocked by default | accepted |
 | [0045](0045-file-hosts-of-an-upstream.md) | mirror fetches a file only from the upstream and its known file hosts | accepted |
 | [0046](0046-malware-feed-archive-on-disk.md) | The malware feed reads its export archive from a private temp file | accepted |
+| [0067](0067-language-choice-in-the-user-record.md) | A user's language choice is a field of the user record | accepted |
+| [0068](0068-each-language-is-a-row-of-code.md) | Each language of the UIs is a row of code and one translation file | accepted |
 
 ## Open decisions
 
