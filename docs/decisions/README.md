@@ -85,6 +85,10 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0060](0060-model-check-with-tla-tools.md) | The design of cluster mode is model checked with the TLA+ tools | accepted |
 | [0061](0061-logins-and-sessions-in-a-cluster.md) | In a cluster, the leader counts failed logins, and nodes share the last use of sessions | accepted |
 | [0062](0062-failed-voting-node-replaced-by-a-person.md) | A person gives the vote of a failed voting node to a standby | accepted |
+| [0063](0063-the-api-reads-users-and-tokens-and-changes-neither.md) | The API reads users and tokens and changes neither | accepted |
+| [0064](0064-settings-read-scope.md) | Settings and list entries are read with the scope settings.read | accepted |
+| [0065](0065-problem-types-under-the-repository-address.md) | Problem types are URIs under the address of the repository | accepted |
+| [0066](0066-schema-read-by-own-yaml-subset-reader.md) | The tests read the API schema with our own reader for a strict YAML subset | accepted |
 | [0067](0067-language-choice-in-the-user-record.md) | A user's language choice is a field of the user record | accepted |
 | [0068](0068-each-language-is-a-row-of-code.md) | Each language of the UIs is a row of code and one translation file | accepted |
 
