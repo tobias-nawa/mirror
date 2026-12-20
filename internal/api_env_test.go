@@ -223,7 +223,7 @@ func newAPIEnv(t *testing.T, withUser bool) *apiEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := auth.NewManager(st, auth.DefaultSettings())
+	m, err := auth.NewManager(st, auth.DefaultSettings(), service.AuthAudit(log))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func newAPIEnv(t *testing.T, withUser bool) *apiEnv {
 	e.admin = withAddr(adminapi.Handler(all, quiet))
 	e.repo = repoapi.New(noCore{e}, repoapi.Options{Adapters: nil, Logger: quiet})
 	if withUser {
-		if _, err := m.CreateUser(ctx, auth.LocalActor("root"), auth.NewUser{Name: "alice", Role: auth.Admin,
+		if _, err := m.CreateUser(ctx, operator(), auth.NewUser{Name: "alice", Role: auth.Admin,
 			Password: "correct horse battery staple"}); err != nil {
 			t.Fatal(err)
 		}
@@ -289,12 +289,12 @@ func (e *apiEnv) rememberHashes(t *testing.T) {
 	}
 }
 
-// machineScopes are the scopes a machine API token may hold.
+// machineScopes are the scopes a machine API token may hold (internal/auth, tokenMayHold).
 func machineScopes() []auth.Scope {
 	var out []auth.Scope
 	for _, s := range auth.Scopes() {
 		switch s {
-		case auth.Pull, auth.UsersWrite, auth.TokensWrite, auth.AuthWrite, auth.ExemptionsApprove,
+		case auth.Pull, auth.UsersWrite, auth.TokensWrite, auth.AuthWrite, auth.AlertsWrite, auth.ExemptionsApprove,
 			auth.PackagesRelease:
 			continue
 		}
@@ -306,7 +306,7 @@ func machineScopes() []auth.Scope {
 // token creates a machine API token with scopes and returns its value.
 func (e *apiEnv) token(t *testing.T, name string, scopes ...auth.Scope) string {
 	t.Helper()
-	tk, err := e.accounts.CreateToken(context.Background(), auth.LocalActor("root"), auth.TokenRequest{
+	tk, err := e.accounts.CreateToken(context.Background(), operator(), auth.TokenRequest{
 		Kind: auth.APIToken, Name: name, Machine: true, Scopes: scopes, Port: auth.AdminPort})
 	if err != nil {
 		t.Fatal(err)
@@ -319,7 +319,7 @@ func (e *apiEnv) token(t *testing.T, name string, scopes ...auth.Scope) string {
 // pullToken creates a machine pull token.
 func (e *apiEnv) pullToken(t *testing.T) string {
 	t.Helper()
-	tk, err := e.accounts.CreateToken(context.Background(), auth.LocalActor("root"), auth.TokenRequest{
+	tk, err := e.accounts.CreateToken(context.Background(), operator(), auth.TokenRequest{
 		Kind: auth.PullToken, Name: "pull", Machine: true})
 	if err != nil {
 		t.Fatal(err)
@@ -347,4 +347,10 @@ func samplePath(path string) string {
 	r := strings.NewReplacer("{mirror}", "npm-main", "{id}", "1", "{sha256}", strings.Repeat("a", 64),
 		"{node}", "node-1", "{seq}", "1")
 	return r.Replace(path)
+}
+
+// operator is an operator on the host, as the local socket names one: the account and the process.
+func operator() auth.Actor {
+	return auth.LocalActor("root").From(auth.Origin{Notes: []auth.Note{{Name: "uid", Value: "0"},
+		{Name: "pid", Value: "1"}}})
 }

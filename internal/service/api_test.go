@@ -33,11 +33,11 @@ func (x *apiTest) now() time.Time { return x.clock }
 func newAPITest(t *testing.T, withUser bool, edit func(*APIOptions)) *apiTest {
 	t.Helper()
 	st, _, _ := openStores(t)
-	m, err := auth.NewManager(st, auth.DefaultSettings())
+	log, err := audit.New(context.Background(), st, "node-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := audit.New(context.Background(), st, "node-1")
+	m, err := auth.NewManager(st, auth.DefaultSettings(), AuthAudit(log))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func newAPITest(t *testing.T, withUser bool, edit func(*APIOptions)) *apiTest {
 	}
 	t.Cleanup(func() { _ = x.api.Close(context.Background()) })
 	if withUser {
-		id, err := m.CreateUser(context.Background(), auth.LocalActor("root"), auth.NewUser{Name: "alice",
+		id, err := m.CreateUser(context.Background(), operator("root"), auth.NewUser{Name: "alice",
 			Role: auth.Admin, Password: "correct horse battery staple"})
 		if err != nil {
 			t.Fatal(err)
@@ -149,7 +149,7 @@ func TestAuthenticateFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := z.m.RevokeToken(context.Background(), auth.LocalActor("root"), who.TokenID()); err != nil {
+	if err := z.m.RevokeToken(context.Background(), operator("root"), who.TokenID()); err != nil {
 		t.Fatal(err)
 	}
 	_, err = z.api.Authenticate(addrCtx("192.0.2.1"), bearer(AdminAPIPort, tok))
@@ -262,7 +262,8 @@ func TestMe(t *testing.T) {
 	ctx := addrCtx("192.0.2.1")
 	machine := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "ci", Scopes: []auth.Scope{auth.StatusRead},
 		Port: auth.AdminPort})
-	personal, err := x.m.CreateToken(context.Background(), auth.PersonActor(x.admin), auth.TokenRequest{
+	personal, err := x.m.CreateToken(context.Background(), auth.PersonActor(x.admin).From(auth.Origin{
+		Port: auth.UserPort, Address: netip.MustParseAddr("192.0.2.1")}), auth.TokenRequest{
 		Kind: auth.APIToken, Name: "laptop", Scopes: []auth.Scope{auth.PackagesRead}, Port: auth.UserPort})
 	if err != nil {
 		t.Fatal(err)
