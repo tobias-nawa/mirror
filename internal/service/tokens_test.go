@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
@@ -19,7 +18,7 @@ import (
 func issue(t *testing.T, m *auth.Manager, req auth.TokenRequest) string {
 	t.Helper()
 	req.Machine = true
-	tk, err := m.CreateToken(context.Background(), auth.LocalActor("root"), req)
+	tk, err := m.CreateToken(context.Background(), operator("root"), req)
 	if err != nil {
 		t.Fatalf("CreateToken %s: %v", req.Name, err)
 	}
@@ -28,11 +27,8 @@ func issue(t *testing.T, m *auth.Manager, req auth.TokenRequest) string {
 
 func TestTokenCheckOfAuth(t *testing.T) {
 	st, bs, _ := openStores(t)
-	m, err := auth.NewManager(st, auth.DefaultSettings())
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx := context.Background()
+	m, log := accounts(t, st)
 	pull := issue(t, m, auth.TokenRequest{Kind: auth.PullToken, Name: "ci"})
 	other := issue(t, m, auth.TokenRequest{Kind: auth.PullToken, Name: "other", Mirrors: []string{"other"}})
 	api := issue(t, m, auth.TokenRequest{Kind: auth.APIToken, Name: "api", Scopes: []auth.Scope{auth.StatusRead},
@@ -66,10 +62,6 @@ func TestTokenCheckOfAuth(t *testing.T) {
 	s := config.Defaults()
 	s.Repository.PublicURL = "https://mirror.example"
 	s.Mirrors["main"] = &config.Mirror{Type: "pypi", Upstream: "https://pypi.example/"}
-	log, err := audit.New(ctx, st, "node-1")
-	if err != nil {
-		t.Fatal(err)
-	}
 	core, err := New(Options{Settings: s, Store: st, Blobs: bs, Audit: log, Auth: tokens,
 		Upstreams: map[string]Doer{"main": http.DefaultClient}})
 	if err != nil {

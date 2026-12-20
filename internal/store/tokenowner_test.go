@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -39,6 +40,7 @@ func TestRevokeTokensOf(t *testing.T) {
 	late.CreatedAt = later
 	tokens := []Token{sampleToken("t1", alice, "pull", "pull"), sampleToken("t2", alice, "pull", "pull"), late,
 		sampleToken("t4", bob, "pull", "pull")}
+	var revoked []string
 	err := write(s, func(ctx context.Context, a *Agreed) error {
 		for _, tk := range tokens {
 			if err := a.CreateToken(ctx, tk); err != nil {
@@ -48,10 +50,15 @@ func TestRevokeTokensOf(t *testing.T) {
 		if err := a.RevokeToken(ctx, "t1", created); err != nil {
 			return err
 		}
-		return a.RevokeTokensOf(ctx, alice, early)
+		var err error
+		revoked, err = a.RevokeTokensOf(ctx, alice, early)
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(revoked, []string{"t2", "t3"}) {
+		t.Errorf("RevokeTokensOf returned %v, want [t2 t3]", revoked)
 	}
 	// t3 was created after the revocation time: it counts as revoked at its creation.
 	for id, want := range map[string]time.Time{"t1": created, "t2": early, "t3": later, "t4": {}} {
@@ -61,7 +68,8 @@ func TestRevokeTokensOf(t *testing.T) {
 		}
 	}
 	err = write(s, func(ctx context.Context, a *Agreed) error {
-		return a.RevokeTokensOf(ctx, alice, created.AddDate(9000, 0, 0))
+		_, err := a.RevokeTokensOf(ctx, alice, created.AddDate(9000, 0, 0))
+		return err
 	})
 	if err == nil {
 		t.Error("RevokeTokensOf in the year 11026")
@@ -99,9 +107,12 @@ func TestAgreedCanceled(t *testing.T) {
 		"CreateToken": func(ctx context.Context, a *Agreed) error {
 			return a.CreateToken(ctx, sampleToken("t2", id, "pull", "pull"))
 		},
-		"RevokeToken":    func(ctx context.Context, a *Agreed) error { return a.RevokeToken(ctx, "t1", later) },
-		"RevokeTokensOf": func(ctx context.Context, a *Agreed) error { return a.RevokeTokensOf(ctx, id, later) },
-		"MarkRotated":    func(ctx context.Context, a *Agreed) error { return a.MarkRotated(ctx, "t1", "t1", later) },
+		"RevokeToken": func(ctx context.Context, a *Agreed) error { return a.RevokeToken(ctx, "t1", later) },
+		"RevokeTokensOf": func(ctx context.Context, a *Agreed) error {
+			_, err := a.RevokeTokensOf(ctx, id, later)
+			return err
+		},
+		"MarkRotated": func(ctx context.Context, a *Agreed) error { return a.MarkRotated(ctx, "t1", "t1", later) },
 		"Token": func(ctx context.Context, a *Agreed) error {
 			_, err := a.Token(ctx, "t1")
 			return err

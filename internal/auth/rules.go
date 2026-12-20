@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tobias-nawa/mirror/internal/safetext"
 )
 
 // The password limits of docs/concepts/05-roles-and-auth.md, after NIST SP 800-63B-4, sections 3.1.1.2 and 3.2.2
@@ -53,7 +55,8 @@ const maxNameLen = 64
 
 // checkName applies the rule for the name of a local user or a token: 1 to 64 ASCII letters, digits, and the
 // characters . _ - @. A name shows up in logs, the audit log, and actor columns, so it holds nothing that a
-// terminal or a log reader could take for a separator or a control sequence.
+// terminal or a log reader could take for a separator or a control sequence. It also passes the text rules of the
+// audit log (safetext), which refuse the form of a token, so the entry of a new user or token never fails late.
 func checkName(what, name string) error {
 	if name == "" || len(name) > maxNameLen {
 		return fmt.Errorf("a %s name has 1 to %d characters", what, maxNameLen)
@@ -64,6 +67,11 @@ func checkName(what, name string) error {
 		if !ok {
 			return fmt.Errorf("%s name %q: use ASCII letters, digits, and . _ - @", what, name)
 		}
+	}
+	// The name is not shown: it may be a token pasted by mistake.
+	if err := safetext.Check(name, maxNameLen); err != nil {
+		return fmt.Errorf("the %s name has the form of a token (mirror_pull_ or mirror_api_ in any case), which the "+
+			"audit log refuses; choose another name", what)
 	}
 	return nil
 }
