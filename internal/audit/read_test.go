@@ -333,3 +333,15 @@ func TestReadsOnAClosedStore(t *testing.T) {
 		t.Error("Append passed")
 	}
 }
+
+func TestEntry(t *testing.T) {
+	l := newLog(t)
+	written := mustRecord(t, l, serve(1), serve(2))
+	got, err := l.Entry(context.Background(), "node-1", 2)
+	if err != nil || !reflect.DeepEqual(got, written[1]) {
+		t.Errorf("%+v, %v", got, err)
+	}
+	if _, err := l.Entry(context.Background(), "node-1", 3); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("an entry that is not there: %v", err)
+	}
+}

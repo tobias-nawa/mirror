@@ -114,3 +114,12 @@ func (l *Log) Query(ctx context.Context, f Filter, c Cursor, size int) (Page, er
 	}
 	return p, nil
 }
+
+// Entry returns the entry with seq on node, or an error that wraps store.ErrNotFound.
+func (l *Log) Entry(ctx context.Context, node string, seq int64) (Entry, error) {
+	r, err := l.st.AuditEntryAt(ctx, node, seq)
+	if err != nil {
+		return Entry{}, err
+	}
+	return fromStore(r), nil
+}

@@ -172,6 +172,30 @@ func (a *Agreed) EndSessions(ctx context.Context, id int64) (int64, error) {
 	return n, nil
 }
 
+// SessionCounts returns the number of sessions of each user that have not expired at now, on both ports. A user
+// without a session is not in the map.
+func (s *Store) SessionCounts(ctx context.Context, now time.Time) (map[int64]int, error) {
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT user_id, count(*) FROM sessions WHERE expires_at > ? GROUP BY user_id", micros(now))
+	if err != nil {
+		return nil, fmt.Errorf("count the sessions: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64]int{}
+	for rows.Next() {
+		var id int64
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, fmt.Errorf("count the sessions: %w", err)
+		}
+		out[id] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("count the sessions: %w", err)
+	}
+	return out, nil
+}
+
 // EnabledAdmins returns the number of enabled users with the role admin, without the break-glass admin: it is for
 // emergencies, and an installation needs an admin for daily work.
 func (a *Agreed) EnabledAdmins(ctx context.Context) (int, error) {

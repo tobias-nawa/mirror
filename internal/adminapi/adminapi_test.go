@@ -24,11 +24,43 @@ type fakeCore struct {
 	status             admin.Status
 	cred               admin.Credentials
 	cancel             context.CancelFunc
+	readErr            error
+	users              admin.UserPage
+	tokens             admin.TokenPage
+	audit              admin.AuditPage
+	args               []string
 }
 
 func (f *fakeCore) Authenticate(_ context.Context, cred admin.Credentials) (admin.Caller, error) {
 	f.cred = cred
 	return admin.Caller{}, f.authErr
+}
+
+func (f *fakeCore) ListUsers(context.Context, admin.Caller, admin.Query) (admin.UserPage, error) {
+	return f.users, f.readErr
+}
+
+func (f *fakeCore) GetUser(_ context.Context, _ admin.Caller, id string) (admin.UserView, error) {
+	f.args = []string{id}
+	return f.users.Items[0], f.readErr
+}
+
+func (f *fakeCore) ListTokens(context.Context, admin.Caller, admin.Query) (admin.TokenPage, error) {
+	return f.tokens, f.readErr
+}
+
+func (f *fakeCore) GetToken(_ context.Context, _ admin.Caller, id string) (admin.TokenView, error) {
+	f.args = []string{id}
+	return f.tokens.Items[0], f.readErr
+}
+
+func (f *fakeCore) ListAudit(context.Context, admin.Caller, admin.Query) (admin.AuditPage, error) {
+	return f.audit, f.readErr
+}
+
+func (f *fakeCore) AuditEntry(_ context.Context, _ admin.Caller, node, seq string) (admin.AuditView, error) {
+	f.args = []string{node, seq}
+	return f.audit.Items[0], f.readErr
 }
 
 func (f *fakeCore) Status(context.Context, admin.Caller) (admin.Status, error) {

@@ -5,7 +5,8 @@ lists, changes, and limits. The schema of both APIs is [`api/openapi.yaml`](../.
 ([decision 0010](../decisions/0010-admin-api-versioning.md)).
 
 Built: the steps every route shares (authentication, scopes, problem details, limits, the checks of the query and the
-cursor, jobs) and the operations `getMe`, `getCaCertificate`, and `getStatus`. The contract tests 1 to 6, 11, and 14
+cursor, jobs) and the operations `getMe`, `getCaCertificate`, `getStatus`, `listUsers`, `getUser`, `listTokens`,
+`getToken`, `listAuditEntries`, and `getAuditEntry`. The contract tests 1 to 6, 11, and 14
 run against the routes that exist and list the operations of the schema that are not built yet. Every other operation
 is planned. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
 `docs/concepts/05-roles-and-auth.md`, reason codes in `docs/concepts/04-policy-model.md`, and config keys in
