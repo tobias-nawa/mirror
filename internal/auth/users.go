@@ -62,11 +62,20 @@ func (m *Manager) CreateUser(ctx context.Context, by Actor, u NewUser) (int64, e
 		if err != nil {
 			return err
 		}
+		must := admins > 0
 		id, err = a.CreateUser(ctx, store.User{Name: u.Name, Role: string(u.Role), Kind: store.UserLocal,
-			PasswordHash: store.PasswordHash(hash), MustChangePassword: admins > 0, CreatedAt: m.now()})
-		return err
+			PasswordHash: store.PasswordHash(hash), MustChangePassword: must, CreatedAt: m.now()})
+		if err != nil {
+			return err
+		}
+		return m.record(ctx, a, by, KindUserCreate, nil, append(userNotes(id, u.Name),
+			Note{Name: "kind", Value: store.UserLocal}, Note{Name: "role", Value: string(u.Role)},
+			Note{Name: "must_change_password", Value: boolText(must)})...)
 	})
-	return id, err
+	if err != nil {
+		return 0, err
+	}
+	return id, nil
 }
 
 // ResetPassword sets a password for local user id that the user has to change at the next login, and ends the
@@ -98,8 +107,13 @@ func (m *Manager) ResetPassword(ctx context.Context, by Actor, id int64, passwor
 		if err := a.SetPasswordHash(ctx, id, store.PasswordHash(hash), true); err != nil {
 			return err
 		}
-		_, err := a.EndSessions(ctx, id)
-		return err
+		n, err := a.EndSessions(ctx, id)
+		if err != nil {
+			return err
+		}
+		return m.record(ctx, a, by, KindUserPassword, nil, append(userNotes(id, u.Name),
+			Note{Name: "password", Value: "reset"}, Note{Name: "must_change_password", Value: "true"},
+			sessionsNote(n))...)
 	})
 }
 
@@ -113,9 +127,13 @@ func (m *Manager) CreateBreakGlass(ctx context.Context, by Actor) (Secret, error
 		return Secret{}, err
 	}
 	err = m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
-		_, err := a.CreateUser(ctx, store.User{Name: breakGlassName, Role: string(Admin), Kind: store.UserBreakGlass,
+		id, err := a.CreateUser(ctx, store.User{Name: breakGlassName, Role: string(Admin), Kind: store.UserBreakGlass,
 			PasswordHash: store.PasswordHash(hash), CreatedAt: m.now()})
-		return err
+		if err != nil {
+			return err
+		}
+		return m.record(ctx, a, by, KindUserCreate, nil, append(userNotes(id, breakGlassName),
+			Note{Name: "kind", Value: store.UserBreakGlass}, Note{Name: "role", Value: string(Admin)})...)
 	})
 	if err != nil {
 		return Secret{}, err
@@ -144,8 +162,12 @@ func (m *Manager) RotateBreakGlass(ctx context.Context, by Actor) (Secret, error
 		if err := a.SetPasswordHash(ctx, u.ID, store.PasswordHash(hash), false); err != nil {
 			return err
 		}
-		_, err := a.EndSessions(ctx, u.ID)
-		return err
+		n, err := a.EndSessions(ctx, u.ID)
+		if err != nil {
+			return err
+		}
+		return m.record(ctx, a, by, KindUserPassword, nil, append(userNotes(u.ID, u.Name),
+			Note{Name: "secret", Value: "rotated"}, sessionsNote(n))...)
 	})
 	if err != nil {
 		return Secret{}, err
@@ -177,28 +199,46 @@ func (m *Manager) SetDisabled(ctx context.Context, by Actor, id int64, disabled 
 	if p, ok := by.Person(); ok && p.ID == id && !disabled {
 		return fmt.Errorf("%w: no user enables their own account", ErrForbidden)
 	}
-	return m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
-		u, err := a.User(ctx, id)
-		if err != nil {
-			return err
-		}
-		if disabled && u.Role == string(Admin) && !u.Disabled && u.Kind != store.UserBreakGlass {
-			if err := lastAdminCheck(ctx, a, u.Name); err != nil {
-				return err
-			}
-		}
-		if err := a.SetUserDisabled(ctx, id, disabled); err != nil {
-			return err
-		}
-		if !disabled {
-			return nil
-		}
-		if err := a.RevokeTokensOf(ctx, id, m.now()); err != nil {
-			return err
-		}
-		_, err = a.EndSessions(ctx, id)
+	return m.st.WriteAgreed(ctx, func(a *store.Agreed) error { return m.setDisabled(ctx, a, by, id, disabled) })
+}
+
+// setDisabled is SetDisabled in the transaction of a. It writes user.disable or user.enable, and a token.revoke for
+// each token that the disabling revoked.
+func (m *Manager) setDisabled(ctx context.Context, a *store.Agreed, by Actor, id int64, disabled bool) error {
+	u, err := a.User(ctx, id)
+	if err != nil {
 		return err
-	})
+	}
+	if disabled && u.Role == string(Admin) && !u.Disabled && u.Kind != store.UserBreakGlass {
+		if err := lastAdminCheck(ctx, a, u.Name); err != nil {
+			return err
+		}
+	}
+	if err := a.SetUserDisabled(ctx, id, disabled); err != nil {
+		return err
+	}
+	change := []Change{{Key: "disabled", Old: boolText(u.Disabled), New: boolText(disabled)}}
+	if !disabled {
+		return m.record(ctx, a, by, KindUserEnable, change, userNotes(id, u.Name)...)
+	}
+	revoked, err := a.RevokeTokensOf(ctx, id, m.now())
+	if err != nil {
+		return err
+	}
+	n, err := a.EndSessions(ctx, id)
+	if err != nil {
+		return err
+	}
+	notes := append(userNotes(id, u.Name), sessionsNote(n))
+	if err := m.record(ctx, a, by, KindUserDisable, change, notes...); err != nil {
+		return err
+	}
+	for _, t := range revoked {
+		if err := m.recordRevoke(ctx, a, by, t, Note{Name: "owner_disabled", Value: userRef(id)}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SetRole gives user id a new role and ends the user's sessions. It needs users.write. No user changes their own
@@ -232,8 +272,12 @@ func (m *Manager) SetRole(ctx context.Context, by Actor, id int64, role Role) er
 		if err := a.SetUserRole(ctx, id, string(role)); err != nil {
 			return err
 		}
-		_, err = a.EndSessions(ctx, id)
-		return err
+		n, err := a.EndSessions(ctx, id)
+		if err != nil {
+			return err
+		}
+		return m.record(ctx, a, by, KindUserChange, []Change{{Key: "role", Old: u.Role, New: string(role)}},
+			append(userNotes(id, u.Name), sessionsNote(n))...)
 	})
 }
 

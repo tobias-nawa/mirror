@@ -46,7 +46,7 @@ func (m *Manager) Login(ctx context.Context, port Port, name, password string) (
 		return Person{}, err
 	}
 	if rehash {
-		if err := m.rehash(ctx, u, password); err != nil {
+		if err := m.rehash(ctx, PersonActor(p).From(Origin{Port: port}), u, password); err != nil {
 			return Person{}, err
 		}
 	}
@@ -71,9 +71,9 @@ func loginPerson(u store.User, port Port) (Person, error) {
 	return p, nil
 }
 
-// rehash stores a hash of password with the current values. It writes only when the stored hash is still the one
-// that was checked, so a password change at the same time is not undone.
-func (m *Manager) rehash(ctx context.Context, u store.User, password string) error {
+// rehash stores a hash of password with the current values, for by, the user who logs in. It writes only when the
+// stored hash is still the one that was checked, so a password change at the same time is not undone.
+func (m *Manager) rehash(ctx context.Context, by Actor, u store.User, password string) error {
 	hash, err := hashPassword(m.random, password, m.params)
 	if err != nil {
 		return err
@@ -86,7 +86,11 @@ func (m *Manager) rehash(ctx context.Context, u store.User, password string) err
 		if now.PasswordHash != u.PasswordHash {
 			return nil
 		}
-		return a.SetPasswordHash(ctx, u.ID, store.PasswordHash(hash), now.MustChangePassword)
+		if err := a.SetPasswordHash(ctx, u.ID, store.PasswordHash(hash), now.MustChangePassword); err != nil {
+			return err
+		}
+		return m.record(ctx, a, by, KindUserPassword, nil, append(userNotes(u.ID, u.Name),
+			Note{Name: "password", Value: "rehashed"})...)
 	})
 }
 
@@ -121,7 +125,12 @@ func (m *Manager) ChangePassword(ctx context.Context, by Actor, current, next st
 		if err := a.SetPasswordHash(ctx, u.ID, store.PasswordHash(hash), false); err != nil {
 			return err
 		}
-		_, err := a.EndSessions(ctx, u.ID)
-		return err
+		n, err := a.EndSessions(ctx, u.ID)
+		if err != nil {
+			return err
+		}
+		return m.record(ctx, a, by, KindUserPassword, nil, append(userNotes(u.ID, u.Name),
+			Note{Name: "password", Value: "changed"}, Note{Name: "must_change_password", Value: "false"},
+			sessionsNote(n))...)
 	})
 }

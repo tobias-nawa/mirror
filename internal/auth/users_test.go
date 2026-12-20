@@ -128,7 +128,7 @@ func TestRehashOnLogin(t *testing.T) {
 		t.Errorf("login with the new hash: %v", err)
 	}
 	// A hash changed between the check and the rehash stays as it is.
-	if err := f.m.rehash(f.ctx, store.User{ID: u.ID, PasswordHash: "$old"}, strongPassword); err != nil {
+	if err := f.m.rehash(f.ctx, f.root, store.User{ID: u.ID, PasswordHash: "$old"}, strongPassword); err != nil {
 		t.Fatal(err)
 	}
 	if again, _ := f.st.UserByName(f.ctx, "dev"); again.PasswordHash != u.PasswordHash {
@@ -294,7 +294,7 @@ func TestChangePassword(t *testing.T) {
 }
 
 func TestSettings(t *testing.T) {
-	if _, err := NewManager(nil, DefaultSettings()); err == nil {
+	if _, err := NewManager(nil, DefaultSettings(), &recorder{}); err == nil {
 		t.Error("a manager without a store")
 	}
 	for _, c := range []struct {
@@ -333,7 +333,7 @@ func TestStoreClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := NewManager(st, DefaultSettings())
+	m, err := NewManager(st, DefaultSettings(), &recorder{})
 	if err != nil {
 		t.Fatal(err)
 	}

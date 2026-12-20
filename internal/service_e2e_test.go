@@ -212,7 +212,7 @@ func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings))
 		t.Fatal(err)
 	}
 	// A machine pull token for the mirror, created as an operator on the host does it.
-	accounts, err := auth.NewManager(st, auth.DefaultSettings())
+	accounts, err := auth.NewManager(st, auth.DefaultSettings(), service.AuthAudit(log))
 	if err != nil {
 		t.Fatal(err)
 	}

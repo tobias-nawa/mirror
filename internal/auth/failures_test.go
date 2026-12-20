@@ -86,7 +86,7 @@ func TestBreakGlassRefused(t *testing.T) {
 	if _, err := f.m.RotateBreakGlass(f.ctx, f.root); err == nil || !strings.Contains(err.Error(), "is not") {
 		t.Errorf("rotate a local user named break-glass: %v", err)
 	}
-	if _, err := NewManager(f.st, Settings{}); err == nil {
+	if _, err := NewManager(f.st, Settings{}, f.rec); err == nil {
 		t.Error("a manager with empty settings")
 	}
 }

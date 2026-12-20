@@ -66,12 +66,13 @@ func (m *Manager) CreateToken(ctx context.Context, by Actor, req TokenRequest) (
 	}
 	t := store.Token{Kind: string(req.Kind), Name: req.Name, OwnerID: owner.ID, Scopes: scopeNames(scopes),
 		Mirrors: mirrors, CreatedBy: by.Name()}
-	if req.Machine {
-		return m.issue(ctx, t, life, nil)
-	}
-	return m.issue(ctx, t, life, func(a *store.Agreed, _ string, _ time.Time) error {
-		_, err := ownerMayHoldToken(ctx, a, owner.ID, t.Name)
-		return err
+	return m.issue(ctx, t, life, func(a *store.Agreed, t store.Token) error {
+		if !req.Machine {
+			if _, err := ownerMayHoldToken(ctx, a, owner.ID, t.Name); err != nil {
+				return err
+			}
+		}
+		return m.record(ctx, a, by, KindTokenCreate, nil, tokenNotes(t)...)
 	})
 }
 
@@ -194,10 +195,10 @@ func scopeNames(scopes []Scope) []string {
 	return out
 }
 
-// issue makes the id and secret of t and stores it with a lifetime of life. When set, after runs in the same
-// transaction with the new id.
+// issue makes the id and secret of t and stores it with a lifetime of life. after runs in the same transaction
+// with the stored token, which holds no secret, and writes its audit log entry.
 func (m *Manager) issue(ctx context.Context, t store.Token, life time.Duration,
-	after func(a *store.Agreed, id string, now time.Time) error) (IssuedToken, error) {
+	after func(a *store.Agreed, t store.Token) error) (IssuedToken, error) {
 	id, secret, sum, err := newToken(m.random, TokenKind(t.Kind))
 	if err != nil {
 		return IssuedToken{}, err
@@ -205,10 +206,10 @@ func (m *Manager) issue(ctx context.Context, t store.Token, life time.Duration,
 	now := m.now()
 	t.ID, t.SecretSHA256, t.CreatedAt, t.ExpiresAt = id, sum, now, now.Add(life)
 	err = m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
-		if err := a.CreateToken(ctx, t); err != nil || after == nil {
+		if err := a.CreateToken(ctx, t); err != nil {
 			return err
 		}
-		return after(a, id, now)
+		return after(a, t)
 	})
 	if err != nil {
 		return IssuedToken{}, err
@@ -234,15 +235,20 @@ func (m *Manager) RevokeToken(ctx context.Context, by Actor, id string) error {
 		if err := a.RevokeToken(ctx, id, now); err != nil {
 			return err
 		}
-		return revokeInGrace(ctx, a, t.RotatedFrom, now)
+		if err := m.record(ctx, a, by, KindTokenRevoke, nil, tokenNotes(t)...); err != nil {
+			return err
+		}
+		return m.revokeInGrace(ctx, a, by, t, now)
 	})
 }
 
-// revokeInGrace follows the rotation chain back from token id and revokes each token that still works in the
-// overlap of its rotation. A revocation stops every secret of the token: the stolen secret may be the older one.
-func revokeInGrace(ctx context.Context, a *store.Agreed, id string, now time.Time) error {
+// revokeInGrace follows the rotation chain back from token last and revokes each token that still works in the
+// overlap of its rotation, each with its own entry. A revocation stops every secret of the token: the stolen secret
+// may be the older one.
+func (m *Manager) revokeInGrace(ctx context.Context, a *store.Agreed, by Actor, last store.Token,
+	now time.Time) error {
 	// The chain has no loop: rotated_from names a token that existed before and never changes.
-	for id != "" {
+	for id := last.RotatedFrom; id != ""; {
 		t, err := a.Token(ctx, id)
 		if err != nil {
 			return err
@@ -251,10 +257,22 @@ func revokeInGrace(ctx context.Context, a *store.Agreed, id string, now time.Tim
 			if err := a.RevokeToken(ctx, id, now); err != nil {
 				return err
 			}
+			if err := m.recordRevoke(ctx, a, by, id, Note{Name: "revoked_with", Value: last.ID}); err != nil {
+				return err
+			}
 		}
 		id = t.RotatedFrom
 	}
 	return nil
+}
+
+// recordRevoke writes the token.revoke entry of token id, which another change revoked; cause names that change.
+func (m *Manager) recordRevoke(ctx context.Context, a *store.Agreed, by Actor, id string, cause Note) error {
+	t, err := a.Token(ctx, id)
+	if err != nil {
+		return err
+	}
+	return m.record(ctx, a, by, KindTokenRevoke, nil, append(tokenNotes(t), cause)...)
 }
 
 // noBreakGlass refuses the break-glass admin: the account is for an emergency session of at most 1 hour, and a
@@ -295,8 +313,13 @@ func (m *Manager) RotateToken(ctx context.Context, by Actor, id string) (IssuedT
 	life := min(old.ExpiresAt.Sub(old.CreatedAt), m.set.TokenMaxExpiry)
 	next := store.Token{Kind: old.Kind, Name: old.Name, OwnerID: old.OwnerID, Scopes: old.Scopes,
 		Mirrors: old.Mirrors, CreatedBy: by.Name(), RotatedFrom: old.ID}
-	return m.issue(ctx, next, life, func(a *store.Agreed, nextID string, now time.Time) error {
-		return m.endRotated(ctx, a, id, nextID, now)
+	return m.issue(ctx, next, life, func(a *store.Agreed, t store.Token) error {
+		if err := m.endRotated(ctx, a, id, t.ID, t.CreatedAt); err != nil {
+			return err
+		}
+		grace := t.CreatedAt.Add(m.set.TokenRotationOverlap).UTC().Format(time.RFC3339)
+		return m.record(ctx, a, by, KindTokenRotate, nil, append(tokenNotes(t),
+			Note{Name: "rotated_from", Value: id}, Note{Name: "old_works_until", Value: grace})...)
 	})
 }
 

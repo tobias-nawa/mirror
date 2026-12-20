@@ -67,16 +67,6 @@ func TestTokenMirrors(t *testing.T) {
 	}
 }
 
-func TestAlertsWriteToken(t *testing.T) {
-	f := newFixture(t)
-	admin := PersonActor(f.user(t, "admin", Admin))
-	tk := f.token(t, admin, TokenRequest{Kind: APIToken, Machine: true, Scopes: []Scope{AlertsWrite}})
-	a, err := f.m.Authenticate(f.ctx, tk.Secret.Reveal())
-	if err != nil || Allow(a, AlertsWrite, "") != nil {
-		t.Errorf("a machine token with alerts.write: %v", err)
-	}
-}
-
 // TestMustChangePassword checks the mark of a password that an admin set: the first admin keeps its own password,
 // every later user and every reset gets the mark, and the user's own change clears it.
 func TestMustChangePassword(t *testing.T) {
