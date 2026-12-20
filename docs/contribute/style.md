@@ -67,7 +67,7 @@ Text on a screen follows the same rules and a few more:
   as a bare label on detail pages and in forms, never in lists.
 - Explanations of terms go on a help page, not on the main screen.
 - No hints, nags, or status the user did not ask for. A running job or an update gets one line.
-- Use short keywords, never a cut-off sentence: "blocked: too new, 2 of 3 days".
+- Use short keywords, never a cut-off sentence: "blocked: too new, age 2 days, cooldown 3 days".
 - Write the English text first. Every other language follows the next section.
 
 ## Screen text in every language
@@ -97,12 +97,21 @@ command, and software in other languages commonly uses the English word for it. 
 
 | Term | Where the user meets the English word |
 |---|---|
-| `mirror` | the product, the command `mirror`, and the config table `[mirrors.<name>]`; the product name stays lower case |
+| `mirror` | the product, the command `mirror`, and the config table `[mirrors.<name>]` |
 | `token` | the commands `mirror token`, the scope `tokens.write`, and the config keys `auth.token_expiry` and `auth.token_max_expiry` |
 | `hash` | the reason codes `hash-mismatch` and `hash-missing`, next to the name of the algorithm (`sha256`) |
 | `cooldown` | the config key `policy.cooldown` and the reason code `cooldown-active` |
 | `upstream` | the config keys `mirrors.<name>.upstream`, `mirrors.<name>.upstream_private_host`, and the others that start with it |
 | Names of package types and protocols: `npm`, `PyPI`, `Go`, `Cargo`, `Maven`, `NuGet`, `OCI`, `TLS`, `OIDC`, `HTTPS` | proper names, written as their projects write them |
+
+### The product and a configured mirror
+
+The word has two meanings, and each language keeps them apart the same way on every screen:
+
+| Meaning | English | German |
+|---|---|---|
+| The product and the command | `mirror`, always lower case, also at the start of a label | `mirror`, always lower case |
+| One mirror an admin configured | a mirror, `Mirrors` as a label: "the mirror npm-main" | ein Mirror, plural Mirrors, a German noun: "Mirror npm-main" |
 
 ### German
 
@@ -111,6 +120,49 @@ command, and software in other languages commonly uses the English word for it. 
 - Write the umlauts and the sharp s. Never replace them with two ASCII letters.
 - An English term is a German noun: capitalized (`Token`, `Hash`, `Cooldown`, `Upstream`), and joined to a German
   word with a hyphen so the English part stays readable. The product name stays lower case: `mirror`.
+- Use the term of the table below for each term of [the overview](../concepts/01-overview.md#terms). A new term on a
+  screen adds its row in the pull request that adds the text. Until the gates allow letters outside ASCII
+  ([the languages concept](../concepts/13-languages.md#characters-outside-ascii)), this page writes an umlaut as an
+  HTML entity, such as `&auml;`, which the page shows as the letter.
+
+| English | German |
+|---|---|
+| mirror (the product) | mirror |
+| a mirror (configured) | Mirror, plural Mirrors |
+| package, package type | Paket, Pakettyp |
+| version, file | Version, Datei |
+| upstream | Upstream |
+| metadata | Metadaten |
+| publish time, published | Ver&ouml;ffentlichungszeit, ver&ouml;ffentlicht |
+| policy | Richtlinie |
+| cooldown | Cooldown |
+| decision | Entscheidung |
+| served, blocked (`status.serve`, `status.block`) | ausgeliefert, gesperrt |
+| block (button) | Sperren |
+| reason, reason code | Grund, Code |
+| allow entry, deny entry | Freigabe, Sperre |
+| exemption, exemption request | Ausnahme, Ausnahmeantrag |
+| feed | Feed |
+| quarantine | Quarant&auml;ne |
+| private namespace | privater Namensraum |
+| hash, hash record | Hash, Hash-Eintrag |
+| cache, pin, eviction | Cache, Anheften, Verdr&auml;ngung |
+| storage | Speicher |
+| dashboard | &Uuml;bersicht |
+| user, role | Benutzer, Rolle |
+| session | Sitzung |
+| password | Passwort |
+| log in, log out | Anmelden, Abmelden |
+| token, pull token, API token | Token, Pull-Token, API-Token |
+| setup code | Einrichtungscode |
+| client setup | Client-Einrichtung |
+| setting | Einstellung |
+| security | Sicherheit |
+| audit log | Audit-Log |
+| alert | Alarm |
+| dry run | Probelauf |
+| language, browser | Sprache, Browser |
+| save, cancel | Speichern, Abbrechen |
 - Numbers, dates, and sizes come from placeholders, with the decimal comma that the code sets. A translator writes no
   number into a text.
 

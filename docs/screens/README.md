@@ -101,7 +101,7 @@ The menu under the user name:
 | `mirror admin`, `mirror` | which web UI this is | the port of the request | link to the start page |
 | Navigation | the screens the role may open; a count after `Exemptions` (open requests) and `Quarantine` (files) on the admin web UI | role ([roles and permissions](../concepts/05-roles-and-auth.md#roles-and-permissions)); counts from the store | link |
 | User name and role | the logged-in user | session | opens the menu |
-| Language | `browser`, `English`, `German` | the field `language` of the user record ([decision 0067](../decisions/0067-language-choice-in-the-user-record.md), [languages](../concepts/13-languages.md#a-users-choice)) | changes the language of the pages of both web UIs |
+| Language | `browser`, `English`, `Deutsch`: each language by its own name, in every UI language | the field `language` of the user record ([decision 0067](../decisions/0067-language-choice-in-the-user-record.md), [languages](../concepts/13-languages.md#a-users-choice)) | `POST /account/language`; changes the language of the pages of both web UIs |
 | Password, Sessions | links to the screens of one's own account (planned) | | |
 | Log out | | | `POST`; ends the session of this port ([sessions](../concepts/05-roles-and-auth.md#sessions)) |
 
@@ -171,6 +171,7 @@ Each file lists the keys of its text under the mockups. The prefixes:
 | `common.` | navigation, buttons, and column heads that more than one screen shows |
 | `<screen>.` | the text of one screen, named like its file |
 | `reason.` | the short text of a reason code or an error code of [the policy model](../concepts/04-policy-model.md#reason-codes) |
+| `status.` | the status word of a decision, one key per action of the policy |
 | `unit.` | units, as plurals |
 
 | Key | English |
@@ -209,8 +210,10 @@ Each file lists the keys of its text under the mockups. The prefixes:
 | `unit.days:one`, `unit.days:other` | <count> day, <count> days |
 | `unit.minutes:one`, `unit.minutes:other` | <count> min |
 | `unit.age` | <days> d <hours> h |
+| `status.serve` | served |
+| `status.block` | blocked |
 | `reason.ok` | ok |
-| `reason.cooldown-active` | too new: <age> of <cooldown> days |
+| `reason.cooldown-active` | too new, age <age>, cooldown <cooldown> |
 | `reason.publish-time-missing` | no publish time |
 | `reason.deny-list` | denied: <reason> |
 | `reason.malware` | reported as malware: <id> |

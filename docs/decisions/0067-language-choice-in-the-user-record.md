@@ -19,25 +19,29 @@ Alternatives considered:
 
 ## Decision
 
-Decision: a user's language choice is the field `language` of the user record, in the agreed state, because it then
+Decision: a user's language choice is the column `language` of the user record, in the agreed state, because it then
 follows the person to every browser and to both web UIs, every change is a command with an audit log entry, and mirror
 sets no cookie beyond the session cookies.
 
-- The field holds `browser` (the default) or the tag of a known language. The command that sets it refuses any other
-  value.
-- A user sets their own field on either web UI, with no permission of its own, like their own password. No user sets
-  it for another user.
-- A change writes the audit log entry `user.change` with the old and the new value.
-- Before the login, and while the field is `browser`, the header decides. A stored value that the code does not accept
-  counts as `browser`.
+- The column is `language TEXT NOT NULL DEFAULT 'browser' CHECK (language IN ('browser', 'en', 'de'))`. The operation
+  accepts and stores exactly these values: lower case, no region subtag.
+- A user sets their own value on either web UI, with no permission of its own, like their own password. No user sets
+  it for another user. The operation is in `service/user`; both web UIs call it through `POST /account/language`.
+- A change writes the audit log entry of its own kind, `user.language`, with the old and the new value. A kind of its
+  own lets a reader of the audit log filter out language changes from the changes of roles and accounts.
+- Before the login, and while the value is `browser`, the header decides. A stored value that the code does not
+  accept counts as `browser`; with the check on the column this happens only after a downgrade to a release that no
+  longer has the language.
 
 ## Consequences
 
-- The user record gets a column `language`, added by a migration with the web UIs.
+- One migration with the web UIs adds the column and the audit log kind `user.language`. A new language adds its tag
+  to the check of the column with a migration.
 - The login page and the setup wizard follow the header only; a user's choice shows from the first page after the
   login.
 - The terminal UI does not read the field: it takes its language from the environment of the operator (issue #111).
 - A language change on one port changes the pages of the other port. It changes no right.
+- A session of the user port writes this column of the user record, and each change has its audit log entry.
 
 ## Status
 
