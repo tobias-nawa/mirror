@@ -62,7 +62,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0034](0034-local-socket-for-commands.md) | Commands and the terminal UI reach the running mirror through a local socket | accepted |
 | [0035](0035-terminal-ui-with-own-code.md) | A terminal UI from the first version, in our own code on golang.org/x/term | accepted |
 | [0036](0036-mirror-assigns-the-kinds-of-nodes.md) | mirror assigns the kinds of nodes from the number of nodes | accepted |
-| [0037](0037-a-node-serves-only-with-a-fresh-confirmation.md) | A node answers package requests only with a fresh confirmation of the leader | accepted |
+| [0037](0037-a-node-serves-only-with-a-fresh-confirmation.md) | A node answers package requests only with a fresh confirmation of the leader | accepted; the value 0 and the bounds of the age are replaced by 0058 |
 | [0038](0038-port-numbers-by-first-digit.md) | Five default ports that end in 477 | accepted |
 | [0039](0039-alerts-through-a-status-endpoint-and-metrics.md) | Alerts reach the operator through a status endpoint and a metrics port | accepted |
 | [0040](0040-clients-reach-a-cluster-through-a-load-balancer.md) | Clients reach a cluster through the operator's load balancer, or through one failover address | accepted |
