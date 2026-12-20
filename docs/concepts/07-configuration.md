@@ -77,7 +77,7 @@ For each key, the first source in this order that has a value
 | The unit is the key. | The file sets `mirrors.npmjs.upstream` and not `mirrors.npmjs.policy.cooldown`. The upstream is read-only in the UI; the cooldown of that mirror can be changed there. |
 | A mirror in the file is complete in the file. | `[mirrors.npmjs]` needs `type` and `upstream` in the file. Its optional keys may be left to the UI. |
 | Lists are merged by entry. | `[[exemptions]]`, `[[pins]]`, `[[malware_releases]]`, `policy.allow`, `policy.deny`, and `private_namespaces`: entries from the file are read-only, and the UI adds and removes its own. If both hold the same entry, the one from the file counts. |
-| Start settings exist only in the file. | Storage, database, the three servers with their switches, the metrics port, TLS, and logging are needed before the database is open, or decide what can be reached at all. The UI shows them read-only. |
+| Start settings exist only in the file. | Storage, database, the three servers with their switches, the metrics port, TLS, and logging are needed before the database is open, or decide what can be reached at all. The UI, the setup wizard included, shows them read-only with their source. |
 | Users and tokens exist only in the database. | The file has no key for a password or a token. |
 | The source is decided per key, before inheritance. | The file sets `cooldown = "7d"` under `[policy]`. An admin sets the cooldown of the mirror `npmjs` to 1 day in the UI. These are two keys, so both are in force; `docs/concepts/04-policy-model.md` defines which one applies to a request. To fix the cooldown of a mirror, set it for that mirror in the file. |
 | A write to a key from the file is refused. | The UI disables the field. The admin API answers with an error that names the key and the file, and stores nothing. |
@@ -124,7 +124,7 @@ entry or the longer cooldown that the operator wrote.
 | Every key and table is known, in the exact spelling | `cooldwon = "7d"`; `Cooldown = "7d"` |
 | Types and allowed values | `cooldown = 3`; `mode = "auto"` in `[cache]`; an `http` upstream without `upstream_plain_http` |
 | Names are known | a role in `[oidc.role_map]` that does not exist; an exemption for a mirror that the file does not define |
-| Keys fit together | a mirror without `upstream`; a cooldown on an OCI mirror; `tls = "certificate"` without the two files; a shorter cooldown without `reason`; `dry_run = true` without `dry_run_until`; a release while `allow_malware_release` is `false` |
+| Keys fit together | a mirror without `upstream`; a cooldown or a dry run on an OCI mirror; `tls = "certificate"` without the two files; a shorter cooldown without `reason`; `pull_without_token = true` without `pull_without_token_reason` and `pull_without_token_owner`; `dry_run = true` without `dry_run_until`; a release while `allow_malware_release` is `false` |
 | The CA is complete | the folder of `tls.ca_dir` holds the CA certificate without the CA key |
 | Secret references | a plain value where a reference is required; an unset environment variable |
 
@@ -158,6 +158,7 @@ the audit log. Tokens, passwords, and session cookies then cross the network in 
 | What do clients get | one file, the CA certificate. `mirror config ca` prints its path and fingerprint. The CA key never leaves the host. |
 | What does the start print | at every start the path and the SHA-256 fingerprint of the CA certificate, so the first connection can be checked; at the first start also that the CA was created |
 | Which names does the server certificate carry | those of `tls.names`. A client that uses another name gets a certificate error. |
+| Which address do clients use | `repository.public_url`, which the client setup page shows. Without it, the first name of `tls.names` with `repository.port`. |
 | How is the server certificate renewed | mirror issues it from the CA and renews it by itself. Clients keep the same CA certificate. |
 
 ```text
@@ -197,13 +198,20 @@ SHA-256 fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 
 ## Settings that open a strict default
 
-Six strict defaults have a setting that is off by default
+Seven strict defaults have a setting that is off by default
 ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)): pulls without a token for one mirror, an
 upstream on a private address and plain HTTP for it, the mirror that serves a private namespace, the release of a
-version that the feed reports, a dry run without an end, and the approval of an own request. The
+version that the feed reports, a dry run without an end, the approval of an own request, and versions with a
+dependency from outside the registry (`policy.external_sources`, with `policy.external_sources_reason` and
+`policy.external_sources_owner`). The
 [reference](../use/config-reference.md#settings-that-open-a-strict-default) has the key of each and the warning or
 alert that follows. Every change to one of them is written to the audit log. Two rules have no setting: the login on
 the user port and the admin port, and the block of a version whose hash changed.
+
+Each of these settings has its own reason and its own owner, one pair per key and per place where it is on, never
+one text for a whole level: the file has `<key>_reason` and `<key>_owner` next to the key, and the admin web UI asks
+for both in the form that opens the default. A key that opens a strict default without both is refused, at the
+start, at a reload, and in the admin API.
 
 ## Version and unknown keys
 
@@ -220,7 +228,7 @@ A key of the type "secret reference" accepts one of two forms and nothing else:
 
 | Form | The secret is | Refused when |
 |---|---|---|
-| `"file:<absolute path>"` | the content of the file, without one line break at the end | the path is relative; the file is missing, empty, or not a regular file; on Linux and macOS, group or others can read it |
+| `"file:<absolute path>"` | the content of the file, without one line break at the end | the path is relative; the file is missing, empty, or not a regular file; on Linux and macOS, group or others can read it, or another user than the one who runs mirror owns it; on Windows, an account other than that user, SYSTEM, and Administrators owns it or has a right on it |
 | `"env:<NAME>"` | the value of the environment variable `NAME` of the mirror process | the variable is unset or empty; `NAME` does not match `[A-Z_][A-Z0-9_]*` |
 
 ```toml
@@ -252,8 +260,11 @@ client_secret = "env:MIRROR_OIDC_CLIENT_SECRET"
   read it.
 - A secret that an admin enters in the admin web UI, for a key the file does not set, is stored in the database and
   encrypted per field ([decision 0032](../decisions/0032-built-in-database-only.md)).
-- On Windows the permission check reads the access control list of the file
-  ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)).
+- On Windows the permission check reads the owner and the access control list of the file
+  ([decision 0025](../decisions/0025-windows-acl-with-x-sys.md)). The owner must be the user who runs mirror,
+  SYSTEM, or Administrators, and every entry that allows a right other than `SYNCHRONIZE` must name one of them.
+  Inherited entries count, deny entries are allowed, and a file without an access list is refused. A file that
+  mirror creates on Windows gets an access list for these three only, with inheritance off.
 
 ## Commands
 
@@ -289,7 +300,7 @@ the same socket ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)
 | `mirror update` | Installs a new version of mirror, with the rights of the person who starts it and never as a step of the running service ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)). Defined in issue #105. | defined in issue #105 | a secret |
 | `mirror token create --kind pull --name <name> [--mirror <name>]... [--expires <duration>]` | Creates a machine pull token for all mirrors, or for the named ones. It expires after `auth.token_expiry` unless `--expires` says otherwise. | the token on stdout and nothing else there; its ID and expiry on stderr | the token a second time: no command, log, or API shows it again |
 | `mirror token create --kind api --name <name> --scope <scope>... [--expires <duration>]` | Creates a machine API token with the named scopes. Exit 1 for a scope that no token may hold. | as above | as above |
-| `mirror token rotate <id>` | Creates the successor of a token. The old one works for `auth.token_rotation_overlap` more. | the new token on stdout | the old token |
+| `mirror token rotate <id>` | Creates the successor of a machine token. The old one works for `auth.token_rotation_overlap` more. Exit 1 for a personal token: only its owner rotates it. | the new token on stdout | the old token |
 | `mirror token list` | Lists the tokens, also expired and revoked ones. | ID, name, kind, scopes, mirrors, created, expires, last used | a token or its hash |
 | `mirror token revoke <id>` | Revokes a token from the next request on. Exit 1 if the ID is unknown. | `revoked <id>` | |
 | `mirror user add <name> --role <role>` | Creates a local account. Asks for the password twice on the terminal without echo, or reads it from stdin with `--password-stdin`. Exit 1 if the name exists or the role is unknown. | `added <name>` | the password; no flag takes one, because the process list and the shell history would show it |
@@ -320,8 +331,7 @@ admin web UI also offers what the user web UI offers. A screen may add an action
 
 | Action | Web UI | Config key or command |
 |---|---|---|
-| Create the first admin in the setup wizard | admin | `mirror user add <name> --role admin` |
-| Choose the TLS mode of each port and the names in the server certificate, in the setup wizard | admin | `<port>.tls`, `tls.names` |
+| Create the first admin, and optionally the first mirror, at `Finish` of the setup wizard, in one operation | admin | `mirror user add <name> --role admin`; `[mirrors.<name>]` |
 | Get the CA certificate and its fingerprint for a client | user | `mirror config ca` |
 | Add, change, or remove a mirror | admin | `[mirrors.<name>]` with `type`, `upstream`, `upstream_auth`, `upstream_user`, `upstream_secret`, `upstream_private_host`, `upstream_ca_file`, `upstream_plain_http` |
 | Allow pulls without a token for a mirror | admin | `mirrors.<name>.pull_without_token` |
@@ -331,9 +341,9 @@ admin web UI also offers what the user web UI offers. A screen may add an action
 | Allow or deny a package or a version, also during an incident | admin | `policy.allow` and `policy.deny` under `[types.<type>]` or `[mirrors.<name>]`, then a reload |
 | Approve or reject a request; grant, shorten, or revoke an exemption | admin | `[[exemptions]]`; the review of the file change is the approval |
 | Ask for an exemption; see or withdraw one's own request | user | ask the owner of the config file for an `[[exemptions]]` entry |
-| Declare a private namespace; name the mirror that serves it | admin | `types.<type>.private_namespaces`; `policy.serve_private_namespaces` of that mirror, with `policy.reason` |
+| Declare a private namespace; name the mirror that serves it | admin | `types.<type>.private_namespaces`; `policy.serve_private_namespaces` of that mirror, with its own reason and owner |
 | Allow releases of reported versions; release one exact version | admin | `policy.allow_malware_release`; `[[malware_releases]]`, where the review of the file change takes the place of the security admin |
-| Allow the approval of an own request | admin | `policy.approve_own_request` |
+| Allow the approval of an own request | admin | `policy.approve_own_request`, with its own reason and owner |
 | Change the cache limits and the scrub, globally, for a package type, or for a mirror | admin | `[cache]`, `[types.<type>.cache]`, `[mirrors.<name>.cache]` |
 | Pin a package or a version in the cache, or remove the pin | admin | `[[pins]]` |
 | Set the maximum feed age | admin | `feed.max_age` |
@@ -342,13 +352,14 @@ admin web UI also offers what the user web UI offers. A screen may add an action
 | Turn the check for a new version of mirror off | admin | `update.check` |
 | Add a user, change a role, set a password, disable, enable, or remove a user | admin | `mirror user ...` |
 | Create or rotate the break-glass admin | admin | `mirror user break-glass` |
-| Create, rotate, list, or revoke a machine token or the token of another user | admin | `mirror token ...` |
+| Create, rotate, list, or revoke a machine token; list or revoke the token of another user, never rotate it | admin | `mirror token ...` |
 | Create, rotate, or revoke one's own token | user | none for a personal token; the operator creates a machine token with `mirror token create` |
 | Change one's own password | user | `mirror user set-password <name>`, run by the operator |
 | See every setting and where it comes from | admin | `mirror config show` |
 | Remove a mirror, an entry, or a value that was added in the admin web UI | admin | the admin API; without it `ignore_settings = true` under `[database]` takes all of them out of force |
 | Acknowledge an alert, evict a blob, delete a quarantined file | admin | the admin API; commands are the topic of issue #100 |
-| End a session, one's own on the user web UI | user, admin | the admin API; commands are the topic of issue #100 |
+| End one's own session | user, admin | none |
+| End the sessions of another user | admin | none: no token holds `users.write`; commands are the topic of issue #100 |
 
 A change in the file is put in force by `mirror config reload`. An exemption in the file needs no request and no
 approval step. Views that change nothing are in the two APIs (`docs/concepts/08-api.md`): mirrors, packages, decisions

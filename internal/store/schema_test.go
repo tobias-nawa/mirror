@@ -1,0 +1,280 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package store
+
+import (
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestOpenAppliesTheSchema(t *testing.T) {
+	dir := tempDir(t)
+	path := filepath.Join(dir, "mirror.db")
+	key := writeKey(t, dir, "database.key")
+	ms, err := loadMigrations(migrationFiles, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := mustOpen(t, path, key)
+	if v := schemaVersion(t, s); v != len(ms) {
+		t.Errorf("schema version %d, want %d", v, len(ms))
+	}
+	mustClose(t, s)
+	// A second start finds nothing pending, also with migrations turned off.
+	s, err = Open(path, key, Options{Version: "test", ManualMigration: true})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	mustClose(t, s)
+	if got := backups(t, dir); len(got) != 0 {
+		t.Errorf("backups without a pending migration: %v", got)
+	}
+}
+
+func TestOpenRefuses(t *testing.T) {
+	cases := []struct {
+		name string
+		// prepare changes the database after the schema was applied; nil leaves a new, empty file.
+		prepare func(t *testing.T, s *Store)
+		opts    Options
+		want    error
+		text    string
+	}{
+		{"no version", nil, Options{}, nil, "the version of mirror is empty"},
+		{"pending", nil, Options{Version: "test", ManualMigration: true}, ErrMigrationPending,
+			"mirror database migrate"},
+		{"newer", func(t *testing.T, s *Store) {
+			if _, err := s.db.Exec("INSERT INTO schema_migrations VALUES ((SELECT max(version) + 1 FROM " +
+				"schema_migrations), '" + strings.Repeat("0", 64) + "', 1, 'v9')"); err != nil {
+				t.Fatal(err)
+			}
+		}, testOptions, ErrNewerDatabase, "start the mirror that wrote it"},
+		{"damaged", func(t *testing.T, s *Store) {
+			if _, err := s.db.Exec("DROP TRIGGER hash_records_never_changed; DROP TRIGGER tokens_fixed"); err != nil {
+				t.Fatal(err)
+			}
+		}, testOptions, ErrSchemaDamaged, "hash_records_never_changed, tokens_fixed are missing"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := tempDir(t)
+			path := filepath.Join(dir, "mirror.db")
+			key := writeKey(t, dir, "database.key")
+			if c.prepare != nil {
+				s := mustOpen(t, path, key)
+				c.prepare(t, s)
+				mustClose(t, s)
+			}
+			_, err := Open(path, key, c.opts)
+			if err == nil || (c.want != nil && !errors.Is(err, c.want)) || !strings.Contains(err.Error(), c.text) {
+				t.Fatalf("Open: %v, want %v with %q", err, c.want, c.text)
+			}
+			if strings.Contains(err.Error(), dir) {
+				t.Errorf("the error %q shows the folder", err)
+			}
+		})
+	}
+}
+
+var (
+	hexA = strings.Repeat("a", 64)
+	hexB = strings.Repeat("b", 64)
+	// Blob literals of 32 bytes, for the hash of a token secret and of a session id.
+	blob1 = "x'" + strings.Repeat("11", 32) + "'"
+	blob2 = "x'" + strings.Repeat("22", 32) + "'"
+	blob3 = "x'" + strings.Repeat("33", 32) + "'"
+)
+
+// fixture has one valid row for each table, in an order that the foreign keys accept.
+var fixture = []string{
+	"INSERT INTO hash_records VALUES ('npm', 'left-pad', '1.3.0', 'left-pad-1.3.0.tgz', '" + hexA +
+		"', 10, NULL, NULL, 1, 'upstream')",
+	"INSERT INTO hash_records VALUES ('go', 'golang.org/x/text', 'v0.14.0', 'v0.14.0.zip', '" + hexB +
+		"', 10, 'h1', 'ScX5w1R8F1d5QdvY4xwWm4/a+lQ8M0y7LTA7nGyDvZw=', 1, 'first-download')",
+	"INSERT INTO publish_times VALUES ('npm', 'left-pad', '1.3.0', '', 1523235600000000, 2)",
+	"INSERT INTO publish_times VALUES ('pypi', 'requests', '2.32.3', 'requests-2.32.3.tar.gz', 1, 2)",
+	"INSERT INTO blobs VALUES ('" + hexA + "', 10, 'present', 1)",
+	"INSERT INTO blob_uses VALUES ('npm-main', '" + hexA + "', 1, 1)",
+	"INSERT INTO pins (mirror, package, version, pinned_by, pinned_at) VALUES ('npm-main', 'left-pad', NULL, 'alice', 1)",
+	"INSERT INTO quarantine_marks VALUES ('" + hexB + "', 'npm', 'evil', '1.0.0', 'MAL-2026-1', 1)",
+	"INSERT INTO quarantine_files VALUES ('" + hexB + "', 'malware', NULL, 1)",
+	"INSERT INTO quarantine_files VALUES ('" + strings.Repeat("c", 64) + "', 'blob-damaged', '" + hexA + "', 1)",
+	"INSERT INTO settings VALUES ('policy.cooldown', '\"5d\"', 'slow team', 'platform', 'alice', 1)",
+	"INSERT INTO deny_entries (level, scope, package, version, reason, created_by, created_at) " +
+		"VALUES ('type', 'npm', 'evil-*', NULL, 'typosquats', 'alice', 1)",
+	"INSERT INTO allow_entries (level, scope, package, version, reason, created_by, created_at) " +
+		"VALUES ('mirror', 'npm-main', 'left-pad', '1.3.0', 'fix', 'alice', 1)",
+	"INSERT INTO exemptions (mirror, package, version, owner, reason, expires_at, requested_by, approved_by, " +
+		"approved_at) VALUES ('npm-main', 'left-pad', '1.3.1', 'platform', 'fix', 100, 'bob', 'alice', 1)",
+	"INSERT INTO malware_releases (mirror, package, version, owner, reason, expires_at, released_by, released_at) " +
+		"VALUES ('npm-main', 'evil', '1.0.0', 'security', 'analysis', 100, 'alice', 1)",
+	insertUser + "(1, 'alice', 'admin', 'local', x'01', NULL, NULL, 0, 1)",
+	insertUser + "(2, 'bob', 'developer', 'oidc', NULL, 'https://idp.example', 'sub-bob', 0, 1)",
+	insertUser + "(3, 'glass', 'admin', 'break-glass', x'01', NULL, NULL, 0, 1)",
+	"INSERT INTO tokens (id, kind, name, owner_id, secret_sha256, created_by, created_at, expires_at, scopes_open) " +
+		"VALUES ('t1', 'pull', 'laptop', 2, " + blob1 + ", 'bob', 1, 100, 1)",
+	"INSERT INTO tokens (id, kind, name, owner_id, secret_sha256, created_by, created_at, expires_at, scopes_open) " +
+		"VALUES ('t2', 'api', 'siem-export', NULL, " + blob2 + ", 'alice', 1, 100, 1)",
+	"INSERT INTO token_scopes VALUES ('t1', 'pull'), ('t2', 'audit.read')",
+	"UPDATE tokens SET scopes_open = NULL",
+	"UPDATE tokens SET revoked_at = 5 WHERE id = 't1'",
+	"INSERT INTO sessions VALUES (" + blob3 + ", 1, 'admin', 1, 100)",
+	"INSERT INTO session_last_seen VALUES (" + blob3 + ", 5)",
+}
+
+// fixtureStore returns a database with the schema and the fixture, written in one transaction as the apply
+// function writes a command.
+func fixtureStore(t *testing.T) *Store {
+	t.Helper()
+	s := newStore(t)
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, q := range fixture {
+		if _, err := tx.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// TestSchemaConstraints runs statements that must fail on a database that holds the fixture. Each case is a bug
+// that the schema stops on its own, whatever code writes the row.
+func TestSchemaConstraints(t *testing.T) {
+	s := fixtureStore(t)
+	for _, c := range constraintCases() {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := s.db.Exec(c.stmt)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("%s: %v, want an error with %q", c.stmt, err, c.want)
+			}
+		})
+	}
+}
+
+// TestLogoutDropsLastSeen deletes a session: its last request on this node goes with it.
+func TestLogoutDropsLastSeen(t *testing.T) {
+	s := fixtureStore(t)
+	if _, err := s.db.Exec("DELETE FROM sessions"); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.db.QueryRow("SELECT count(*) FROM session_last_seen").Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d rows of session_last_seen after the logout, %v", n, err)
+	}
+}
+
+func recordConstraintCases() []struct{ name, stmt, want string } {
+	hr := "INSERT INTO hash_records VALUES ('npm', 'p', '1', 'f', "
+	return []struct{ name, stmt, want string }{
+		{"hash record of an unknown type", "INSERT INTO hash_records VALUES ('gem', 'p', '1', 'f', '" + hexA +
+			"', 1, NULL, NULL, 1, 'upstream')", "CHECK"},
+		{"hash in upper case", hr + "'" + strings.ToUpper(hexA) + "', 1, NULL, NULL, 1, 'upstream')", "CHECK"},
+		{"short hash", hr + "'abc', 1, NULL, NULL, 1, 'upstream')", "CHECK"},
+		{"negative size", hr + "'" + hexA + "', -1, NULL, NULL, 1, 'upstream')", "CHECK"},
+		{"unknown source", hr + "'" + hexA + "', 1, NULL, NULL, 1, 'guess')", "CHECK"},
+		{"empty package", "INSERT INTO hash_records VALUES ('npm', '', '1', 'f', '" + hexA +
+			"', 1, NULL, NULL, 1, 'upstream')", "CHECK"},
+		{"type hash without value", hr + "'" + hexA + "', 1, 'h1', NULL, 1, 'upstream')", "CHECK"},
+		{"type hash without algorithm", hr + "'" + hexA + "', 1, NULL, 'x', 1, 'upstream')", "CHECK"},
+		{"algorithm in upper case", hr + "'" + hexA + "', 1, 'H1', 'x', 1, 'upstream')", "CHECK"},
+		{"time as text", hr + "'" + hexA + "', 1, NULL, NULL, 'yesterday', 'upstream')", "cannot store TEXT"},
+		{"publish time without a time", "INSERT INTO publish_times VALUES ('npm', 'p', '1', '', NULL, 1)", "NOT NULL"},
+		{"publish time of an unknown type", "INSERT INTO publish_times VALUES ('gem', 'p', '1', '', 1, 1)", "CHECK"},
+		{"changed publish time", "UPDATE publish_times SET published_at = 0", "never changed"},
+		{"deleted publish time", "DELETE FROM publish_times", "never deleted"},
+		{"replaced publish time", "INSERT OR REPLACE INTO publish_times VALUES ('npm', 'left-pad', '1.3.0', '', 0, 3)",
+			"never replaced"},
+	}
+}
+
+func constraintCases() []struct{ name, stmt, want string } {
+	return append(recordConstraintCases(), []struct{ name, stmt, want string }{
+		{"use of an unknown blob", "INSERT INTO blob_uses VALUES ('npm-main', '" + hexB + "', 1, 1)", "FOREIGN KEY"},
+		{"blob in use", "DELETE FROM blobs", "FOREIGN KEY"},
+		{"second pin of a package", "INSERT INTO pins (mirror, package, pinned_by, pinned_at) " +
+			"VALUES ('npm-main', 'left-pad', 'bob', 2)", "UNIQUE"},
+		{"damaged file without its blob", "INSERT INTO quarantine_files VALUES ('" + hexA +
+			"', 'blob-damaged', NULL, 1)", "CHECK"},
+		{"prefix with a version", "INSERT INTO deny_entries (level, scope, package, version, reason, created_by, " +
+			"created_at) VALUES ('mirror', 'npm-main', 'evil-*', '1.0.0', 'r', 'alice', 1)", "CHECK"},
+		{"star inside a name", "INSERT INTO deny_entries (level, scope, package, reason, created_by, created_at) " +
+			"VALUES ('mirror', 'npm-main', 'ev*il', 'r', 'alice', 1)", "CHECK"},
+		{"deny entry of an unknown type", "INSERT INTO deny_entries (level, scope, package, reason, created_by, " +
+			"created_at) VALUES ('type', 'gem', 'evil', 'r', 'alice', 1)", "CHECK"},
+		{"second deny entry", "INSERT INTO deny_entries (level, scope, package, reason, created_by, created_at) " +
+			"VALUES ('type', 'npm', 'evil-*', 'again', 'bob', 2)", "UNIQUE"},
+		{"deny entry without reason", "INSERT INTO deny_entries (level, scope, package, reason, created_by, " +
+			"created_at) VALUES ('type', 'npm', 'bad', '', 'alice', 1)", "CHECK"},
+		{"allow entry for a prefix", "INSERT INTO allow_entries (level, scope, package, reason, created_by, " +
+			"created_at) VALUES ('type', 'npm', 'left-*', 'r', 'alice', 1)", "CHECK"},
+		{"exemption that ends before its approval", "INSERT INTO exemptions (mirror, package, version, owner, " +
+			"reason, expires_at, requested_by, approved_by, approved_at) " +
+			"VALUES ('npm-main', 'a', '1', 'o', 'r', 1, 'bob', 'alice', 1)", "CHECK"},
+		{"second exemption", "INSERT INTO exemptions (mirror, package, version, owner, reason, expires_at, " +
+			"requested_by, approved_by, approved_at) " +
+			"VALUES ('npm-main', 'left-pad', '1.3.1', 'o', 'r', 200, 'bob', 'alice', 2)", "UNIQUE"},
+		{"release without owner", "INSERT INTO malware_releases (mirror, package, version, owner, reason, " +
+			"expires_at, released_by, released_at) VALUES ('npm-main', 'x', '1', '', 'r', 100, 'alice', 1)", "CHECK"},
+		{"name that differs in case", insertUser + "(4, 'Alice', 'reader', 'local', x'01', NULL, NULL, " +
+			"0, 1)", "UNIQUE"},
+		{"unknown role", insertUser + "(4, 'carol', 'root', 'local', x'01', NULL, NULL, 0, 1)", "CHECK"},
+		{"local user without password", insertUser + "(4, 'carol', 'reader', 'local', NULL, NULL, " +
+			"NULL, 0, 1)", "CHECK"},
+		{"OIDC user with password", insertUser + "(4, 'carol', 'reader', 'oidc', x'01', 'https://i', " +
+			"'s', 0, 1)", "CHECK"},
+		{"second break-glass admin", insertUser + "(4, 'glass2', 'admin', 'break-glass', x'01', NULL, " +
+			"NULL, 0, 1)", "UNIQUE"},
+		{"break-glass reader", "UPDATE users SET role = 'reader' WHERE id = 3", "CHECK"},
+		{"token secret of 31 bytes", "INSERT INTO tokens (id, kind, name, secret_sha256, created_by, created_at, " +
+			"expires_at) VALUES ('t3', 'api', 'n', x'" + strings.Repeat("44", 31) + "', 'alice', 1, 100)", "CHECK"},
+		{"token secret as text", "INSERT INTO tokens (id, kind, name, secret_sha256, created_by, created_at, " +
+			"expires_at) VALUES ('t3', 'api', 'n', '" + strings.Repeat("4", 32) + "', 'alice', 1, 100)",
+			"cannot store TEXT"},
+		{"token that never expires", "INSERT INTO tokens (id, kind, name, secret_sha256, created_by, created_at, " +
+			"expires_at) VALUES ('t3', 'api', 'n', x'" + strings.Repeat("44", 32) + "', 'alice', 1, 1)", "CHECK"},
+		{"token of an unknown user", "INSERT INTO tokens (id, kind, name, owner_id, secret_sha256, created_by, " +
+			"created_at, expires_at) VALUES ('t3', 'api', 'n', 9, x'" + strings.Repeat("44", 32) +
+			"', 'alice', 1, 100)", "FOREIGN KEY"},
+		{"token with a used secret", "INSERT INTO tokens (id, kind, name, secret_sha256, created_by, created_at, " +
+			"expires_at) VALUES ('t3', 'api', 'n', " + blob1 + ", 'alice', 1, 100)", "never replaced"},
+		{"replaced token", "INSERT OR REPLACE INTO tokens (id, kind, name, secret_sha256, created_by, created_at, " +
+			"expires_at) VALUES ('t2', 'api', 'n', x'" + strings.Repeat("44", 32) + "', 'alice', 1, 9999)",
+			"never replaced"},
+		{"longer token", "UPDATE tokens SET expires_at = 9999 WHERE id = 't2'", "never change"},
+		{"renamed token", "UPDATE tokens SET name = 'other' WHERE id = 't2'", "never change"},
+		{"other creator", "UPDATE tokens SET created_by = 'bob' WHERE id = 't2'", "never change"},
+		{"undone revocation", "UPDATE tokens SET revoked_at = NULL WHERE id = 't1'", "never undone"},
+		{"moved revocation", "UPDATE tokens SET revoked_at = 50 WHERE id = 't1'", "never undone"},
+		{"reopened scopes", "UPDATE tokens SET scopes_open = 1 WHERE id = 't2'", "never open again"},
+		{"deleted token", "DELETE FROM tokens WHERE id = 't2'", "never deleted"},
+		{"scope after creation", "INSERT INTO token_scopes VALUES ('t2', 'status.read')", "only when the token"},
+		{"deleted scope", "DELETE FROM token_scopes", "never change"},
+		{"filled open table", "INSERT INTO token_scopes_open VALUES (1)", "stays empty"},
+		{"new secret for a token", "UPDATE tokens SET secret_sha256 = " + blob3 + " WHERE id = 't2'", "never change"},
+		{"new owner for a token", "UPDATE tokens SET owner_id = 1 WHERE id = 't2'", "never change"},
+		{"changed scope", "UPDATE token_scopes SET scope = 'status.read' WHERE token_id = 't2'", "never change"},
+		{"session of another port", "INSERT INTO sessions VALUES (x'" + strings.Repeat("55", 32) + "', 1, " +
+			"'repository', 1, 100)", "CHECK"},
+		{"session id of 16 bytes", "INSERT INTO sessions VALUES (x'" + strings.Repeat("55", 16) + "', 1, 'user', " +
+			"1, 100)", "CHECK"},
+		{"session of an unknown user", "INSERT INTO sessions VALUES (x'" + strings.Repeat("55", 32) + "', 9, " +
+			"'user', 1, 100)", "FOREIGN KEY"},
+		{"longer session", "UPDATE sessions SET expires_at = 1000", "never changes"},
+		{"replaced session", "INSERT OR REPLACE INTO sessions VALUES (" + blob3 + ", 2, 'user', 1, 100)",
+			"never replaced"},
+		{"setting changed by nobody", "INSERT INTO settings VALUES ('cache.mode', 'on', '', '', '', 1)", "CHECK"},
+	}...)
+}
+
+// insertUser names the columns of migration 1, so a row of the tests stays valid when a migration adds a column.
+const insertUser = "INSERT INTO users (id, name, role, kind, password_hash, oidc_issuer, oidc_subject, disabled, " +
+	"created_at) VALUES "
