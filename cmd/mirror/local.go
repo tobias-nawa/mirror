@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -18,16 +19,18 @@ import (
 func versionText() string { return version + " (" + commit + ")" }
 
 // openLocal opens the local socket for the commands, after the database and before the ports
-// (docs/concepts/11-host-operation.md, Checks at the start). A failed check stops the start.
-func (n *node) openLocal() error {
+// (docs/concepts/11-host-operation.md, Checks at the start). A failed check stops the start. extra adds calls for
+// tests.
+func (n *node) openLocal(extra map[string]hostapi.Call) error {
 	dir, _ := n.settings.Host.Folder()
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return fmt.Errorf("host.socket_dir: %w", err)
 	}
-	h := &hostapi.Handler{Version: versionText(), Log: n.log, Calls: map[string]hostapi.Call{
-		hostcall.CallStatus: hostapi.StatusCall(n.status),
-	}}
+	calls := hostapi.TokenCalls(n.tokenOps())
+	calls[hostcall.CallStatus] = hostapi.StatusCall(n.status)
+	maps.Copy(calls, extra)
+	h := &hostapi.Handler{Version: versionText(), Log: n.log, Calls: calls}
 	n.local, err = server.OpenLocal(server.LocalConfig{Dir: abs, Group: n.settings.Host.Group,
 		Handler: localHandler{h}, CheckFolder: hostcall.CheckServerFolder, Answering: hostcall.Answering, Log: n.log})
 	if err != nil {

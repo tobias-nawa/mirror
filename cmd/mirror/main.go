@@ -44,11 +44,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runServe(args[1:], stdout, stderr)
 	case "status":
 		return runStatus(args[1:], stdout, stderr)
+	case "token":
+		return runToken(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return exitOK
 	default:
-		fmt.Fprintf(stderr, "mirror: unknown command %q\n\n", args[0])
+		fmt.Fprintf(stderr, "mirror: unknown command \"%s\"\n\n", echoArg(args[0]))
 		usage(stderr)
 		return exitUsage
 	}
@@ -62,6 +64,7 @@ Commands:
   status [--config <path>] [--json]
             the state of the running mirror; exit code 5 when it is not running
   config    write, check, and show the config file ("mirror config help")
+  token     create, list, rotate, and revoke machine tokens of the running mirror ("mirror token help")
   version   print the version, commit, Go version, and platform
   help      print this text
 

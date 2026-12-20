@@ -35,6 +35,13 @@ func parseDuration(s string) (time.Duration, bool) {
 	return 0, false
 }
 
+// ParseDuration reads a duration in the form of the config file, such as "90d" or "12h", for a command that takes
+// one. ok is false for any other form; the caller writes the message.
+func ParseDuration(s string) (d time.Duration, ok bool) { return parseDuration(s) }
+
+// FormatDuration writes d in the form of the config file, in the largest unit that holds it whole.
+func FormatDuration(d time.Duration) string { return formatDuration(d) }
+
 // formatDuration writes d in the largest unit that holds it whole, the way the file writes it.
 func formatDuration(d time.Duration) string {
 	for _, u := range durationUnits {
