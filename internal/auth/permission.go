@@ -104,9 +104,12 @@ func (r Role) Has(s Scope) bool {
 	return ok && r.rank() >= 0 && r.rank() >= m.rank()
 }
 
-// personOnly reports whether no token may hold s: users, tokens, and login settings need a logged-in admin or the
-// command line on the host, so a leaked token cannot make another account or token.
-func personOnly(s Scope) bool { return s == UsersWrite || s == TokensWrite || s == AuthWrite }
+// personOnly reports whether no token may hold s: users, tokens, login settings, and the acknowledgment of an alert
+// need a logged-in person or the command line on the host, so a leaked token cannot make another account or token
+// or silence the alert of its own use (decision 0051).
+func personOnly(s Scope) bool {
+	return s == UsersWrite || s == TokensWrite || s == AuthWrite || s == AlertsWrite
+}
 
 // personDecision reports whether s is a decision of a person, which a machine token cannot make.
 func personDecision(s Scope) bool { return s == ExemptionsApprove || s == PackagesRelease }

@@ -58,13 +58,12 @@ func (s Settings) check() error {
 	return nil
 }
 
-// Manager creates and checks accounts and tokens in the store.
-//
-// TODO(#27): its writes become commands with an audit log entry once the command package exists
-// (docs/concepts/06-architecture.md); the service calls them after its own permission check.
+// Manager creates and checks accounts and tokens in the store. Every write appends its audit log entry through the
+// Auditor in the transaction of the write (decision 0027).
 type Manager struct {
-	st  *store.Store
-	set Settings
+	st    *store.Store
+	set   Settings
+	audit Auditor
 	// params are the values of new hashes, and floor the lowest values a stored hash may have; both are the values
 	// of decision 0024.
 	params HashParams
@@ -78,15 +77,20 @@ type Manager struct {
 	dummyErr  error
 }
 
-// NewManager returns a Manager on st with the settings set.
-func NewManager(st *store.Store, set Settings) (*Manager, error) {
+// NewManager returns a Manager on st with the settings set, which writes the audit log entry of each change through
+// audit. Without an Auditor it refuses to start: no change may exist without its entry.
+func NewManager(st *store.Store, set Settings, audit Auditor) (*Manager, error) {
 	if st == nil {
 		return nil, errors.New("auth: the store is missing")
+	}
+	if audit == nil {
+		return nil, errors.New("auth: the audit log is missing")
 	}
 	if err := set.check(); err != nil {
 		return nil, err
 	}
-	return &Manager{st: st, set: set, params: defaultParams, floor: defaultParams, now: time.Now, random: rand.Reader}, nil
+	return &Manager{st: st, set: set, audit: audit, params: defaultParams, floor: defaultParams, now: time.Now,
+		random: rand.Reader}, nil
 }
 
 // burn runs one password check against a hash of no account, so that a login for an unknown user or a user who

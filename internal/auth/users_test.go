@@ -61,11 +61,11 @@ func TestLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	createOIDC(t, f, "carol")
-	p, err := f.m.Login(f.ctx, AdminPort, "SEC", strongPassword)
+	p, err := f.m.Login(f.ctx, Origin{Port: AdminPort}, "SEC", strongPassword)
 	if err != nil || p.ID != sec.ID || p.Role != SecurityAdmin {
 		t.Errorf("login = %+v, %v", p, err)
 	}
-	if _, err := f.m.Login(f.ctx, UserPort, "reader", strongPassword); err != nil {
+	if _, err := f.m.Login(f.ctx, Origin{Port: UserPort}, "reader", strongPassword); err != nil {
 		t.Errorf("reader on the user port: %v", err)
 	}
 	for _, c := range []struct {
@@ -80,12 +80,12 @@ func TestLogin(t *testing.T) {
 		{"reader on the admin port", "reader", strongPassword, AdminPort, ErrForbidden},
 		{"repository port", "reader", strongPassword, RepositoryPort, ErrForbidden},
 	} {
-		if _, err := f.m.Login(f.ctx, c.port, c.user, c.pw); !errors.Is(err, c.want) {
+		if _, err := f.m.Login(f.ctx, Origin{Port: c.port}, c.user, c.pw); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", c.name, err, c.want)
 		}
 	}
 	f.m.set.LocalAccounts = false
-	if _, err := f.m.Login(f.ctx, UserPort, "reader", strongPassword); !errors.Is(err, ErrUnauthenticated) {
+	if _, err := f.m.Login(f.ctx, Origin{Port: UserPort}, "reader", strongPassword); !errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("local account while local accounts are off: %v", err)
 	}
 }
@@ -111,24 +111,24 @@ func TestRehashOnLogin(t *testing.T) {
 	f := newFixture(t)
 	f.user(t, "dev", Developer)
 	f.m.params.Time = 2
-	if _, err := f.m.Login(f.ctx, UserPort, "dev", "wrong password, long enough"); err == nil {
+	if _, err := f.m.Login(f.ctx, Origin{Port: UserPort}, "dev", "wrong password, long enough"); err == nil {
 		t.Fatal("wrong password passed")
 	}
 	if u, _ := f.st.UserByName(f.ctx, "dev"); !strings.Contains(string(u.PasswordHash), "t=1,") {
 		t.Error("a failed login changed the hash")
 	}
-	if _, err := f.m.Login(f.ctx, UserPort, "dev", strongPassword); err != nil {
+	if _, err := f.m.Login(f.ctx, Origin{Port: UserPort}, "dev", strongPassword); err != nil {
 		t.Fatal(err)
 	}
 	u, err := f.st.UserByName(f.ctx, "dev")
 	if err != nil || !strings.Contains(string(u.PasswordHash), "m=64,t=2,p=1") {
 		t.Errorf("hash after the login: %v", err)
 	}
-	if _, err := f.m.Login(f.ctx, UserPort, "dev", strongPassword); err != nil {
+	if _, err := f.m.Login(f.ctx, Origin{Port: UserPort}, "dev", strongPassword); err != nil {
 		t.Errorf("login with the new hash: %v", err)
 	}
 	// A hash changed between the check and the rehash stays as it is.
-	if err := f.m.rehash(f.ctx, store.User{ID: u.ID, PasswordHash: "$old"}, strongPassword); err != nil {
+	if err := f.m.rehash(f.ctx, f.root, store.User{ID: u.ID, PasswordHash: "$old"}, strongPassword); err != nil {
 		t.Fatal(err)
 	}
 	if again, _ := f.st.UserByName(f.ctx, "dev"); again.PasswordHash != u.PasswordHash {
@@ -155,11 +155,11 @@ func TestBreakGlass(t *testing.T) {
 	if _, err := f.m.CreateBreakGlass(f.ctx, f.root); err == nil {
 		t.Error("a second break-glass admin")
 	}
-	p, err := f.m.Login(f.ctx, AdminPort, "break-glass", secret.Reveal())
+	p, err := f.m.Login(f.ctx, Origin{Port: AdminPort}, "break-glass", secret.Reveal())
 	if err != nil || !p.BreakGlass || p.Role != Admin {
 		t.Errorf("break-glass login = %+v, %v", p, err)
 	}
-	if _, err := f.m.Login(f.ctx, UserPort, "break-glass", secret.Reveal()); !errors.Is(err, ErrForbidden) {
+	if _, err := f.m.Login(f.ctx, Origin{Port: UserPort}, "break-glass", secret.Reveal()); !errors.Is(err, ErrForbidden) {
 		t.Errorf("break-glass on the user port: %v", err)
 	}
 	if err := f.m.SetRole(f.ctx, f.root, p.ID, Reader); err == nil || !strings.Contains(err.Error(), "keeps") {
@@ -174,17 +174,17 @@ func TestRotateBreakGlass(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.m.set.LocalAccounts = false
-	if _, err := f.m.Login(f.ctx, AdminPort, "break-glass", secret.Reveal()); err != nil {
+	if _, err := f.m.Login(f.ctx, Origin{Port: AdminPort}, "break-glass", secret.Reveal()); err != nil {
 		t.Errorf("break-glass while local accounts are off: %v", err)
 	}
 	next, err := f.m.RotateBreakGlass(f.ctx, f.root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.m.Login(f.ctx, AdminPort, "break-glass", secret.Reveal()); !errors.Is(err, ErrUnauthenticated) {
+	if _, err := f.m.Login(f.ctx, Origin{Port: AdminPort}, "break-glass", secret.Reveal()); !errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("old break-glass secret: %v", err)
 	}
-	if _, err := f.m.Login(f.ctx, AdminPort, "break-glass", next.Reveal()); err != nil {
+	if _, err := f.m.Login(f.ctx, Origin{Port: AdminPort}, "break-glass", next.Reveal()); err != nil {
 		t.Errorf("new break-glass secret: %v", err)
 	}
 }
@@ -285,16 +285,16 @@ func TestChangePassword(t *testing.T) {
 	if err := f.m.ChangePassword(f.ctx, dev, strongPassword, next); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.m.Login(f.ctx, UserPort, "dev", strongPassword); !errors.Is(err, ErrUnauthenticated) {
+	if _, err := f.m.Login(f.ctx, Origin{Port: UserPort}, "dev", strongPassword); !errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("old password: %v", err)
 	}
-	if _, err := f.m.Login(f.ctx, UserPort, "dev", next); err != nil {
+	if _, err := f.m.Login(f.ctx, Origin{Port: UserPort}, "dev", next); err != nil {
 		t.Errorf("new password: %v", err)
 	}
 }
 
 func TestSettings(t *testing.T) {
-	if _, err := NewManager(nil, DefaultSettings()); err == nil {
+	if _, err := NewManager(nil, DefaultSettings(), &recorder{}); err == nil {
 		t.Error("a manager without a store")
 	}
 	for _, c := range []struct {
@@ -333,7 +333,7 @@ func TestStoreClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := NewManager(st, DefaultSettings())
+	m, err := NewManager(st, DefaultSettings(), &recorder{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestStoreClosed(t *testing.T) {
 	if _, err := m.Authenticate(f.ctx, tk.Secret.Reveal()); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("Authenticate: %v, want ErrUnavailable", err)
 	}
-	if _, err := m.Login(f.ctx, UserPort, "dev", strongPassword); !errors.Is(err, ErrUnavailable) {
+	if _, err := m.Login(f.ctx, Origin{Port: UserPort}, "dev", strongPassword); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("Login: %v, want ErrUnavailable", err)
 	}
 	for name, fn := range map[string]func() error{

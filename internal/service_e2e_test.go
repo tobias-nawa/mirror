@@ -212,11 +212,14 @@ func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings))
 		t.Fatal(err)
 	}
 	// A machine pull token for the mirror, created as an operator on the host does it.
-	accounts, err := auth.NewManager(st, auth.DefaultSettings())
+	accounts, err := auth.NewManager(st, auth.DefaultSettings(), service.AuthAudit(log))
 	if err != nil {
 		t.Fatal(err)
 	}
-	tk, err := accounts.CreateToken(context.Background(), auth.LocalActor("root"), auth.TokenRequest{
+	// An operator on the host, as the local socket names one: the account and the process.
+	operator := auth.LocalActor("root").From(auth.Origin{Notes: []auth.Note{{Name: "uid", Value: "0"},
+		{Name: "pid", Value: "1"}}})
+	tk, err := accounts.CreateToken(context.Background(), operator, auth.TokenRequest{
 		Kind: auth.PullToken, Name: "ci", Machine: true, Mirrors: []string{"main"}})
 	if err != nil {
 		t.Fatal(err)
