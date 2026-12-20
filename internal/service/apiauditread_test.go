@@ -5,9 +5,13 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 func auditKinds(p Page[AuditView]) string {
@@ -114,11 +118,12 @@ func TestAuditReadsRefuse(t *testing.T) {
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	q := query(t, "", AuditListParams)
-	if _, err := x.api.ListAudit(ctx, APICaller{}, q); codeOf(err) != ProblemForbidden {
-		t.Errorf("ListAudit without a scope: %v", err)
+	wrong := x.wrongScope(t)
+	if _, err := x.api.ListAudit(ctx, wrong, q); !refusedFor(err, "audit.read") {
+		t.Errorf("ListAudit with status.read only: %v", err)
 	}
-	if _, err := x.api.AuditEntry(ctx, APICaller{}, "node-1", "1"); codeOf(err) != ProblemForbidden {
-		t.Errorf("AuditEntry without a scope: %v", err)
+	if _, err := x.api.AuditEntry(ctx, wrong, "node-1", "1"); !refusedFor(err, "audit.read") {
+		t.Errorf("AuditEntry with status.read only: %v", err)
 	}
 	if err := x.st.Close(); err != nil {
 		t.Fatal(err)
@@ -128,5 +133,33 @@ func TestAuditReadsRefuse(t *testing.T) {
 	}
 	if _, err := x.api.AuditEntry(ctx, x.who, "node-1", "1"); codeOf(err) != ProblemInternal {
 		t.Errorf("AuditEntry on a closed database: %v", err)
+	}
+}
+
+// TestActorsReadOnlyThePage: the names of the actors of a page are read by the ids on the page, with the owners of
+// its tokens, and no other user or token.
+func TestActorsReadOnlyThePage(t *testing.T) {
+	r := &recordNames{users: map[int64]string{1: "alice", 2: "bob"},
+		tokens: map[string]store.TokenName{"t1": {Name: "ci", OwnerID: 2}, "t2": {Name: "box"}}}
+	entries := []audit.Entry{{Actor: "user:1"}, {Actor: "token:t1"}, {Actor: "token:t2"}, {Actor: "user:1"},
+		{Actor: "token:t1"}, {Actor: "user:x"}, {Actor: "local:root"}}
+	n, err := resolveActors(context.Background(), r, entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(r.askedTokens) != "[[t1 t2]]" || fmt.Sprint(r.askedUsers) != "[[1 2]]" {
+		t.Errorf("asked tokens %v, users %v", r.askedTokens, r.askedUsers)
+	}
+	if v := n.view(entries[1]); v.ActorName != "ci" || v.ActorOwner != "bob" {
+		t.Errorf("token view %+v", v)
+	}
+	if v := n.view(entries[0]); v.ActorName != "alice" {
+		t.Errorf("user view %+v", v)
+	}
+	for _, fail := range []*bool{&r.failUsers, &r.fail} {
+		*fail = true
+		if _, err := resolveActors(context.Background(), r, entries); err == nil {
+			t.Error("a failed read passed")
+		}
 	}
 }

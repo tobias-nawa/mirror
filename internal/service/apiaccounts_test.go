@@ -5,12 +5,16 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // accountsTest is an API with three users, a machine token, and a personal token, and a caller that has users.read,
@@ -145,7 +149,8 @@ func TestListTokens(t *testing.T) {
 		"sort=created_at":               "reader,laptop",
 		"kind=pull":                     "laptop",
 		"machine=true":                  "reader",
-		"machine=false&owner=" + owner:  "laptop",
+		"owner=" + owner:                "laptop",
+		"machine=false":                 "laptop",
 		"owner=999":                     "",
 		"state=active&sort=-expires_at": tokenOrderByExpiry(t, x),
 		"state=revoked":                 "",
@@ -159,7 +164,8 @@ func TestListTokens(t *testing.T) {
 	if v := p.Items[0]; v.Owner == nil || v.Owner.Name != "alice" || v.State != TokenActive {
 		t.Errorf("personal token %+v", v)
 	}
-	for _, raw := range []string{"kind=x", "state=x", "sort=x", "owner=0", "machine=yes"} {
+	for _, raw := range []string{"kind=x", "state=x", "sort=x", "owner=0", "machine=yes",
+		"machine=false&owner=" + owner, "owner=" + owner + "&machine=true"} {
 		if _, err := x.api.ListTokens(ctx, x.who, query(t, raw, TokenListParams)); codeOf(err) != ProblemInvalidRequest {
 			t.Errorf("%s: %v", raw, err)
 		}
@@ -194,20 +200,40 @@ func TestGetToken(t *testing.T) {
 }
 
 // TestAccountReadsRefuse checks the scopes and a database that cannot be read.
+// wrongScope returns a caller that passed Authenticate with a token that has status.read only.
+func (x *accountsTest) wrongScope(t *testing.T) APICaller {
+	t.Helper()
+	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "status", Port: auth.AdminPort,
+		Scopes: []auth.Scope{auth.StatusRead}})
+	who, err := x.api.Authenticate(addrCtx("192.0.2.1"), bearer(AdminAPIPort, tok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return who
+}
+
+// refusedFor reports whether err is forbidden and names scope as the one that is missing.
+func refusedFor(err error, scope string) bool {
+	return codeOf(err) == ProblemForbidden && strings.Contains(err.Error(), "the scope "+scope+";")
+}
+
 func TestAccountReadsRefuse(t *testing.T) {
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	q := query(t, "", nil)
 	id := strconv.FormatInt(x.admin.ID, 10)
-	none := APICaller{}
-	for name, err := range map[string]error{
-		"ListUsers":  second(x.api.ListUsers(ctx, none, q)),
-		"GetUser":    second(x.api.GetUser(ctx, none, id)),
-		"ListTokens": second(x.api.ListTokens(ctx, none, q)),
-		"GetToken":   second(x.api.GetToken(ctx, none, x.personal)),
+	wrong := x.wrongScope(t)
+	for _, c := range []struct {
+		name, scope string
+		err         error
+	}{
+		{"ListUsers", "users.read", second(x.api.ListUsers(ctx, wrong, q))},
+		{"GetUser", "users.read", second(x.api.GetUser(ctx, wrong, id))},
+		{"ListTokens", "tokens.read", second(x.api.ListTokens(ctx, wrong, q))},
+		{"GetToken", "tokens.read", second(x.api.GetToken(ctx, wrong, x.personal))},
 	} {
-		if codeOf(err) != ProblemForbidden {
-			t.Errorf("%s without a scope: %v", name, err)
+		if !refusedFor(c.err, c.scope) {
+			t.Errorf("%s with status.read only: %v", c.name, c.err)
 		}
 	}
 	if err := x.st.Close(); err != nil {
@@ -223,4 +249,106 @@ func TestAccountReadsRefuse(t *testing.T) {
 			t.Errorf("%s on a closed database: %v", name, err)
 		}
 	}
+}
+
+// TestListLongestNames pages one entry at a time through users and tokens with names of the longest length that
+// internal/auth accepts, so the cursor holds every name the store can get.
+func TestListLongestNames(t *testing.T) {
+	x := newAccountsTest(t)
+	ctx := context.Background()
+	long := strings.Repeat("z", 64)
+	if _, err := x.m.CreateUser(ctx, operator("root"), auth.NewUser{Name: long, Role: auth.Reader,
+		Password: "correct horse battery staple"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.m.CreateUser(ctx, operator("root"), auth.NewUser{Name: long + "z", Role: auth.Reader,
+		Password: "correct horse battery staple"}); err == nil {
+		t.Fatal("auth takes a name of 65 bytes; the cursor test must use the new bound")
+	}
+	issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: long, Port: auth.AdminPort,
+		Scopes: []auth.Scope{auth.StatusRead}})
+	for _, sort := range []string{"name", "-name"} {
+		users := walk(t, func(raw string) (Page[UserView], error) {
+			return x.api.ListUsers(ctx, x.who, query(t, raw, UserListParams))
+		}, "sort="+sort)
+		tokens := walk(t, func(raw string) (Page[TokenView], error) {
+			return x.api.ListTokens(ctx, x.who, query(t, raw, TokenListParams))
+		}, "sort="+sort)
+		if users != 4 || tokens != 3 {
+			t.Errorf("sort %s: %d users, %d tokens", sort, users, tokens)
+		}
+	}
+}
+
+// walk reads every page of a list with limit=1 and returns the number of items.
+func walk[T any](t *testing.T, list func(raw string) (Page[T], error), raw string) int {
+	t.Helper()
+	n, cursor := 0, ""
+	for range 10 {
+		q := raw + "&limit=1"
+		if cursor != "" {
+			q += "&cursor=" + cursor
+		}
+		p, err := list(q)
+		if err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		n += len(p.Items)
+		if cursor = p.Next; cursor == "" {
+			return n
+		}
+	}
+	t.Fatalf("%s: more than 10 pages", raw)
+	return n
+}
+
+// TestOwnersReadOnlyThePage: the owners of a page of tokens are read by their ids, and no other user.
+func TestOwnersReadOnlyThePage(t *testing.T) {
+	r := &recordNames{users: map[int64]string{7: "alice", 8: "bob"}}
+	got, err := ownersOf(context.Background(), r, []store.Token{{ID: "a", OwnerID: 7}, {ID: "b"}, {ID: "c", OwnerID: 7}})
+	if err != nil || len(got) != 1 || got[7].Name != "alice" || fmt.Sprint(r.askedUsers) != "[[7]]" {
+		t.Errorf("%v %v, asked %v", got, err, r.askedUsers)
+	}
+	r.fail = true
+	if _, err := ownersOf(context.Background(), r, nil); err == nil {
+		t.Error("a failed read passed")
+	}
+}
+
+// recordNames is a nameReader that records the ids it was asked for.
+type recordNames struct {
+	users       map[int64]string
+	tokens      map[string]store.TokenName
+	askedUsers  [][]int64
+	askedTokens [][]string
+	// fail fails both reads, failUsers only the one of users.
+	fail, failUsers bool
+}
+
+func (r *recordNames) UserNames(_ context.Context, ids []int64) (map[int64]string, error) {
+	r.askedUsers = append(r.askedUsers, slices.Clone(ids))
+	if r.fail || r.failUsers {
+		return nil, errors.New("down")
+	}
+	out := map[int64]string{}
+	for _, id := range ids {
+		if n, ok := r.users[id]; ok {
+			out[id] = n
+		}
+	}
+	return out, nil
+}
+
+func (r *recordNames) TokenNames(_ context.Context, ids []string) (map[string]store.TokenName, error) {
+	r.askedTokens = append(r.askedTokens, slices.Clone(ids))
+	if r.fail {
+		return nil, errors.New("down")
+	}
+	out := map[string]store.TokenName{}
+	for _, id := range ids {
+		if n, ok := r.tokens[id]; ok {
+			out[id] = n
+		}
+	}
+	return out, nil
 }

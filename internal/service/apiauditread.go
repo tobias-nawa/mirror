@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -153,7 +154,7 @@ func (a *API) ListAudit(ctx context.Context, who APICaller, q Query) (Page[Audit
 	if err != nil {
 		return Page[AuditView]{}, a.auditFailed(err)
 	}
-	names, err := a.actorNames(ctx)
+	names, err := a.actorNames(ctx, got.Entries)
 	if err != nil {
 		return Page[AuditView]{}, err
 	}
@@ -184,7 +185,7 @@ func (a *API) AuditEntry(ctx context.Context, who APICaller, node, rawSeq string
 	if err != nil {
 		return AuditView{}, a.readFailed("the audit log entry", err)
 	}
-	names, err := a.actorNames(ctx)
+	names, err := a.actorNames(ctx, []audit.Entry{e})
 	if err != nil {
 		return AuditView{}, err
 	}
@@ -202,24 +203,47 @@ func (a *API) auditFailed(err error) error {
 // actorNames resolves the actors of entries to names: users by id, tokens by id with the owner of a personal token.
 type actorNames struct {
 	users  map[int64]string
-	tokens map[string]store.Token
+	tokens map[string]store.TokenName
 }
 
-func (a *API) actorNames(ctx context.Context) (actorNames, error) {
-	users, err := a.st.Users(ctx)
+func (a *API) actorNames(ctx context.Context, entries []audit.Entry) (actorNames, error) {
+	n, err := resolveActors(ctx, a.st, entries)
 	if err != nil {
-		return actorNames{}, a.readFailed("the users", err)
+		return actorNames{}, a.readFailed("the names of users and tokens", err)
 	}
-	tokens, err := a.st.Tokens(ctx)
-	if err != nil {
-		return actorNames{}, a.readFailed("the tokens", err)
+	return n, nil
+}
+
+// resolveActors reads the names of the users and tokens that entries name, and of the owners of those tokens; no
+// other user or token is read.
+func resolveActors(ctx context.Context, r nameReader, entries []audit.Entry) (actorNames, error) {
+	var users []int64
+	var tokens []string
+	for _, e := range entries {
+		prefix, id, _ := strings.Cut(e.Actor, ":")
+		switch prefix {
+		case "user":
+			if uid, err := strconv.ParseInt(id, 10, 64); err == nil && !slices.Contains(users, uid) {
+				users = append(users, uid)
+			}
+		case "token":
+			if !slices.Contains(tokens, id) {
+				tokens = append(tokens, id)
+			}
+		}
 	}
-	n := actorNames{users: make(map[int64]string, len(users)), tokens: make(map[string]store.Token, len(tokens))}
-	for _, u := range users {
-		n.users[u.ID] = u.Name
+	n := actorNames{}
+	var err error
+	if n.tokens, err = r.TokenNames(ctx, tokens); err != nil {
+		return actorNames{}, err
 	}
-	for _, t := range tokens {
-		n.tokens[t.ID] = t
+	for _, t := range n.tokens {
+		if t.OwnerID != 0 && !slices.Contains(users, t.OwnerID) {
+			users = append(users, t.OwnerID)
+		}
+	}
+	if n.users, err = r.UserNames(ctx, users); err != nil {
+		return actorNames{}, err
 	}
 	return n, nil
 }

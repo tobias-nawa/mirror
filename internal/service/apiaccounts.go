@@ -6,6 +6,7 @@ package service
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -107,7 +108,7 @@ func (a *API) ListUsers(ctx context.Context, who APICaller, q Query) (Page[UserV
 		}
 		all = append(all, sortable[UserView]{key: key, id: sortKeyInt(v.ID), item: v})
 	}
-	return pageOf(all, desc, page), nil
+	return listPage(a, all, desc, page)
 }
 
 // keep reports whether a filter that is empty or equal to v keeps v.
@@ -150,28 +151,35 @@ func (a *API) ListTokens(ctx context.Context, who APICaller, q Query) (Page[Toke
 	if err != nil {
 		return Page[TokenView]{}, a.readFailed("the tokens", err)
 	}
-	owners, err := a.userRefs(ctx)
+	now := a.now()
+	field, desc := sortOf(f.sort)
+	var all []sortable[store.Token]
+	for _, t := range tokens {
+		if !f.keeps(t, ViewToken(t, nil, now)) {
+			continue
+		}
+		key := sortKeyTime(t.ExpiresAt)
+		switch field {
+		case "name":
+			key = t.Name
+		case "created_at":
+			key = sortKeyTime(t.CreatedAt)
+		}
+		all = append(all, sortable[store.Token]{key: key, id: t.ID, item: t})
+	}
+	got, err := listPage(a, all, desc, page)
 	if err != nil {
 		return Page[TokenView]{}, err
 	}
-	now := a.now()
-	field, desc := sortOf(f.sort)
-	var all []sortable[TokenView]
-	for _, t := range tokens {
-		v := ViewToken(t, owners[t.OwnerID], now)
-		if !f.keeps(t, v) {
-			continue
-		}
-		key := sortKeyTime(v.ExpiresAt)
-		switch field {
-		case "name":
-			key = v.Name
-		case "created_at":
-			key = sortKeyTime(v.CreatedAt)
-		}
-		all = append(all, sortable[TokenView]{key: key, id: v.ID, item: v})
+	owners, err := a.owners(ctx, got.Items)
+	if err != nil {
+		return Page[TokenView]{}, err
 	}
-	return pageOf(all, desc, page), nil
+	out := Page[TokenView]{Items: make([]TokenView, 0, len(got.Items)), Next: got.Next}
+	for _, t := range got.Items {
+		out.Items = append(out.Items, ViewToken(t, owners[t.OwnerID], now))
+	}
+	return out, nil
 }
 
 // tokenFilter holds the filters of listTokens.
@@ -197,8 +205,14 @@ func tokenFilters(q Query) (tokenFilter, error) {
 	if f.owner, err = q.Int("owner", 1, 1<<62, 0); err != nil {
 		return f, err
 	}
-	f.machine, f.machSet, err = q.Bool("machine")
-	return f, err
+	if f.machine, f.machSet, err = q.Bool("machine"); err != nil {
+		return f, err
+	}
+	if f.owner != 0 && f.machSet {
+		// api/openapi.yaml, listTokens: owner is "not together with machine".
+		return f, invalid("owner", "owner and machine cannot be used together; send one of them")
+	}
+	return f, nil
 }
 
 func (f tokenFilter) binding() string {
@@ -233,22 +247,44 @@ func (a *API) GetToken(ctx context.Context, who APICaller, rawID string) (TokenV
 	if err != nil {
 		return TokenView{}, a.readFailed("the token", err)
 	}
-	owners, err := a.userRefs(ctx)
+	owners, err := a.owners(ctx, []store.Token{t})
 	if err != nil {
 		return TokenView{}, err
 	}
 	return ViewToken(t, owners[t.OwnerID], a.now()), nil
 }
 
-// userRefs returns every user by id, for the owner of a personal token.
-func (a *API) userRefs(ctx context.Context) (map[int64]*UserRef, error) {
-	users, err := a.st.Users(ctx)
+// nameReader reads the names of users and tokens by id; *store.Store is one. The lists of the API read through it
+// only the ids on their page, so a page costs no unsealed password hash and no list of scopes.
+type nameReader interface {
+	UserNames(ctx context.Context, ids []int64) (map[int64]string, error)
+	TokenNames(ctx context.Context, ids []string) (map[string]store.TokenName, error)
+}
+
+// owners returns the owners of the personal tokens among tokens by id.
+func (a *API) owners(ctx context.Context, tokens []store.Token) (map[int64]*UserRef, error) {
+	out, err := ownersOf(ctx, a.st, tokens)
 	if err != nil {
-		return nil, a.readFailed("the users", err)
+		return nil, a.readFailed("the names of users", err)
 	}
-	out := make(map[int64]*UserRef, len(users))
-	for _, u := range users {
-		out[u.ID] = &UserRef{ID: u.ID, Name: u.Name}
+	return out, nil
+}
+
+// ownersOf reads the names of the owners of the personal tokens among tokens, and of no other user.
+func ownersOf(ctx context.Context, r nameReader, tokens []store.Token) (map[int64]*UserRef, error) {
+	var ids []int64
+	for _, t := range tokens {
+		if t.OwnerID != 0 && !slices.Contains(ids, t.OwnerID) {
+			ids = append(ids, t.OwnerID)
+		}
+	}
+	names, err := r.UserNames(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]*UserRef, len(names))
+	for id, name := range names {
+		out[id] = &UserRef{ID: id, Name: name}
 	}
 	return out, nil
 }

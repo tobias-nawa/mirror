@@ -238,9 +238,10 @@ holds the code.
 | Route | Scope | Holds |
 |---|---|---|
 | `getMe`, `GET /api/v1/me` | none: any valid API token | the token of the request with its scopes, mirrors, and expiry, and the role of its owner now |
-| `listUsers`, `getUser` | `users.read` | id, name, role, kind of login, state, whether a password change is due, the count of open sessions, the last login on this node |
-| `listTokens`, `getToken` | `tokens.read` | id, name, kind, owner, scopes, mirrors, expiry, revocation, rotation, the last use on this node |
+| `listUsers`, `getUser` | `users.read` | id, name, role, kind of login, state, whether a password change is due, creation time, the count of open sessions |
+| `listTokens`, `getToken` | `tokens.read` | id, name, kind, owner, scopes, mirrors, creator, creation time, expiry, revocation, rotation, state |
 
+- The answers hold no last login of a user and no last use of a token: the node does not record them yet.
 - `users.read` and `tokens.read` belong to the role admin, like `users.write` and `tokens.write`. A machine token can
   hold them, so an inventory script needs no person.
 - No route creates, rotates, or revokes a token, changes a user or a password, lists or ends a session, or changes
