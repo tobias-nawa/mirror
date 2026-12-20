@@ -144,8 +144,8 @@ The TLS mode of a port ([decision 0019](../decisions/0019-tls-on-by-default.md))
   ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)). They have no key.
 - The cluster port, 10477, is closed and has no key. An operator opens it with a command or in the terminal UI
   ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)); cluster mode is the topic of issue #110.
-- The language of a web UI follows the browser, and a user can choose another one
-  ([decision 0028](../decisions/0028-web-ui-languages.md)). It has no key.
+- The language of a web UI follows the browser, and a user can choose another one, kept in their user record
+  ([languages](../concepts/13-languages.md#how-the-language-is-chosen)). It has no key.
 
 The CA of mirror, used by every port in the mode `"mirror-ca"`
 ([configuration](../concepts/07-configuration.md#the-ca-of-mirror)):

@@ -101,7 +101,7 @@ The menu under the user name:
 | `mirror admin`, `mirror` | which web UI this is | the port of the request | link to the start page |
 | Navigation | the screens the role may open; a count after `Exemptions` (open requests) and `Quarantine` (files) on the admin web UI | role ([roles and permissions](../concepts/05-roles-and-auth.md#roles-and-permissions)); counts from the store | link |
 | User name and role | the logged-in user | session | opens the menu |
-| Language | `browser`, `English`, `German` | the choice of the user ([decision 0028](../decisions/0028-web-ui-languages.md)); where it is kept is open decision 1 of the languages concept (`docs/concepts/13-languages.md`, planned) | changes the language of the pages of both web UIs |
+| Language | `browser`, `English`, `German` | the field `language` of the user record ([decision 0067](../decisions/0067-language-choice-in-the-user-record.md), [languages](../concepts/13-languages.md#a-users-choice)) | changes the language of the pages of both web UIs |
 | Password, Sessions | links to the screens of one's own account (planned) | | |
 | Log out | | | `POST`; ends the session of this port ([sessions](../concepts/05-roles-and-auth.md#sessions)) |
 

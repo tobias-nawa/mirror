@@ -6,9 +6,10 @@ are planned. The terms are those of `docs/concepts/01-overview.md`.
 
 The base is [decision 0028](../decisions/0028-web-ui-languages.md): one
 [XLIFF 2.0](https://docs.oasis-open.org/xliff/xliff-core/v2.0/xliff-core-v2.0.html) file per language, inside the
-binary, read at start. [Decision 0035](../decisions/0035-terminal-ui-with-own-code.md) adds the terminal UI. Where this
-page asks for more than the code does, it says so in [What the code does](#what-the-code-does) and
-[Open decisions](#open-decisions).
+binary, read at start. [Decision 0035](../decisions/0035-terminal-ui-with-own-code.md) adds the terminal UI,
+[decision 0067](../decisions/0067-language-choice-in-the-user-record.md) keeps a user's choice, and
+[decision 0068](../decisions/0068-each-language-is-a-row-of-code.md) makes each language a row of code. Where this page
+asks for more than the code does, it says so in [What the code does](#what-the-code-does).
 
 ## The files
 
@@ -18,7 +19,8 @@ page asks for more than the code does, it says so in [What the code does](#what-
 | `internal/i18n/text/<tag>.xlf` | one file per other language, today `de.xlf`: `trgLang="<tag>"`, every unit of the source file with the same `<source>` and a `<target>` |
 
 - `internal/i18n` owns the files ([architecture](06-architecture.md#packages)) and embeds the folder with
-  [`embed`](https://pkg.go.dev/embed). `mirror serve` and the terminal UI pass it to `Load` at start.
+  [`embed`](https://pkg.go.dev/embed). `mirror serve` and the terminal UI pass it to `Load` at start (planned; today
+  only the tests load the files in `internal/i18n/testdata/`).
 - The folder holds `*.xlf` files only, at most one per language. The file name is the language tag of
   [BCP 47](https://www.rfc-editor.org/info/bcp47) ([RFC 5646](https://www.rfc-editor.org/rfc/rfc5646)) in lower case,
   the same as `trgLang`.
@@ -95,8 +97,8 @@ plural key, and a target file translates both or neither.
 
 | Order | Source | Applies to |
 |---|---|---|
-| 1 | the language a user chose | every page after the login, on both web UIs ([open decision 1](#open-decisions)) |
-| 2 | the browser header `Accept-Language` | the login page, the setup wizard, and a user who chose nothing |
+| 1 | the field `language` of the user record ([a user's choice](#a-users-choice)) | every page after the login, on both web UIs |
+| 2 | the browser header `Accept-Language` | the login page, the setup wizard, and a user whose field is `browser` |
 | 3 | English | no header, no known language in it, or a broken header |
 
 `Match` reads the header as [RFC 9110, section 12.5.4](https://www.rfc-editor.org/rfc/rfc9110#section-12.5.4)
@@ -110,9 +112,6 @@ defines it, with the language ranges of [RFC 4647](https://www.rfc-editor.org/rf
   breaks the grammar is ignored as a whole, and the page is English. A weight is read in thousandths, with no floating
   point.
 
-`ParseTag` reads a language that a user chose: a known language or its regional form (`de`, `de-AT`), in any case.
-Anything else is refused and the page follows the header.
-
 Every page states its language:
 
 - `<html lang="en">` or `<html lang="de">`, from `Tag.String`, so that screen readers and spell checkers use the right
@@ -125,6 +124,22 @@ Every page states its language:
 
 The terminal UI takes its language from the environment of the operator and from a command line option. Issue #111
 defines it.
+
+### A user's choice
+
+The choice is kept in the user record, in the agreed state
+([decision 0067](../decisions/0067-language-choice-in-the-user-record.md)).
+
+- The field `language` holds `browser` (the default) or the tag of a known language: `en` or `de`.
+- A user sets it in the menu under the user name on either web UI ([the frame of every screen](../screens/README.md)).
+  It applies to the pages of both web UIs, on every browser where the user logs in.
+- It belongs to the user's own account, like the password: it needs no permission, and no user sets it for another
+  user. It is not a setting, so the user web UI may change it.
+- A change is a `POST` with the session of that port, one command of the agreed state, and the audit log entry
+  `user.change` with the old and the new value. The command refuses any value other than `browser` or a known tag.
+- `ParseTag` reads the stored value. A value it does not accept counts as `browser`, and the page follows the header.
+- mirror sets no cookie for the language. The only cookies are those of
+  [roles and authentication](05-roles-and-auth.md#sessions).
 
 ## What is not translated
 
@@ -174,21 +189,29 @@ Missing translations fail a test, so a pull request that adds an English text ad
 One form per language, built with the standard library (`time.Time.Format`, `strconv`) and a few lines of mirror code.
 mirror uses no locale database: the CLDR data comes with a module outside the standard library, and
 [decision 0001](../decisions/0001-go-static-binary-few-dependencies.md) keeps it out. The forms are a table in
-`internal/i18n`, one row per language (planned).
+`internal/i18n`, one row per language (planned,
+[decision 0068](../decisions/0068-each-language-is-a-row-of-code.md)).
 
 | Value | English | German | Go layout or rule |
 |---|---|---|---|
-| Date | `2026-12-18` | `2026-12-18` ([open decision 3](#open-decisions)) | `2006-01-02` |
+| Date | `2026-12-18` | the same | `2006-01-02` |
 | Time | `21:05`, 24 hours | the same | `15:04` |
 | Time in the audit log and on detail pages | `21:05:07` | the same | `15:04:05` |
-| Time zone | `UTC` after the time ([open decision 2](#open-decisions)) | the same | `time.Time.UTC` |
+| Time zone | `UTC` after the time: `2026-12-18 21:05 UTC` | the same | `time.Time.UTC` |
 | Whole number | `12,345` | `12.345` | `strconv.FormatInt`, then a group mark every three digits from 1,000 up |
 | Decimal number | `1.5` | `1,5` | the decimal mark of the language |
 | Size | `999 B`, `1.5 GB`, `15.2 GB`, `152 GB` | `1,5 GB` | powers of 1000 (`B`, `kB`, `MB`, `GB`, `TB`); one decimal digit below 100, none from 100 up; rounded half up with integers |
 | Duration | `1 day`, `3 days` | the plural key `unit.days` | a plural key per unit |
 
-- Sizes use powers of 1000, so a limit set as `"50GB"` in the config file
-  ([size values](../use/config-reference.md)) shows as `50 GB`.
+- Every time on a page is UTC, in every language. The audit log, the client messages, the APIs, and the config file
+  use UTC, so a time on a page names the same moment as the audit log entry of the same event, and a time copied into
+  a filter or a file needs no conversion. Pages need no time zone database: Windows has none, and
+  [`time/tzdata`](https://pkg.go.dev/time/tzdata) adds about 450 KB to the binary.
+- The date is `2026-12-18` in every language, the form of the audit log, the client messages, and the config file. It
+  reads the same in every country, sorts as text, and works when it is copied into a filter or a file.
+- A measured size, such as a file or the cache, uses powers of 1000. A setting of type size
+  ([types](../use/config-reference.md#types)) shows with the largest unit of the config file that divides it without
+  a rest, powers of 1000 first: `"50GB"` shows as `50 GB`, `"1GiB"` as `1 GiB`.
 - A date or time on a web page sits in a
   [`<time>` element](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-time-element) whose
   `datetime` attribute holds the full time in [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) form, the same in
@@ -207,7 +230,7 @@ there.
 
 Today the gates `ascii` and `english` refuse every byte outside ASCII and every line that looks German, in every file.
 The test file `internal/i18n/testdata/de.xlf` writes its one umlaut as a character reference. A translation file needs
-its letters, so the rule changes:
+its letters, so the rule changes (planned):
 
 - Characters outside ASCII, and text in another language, are allowed only inside `<target>` of a file
   `internal/i18n/text/<tag>.xlf` whose `trgLang` is not `en`. A `<target>` starts and ends on one line, so a gate that
@@ -215,8 +238,9 @@ its letters, so the rule changes:
 - Keys, `<source>`, element names, and the English file stay ASCII and English.
 - Invisible characters stay refused inside `<target>` too, by the gate and by `Load`.
 
-The gates, rule 8 of `AGENTS.md`, and the writing skill are maintainer files. The change lands in its own pull
-request, together with the first translation file that is not English.
+The change touches the gates, rule 8 of `AGENTS.md`, and the writing skill, which are maintainer files. It lands in its
+own pull request, together with the first translation file that is not English. Until then the rule above is planned,
+and every file stays ASCII.
 
 ## Adding a language
 
@@ -225,7 +249,7 @@ request, together with the first translation file that is not English.
    missing keys fails.
 2. Check the language against what the code supports: the plural categories `one` and `other` with the English rule,
    and text written left to right. A language with other plural categories, such as French, which uses `one` for 0
-   too, or one written right to left needs code first ([open decision 4](#open-decisions)).
+   too, or one written right to left needs code first ([decision 0068](../decisions/0068-each-language-is-a-row-of-code.md)).
 3. Add the language in `internal/i18n`: a `Tag`, its BCP 47 name, its plural rule, and its row of formats.
 4. Copy `en.xlf` to `<tag>.xlf`, add `trgLang="<tag>"`, and add a `<target>` to every unit.
 5. Add a section for the language to [the style guide](../contribute/style.md#screen-text-in-every-language).
@@ -242,18 +266,10 @@ request, together with the first translation file that is not English.
 | Lookup | `T` for plain keys, `Plural` for plural keys, English fallback per unit, errors through the report function | the template functions of `userweb` and `adminweb` |
 | Keys of the UIs | `Keys` lists every key; `Missing(lang)` lists the untranslated ones | the test of unused keys next to `internal/layers_test.go`, from the keys that `userweb`, `adminweb`, and `tui` use |
 | Key prefixes | the syntax only | the prefixes above, checked by the same test |
-| Languages | `English` and `German` are constants; `trgLang` accepts `de` only | a new language is a code change ([open decision 4](#open-decisions)) |
+| Languages | `English` and `German` are constants; `trgLang` accepts `de` only | one row per language with tag, plural rule, and formats ([decision 0068](../decisions/0068-each-language-is-a-row-of-code.md)) |
 | Plurals | `one` and `other`, the English and German rule | other categories with a new language that needs them |
-| Language choice | `Match` for the header, `ParseTag` for a chosen tag | storing the choice of a user, `lang`, `Content-Language`, and `Vary` on every page |
+| Language choice | `Match` for the header, `ParseTag` for a chosen tag | the field `language` of the user record and its command, `lang`, `Content-Language`, and `Vary` on every page |
 | Locale names of the terminal | `ParseTag` refuses `de_DE.UTF-8` | a conversion of POSIX locale names, with the terminal UI (issue #111) |
 | Formats | none; `Plural` writes `count` as plain digits, `12345` | the table of formats above, and `count` with the group mark of the language |
 | Gates | refuse German text and non-ASCII characters everywhere | the exception above |
 
-## Open decisions
-
-| Decision | Options | Trade-off | Recommendation |
-|---|---|---|---|
-| 1. Where the choice of a user is kept | (a) a field of the user record, with the values `browser` (default), `en`, `de`; (b) a cookie of the browser; (c) both | (a) follows the person to every browser and to both web UIs, and is one more field of agreed state that changes by a command with an audit log entry. (b) works before the login and needs no command, but holds only on one browser, and a cookie of one port reaches the other port of the same host ([roles and authentication](05-roles-and-auth.md#sessions)). (c) has both costs. | (a). Before the login the header decides. A user changes the field like their own password, with no permission of its own. |
-| 2. The time zone of a page | (a) UTC everywhere, marked `UTC`; (b) the zone of the host; (c) a zone that each user chooses | (a) matches the client messages, the audit log, and the config file, and needs no time zone database. (b) differs between the nodes of a cluster. (c) needs the IANA database: Windows has none, and [`time/tzdata`](https://pkg.go.dev/time/tzdata) adds about 450 KB to the binary. | (a) |
-| 3. The date form in German | (a) `2026-12-18` in every language; (b) `18.12.2026` in German | (a) is the form of the client messages, the audit log, and the config file, so a date copied from a page works in a filter or a file, and it sorts as text. (b) is the form many German readers expect in software. | (a) |
-| 4. Languages in code | (a) a short table in `internal/i18n`: tag, plural rule, formats; (b) languages taken from the files alone | (a) costs a few lines of code per language. (b) needs the plural rules and formats of every language as data, which is the CLDR module that decision 0001 keeps out. The consequence in [decision 0028](../decisions/0028-web-ui-languages.md) "A new language is one new file and no code change" does not hold for either: a language needs its plural rule. | (a), and a decision record that corrects that consequence |
