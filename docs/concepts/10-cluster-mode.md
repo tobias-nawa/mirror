@@ -36,7 +36,7 @@ this page hold there too. The terminal UI page is in [`docs/screens/tui-cluster.
 | join code | A one-time secret that lets one new machine join. A person issues it; it works for 15 minutes. |
 | cluster port | Port 10477, between nodes only. Closed until an operator opens it ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)). |
 | cluster version | A number in the agreed state that says which command kinds, messages, and formats the nodes may use ([decision 0059](../decisions/0059-cluster-version-raised-by-a-person.md)). |
-| drain | Taking a node out of service before a stop: not ready first, then leadership and vote handed over, then listeners closed, then running transfers finished. |
+| drain | Taking a node out of service and stopping it: not ready first, then leadership and vote handed over, then listeners closed, then running transfers finished, then the process exits. |
 | failover address | One IP address that the cluster moves to a node that may serve. Linux only, off by default ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)). |
 
 ## Kinds and number of nodes
@@ -290,8 +290,8 @@ or the [failover address](#the-failover-address) on Linux. mirror has no load ba
 
 ## Drain
 
-`mirror drain [<node>]` takes this node, or the named one, out of service before a stop. A stop by the service
-manager runs steps 1 to 6 without the question of step 3 and then exits.
+`mirror drain [--force]` takes this node out of service and stops it, on the host of the node. A stop by the service
+manager runs the same steps without the question of step 3. The audit log entry is `node.drain`.
 
 | Step | What happens |
 |---|---|
@@ -301,13 +301,14 @@ manager runs steps 1 to 6 without the question of step 3 and then exits.
 | 4 | mirror waits `drain.notice`, the time a load balancer needs to notice. |
 | 5 | The repository and user listeners close, then the idle connections ([`http.Server.Shutdown`](https://pkg.go.dev/net/http#Server.Shutdown)). |
 | 6 | Running transfers finish, for at most `drain.timeout`. |
-| 7 | The command prints `safe to stop`. The process keeps running until the service manager stops it. |
+| 7 | The process exits. The next start serves again. |
 
-- `mirror drain --end` serves again, and a start serves without it. A vote does not move back by itself; the node gets
-  a kind by the table after `cluster.promote_after`.
-- A drain is refused when a stop of the node would leave the voting nodes that are left and reachable without a
-  majority, unless `--force` is given.
+- A vote does not move back by itself; after the next start the node gets a kind by the table after
+  `cluster.promote_after`.
+- A drain is refused when the stop would leave the voting nodes that are left and reachable without a majority,
+  unless `--force` is given.
 - On a single node the command asks first, because a drain there stops every client.
+- The terminal UI has no key for it: the drain stops the process that the terminal UI talks to.
 - An upgrade is a drain on one node at a time.
 
 ## Removing a node
@@ -377,7 +378,7 @@ What a recovery can cost:
 | Web UIs, adapters, the terminal UI | no |
 
 Order: serve-only nodes, standbys, followers one at a time, the leader last after a transfer. On each node:
-`mirror drain`, stop, install with `mirror update` (issue #105), start, migrate, catch up. The next node starts only
+`mirror drain`, install with `mirror update` (issue #105), start, migrate, catch up. The next node starts only
 after the last one answers 200 on `/readyz`. `mirror cluster status` exits 0 only when every node is ready, so a
 script can wait on it. Then `mirror cluster finish-upgrade`.
 
@@ -480,13 +481,14 @@ local socket. No token can acknowledge it, and nobody acknowledges the alert of 
 
 Every command reaches the running mirror through the local socket
 ([decision 0034](../decisions/0034-local-socket-for-commands.md)) and writes an audit log entry when it changes
-something; the kinds of these entries start with `cluster.`. The exit codes are those of
-[configuration](07-configuration.md#commands), and code 4 says that the state needs a person (issue #111). Every
+something; the kinds of these entries start with `cluster.`, and a drain writes `node.drain`. The exit codes are
+those of [configuration](07-configuration.md#commands); code 4 says that the state needs a person, and code 5 that
+mirror is not running (issue #111). Every
 action of the terminal UI is also a command ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)).
 
 | Command | Does | Refused when |
 |---|---|---|
-| `mirror cluster status [--detail] [--json]` | Nodes with kind, state, release, last contact, and how far behind; how many nodes the cluster can lose; open alerts. `--detail` adds terms, voting, and the confirmation of each node. Exit 0 when every node is ready, 4 when a node is not ready or a cluster alert is open. | mirror is not running |
+| `mirror cluster status [--detail] [--json]` | Nodes with kind, state, release, last contact, and how far behind; how many nodes the cluster can lose; open alerts. `--detail` adds terms, voting, and the confirmation of each node. Exit 0 when every node is ready, 4 when a node is not ready or a cluster alert is open, 5 when mirror is not running. | |
 | `mirror cluster port open <address> [--port <n>]` | Opens the cluster port without a restart. | the address is not on the host, or the port is in use |
 | `mirror cluster port close` | Closes it. | the node has other nodes in its cluster |
 | `mirror cluster add [--serve-only] [--output <file>]` | Writes a join code, once, to a new file with mode 0600 or to stdout. | the cluster port is closed, the file exists, or the node has no fresh confirmation |
@@ -496,7 +498,7 @@ action of the terminal UI is also a command ([decision 0035](../decisions/0035-t
 | `mirror cluster finish-upgrade` | Raises the cluster version, after confirmation. | a node runs a release that cannot run with the new version |
 | `mirror cluster recover [--plan]` | The [recovery](#recovery-after-a-lost-majority); `--plan` only prints what the node holds. | the node is part of a majority |
 | `mirror cluster lb-config [--json]` | Prints what a load balancer needs for the cluster. | |
-| `mirror drain [<node>] [--end] [--force]` | The [drain](#drain); `--end` serves again. | a stop would leave the voting nodes without a majority, without `--force` |
+| `mirror drain [--force]` | The [drain](#drain) of this node; the process stops at the end. | the stop would leave the voting nodes without a majority, without `--force` |
 | `mirror failover-address enable <address>`, `disable` | Writes the file of the helper and enables or disables its unit. As root. | not Linux; the address is not in the subnet of an interface |
 
 ## Settings

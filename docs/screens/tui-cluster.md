@@ -1,24 +1,25 @@
 # Terminal UI: cluster page
 
 The cluster page of the terminal UI, page 2 ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). It
-shows the nodes, how many the cluster can lose, and where a change is in force, and it adds, drains, and removes
-nodes. The rules behind it are in [cluster mode](../concepts/10-cluster-mode.md). Planned: no code exists yet.
+shows the nodes, how many the cluster can lose, and where a change is in force, and it adds and removes nodes. The
+rules behind it are in [cluster mode](../concepts/10-cluster-mode.md). Planned: no code exists yet.
 
 | Key | Action | Command |
 |---|---|---|
 | `a` | add node: write a join code to a file | `mirror cluster add --output <file>` |
 | `r` | remove the selected node, after the name is typed | `mirror cluster remove <node>` |
 | `v` | give the vote of the selected failed voting node to a standby, after the name is typed; shown only then | `mirror cluster replace <node>` |
-| `d` | drain the selected node; on a drained node, serve again | `mirror drain <node>`, `mirror drain <node> --end` |
 | `p` | open the cluster port; shown only while it is closed | `mirror cluster port open <address>` |
 | `i` | detail view: voting, term, confirmation age per node | `mirror cluster status --detail` |
-| up, down | select a node | |
+| up, down, left, right | select a node | |
 | `esc` | close a view | |
 
 - The frame, the signs, and the colors are those of every page of the terminal UI (issue #111). A sign stands in
   column 2 only next to a row that is wrong: `x` for an error, `!` for a warning. Color is never the only signal.
 - The selected node row is drawn inverse. Every node is a row of this page, so the footer shows the action keys in
-  place of the node list.
+  place of the node list, and the arrow keys select the node.
+- A drain has no key: it stops the process that the terminal UI talks to. It is the command `mirror drain` on the
+  host of the node.
 - A node row shows the name, the kind, the state, and the release. A node that has not applied every change shows
   how many it lacks in place of the release.
 - Screen text exists in English and German ([decision 0028](../decisions/0028-web-ui-languages.md)); this page shows
@@ -55,7 +56,7 @@ nodes. The rules behind it are in [cluster mode](../concepts/10-cluster-mode.md)
    mirror-2   follower              ready                 0.6.0
    mirror-3   follower              ready                 0.6.0
  ------------------------------------------------------------------------------
- a add   r remove   d drain   i detail               1-5 page   ? help   q quit
+ a add   r remove   i detail                         1-5 page   ? help   q quit
 ```
 
 ## Three nodes, one cut off
@@ -63,9 +64,9 @@ nodes. The rules behind it are in [cluster mode](../concepts/10-cluster-mode.md)
 Three seconds after mirror-3 lost contact, while a change waits for it.
 
 ```text
- mirror   1 Status  2 Cluster  3 Updates  4 Database  5 Certs      ! can lose 0
+ mirror   1 Status  2 Cluster  3 Updates  4 Database  5 Certs   x 1 unreachable
  ------------------------------------------------------------------------------
- Cluster  mirror.example.com                                       ! can lose 0
+ Cluster  mirror.example.com                                    x 1 unreachable
  ! can lose   0 nodes
    port       192.0.2.11            10477
  ! changes    1043                  in force on 2 of 3
@@ -76,7 +77,7 @@ Three seconds after mirror-3 lost contact, while a change waits for it.
    mirror-2   follower              ready                 0.6.0
  x mirror-3   follower              no contact 3 s        1 behind
  ------------------------------------------------------------------------------
- a add   r remove   d drain   i detail               1-5 page   ? help   q quit
+ a add   r remove   i detail                         1-5 page   ? help   q quit
 ```
 
 ## Add node
