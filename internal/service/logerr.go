@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/upstream"
 )
 
 // logText removes CR and LF from a value that came with a request or from an upstream, so it cannot start a line
@@ -30,6 +31,21 @@ func authFailure(err error) string {
 		return "database unavailable"
 	}
 	return "unknown"
+}
+
+// msgUnknownLength is the message to the client and the log line of a response that the upstream client refused
+// because its end cannot be told from a cut connection (upstream.ErrUnknownLength).
+const msgUnknownLength = "upstream response has no length and is not chunked"
+
+// logUpstreamRefusal logs a refusal of the upstream client that the operator has to act on, on a line of its own
+// with a fixed text and no upstream text, and reports whether err was one. The operator then knows that the upstream,
+// or a proxy in front of it, answers in a way mirror does not accept.
+func (r *request) logUpstreamRefusal(err error) bool {
+	if !errors.Is(err, upstream.ErrUnknownLength) {
+		return false
+	}
+	r.c.logger.Warn(msgUnknownLength, "mirror", r.m.name)
+	return true
 }
 
 // logErr is the text of err for the log, without CR and LF. The URL of a *url.Error loses its query, its

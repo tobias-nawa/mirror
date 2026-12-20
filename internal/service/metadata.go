@@ -25,8 +25,10 @@ func (r *request) fetchMetadata(ctx context.Context) (ecosystem.Metadata, ecosys
 	defer cancel()
 	md, err := r.a.Metadata(mctx, r.fetcher(), r.req)
 	if err != nil {
-		r.c.logger.Info("the metadata cannot be read", "mirror", r.m.name, "package", logText(r.req.Package),
-			"error", logErr(err))
+		if !r.logUpstreamRefusal(err) {
+			r.c.logger.Info("the metadata cannot be read", "mirror", r.m.name, "package", logText(r.req.Package),
+				"error", logErr(err))
+		}
 		return ecosystem.Metadata{}, refuseError(r.req, err, ecosystem.CodeUpstreamUnavailable), false
 	}
 	return md, ecosystem.Answer{}, true
