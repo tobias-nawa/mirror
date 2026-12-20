@@ -95,7 +95,7 @@ func (l *Log) Query(ctx context.Context, f Filter, c Cursor, size int) (Page, er
 		return Page{}, fmt.Errorf("read the audit log: a page has 1 to %d entries, not %d", store.MaxAuditPage, size)
 	}
 	page := store.AuditPage{Before: c.Before, After: c.After, Oldest: c.After > 0, Limit: min(size+1, store.MaxAuditPage)}
-	rows, err := l.st.AuditEntries(ctx, sf, page)
+	rows, err := l.entries(ctx, sf, page)
 	if err != nil {
 		return Page{}, err
 	}
@@ -135,7 +135,7 @@ func (l *Log) more(ctx context.Context, sf store.AuditFilter, page store.AuditPa
 	} else {
 		next.Before = rows[len(rows)-1].ID
 	}
-	after, err := l.st.AuditEntries(ctx, sf, next)
+	after, err := l.entries(ctx, sf, next)
 	if err != nil {
 		return false, err
 	}

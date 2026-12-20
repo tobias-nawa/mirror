@@ -5,6 +5,7 @@ package audit
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -94,35 +95,25 @@ func (c pageCase) check(t *testing.T, l *Log) {
 	}
 }
 
-// TestQueryFullPageReadFails ends the context of a query of a full page at each step. The read past the page is its
-// last step: a query whose context ended there must fail, never return the page without knowing whether more
-// follow. The reading of 1000 rows checks the context too often for a sweep from 0, so a search finds the first
-// count of checks with which the query succeeds; one check fewer ends the context in the read past the page.
+// TestQueryFullPageReadFails makes the second read of a query of a full page fail, the read past the page that
+// tells whether more follow. The query fails with that error, never returns the page without knowing.
 func TestQueryFullPageReadFails(t *testing.T) {
 	l := newLog(t)
 	appendEntries(t, l, store.MaxAuditPage+2, serve)
-	query := func(n int) (Page, error) {
-		return l.Query(newFaultCtx(n), Filter{}, Cursor{After: 1}, store.MaxAuditPage)
-	}
-	lo, hi := 0, 1<<16
-	if _, err := query(hi); err != nil {
-		t.Fatalf("the query fails with a context that ends late: %v", err)
-	}
-	for lo < hi {
-		if mid := (lo + hi) / 2; func() bool { _, err := query(mid); return err == nil }() {
-			hi = mid
-		} else {
-			lo = mid + 1
+	errRead := errors.New("the second read failed")
+	reads := 0
+	l.entries = func(ctx context.Context, f store.AuditFilter, p store.AuditPage) ([]store.AuditEntry, error) {
+		reads++
+		if reads == 2 {
+			return nil, errRead
 		}
+		return l.st.AuditEntries(ctx, f, p)
 	}
-	// More entries follow, so every page that the query returns says so. A swallowed error of the read past the page
-	// returns the page at the first count that ends the context in that read, with More false.
-	p, err := query(lo)
-	if err != nil || !p.More || len(p.Entries) != store.MaxAuditPage {
-		t.Errorf("the query with %d checks: %d entries, more %v, %v; want a full page with more", lo,
-			len(p.Entries), p.More, err)
-	}
-	if _, err := query(lo - 1); err == nil {
-		t.Errorf("the query succeeded with a context that ended at check %d", lo-1)
+	for _, c := range []Cursor{{}, {After: 1}} {
+		reads = 0
+		if _, err := l.Query(context.Background(), Filter{}, c, store.MaxAuditPage); !errors.Is(err, errRead) ||
+			reads != 2 {
+			t.Errorf("cursor %+v: %v after %d reads, want the error of the second read", c, err, reads)
+		}
 	}
 }
