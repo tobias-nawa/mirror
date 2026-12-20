@@ -161,8 +161,7 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 	}
 	if endUnknown(req, resp) {
 		_ = resp.Body.Close()
-		return nil, refused("the upstream response has no length and is not chunked, so a cut connection would " +
-			"look like its end")
+		return nil, &RefusedError{Reason: ErrUnknownLength.Error(), cause: ErrUnknownLength}
 	}
 	if resp.ContentLength > c.maxBytes {
 		_ = resp.Body.Close()

@@ -4,19 +4,30 @@
 package upstream
 
 import (
+	"errors"
 	"fmt"
 	"io"
 )
+
+// ErrUnknownLength means the upstream answered with a success whose body has no length and is not chunked. Do
+// refuses such a response with a *RefusedError that wraps it, so a caller can name the cause to the operator.
+var ErrUnknownLength = errors.New("the upstream response has no length and is not chunked, " +
+	"so a cut connection would look like its end")
 
 // RefusedError is returned when the client refuses a request, a redirect, or a connection because a rule of the
 // upstream client forbids it. A refusal is not retried.
 type RefusedError struct {
 	Reason string
+	// cause is a sentinel error of this package that names the rule, or nil.
+	cause error
 }
 
 func (e *RefusedError) Error() string {
 	return "upstream request refused: " + e.Reason
 }
+
+// Unwrap returns the sentinel error that names the rule, such as ErrUnknownLength, or nil.
+func (e *RefusedError) Unwrap() error { return e.cause }
 
 func refused(format string, args ...any) error {
 	return &RefusedError{Reason: fmt.Sprintf(format, args...)}

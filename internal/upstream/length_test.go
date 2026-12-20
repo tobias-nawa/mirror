@@ -6,25 +6,24 @@ package upstream
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 )
 
-// cutHandler answers with status, header, and the head of a body, and then closes the TCP connection without TLS
-// close_notify, at a record boundary.
-func cutHandler(t *testing.T, status int, header, head string) http.HandlerFunc {
+// cutHandler answers with the status line, header, and the head of a body, and then closes the TCP connection
+// without TLS close_notify, at a record boundary.
+func cutHandler(t *testing.T, statusLine, header, head string) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		conn, rw, err := http.NewResponseController(w).Hijack()
 		if err != nil {
 			t.Error(err)
 			return
 		}
-		_, _ = fmt.Fprintf(rw, "HTTP/1.1 %d %s\r\n%sConnection: close\r\n\r\n%s", status, http.StatusText(status),
-			header, head)
+		_, _ = fmt.Fprintf(rw, "%s\r\n%sConnection: close\r\n\r\n%s", statusLine, header, head)
 		if err := rw.Flush(); err != nil {
 			t.Error(err)
 		}
@@ -34,30 +33,28 @@ func cutHandler(t *testing.T, status int, header, head string) http.HandlerFunc 
 }
 
 // TestUnknownLength refuses a success whose end is only the close of the connection: a cut at a record boundary
-// reads as a clean end (issue #204). An answer with a length or with chunked coding reports the cut.
+// reads as a clean end (issue #204). An answer with a length or with chunked coding reports the cut. HTTP/1.0 has no
+// chunked coding, so net/http ignores the header there (https://www.rfc-editor.org/rfc/rfc9112#section-6.1).
 func TestUnknownLength(t *testing.T) {
+	const head = "the head of a longer body"
+	chunk := fmt.Sprintf("%x\r\n%s\r\n", len(head), head) // one whole chunk and no last chunk
+	const chunked = "Transfer-Encoding: chunked\r\n"
 	cases := []struct {
-		name    string
-		status  int
-		header  string
-		method  string
-		refused bool
+		name, statusLine, header, head, method string
+		refused, cut                           bool
 	}{
-		{"200 without a length", http.StatusOK, "", http.MethodGet, true},
-		{"206 without a length", http.StatusPartialContent, "", http.MethodGet, true},
-		{"200 with a length", http.StatusOK, "Content-Length: 1000\r\n", http.MethodGet, false},
-		{"200 chunked", http.StatusOK, "Transfer-Encoding: chunked\r\n", http.MethodGet, false},
-		{"404 without a length", http.StatusNotFound, "", http.MethodGet, false},
-		{"HEAD without a length", http.StatusOK, "", http.MethodHead, false},
+		{"200 without a length", "HTTP/1.1 200 OK", "", head, http.MethodGet, true, false},
+		{"206 without a length", "HTTP/1.1 206 Partial Content", "", head, http.MethodGet, true, false},
+		{"HTTP/1.0 200 chunked", "HTTP/1.0 200 OK", chunked, chunk, http.MethodGet, true, false},
+		{"200 with a length", "HTTP/1.1 200 OK", "Content-Length: 1000\r\n", head, http.MethodGet, false, true},
+		{"200 chunked", "HTTP/1.1 200 OK", chunked, chunk, http.MethodGet, false, true},
+		{"204 without a length", "HTTP/1.1 204 No Content", "", "", http.MethodGet, false, false},
+		{"404 without a length", "HTTP/1.1 404 Not Found", "", head, http.MethodGet, false, false},
+		{"HEAD without a length", "HTTP/1.1 200 OK", "", "", http.MethodHead, false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			head := "the head of a longer body"
-			if strings.HasPrefix(tc.header, "Transfer-Encoding") {
-				// One whole chunk and no last chunk.
-				head = fmt.Sprintf("%x\r\n%s\r\n", len(head), head)
-			}
-			srv := httptest.NewTLSServer(cutHandler(t, tc.status, tc.header, head))
+			srv := httptest.NewTLSServer(cutHandler(t, tc.statusLine, tc.header, tc.head))
 			defer srv.Close()
 			c := mustClient(t, testOptions(targetFor(t, srv, "127.0.0.1")), hooks{classify: loopbackAs(classPrivate)})
 			req, err := http.NewRequestWithContext(context.Background(), tc.method, srv.URL, nil)
@@ -66,8 +63,8 @@ func TestUnknownLength(t *testing.T) {
 			}
 			resp, err := c.Do(req)
 			if tc.refused {
-				if !isRefused(err) {
-					t.Fatalf("Do = %v, want a refusal", err)
+				if !isRefused(err) || !errors.Is(err, ErrUnknownLength) {
+					t.Fatalf("Do = %v, want a refusal for the unknown length", err)
 				}
 				return
 			}
@@ -75,9 +72,8 @@ func TestUnknownLength(t *testing.T) {
 				t.Fatalf("Do = %v", err)
 			}
 			defer resp.Body.Close()
-			_, err = io.ReadAll(resp.Body)
-			if tc.status == http.StatusOK && tc.method == http.MethodGet && err == nil {
-				t.Error("a cut body with a length or chunked coding reads as complete")
+			if _, err = io.ReadAll(resp.Body); tc.cut != (err != nil) {
+				t.Errorf("reading the body = %v, want an error: %v", err, tc.cut)
 			}
 		})
 	}
