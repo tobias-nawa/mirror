@@ -127,6 +127,8 @@ func fetchError(err error) error {
 	case errors.As(err, &tooLarge):
 		return &ecosystem.Error{Code: ecosystem.CodeSizeLimit,
 			Msg: fmt.Sprintf("the upstream answer is larger than %d bytes", tooLarge.Limit), Err: err}
+	case errors.Is(err, upstream.ErrUnknownLength):
+		return &ecosystem.Error{Code: ecosystem.CodeUpstreamUnavailable, Msg: msgUnknownLength, Err: err}
 	case errors.Is(err, context.DeadlineExceeded):
 		return &ecosystem.Error{Code: ecosystem.CodeUpstreamUnavailable,
 			Msg: "the upstream did not answer in time", Err: err}
