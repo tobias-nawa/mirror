@@ -263,7 +263,7 @@ func TestSessionCounts(t *testing.T) {
 	other := createUser(t, s, localUser("bob", "reader"))
 	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 	for i, until := range []time.Time{now.Add(time.Hour), now.Add(2 * time.Hour), now} {
-		if _, err := s.db.Exec("INSERT INTO sessions VALUES (x'"+strings.Repeat(fmt.Sprintf("%02x", i+1), 32)+
+		if _, err := s.db.writable.Exec("INSERT INTO sessions VALUES (x'"+strings.Repeat(fmt.Sprintf("%02x", i+1), 32)+
 			"', ?, 'user', ?, ?)", id, micros(now.Add(-time.Hour)), micros(until)); err != nil {
 			t.Fatal(err)
 		}
