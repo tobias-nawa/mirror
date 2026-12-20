@@ -27,16 +27,21 @@ const (
 	KindTokenCreate      = "token.create"
 	KindTokenRotate      = "token.rotate"
 	KindTokenRevoke      = "token.revoke"
+	KindLogin            = "login"
+	KindLoginFail        = "login.fail"
+	KindLogout           = "logout"
+	KindSessionEnd       = "session.end"
 )
 
 // RecordKinds returns every kind that the Manager writes.
 func RecordKinds() []string {
 	return []string{KindUserCreate, KindUserChange, KindUserDisable, KindUserEnable, KindUserSignInChange,
-		KindTokenCreate, KindTokenRotate, KindTokenRevoke}
+		KindTokenCreate, KindTokenRotate, KindTokenRevoke, KindLogin, KindLoginFail, KindLogout, KindSessionEnd}
 }
 
-// Record is the audit log entry of one write of the Manager. It holds no secret: a password, a password hash, and
-// a token secret never reach it, and a token is named by its id.
+// Record is the audit log entry of one write of the Manager, or of a login that failed. It holds no secret: a
+// password, a password hash, a token secret, and a session id never reach it; a token is named by its id and a
+// session by its reference.
 type Record struct {
 	Time time.Time
 	Kind string
@@ -59,10 +64,11 @@ type Note struct {
 }
 
 // Auditor writes the audit log entry of a write of the Manager in the transaction of the write, so the two commit
-// together (decision 0027). An error undoes the write. The core gives the Manager its Auditor, because only the core
-// and the apply function write the audit log.
+// together (decision 0027): w comes from store.Agreed.AuditLog. An entry that records no change, such as a failed
+// login, has a transaction of its own from store.WriteAudit. An error undoes the write. The core gives the Manager
+// its Auditor, because only the core and the apply function write the audit log.
 type Auditor interface {
-	Record(ctx context.Context, a *store.Agreed, r Record) error
+	Record(ctx context.Context, w *store.AuditWriter, r Record) error
 }
 
 // Origin is where the call of an actor came from, for the audit log entries of its changes.
@@ -94,7 +100,14 @@ func (a Actor) Origin() Origin {
 // record writes the entry of kind by by in the transaction of a.
 func (m *Manager) record(ctx context.Context, a *store.Agreed, by Actor, kind string, changes []Change,
 	notes ...Note) error {
-	return m.audit.Record(ctx, a, Record{Time: m.now(), Kind: kind, Actor: by, Changes: changes, Notes: notes})
+	return m.audit.Record(ctx, a.AuditLog(), Record{Time: m.now(), Kind: kind, Actor: by, Changes: changes,
+		Notes: notes})
+}
+
+// recordAlone writes the entry of kind by by in a transaction of its own: the entry records no change.
+func (m *Manager) recordAlone(ctx context.Context, by Actor, kind string, notes ...Note) error {
+	r := Record{Time: m.now(), Kind: kind, Actor: by, Notes: notes}
+	return m.st.WriteAudit(ctx, func(w *store.AuditWriter) error { return m.audit.Record(ctx, w, r) })
 }
 
 // userRef names user id as an actor column does, user:<id>, so the audit view resolves it like an actor.

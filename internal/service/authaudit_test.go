@@ -213,12 +213,12 @@ type failSecond struct {
 
 var errSecond = errors.New("the second entry cannot be written")
 
-func (f *failSecond) Record(ctx context.Context, a *store.Agreed, r auth.Record) error {
+func (f *failSecond) Record(ctx context.Context, w *store.AuditWriter, r auth.Record) error {
 	f.calls++
 	if f.calls == 2 {
 		return errSecond
 	}
-	return f.next.Record(ctx, a, r)
+	return f.next.Record(ctx, w, r)
 }
 
 // TestAuthAuditLaterEntryFails disables a user with a token: the entry user.disable goes to the audit log first, the

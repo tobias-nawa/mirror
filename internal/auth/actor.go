@@ -82,11 +82,14 @@ type Credential struct {
 }
 
 // Actor is who is calling: a logged-in person, a token, or an operator on the host through the local socket.
-// Exactly one of the three is set.
+// Exactly one of the three is set. Two more actors only name the author of an audit log entry and may do nothing:
+// the client address of a login that failed, and mirror itself, which ends a session after its time.
 type Actor struct {
 	person *Person
 	token  *Credential
 	local  string
+	client bool
+	system bool
 	// origin is where the call came from, for the audit log; set with From.
 	origin Origin
 }
@@ -97,13 +100,25 @@ func PersonActor(p Person) Actor { return Actor{person: &p} }
 // LocalActor is an operator on the host, named by the operating system user of the local socket (decision 0034).
 func LocalActor(osUser string) Actor { return Actor{local: osUser} }
 
+// clientActor is the client at the address of o, which sent a login that failed.
+func clientActor(o Origin) Actor { return Actor{client: true}.From(o) }
+
+// SystemActor is mirror itself, which ends a session after its time, with the origin of the request that found the
+// session over, or none for a sweep. It may do nothing: Allow refuses it every scope.
+func SystemActor(o Origin) Actor { return Actor{system: true}.From(o) }
+
 // tokenActor is a token that Authenticate checked.
 func tokenActor(c Credential) Actor { return Actor{token: &c} }
 
 // Name names the actor in actor columns and the audit log by a stable id: user:<user id>, token:<token id>, or
-// local:<operating system user>. The audit view resolves the ids to names.
+// local:<operating system user>; a failed login is address:<client address>, and mirror itself is system. The audit
+// view resolves the ids to names.
 func (a Actor) Name() string {
 	switch {
+	case a.client && a.origin.Address.IsValid():
+		return "address:" + a.origin.Address.Unmap().WithZone("").String()
+	case a.system:
+		return "system"
 	case a.person != nil:
 		return "user:" + strconv.FormatInt(a.person.ID, 10)
 	case a.token != nil:
@@ -135,6 +150,9 @@ func (a Actor) Token() (Credential, bool) {
 
 // IsLocal reports whether the actor is an operator on the host.
 func (a Actor) IsLocal() bool { return a.local != "" }
+
+// IsSystem reports whether the actor is mirror itself.
+func (a Actor) IsSystem() bool { return a.system }
 
 // Allow answers whether actor a may use scope s on the mirror named mirror; mirror is empty for an action that is
 // not about one mirror. It returns nil, or an error that wraps ErrForbidden.

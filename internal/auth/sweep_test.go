@@ -73,7 +73,7 @@ func TestUserWritesAtomic(t *testing.T) {
 	})
 	f.m.params.Time = 2
 	sweep(t, "Login with a rehash", func(ctx context.Context) error {
-		_, err := f.m.Login(ctx, Origin{Port: UserPort}, "dev", strongPassword)
+		_, _, err := f.m.Login(ctx, Origin{Port: UserPort, Address: testAddr}, "dev", strongPassword)
 		return err
 	})
 	sweep(t, "SetRole", func(ctx context.Context) error { return f.m.SetRole(ctx, f.root, dev.ID, Reader) })
@@ -105,10 +105,10 @@ func TestBreakGlassWritesAtomic(t *testing.T) {
 		secret, err = f.m.RotateBreakGlass(ctx, f.root)
 		return err
 	})
-	if _, err := f.m.Login(f.ctx, Origin{Port: AdminPort}, breakGlassName, secret.Reveal()); err != nil {
+	if _, err := f.login(AdminPort, breakGlassName, secret.Reveal()); err != nil {
 		t.Errorf("login with the new secret: %v", err)
 	}
-	if _, err := f.m.Login(f.ctx, Origin{Port: AdminPort}, breakGlassName, first.Reveal()); err == nil {
+	if _, err := f.login(AdminPort, breakGlassName, first.Reveal()); err == nil {
 		t.Error("login with the secret before the rotation")
 	}
 }

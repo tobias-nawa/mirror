@@ -35,7 +35,7 @@ type NewUser struct {
 // the host, who also creates the first admin. The user changes the password at the next login, because someone else
 // picked it; only the first admin, made before any admin exists, keeps the password it was created with.
 //
-// TODO(#27): the setup wizard with the setup code.
+// TODO(#31): the setup wizard with the setup code.
 func (m *Manager) CreateUser(ctx context.Context, by Actor, u NewUser) (int64, error) {
 	if err := Allow(by, UsersWrite, ""); err != nil {
 		return 0, err
@@ -103,7 +103,7 @@ func (m *Manager) ResetPassword(ctx context.Context, by Actor, id int64, passwor
 	if err != nil {
 		return err
 	}
-	return m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
+	err = m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
 		if err := a.SetPasswordHash(ctx, id, store.PasswordHash(hash), true); err != nil {
 			return err
 		}
@@ -115,6 +115,12 @@ func (m *Manager) ResetPassword(ctx context.Context, by Actor, id int64, passwor
 			Note{Name: "password", Value: "reset"}, Note{Name: "must_change_password", Value: "true"},
 			sessionsNote(n))...)
 	})
+	if err != nil {
+		return err
+	}
+	// The new password starts without the failures of the old one, also when they disabled it.
+	m.waits.reset(accountKey(id))
+	return nil
 }
 
 // CreateBreakGlass creates the break-glass admin and returns its secret, which is shown once. It needs auth.write.
@@ -172,6 +178,7 @@ func (m *Manager) RotateBreakGlass(ctx context.Context, by Actor) (Secret, error
 	if err != nil {
 		return Secret{}, err
 	}
+	m.waits.reset(accountKey(u.ID))
 	return secret, nil
 }
 
