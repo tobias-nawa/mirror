@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -128,17 +129,33 @@ func (a *Agreed) RevokeToken(ctx context.Context, id string, at time.Time) error
 	return nil
 }
 
-// RevokeTokensOf revokes every token of user owner that is not revoked yet. A token created after at, such as by a
-// clock that ran ahead, counts as revoked at its creation, as in RevokeToken.
-func (a *Agreed) RevokeTokensOf(ctx context.Context, owner int64, at time.Time) error {
+// RevokeTokensOf revokes every token of user owner that is not revoked yet and returns their ids in order, so the
+// caller can write an audit log entry for each. A token created after at, such as by a clock that ran ahead, counts
+// as revoked at its creation, as in RevokeToken.
+func (a *Agreed) RevokeTokensOf(ctx context.Context, owner int64, at time.Time) ([]string, error) {
 	if err := checkTime(fmt.Sprintf("the tokens of user %d: the revocation", owner), at); err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := a.tx.ExecContext(ctx, `UPDATE tokens SET revoked_at = MAX(?, created_at)
-		WHERE owner_id = ? AND revoked_at IS NULL`, micros(at), owner); err != nil {
-		return fmt.Errorf("revoke the tokens of user %d: %w", owner, err)
+	rows, err := a.tx.QueryContext(ctx, `UPDATE tokens SET revoked_at = MAX(?, created_at)
+		WHERE owner_id = ? AND revoked_at IS NULL RETURNING id`, micros(at), owner)
+	if err != nil {
+		return nil, fmt.Errorf("revoke the tokens of user %d: %w", owner, err)
 	}
-	return nil
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("revoke the tokens of user %d: %w", owner, err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("revoke the tokens of user %d: %w", owner, err)
+	}
+	// RETURNING gives the rows in no fixed order (https://www.sqlite.org/lang_returning.html).
+	slices.Sort(ids)
+	return ids, nil
 }
 
 // MarkRotated writes the rotation of token id: its successor next, which exists already, and the end of its
@@ -176,7 +193,7 @@ func (s *Store) Token(ctx context.Context, id string) (Token, error) {
 	return readToken(ctx, s.db, id)
 }
 
-// queryer is what *sql.DB and *sql.Tx have in common for a read of several rows.
+// queryer is what the pool and *sql.Tx have in common for a read of several rows.
 type queryer interface {
 	querier
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)

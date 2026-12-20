@@ -45,7 +45,7 @@ func TestSumDBLatest(t *testing.T) {
 	}
 	for _, q := range []string{"DELETE FROM sumdb_latest", "UPDATE sumdb_latest SET size = 5",
 		"UPDATE sumdb_latest SET name = 'other', size = 99"} {
-		if _, err := s.db.ExecContext(ctx, q); err == nil {
+		if _, err := s.db.writable.ExecContext(ctx, q); err == nil {
 			t.Errorf("%s: the schema allowed it", q)
 		}
 	}
@@ -66,7 +66,7 @@ func TestSumDBLatestNotReplaced(t *testing.T) {
 		"INSERT INTO sumdb_latest (name, size, note) VALUES ('n', 5, X'6f6c64') " +
 			"ON CONFLICT (name) DO UPDATE SET size = excluded.size, note = excluded.note",
 	} {
-		if _, err := s.db.ExecContext(ctx, q); err == nil {
+		if _, err := s.db.writable.ExecContext(ctx, q); err == nil {
 			t.Errorf("%.40s: the schema allowed it", q)
 		}
 	}

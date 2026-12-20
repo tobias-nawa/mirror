@@ -34,15 +34,23 @@ type socket struct {
 // reading, so that stop never hangs.
 const stopWait = time.Second
 
-// bind opens a socket on one address. "tcp4" and "tcp6" keep the two families apart: "::" then covers IPv6 only,
-// as the config reference says.
-func bind(addr netip.Addr, port uint16) (*socket, error) {
+// listenFunc opens a TCP listener. Server.listen is listenTCP; a test sets its own to make one address fail without
+// a second process holding the port.
+type listenFunc func(ctx context.Context, network, address string) (net.Listener, error)
+
+func listenTCP(ctx context.Context, network, address string) (net.Listener, error) {
+	var lc net.ListenConfig
+	return lc.Listen(ctx, network, address)
+}
+
+// bind opens a socket on one address with listen. "tcp4" and "tcp6" keep the two families apart: "::" then covers
+// IPv6 only, as the config reference says.
+func bind(listen listenFunc, addr netip.Addr, port uint16) (*socket, error) {
 	network := "tcp4"
 	if addr.Is6() {
 		network = "tcp6"
 	}
-	var lc net.ListenConfig
-	ln, err := lc.Listen(context.Background(), network, netip.AddrPortFrom(addr, port).String())
+	ln, err := listen(context.Background(), network, netip.AddrPortFrom(addr, port).String())
 	if err != nil {
 		return nil, fmt.Errorf("listen on %s: %w", netip.AddrPortFrom(addr, port), err)
 	}

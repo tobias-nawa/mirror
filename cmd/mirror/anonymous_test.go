@@ -4,8 +4,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -182,10 +184,12 @@ func startEntries(t *testing.T, log *audit.Log) map[string]audit.Entry {
 	return named
 }
 
-// auditEveryOpener runs auditOpeners with everyOpener and returns the settings and the entries by key.
-func auditEveryOpener(t *testing.T) (*config.Settings, map[string]audit.Entry) {
+// auditEveryOpener runs auditOpeners with everyOpener and returns the settings, the entries by key, and the log.
+func auditEveryOpener(t *testing.T) (*config.Settings, map[string]audit.Entry, string) {
 	t.Helper()
 	n := openNode(t)
+	var logs bytes.Buffer
+	n.log = slog.New(slog.NewTextHandler(&logs, nil))
 	s, err := config.Load("m.toml", []byte(everyOpener))
 	if err != nil {
 		t.Fatal(err)
@@ -199,11 +203,11 @@ func auditEveryOpener(t *testing.T) (*config.Settings, map[string]audit.Entry) {
 	if err := n.auditOpeners(ctx, log); err != nil {
 		t.Fatal(err)
 	}
-	return s, startEntries(t, log)
+	return s, startEntries(t, log), logs.String()
 }
 
 func TestAuditOpenersNamesEverySetting(t *testing.T) {
-	s, named := auditEveryOpener(t)
+	s, named, _ := auditEveryOpener(t)
 	opened := s.Opened()
 	if len(named) != len(opened) || len(opened) != 14 {
 		t.Errorf("config.start entries = %d, opened settings = %d, want 14 each", len(named), len(opened))
@@ -227,7 +231,7 @@ func TestAuditOpenersNamesEverySetting(t *testing.T) {
 }
 
 func TestAuditOpenersNamesReleasesAndProxies(t *testing.T) {
-	_, named := auditEveryOpener(t)
+	_, named, _ := auditEveryOpener(t)
 	release := named["malware_releases[0]"]
 	if release.Mirror != "m" || release.Package != "undici" || release.Version != "8.14.1" ||
 		release.Reason != "a false report" || !strings.Contains(string(release.Details),
@@ -236,6 +240,39 @@ func TestAuditOpenersNamesReleasesAndProxies(t *testing.T) {
 	}
 	if d := string(named["user.tls"].Details); !strings.Contains(d, `{"name":"value","value":"\"proxy\""}`) {
 		t.Errorf("the entry of user.tls has details %s", d)
+	}
+}
+
+// TestAuditOpenersRaisesDefaultOpened checks one alert default-opened at level INFO for each opened setting, a port
+// behind a proxy included.
+func TestAuditOpenersRaisesDefaultOpened(t *testing.T) {
+	s, _, logs := auditEveryOpener(t)
+	alerts := map[string]string{}
+	for line := range strings.Lines(logs) {
+		if !strings.Contains(line, " alert="+alertDefaultOpened+" ") {
+			continue
+		}
+		_, key, _ := strings.Cut(line, " setting=")
+		key, _, _ = strings.Cut(strings.TrimSpace(key), " ")
+		alerts[key] = line
+	}
+	opened := s.Opened()
+	if len(alerts) != len(opened) {
+		t.Errorf("%d alerts for %d opened settings: %q", len(alerts), len(opened), logs)
+	}
+	for _, o := range opened {
+		line, ok := alerts[o.Key]
+		switch {
+		case !ok:
+			t.Errorf("no alert names %s", o.Key)
+		case !strings.Contains(line, "level=INFO"):
+			t.Errorf("the alert of %s is %q, want level INFO", o.Key, line)
+		case o.Mirror != "" && !strings.Contains(line, " mirror="+o.Mirror):
+			t.Errorf("the alert of %s is %q, want the mirror %s", o.Key, line, o.Mirror)
+		}
+	}
+	if _, ok := alerts["user.tls"]; !ok {
+		t.Errorf("no alert for the port behind a proxy: %q", logs)
 	}
 }
 

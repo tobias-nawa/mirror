@@ -49,26 +49,54 @@ func TestStartBindFailure(t *testing.T) {
 	}
 }
 
+// closeRecorder is a listener that records whether it was closed.
+type closeRecorder struct {
+	net.Listener
+	closed atomic.Bool
+}
+
+func (c *closeRecorder) Close() error {
+	c.closed.Store(true)
+	return c.Listener.Close()
+}
+
+// TestStartBindFailureClosesTheOthers fails the second address in the listen function, so the test needs no port
+// that another process holds or leaves free.
 func TestStartBindFailureClosesTheOthers(t *testing.T) {
-	// The second address fails, so the first one has to be closed again.
-	used, err := net.Listen("tcp6", "[::1]:0")
-	if err != nil {
-		t.Skip("no IPv6 loopback on this host")
-	}
-	defer func() { _ = used.Close() }()
-	port := uint16(used.Addr().(*net.TCPAddr).Port)
 	cfg := plainConfig()
 	cfg.Addresses = []netip.Addr{loopback, netip.IPv6Loopback()}
-	cfg.Port = port
 	s, err := New(cfg, echoHandler(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Start(); err == nil {
-		_ = s.Shutdown(context.Background())
-		t.Fatal("Start succeeded on a used IPv6 port")
+	var opened []*closeRecorder
+	s.listen = func(ctx context.Context, network, address string) (net.Listener, error) {
+		if network == "tcp6" {
+			return nil, errors.New("address already in use")
+		}
+		ln, err := listenTCP(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		r := &closeRecorder{Listener: ln}
+		opened = append(opened, r)
+		return r, nil
 	}
-	expectRefused(t, netip.AddrPortFrom(loopback, port).String())
+	err = s.Start()
+	if err == nil {
+		_ = s.Shutdown(context.Background())
+		t.Fatal("Start succeeded although the second address failed")
+	}
+	if !strings.Contains(err.Error(), "address already in use") {
+		t.Errorf("Start = %v, want the error of the second address", err)
+	}
+	if len(opened) != 1 || !opened[0].closed.Load() {
+		t.Fatalf("%d listeners opened, closed: %v; want the first one opened and closed", len(opened),
+			len(opened) == 1 && opened[0].closed.Load())
+	}
+	if got := s.Addrs(); len(got) != 0 {
+		t.Errorf("Addrs = %v after a failed start, want none", got)
+	}
 }
 
 func TestPlainHTTPWarning(t *testing.T) {

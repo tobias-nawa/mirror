@@ -23,6 +23,7 @@ var refusalStatus = map[string]int{
 	"upstream-unavailable": http.StatusBadGateway,
 	"size-limit":           http.StatusBadGateway,
 	"download-mismatch":    http.StatusBadGateway,
+	"download-invalid":     http.StatusBadGateway,
 	"no-quorum":            http.StatusServiceUnavailable,
 	"policy-unavailable":   http.StatusServiceUnavailable,
 	"feed-unavailable":     http.StatusServiceUnavailable,
