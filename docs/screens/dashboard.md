@@ -131,7 +131,7 @@ Refused, each on its own line above the form; the other selected alerts are ackn
 | From the config file | the file name after a value the file sets |
 | Status cannot be read | `! Status unavailable` and nothing else; the error of the core names the reason, as the status endpoint does with `503` |
 
-The page shows numbers of one node. What a cluster adds is issue #110.
+The page shows numbers of one node. What a cluster adds is in [cluster mode](../concepts/10-cluster-mode.md).
 
 ## Text keys
 
