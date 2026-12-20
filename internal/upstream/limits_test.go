@@ -6,6 +6,7 @@ package upstream
 import (
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -148,8 +149,8 @@ func getAfter(c *Client, rawURL string, late bool, limit time.Duration) error {
 	return err
 }
 
-// TestLimitedBodyEndsInTime ends a body before and after the limits of its request: a body that ends late fails, with
-// an error that stays.
+// TestLimitedBodyEndsInTime reads a body before and after the limits of its request, to the end and only a part of
+// it: a late read fails, with an error that stays.
 func TestLimitedBodyEndsInTime(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -163,19 +164,27 @@ func TestLimitedBodyEndsInTime(t *testing.T) {
 		{"after the time limit", context.Background(), time.Now().Add(-time.Second), context.DeadlineExceeded},
 		{"after the request ended", canceled, inAnHour(), context.Canceled},
 	}
+	const body = `{"a":1} `
+	readers := map[string]func(io.Reader) error{
+		"to the end":   func(r io.Reader) error { _, err := io.ReadAll(r); return err },
+		"io.ReadFull":  func(r io.Reader) error { _, err := io.ReadFull(r, make([]byte, 2)); return err },
+		"json.Decoder": func(r io.Reader) error { var v map[string]int; return json.NewDecoder(r).Decode(&v) },
+	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			for _, limit := range []int64{3, 10} {
-				b := newLimitedBody(tc.ctx, io.NopCloser(strings.NewReader("abc")), limit, tc.end)
-				got, err := io.ReadAll(b)
-				if string(got) != "abc" || !errors.Is(err, tc.want) || (tc.want == nil) != (err == nil) {
-					t.Fatalf("limit %d: ReadAll = %q, %v; want %v", limit, got, err, tc.want)
+		for name, read := range readers {
+			t.Run(tc.name+", "+name, func(t *testing.T) {
+				for _, limit := range []int64{int64(len(body)), 100} {
+					b := newLimitedBody(tc.ctx, io.NopCloser(strings.NewReader(body)), limit, tc.end)
+					err := read(b)
+					if !errors.Is(err, tc.want) || (tc.want == nil) != (err == nil) {
+						t.Fatalf("limit %d: read = %v, want %v", limit, err, tc.want)
+					}
+					if _, again := b.Read(make([]byte, 1)); tc.want != nil && again != err {
+						t.Errorf("limit %d: a second read = %v, want %v", limit, again, err)
+					}
 				}
-				if _, again := b.Read(make([]byte, 1)); tc.want != nil && again != err {
-					t.Errorf("limit %d: a second read = %v, want %v", limit, again, err)
-				}
-			}
-		})
+			})
+		}
 	}
 }
 

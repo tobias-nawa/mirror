@@ -151,8 +151,8 @@ func (c *Client) newTransport(headerTimeout time.Duration) *http.Transport {
 	}
 }
 
-// Do sends req and returns the response with a body that stops at the size limit with a *TooLargeError. A body that
-// ends after the whole-request limit, or after the context of req ended, fails with an error that wraps
+// Do sends req and returns the response with a body that stops at the size limit with a *TooLargeError. A read of
+// the body after the whole-request limit, or after the context of req ended, fails with an error that wraps
 // context.DeadlineExceeded or the error of the context. A refused request returns an error that wraps a
 // *RefusedError.
 func (c *Client) Do(req *http.Request) (*http.Response, error) {

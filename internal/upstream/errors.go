@@ -34,8 +34,8 @@ func (e *TooLargeError) Error() string {
 }
 
 // limitedBody stops a response body at the size limit. It reads one byte past the limit to tell a body of exactly
-// the limit from a longer one. A body that ends after the context of its request ended, or after end, the end of
-// the whole-request limit, fails instead of ending (see late).
+// the limit from a longer one. A read after the context of its request ended, or after end, the end of the
+// whole-request limit, fails and returns no bytes (see late).
 type limitedBody struct {
 	ctx   context.Context
 	rc    io.ReadCloser
@@ -54,16 +54,20 @@ func (b *limitedBody) Read(p []byte) (int, error) {
 		return 0, b.err
 	}
 	n, err := b.read(p)
-	if err == io.EOF {
-		if lateErr := b.late(); lateErr != nil {
-			b.err = lateErr
-			return n, lateErr
-		}
+	if err != nil && err != io.EOF {
+		return n, err
+	}
+	// The check runs on every read, not only at the end: a caller that stops before the end, such as a JSON decoder,
+	// would not see the error otherwise. The read returns no bytes, because io.ReadFull drops an error that comes
+	// with the bytes it asked for.
+	if lateErr := b.late(); lateErr != nil {
+		b.err = lateErr
+		return 0, lateErr
 	}
 	return n, err
 }
 
-// late returns an error when the body ends after the time limits of its request. net/http ends a request at its
+// late returns an error when the time limits of the request of the body have passed. net/http ends a request at its
 // limit by closing the connection, and crypto/tls first sends close_notify (Conn.Close in
 // https://go.dev/src/crypto/tls/conn.go). A server that takes that as the end of the request can still finish a
 // chunked body, and when the end arrives before the socket closes, net/http reports a clean end after the limit
@@ -71,7 +75,7 @@ func (b *limitedBody) Read(p []byte) (int, error) {
 // after it.
 func (b *limitedBody) late() error {
 	if err := b.ctx.Err(); err != nil {
-		return fmt.Errorf("upstream response ended after its request ended: %w", err)
+		return fmt.Errorf("upstream response ended after the context of its request ended: %w", err)
 	}
 	if time.Now().After(b.end) {
 		return fmt.Errorf("upstream response ended after the time limit of the request: %w", context.DeadlineExceeded)
