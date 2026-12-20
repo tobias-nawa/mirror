@@ -64,7 +64,7 @@ func backups(t *testing.T, dir string) []string {
 func tableExists(t *testing.T, s *Store, name string) bool {
 	t.Helper()
 	var n int
-	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = ?", name).
+	if err := s.db.writable.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = ?", name).
 		Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -124,10 +124,10 @@ func TestMigrateInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	var y string
-	if err := s.db.QueryRow("SELECT y FROM a WHERE x = 1").Scan(&y); err != nil || y != "two" {
+	if err := s.db.writable.QueryRow("SELECT y FROM a WHERE x = 1").Scan(&y); err != nil || y != "two" {
 		t.Fatalf("the migrations did not run in order: %q, %v", y, err)
 	}
-	rows, err := s.db.Query("SELECT version, sha256, mirror_version FROM schema_migrations ORDER BY version")
+	rows, err := s.db.writable.Query("SELECT version, sha256, mirror_version FROM schema_migrations ORDER BY version")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,10 +237,10 @@ func TestAppliedMigrationsWithAGap(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Only a hand-made change can make a gap: the triggers stop every delete.
-	if _, err := s.db.Exec("DELETE FROM schema_migrations WHERE version = 1"); err == nil {
+	if _, err := s.db.writable.Exec("DELETE FROM schema_migrations WHERE version = 1"); err == nil {
 		t.Fatal("an applied migration was deleted")
 	}
-	if _, err := s.db.Exec("DROP TRIGGER schema_migrations_never_deleted; " +
+	if _, err := s.db.writable.Exec("DROP TRIGGER schema_migrations_never_deleted; " +
 		"DELETE FROM schema_migrations WHERE version = 1"); err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestSchemaVersionOnlyMovesForward(t *testing.T) {
 		"INSERT INTO schema_migrations VALUES (3, '" + sum + "', 1, 'x')",
 		"INSERT INTO schema_migrations VALUES (1, '" + sum + "', 1, 'x')",
 	} {
-		if _, err := s.db.Exec(q); err == nil {
+		if _, err := s.db.writable.Exec(q); err == nil {
 			t.Errorf("%s: passed", q)
 		}
 	}
@@ -281,7 +281,7 @@ func TestBackupBeforeMigration(t *testing.T) {
 	if got := backups(t, dir); len(got) != 0 {
 		t.Fatalf("a new database got a backup: %v", got)
 	}
-	if _, err := s.db.Exec("INSERT INTO secret (v) VALUES (?)", marker); err != nil {
+	if _, err := s.db.writable.Exec("INSERT INTO secret (v) VALUES (?)", marker); err != nil {
 		t.Fatal(err)
 	}
 	ms := testMigrations("CREATE TABLE secret (v TEXT);", "DROP TABLE secret;")
@@ -325,7 +325,7 @@ func checkBackup(t *testing.T, path, keyFile string) {
 		t.Errorf("the backup has schema version %d, want 1", v)
 	}
 	var got string
-	if err := b.db.QueryRow("SELECT v FROM secret").Scan(&got); err != nil || got != marker {
+	if err := b.db.writable.QueryRow("SELECT v FROM secret").Scan(&got); err != nil || got != marker {
 		t.Errorf("the backup holds %q, %v", got, err)
 	}
 }

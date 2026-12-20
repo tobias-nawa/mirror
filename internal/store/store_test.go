@@ -85,10 +85,10 @@ func TestCreateAndReopen(t *testing.T) {
 	path := filepath.Join(dir, "mirror.db")
 
 	s := mustOpen(t, path, key)
-	if _, err := s.db.Exec("CREATE TABLE t (v TEXT NOT NULL)"); err != nil {
+	if _, err := s.db.writable.Exec("CREATE TABLE t (v TEXT NOT NULL)"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("INSERT INTO t (v) VALUES (?)", marker); err != nil {
+	if _, err := s.db.writable.Exec("INSERT INTO t (v) VALUES (?)", marker); err != nil {
 		t.Fatal(err)
 	}
 	mustClose(t, s)
@@ -107,7 +107,7 @@ func TestCreateAndReopen(t *testing.T) {
 	s = mustOpen(t, path, key)
 	defer mustClose(t, s)
 	var got string
-	if err := s.db.QueryRow("SELECT v FROM t").Scan(&got); err != nil {
+	if err := s.db.writable.QueryRow("SELECT v FROM t").Scan(&got); err != nil {
 		t.Fatal(err)
 	}
 	if got != marker {
@@ -126,14 +126,14 @@ func TestSettings(t *testing.T) {
 		{"application_id", "1835627122"},
 	} {
 		var got string
-		if err := s.db.QueryRow("PRAGMA " + c.pragma).Scan(&got); err != nil {
+		if err := s.db.writable.QueryRow("PRAGMA " + c.pragma).Scan(&got); err != nil {
 			t.Fatalf("%s: %v", c.pragma, err)
 		}
 		if got != c.want {
 			t.Errorf("%s is %q, want %q", c.pragma, got, c.want)
 		}
 	}
-	if _, err := s.db.Exec("PRAGMA journal_mode=WAL"); err == nil {
+	if _, err := s.db.writable.Exec("PRAGMA journal_mode=WAL"); err == nil {
 		t.Error("the write-ahead log was accepted")
 	}
 }
@@ -142,7 +142,7 @@ func TestWrongKey(t *testing.T) {
 	dir := tempDir(t)
 	path := filepath.Join(dir, "mirror.db")
 	s := mustOpen(t, path, writeKey(t, dir, "database.key"))
-	if _, err := s.db.Exec("CREATE TABLE t (v TEXT)"); err != nil {
+	if _, err := s.db.writable.Exec("CREATE TABLE t (v TEXT)"); err != nil {
 		t.Fatal(err)
 	}
 	mustClose(t, s)

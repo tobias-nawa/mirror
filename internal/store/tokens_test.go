@@ -214,7 +214,7 @@ func TestTokenMirrors(t *testing.T) {
 		"UPDATE token_mirrors SET mirror = 'x'",
 		"DELETE FROM token_mirrors",
 	} {
-		if _, err := s.db.Exec(q); err == nil {
+		if _, err := s.db.writable.Exec(q); err == nil {
 			t.Errorf("%s passed", q)
 		}
 	}
@@ -310,10 +310,10 @@ func refuseRotations(t *testing.T, s *Store, grace time.Time) {
 // refuseRotatedRows checks the triggers on the rotation columns.
 func refuseRotatedRows(t *testing.T, s *Store) {
 	t.Helper()
-	if _, err := s.db.Exec("UPDATE tokens SET grace_until = NULL WHERE id = 'm1'"); err == nil {
+	if _, err := s.db.writable.Exec("UPDATE tokens SET grace_until = NULL WHERE id = 'm1'"); err == nil {
 		t.Error("the end of an overlap was removed")
 	}
-	if _, err := s.db.Exec("INSERT INTO tokens (id, kind, name, secret_sha256, created_by, created_at, expires_at, " +
+	if _, err := s.db.writable.Exec("INSERT INTO tokens (id, kind, name, secret_sha256, created_by, created_at, expires_at, " +
 		"replaced_by, grace_until) VALUES ('x', 'api', 'n', " + blob1 + ", 'a', 1, 2, 'm1', 1)"); err == nil ||
 		!strings.Contains(err.Error(), "not rotated") {
 		t.Errorf("a new row that is rotated: %v", err)

@@ -153,7 +153,7 @@ func TestDamagedTokenLists(t *testing.T) {
 		"CREATE TABLE token_mirrors (token_id TEXT, mirror ANY)",
 		"INSERT INTO token_mirrors VALUES ('t1', NULL)",
 	} {
-		if _, err := s.db.Exec(q); err != nil {
+		if _, err := s.db.writable.Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}

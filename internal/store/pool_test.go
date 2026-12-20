@@ -20,7 +20,7 @@ func TestReadThenWriteTransactions(t *testing.T) {
 	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	defer mustClose(t, s)
-	if _, err := s.db.Exec("CREATE TABLE t (w INTEGER, i INTEGER)"); err != nil {
+	if _, err := s.db.writable.Exec("CREATE TABLE t (w INTEGER, i INTEGER)"); err != nil {
 		t.Fatal(err)
 	}
 	const workers, rounds = 8, 10
@@ -29,7 +29,7 @@ func TestReadThenWriteTransactions(t *testing.T) {
 	for w := range workers {
 		wg.Go(func() {
 			for i := range rounds {
-				errs <- readThenWrite(s.db, w, i)
+				errs <- readThenWrite(s.db.writable, w, i)
 			}
 		})
 	}
@@ -41,7 +41,7 @@ func TestReadThenWriteTransactions(t *testing.T) {
 		}
 	}
 	var n int
-	if err := s.db.QueryRow("SELECT count(*) FROM t").Scan(&n); err != nil {
+	if err := s.db.writable.QueryRow("SELECT count(*) FROM t").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != workers*rounds {
@@ -88,10 +88,10 @@ func TestParallelWritesTakeTurns(t *testing.T) {
 	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	defer mustClose(t, s)
-	if _, err := s.db.Exec("CREATE TABLE t (w INTEGER, i INTEGER)"); err != nil {
+	if _, err := s.db.writable.Exec("CREATE TABLE t (w INTEGER, i INTEGER)"); err != nil {
 		t.Fatal(err)
 	}
-	noBusyWait(t, s.db)
+	noBusyWait(t, s.db.writable)
 	// An even number of rows: half of them go to each table.
 	const writers, rows = 8, 26
 	var wg sync.WaitGroup
@@ -112,7 +112,7 @@ func TestParallelWritesTakeTurns(t *testing.T) {
 	}
 	for table, want := range map[string]int{"t": writers * rows / 2, "sumdb_cache": writers * rows / 2} {
 		var n int
-		if err := s.db.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil {
+		if err := s.db.writable.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		if n != want {
@@ -133,9 +133,10 @@ func parallelWrite(s *Store, w, i int) error {
 	})
 }
 
-// noBusyWait turns off the busy handler on every connection of the pool
-// (https://www.sqlite.org/pragma.html#pragma_busy_timeout), so a statement that meets a lock fails at once. It holds
-// all connections at the same time, so that each one gets the setting; the pool keeps them open afterward.
+// noBusyWait turns off the busy handler on every connection of the pool, so a statement that meets a lock fails at
+// once: a busy timeout of 0 or less turns off all busy handlers (https://www.sqlite.org/c3ref/busy_timeout.html,
+// https://www.sqlite.org/pragma.html#pragma_busy_timeout). It holds all connections at the same time, so that each
+// one gets the setting; the pool keeps them open afterward.
 func noBusyWait(t *testing.T, db *sql.DB) {
 	t.Helper()
 	ctx := context.Background()
