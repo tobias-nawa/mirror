@@ -1,7 +1,7 @@
 // Copyright the mirror contributors.
 // SPDX-License-Identifier: MIT
 
-package adminapi
+package apihttp
 
 import (
 	"bytes"
@@ -11,13 +11,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/tobias-nawa/mirror/internal/service/admin"
 )
 
 // frontRoutes are routes with plain handlers, for the tests of the router.
 func frontRoutes() []Route {
-	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, "ok") })
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { WriteJSON(w, http.StatusOK, "ok") })
 	return []Route{
 		{Method: http.MethodGet, Pattern: "/api/v1/things", Operation: "listThings", Handler: ok},
 		{Method: http.MethodPost, Pattern: "/api/v1/things", Operation: "createThing", Handler: ok},
@@ -44,9 +42,9 @@ func serve(h http.Handler, method, target string, headers ...string) *httptest.R
 }
 
 // problemOf decodes a problem answer.
-func problemOf(t *testing.T, w *httptest.ResponseRecorder) problemBody {
+func problemOf(t *testing.T, w *httptest.ResponseRecorder) Problem {
 	t.Helper()
-	var p problemBody
+	var p Problem
 	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
 		t.Fatalf("not a problem: %s", w.Body)
 	}
@@ -57,7 +55,7 @@ func problemOf(t *testing.T, w *httptest.ResponseRecorder) problemBody {
 }
 
 func TestRouter(t *testing.T) {
-	h := Handler(frontRoutes(), slog.New(slog.DiscardHandler))
+	h := Handler(frontRoutes(), testProblems, slog.New(slog.DiscardHandler))
 	for name, c := range map[string]struct {
 		method, target string
 		headers        []string
@@ -95,7 +93,7 @@ func TestRouter(t *testing.T) {
 
 func TestRouterPanics(t *testing.T) {
 	var buf bytes.Buffer
-	h := Handler(frontRoutes(), slog.New(slog.NewTextHandler(&buf, nil)))
+	h := Handler(frontRoutes(), testProblems, slog.New(slog.NewTextHandler(&buf, nil)))
 	w := serve(h, "GET", "/api/v1/panic")
 	if p := problemOf(t, w); p.Code != "internal" {
 		t.Errorf("a panic: %+v", p)
@@ -113,47 +111,54 @@ func TestRouterPanics(t *testing.T) {
 			serve(h, "GET", target)
 		}()
 	}
-	if Handler(nil, nil) == nil {
+	if Handler(nil, testProblems, nil) == nil {
 		t.Error("no handler without a logger")
 	}
 }
 
+// testProblems is a table of the codes this package writes, as the core answers them.
+func testProblems(code, detail string) Problem {
+	status := map[string]int{CodeCrossOrigin: 403, CodeNotFound: 404, CodeMethodNotAllowed: 405, CodeInternal: 500}
+	return Problem{Type: "https://example.test/p#" + code, Status: status[code], Title: code, Detail: detail,
+		Code: code}
+}
+
 func TestWriteProblem(t *testing.T) {
+	many := make([]FieldError, 150)
 	for name, c := range map[string]struct {
-		p       *admin.Problem
+		p       Problem
 		header  string
 		value   string
 		errors  int
 		existed string
 	}{
-		"unauthenticated": {p: admin.NewProblem(admin.ProblemUnauthenticated, "d"), header: "WWW-Authenticate", value: `Bearer realm="mirror"`},
-		"rate-limited":    {p: &admin.Problem{Code: admin.ProblemRateLimited, RetryAfter: 7}, header: "Retry-After", value: "7"},
-		"retry floor":     {p: &admin.Problem{Code: admin.ProblemRateLimited}, header: "Retry-After", value: "1"},
-		"invalid":         {p: &admin.Problem{Code: admin.ProblemInvalidRequest, Errors: []admin.FieldError{{Pointer: "a"}}}, errors: 1},
-		"errors only for invalid": {p: &admin.Problem{Code: admin.ProblemNotFound, Errors: []admin.FieldError{{Pointer: "a"}},
+		"unauthenticated": {p: Problem{Code: CodeUnauthenticated, Status: 401}, header: "WWW-Authenticate",
+			value: `Bearer realm="mirror"`},
+		"rate-limited": {p: Problem{Code: CodeRateLimited, Status: 429, RetryAfter: 7}, header: "Retry-After",
+			value: "7"},
+		"retry floor": {p: Problem{Code: CodeRateLimited, Status: 429}, header: "Retry-After", value: "1"},
+		"invalid":     {p: Problem{Code: CodeInvalidRequest, Status: 400, Errors: []FieldError{{Pointer: "a"}}}, errors: 1},
+		"at most 100": {p: Problem{Code: CodeInvalidRequest, Status: 400, Errors: many}, errors: 100},
+		"errors only for invalid": {p: Problem{Code: CodeNotFound, Status: 404, Errors: []FieldError{{Pointer: "a"}},
 			Existing: "/x"}},
-		"already exists": {p: &admin.Problem{Code: admin.ProblemAlreadyExists, Existing: "/api/v1/x"}, existed: "/api/v1/x"},
-		"job running":    {p: &admin.Problem{Code: admin.ProblemJobRunning, Existing: "/api/v1/j"}, existed: "/api/v1/j"},
-		"unknown code":   {p: admin.NewProblem("made-up", "d")},
+		"already exists": {p: Problem{Code: CodeAlreadyExists, Status: 409, Existing: "/api/v1/x"}, existed: "/api/v1/x"},
+		"job running":    {p: Problem{Code: CodeJobRunning, Status: 409, Existing: "/api/v1/j"}, existed: "/api/v1/j"},
 	} {
 		w := httptest.NewRecorder()
-		writeProblem(w, c.p)
+		WriteProblem(w, c.p)
 		p := problemOf(t, w)
 		if c.header != "" && w.Header().Get(c.header) != c.value {
 			t.Errorf("%s: %s %q", name, c.header, w.Header().Get(c.header))
 		}
-		if len(p.Errors) != c.errors || p.Existing != c.existed {
-			t.Errorf("%s: %+v", name, p)
-		}
-		if name == "unknown code" && p.Code != "internal" {
-			t.Errorf("an unknown code: %+v", p)
+		if len(p.Errors) != c.errors || p.Existing != c.existed || strings.Contains(w.Body.String(), "RetryAfter") {
+			t.Errorf("%s: %s", name, w.Body)
 		}
 	}
 }
 
 func TestWriteBodyFailure(t *testing.T) {
 	w := httptest.NewRecorder()
-	writeJSON(w, http.StatusOK, make(chan int))
+	WriteJSON(w, http.StatusOK, make(chan int))
 	if p := problemOf(t, w); p.Code != "internal" || w.Code != 500 {
 		t.Errorf("%d %+v", w.Code, p)
 	}

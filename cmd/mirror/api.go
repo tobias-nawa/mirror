@@ -45,9 +45,7 @@ func userAPI(api *service.API, log *slog.Logger) http.Handler {
 // address for everything its scopes allow (docs/concepts/08-api.md, "Ports and paths").
 func adminAPI(api *service.API, log *slog.Logger) http.Handler {
 	routes := adminapi.Routes(admin.New(api), adminapi.Options{Logger: log})
-	for _, r := range userapi.Routes(user.New(api), userapi.Options{Port: user.AdminPort, Logger: log}) {
-		routes = append(routes, adminapi.Route(r))
-	}
+	routes = append(routes, userapi.Routes(user.New(api), userapi.Options{Port: user.AdminPort, Logger: log})...)
 	return adminapi.Handler(routes, log)
 }
 

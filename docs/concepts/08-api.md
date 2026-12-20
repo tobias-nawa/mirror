@@ -4,8 +4,10 @@ The rules for the user API and the admin API: which port serves which route, ver
 lists, changes, and limits. The schema of both APIs is [`api/openapi.yaml`](../../api/openapi.yaml)
 ([decision 0010](../decisions/0010-admin-api-versioning.md)).
 
-Planned design: no route of the user API or the admin API exists yet; the repository port serves the package
-endpoints. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
+Built: the steps every route shares (authentication, scopes, problem details, limits, the checks of the query and the
+cursor, jobs) and the operations `getMe`, `getCaCertificate`, and `getStatus`. The contract tests 1 to 6, 11, and 14
+run against the routes that exist and list the operations of the schema that are not built yet. Every other operation
+is planned. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
 `docs/concepts/05-roles-and-auth.md`, reason codes in `docs/concepts/04-policy-model.md`, and config keys in
 `docs/use/config-reference.md`.
 

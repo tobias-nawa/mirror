@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/adminapi"
+	"github.com/tobias-nawa/mirror/internal/apihttp"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
@@ -188,8 +189,8 @@ type apiEnv struct {
 	st       *store.Store
 	accounts *auth.Manager
 	api      *service.API
-	userRT   []userapi.Route
-	adminRT  []adminapi.Route
+	userRT   []apihttp.Route
+	adminRT  []apihttp.Route
 	user     http.Handler
 	admin    http.Handler
 	repo     http.Handler
@@ -239,10 +240,8 @@ func newAPIEnv(t *testing.T, withUser bool) *apiEnv {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	e.userRT = userapi.Routes(user.New(api), userapi.Options{Port: user.UserPort, Logger: quiet})
 	e.adminRT = adminapi.Routes(admin.New(api), adminapi.Options{Logger: quiet})
-	all := slices.Clone(e.adminRT)
-	for _, r := range userapi.Routes(user.New(api), userapi.Options{Port: user.AdminPort, Logger: quiet}) {
-		all = append(all, adminapi.Route(r))
-	}
+	all := append(slices.Clone(e.adminRT),
+		userapi.Routes(user.New(api), userapi.Options{Port: user.AdminPort, Logger: quiet})...)
 	e.user = withAddr(userapi.Handler(e.userRT, quiet))
 	e.admin = withAddr(adminapi.Handler(all, quiet))
 	e.repo = repoapi.New(noCore{e}, repoapi.Options{Adapters: nil, Logger: quiet})

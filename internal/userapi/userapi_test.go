@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/apihttp"
 	"github.com/tobias-nawa/mirror/internal/service/user"
 )
 
@@ -93,7 +94,7 @@ func TestRouteErrors(t *testing.T) {
 		"no certificate":    {&fakeCore{caErr: user.NewProblem("internal", "d")}, "/api/v1/ca-certificate", "internal"},
 	} {
 		w := serve(newTestHandler(c.f, log), "GET", c.target)
-		if p := problemOf(t, w); p.Code != c.code {
+		if p := decodeProblem(t, w); p.Code != c.code {
 			t.Errorf("%s: %+v", name, p)
 		}
 	}
@@ -119,5 +120,37 @@ func TestGetCaCertificate(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/pem-certificate-chain" ||
 		w.Body.String() != string(f.ca) {
 		t.Errorf("%d %q %s", w.Code, w.Header().Get("Content-Type"), w.Body)
+	}
+}
+
+func serve(h http.Handler, method, target string, headers ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, target, nil)
+	for i := 0; i+1 < len(headers); i += 2 {
+		r.Header.Set(headers[i], headers[i+1])
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+// decodeProblem decodes a problem answer.
+func decodeProblem(t *testing.T, w *httptest.ResponseRecorder) apihttp.Problem {
+	t.Helper()
+	var p apihttp.Problem
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+		t.Fatalf("not a problem: %s", w.Body)
+	}
+	if w.Header().Get("Content-Type") != "application/problem+json" || p.Status != w.Code {
+		t.Errorf("problem %d with %q: %+v", w.Code, w.Header().Get("Content-Type"), p)
+	}
+	return p
+}
+
+// TestRouterProblems checks that the router writes the problems of the core, with their type and title.
+func TestRouterProblems(t *testing.T) {
+	w := serve(Handler(nil, nil), "GET", "/api/v1/nothing")
+	if p := decodeProblem(t, w); p.Code != "not-found" || !strings.HasSuffix(p.Type, "api-problems.md#not-found") ||
+		p.Title == "" {
+		t.Errorf("%+v", p)
 	}
 }

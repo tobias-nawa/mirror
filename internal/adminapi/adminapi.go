@@ -10,8 +10,8 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"time"
 
+	"github.com/tobias-nawa/mirror/internal/apihttp"
 	"github.com/tobias-nawa/mirror/internal/service/admin"
 )
 
@@ -34,12 +34,12 @@ type api struct {
 
 // Routes returns the routes of the admin API that exist. The operations of api/openapi.yaml that are not built yet
 // have no route; the contract test lists them as missing.
-func Routes(core Core, opts Options) []Route {
+func Routes(core Core, opts Options) []apihttp.Route {
 	a := &api{core: core, log: opts.Logger}
 	if a.log == nil {
 		a.log = slog.Default()
 	}
-	return []Route{
+	return []apihttp.Route{
 		a.route(http.MethodGet, "/api/v1/status", "getStatus", nil, a.status),
 	}
 }
@@ -48,93 +48,67 @@ func Routes(core Core, opts Options) []Route {
 type call struct {
 	who admin.Caller
 	q   admin.Query
-	r   *http.Request
 }
 
-// result is what an operation answers: a status and a body that writeJSON writes.
-type result struct {
-	status int
-	body   any
-}
-
-type operation func(ctx context.Context, c call) (result, error)
+type operation func(ctx context.Context, c call) (apihttp.Answer, error)
 
 // route returns a route that needs an API token.
-func (a *api) route(method, pattern, op string, params []string, fn operation) Route {
-	return Route{Method: method, Pattern: pattern, Operation: op, Params: params, Handler: a.handler(op, params, fn)}
+func (a *api) route(method, pattern, op string, params []string, fn operation) apihttp.Route {
+	return apihttp.Route{Method: method, Pattern: pattern, Operation: op, Params: params,
+		Handler: a.handler(op, params, fn)}
 }
 
-// handler runs the steps of a route: the check of the caller, the query, the operation within its time limit, and
-// the answer.
+// handler runs the steps of a route: the check of the caller, the query, and the operation within its time limit.
 func (a *api) handler(op string, params []string, fn operation) http.Handler {
+	spec := apihttp.Call{Operation: op, Timeout: admin.CallTimeout, Problem: problemOf, Log: a.log}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cred := admin.Credentials{Port: admin.AdminPort, Authorization: r.Header.Values("Authorization"),
-			Cookies: cookieNames(r)}
-		var c call
-		var err error
-		if c.who, err = a.core.Authenticate(r.Context(), cred); err != nil {
-			a.fail(w, op, err)
-			return
-		}
-		if c.q, err = admin.ParseQuery(r.URL.RawQuery, params...); err != nil {
-			a.fail(w, op, err)
-			return
-		}
-		c.r = r
-		ctx, cancel := context.WithTimeout(r.Context(), admin.CallTimeout)
-		defer cancel()
-		res, err := fn(ctx, c)
-		if err != nil {
-			if r.Context().Err() != nil {
-				// The client went away; nobody reads an answer.
-				return
+		apihttp.Serve(w, r, spec, func(ctx context.Context) (apihttp.Answer, error) {
+			cred := admin.Credentials{Port: admin.AdminPort, Authorization: r.Header.Values("Authorization"),
+				Cookies: apihttp.CookieNames(r)}
+			var c call
+			var err error
+			if c.who, err = a.core.Authenticate(ctx, cred); err != nil {
+				return apihttp.Answer{}, err
 			}
-			a.fail(w, op, err)
-			return
-		}
-		writeJSON(w, res.status, res.body)
+			if c.q, err = admin.ParseQuery(r.URL.RawQuery, params...); err != nil {
+				return apihttp.Answer{}, err
+			}
+			return fn(ctx, c)
+		})
 	})
 }
 
-// fail writes the problem of err. An internal problem is logged with the operation id, a fixed text; the cause is
-// logged by the core, and nothing of the request reaches the log.
-func (a *api) fail(w http.ResponseWriter, op string, err error) {
-	p := admin.AsProblem(err)
-	if p.Status() == http.StatusInternalServerError {
-		a.log.Error("an API operation failed", "operation", op)
-	}
-	writeProblem(w, p)
+// Handler returns the router of routes, with the problems of the core. The admin port serves the routes of the
+// user API too; their errors come from the same core and become the same problems.
+func Handler(routes []apihttp.Route, log *slog.Logger) http.Handler {
+	return apihttp.Handler(routes, problems, log)
 }
 
-// cookieNames returns the names of the cookies of r; their values are never read.
-func cookieNames(r *http.Request) []string {
-	var out []string
-	for _, c := range r.Cookies() {
-		out = append(out, c.Name)
+// problemOf turns an error of the core into the problem that the router writes.
+func problemOf(err error) apihttp.Problem {
+	p := admin.AsProblem(err)
+	out := apihttp.Problem{Type: p.Type(), Status: p.Status(), Title: p.Title(), Detail: p.Detail, Code: p.Code,
+		Existing: p.Existing, RetryAfter: p.RetryAfter}
+	for _, e := range p.FieldErrors() {
+		out.Errors = append(out.Errors, apihttp.FieldError(e))
 	}
 	return out
 }
 
-// timeText writes t in RFC 3339 in UTC with Z, or "" for the zero time, which omitempty leaves out.
-func timeText(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
-}
+func problems(code, detail string) apihttp.Problem { return problemOf(admin.NewProblem(code, detail)) }
 
-func (a *api) status(ctx context.Context, c call) (result, error) {
+func (a *api) status(ctx context.Context, c call) (apihttp.Answer, error) {
 	s, err := a.core.Status(ctx, c.who)
 	if err != nil {
-		return result{}, err
+		return apihttp.Answer{}, err
 	}
-	d := statusDTO{Node: s.Node, MirrorVersion: s.Version, Time: timeText(s.Time), Ready: s.Ready,
+	d := statusDTO{Node: s.Node, MirrorVersion: s.Version, Time: apihttp.TimeText(s.Time), Ready: s.Ready,
 		Checks: []checkDTO{}, Alerts: []struct{}{}, Truncated: s.Truncated}
 	for _, ch := range s.Checks {
-		d.Checks = append(d.Checks, checkDTO{Name: ch.Name, State: ch.State, Since: timeText(ch.Since),
+		d.Checks = append(d.Checks, checkDTO{Name: ch.Name, State: ch.State, Since: apihttp.TimeText(ch.Since),
 			Message: ch.Message})
 	}
-	return result{status: http.StatusOK, body: d}, nil
+	return apihttp.Answer{Status: http.StatusOK, Body: d}, nil
 }
 
 // statusDTO is the schema Status.

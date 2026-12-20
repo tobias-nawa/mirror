@@ -6,13 +6,16 @@ package adminapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/apihttp"
 	"github.com/tobias-nawa/mirror/internal/service/admin"
 )
 
@@ -72,7 +75,7 @@ func TestStatusErrors(t *testing.T) {
 		"operation fails":   {&fakeCore{statusErr: errors.New("db")}, "/api/v1/status", "internal"},
 	} {
 		w := serve(Handler(Routes(c.f, Options{Logger: log}), log), "GET", c.target)
-		if p := problemOf(t, w); p.Code != c.code {
+		if p := decodeProblem(t, w); p.Code != c.code {
 			t.Errorf("%s: %+v", name, p)
 		}
 	}
@@ -85,5 +88,37 @@ func TestStatusErrors(t *testing.T) {
 	Handler(Routes(f, Options{}), nil).ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/api/v1/status", nil))
 	if w.Body.Len() != 0 {
 		t.Errorf("an answer to a client that went away: %s", w.Body)
+	}
+}
+
+func serve(h http.Handler, method, target string, headers ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, target, nil)
+	for i := 0; i+1 < len(headers); i += 2 {
+		r.Header.Set(headers[i], headers[i+1])
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+// decodeProblem decodes a problem answer.
+func decodeProblem(t *testing.T, w *httptest.ResponseRecorder) apihttp.Problem {
+	t.Helper()
+	var p apihttp.Problem
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+		t.Fatalf("not a problem: %s", w.Body)
+	}
+	if w.Header().Get("Content-Type") != "application/problem+json" || p.Status != w.Code {
+		t.Errorf("problem %d with %q: %+v", w.Code, w.Header().Get("Content-Type"), p)
+	}
+	return p
+}
+
+// TestRouterProblems checks that the router writes the problems of the core, with their type and title.
+func TestRouterProblems(t *testing.T) {
+	w := serve(Handler(nil, nil), "GET", "/api/v1/nothing")
+	if p := decodeProblem(t, w); p.Code != "not-found" || !strings.HasSuffix(p.Type, "api-problems.md#not-found") ||
+		p.Title == "" {
+		t.Errorf("%+v", p)
 	}
 }
