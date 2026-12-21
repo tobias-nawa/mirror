@@ -220,13 +220,13 @@ func tokenLife(expiresIn int64) time.Duration {
 // realmURL checks the realm and the scope of ch and returns the URL of the token request, with service and scope in
 // the query. The scope must be the pull of repo, the repository of the request, and nothing else: a challenge that
 // asks for push, for another repository, or for several scopes is not one mirror answers. A request outside a
-// repository takes no scope.
+// repository gets no token. A scope or service in the query of the realm is dropped.
 func (c *Client) realmURL(ch bearerChallenge, repo string) (*url.URL, error) {
-	want := ""
-	if repo != "" {
-		want = "repository:" + repo + ":pull"
+	if repo == "" {
+		// A token covers the pull of one repository; mirror needs no token for any other request.
+		return nil, tokenRefused("the request names no repository, so mirror asks for no token")
 	}
-	if ch.scope != want {
+	if ch.scope != "repository:"+repo+":pull" {
 		return nil, tokenRefused("the challenge asks for a scope other than the pull of the requested repository")
 	}
 	u, err := url.Parse(ch.realm)
@@ -242,6 +242,9 @@ func (c *Client) realmURL(ch bearerChallenge, repo string) (*url.URL, error) {
 		return nil, tokenRefused("the token server %s is not allowed for this upstream", o.host)
 	}
 	q := u.Query()
+	// The realm is input of the upstream: a scope or service in its query must not widen the request.
+	q.Del("scope")
+	q.Del("service")
 	for _, p := range []struct{ name, value string }{{"service", ch.service}, {"scope", ch.scope}} {
 		if p.value == "" {
 			continue

@@ -311,14 +311,23 @@ func TestTokenFlowEdges(t *testing.T) {
 			t.Errorf("repository %.20q: %v", repo, err)
 		}
 	}
-	// A request outside a repository takes no scope.
-	if _, err := c.realmURL(bearerChallenge{realm: "https://" + authHost + "/t", scope: "registry:catalog:*"},
-		""); !errors.Is(err, ErrTokenServer) {
-		t.Errorf("scope without a repository: %v", err)
+	// A request outside a repository gets no token, with or without a scope.
+	for _, scope := range []string{"", "registry:catalog:*"} {
+		ch := bearerChallenge{realm: urlFor(r.srv, authHost, "/t") + "?scope=registry:catalog:*", scope: scope}
+		if _, err := c.realmURL(ch, ""); !errors.Is(err, ErrTokenServer) {
+			t.Errorf("scope %q without a repository: %v", scope, err)
+		}
 	}
-	if u, err := c.realmURL(bearerChallenge{realm: urlFor(r.srv, authHost, "/t")}, ""); err != nil ||
-		u.Query().Has("scope") {
-		t.Errorf("no scope: %v %v", u, err)
+	// A scope or service in the query of the realm does not reach the token server.
+	ch := bearerChallenge{realm: urlFor(r.srv, authHost, "/t") + "?scope=registry:catalog:*&service=evil&x=1",
+		scope: "repository:lib/x:pull"}
+	u, err := c.realmURL(ch, "lib/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := u.Query(); len(q["scope"]) != 1 || q.Get("scope") != "repository:lib/x:pull" || q.Has("service") ||
+		q.Get("x") != "1" {
+		t.Errorf("realm query: %v", u)
 	}
 	// A 401 without a Bearer challenge is the answer.
 	req, _ := http.NewRequest(http.MethodGet, urlFor(r.srv, regHost, "/v2/lib/x/manifests/1"), nil)
