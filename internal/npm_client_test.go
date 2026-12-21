@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -231,13 +230,11 @@ func TestNPMClientThroughMirror(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The mirror needs the URL of the front for its tarball URLs, so the handler comes after the start.
-	inner := &lateHandler{}
-	front := httptest.NewServer(inner)
-	t.Cleanup(front.Close)
+	// The mirror needs the URL of the front for its file URLs, so the handler comes after the start.
+	front, setFront := frontServer(t)
 	w := tarballWorld{}
 	e := newE2E(t, "npm", w, func(s *config.Settings) { s.Repository.PublicURL = front.URL })
-	inner.set(clientAddress(e.port.Config.Handler))
+	setFront(clientAddress(e.port.Config.Handler))
 	registry := front.URL + "/npm/main/"
 	c := newNPMClient(t, bin, registry, e.token)
 	t.Run("old served, young hidden and blocked", func(t *testing.T) { npmClientCooldown(t, e, c, w, registry) })

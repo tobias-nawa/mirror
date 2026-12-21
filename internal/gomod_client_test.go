@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -166,6 +167,32 @@ func within(dir, path string) bool {
 	}
 	rel, err := filepath.Rel(d, p)
 	return err == nil && filepath.IsLocal(rel)
+}
+
+// lateHandler is the handler of a server that started before the handler existed. A request can come from another
+// process, such as a client the test runs, which gives the race detector no order between the write of a plain
+// variable and its read; the atomic pointer gives it one.
+type lateHandler struct{ h atomic.Pointer[http.Handler] }
+
+func (l *lateHandler) set(h http.Handler) { l.h.Store(&h) }
+
+func (l *lateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := l.h.Load()
+	if h == nil {
+		http.Error(w, "the handler is not set yet", http.StatusServiceUnavailable)
+		return
+	}
+	(*h).ServeHTTP(w, r)
+}
+
+// frontServer starts a test server for a handler that exists only after the server started, such as a mirror that
+// needs the URL of the server, and returns the function that sets the handler. The server closes with the test.
+func frontServer(t *testing.T) (*httptest.Server, func(http.Handler)) {
+	t.Helper()
+	h := &lateHandler{}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return srv, h.set
 }
 
 // clientAddress is the front of the repository port that the server package adds: it names the address of the
