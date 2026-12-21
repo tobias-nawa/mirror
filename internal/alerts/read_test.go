@@ -400,3 +400,33 @@ func TestDamagedRowFoldsAndEnds(t *testing.T) {
 		}
 	}
 }
+
+// TestCounts: every kind of this version has a count, 0 without an active alert, sorted by name; a kind of another
+// version has none and counts in the cluster check; each check with an active alert has its most severe one.
+func TestCounts(t *testing.T) {
+	f := newFixture(t)
+	for i := range 2 {
+		f.raise(Event{Kind: "feed-update-failed", Subject: Subject{Type: strconv.Itoa(i)}})
+	}
+	f.raise(Event{Kind: "feed-record-unreadable", Subject: Subject{Type: "0"}})
+	f.insertRow(store.Alert{Kind: "from-a-newer-node", Severity: "critical", Subject: []byte(`{}`)})
+	got, err := f.a.Counts(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Kinds) != len(kinds) {
+		t.Fatalf("%d counts, want %d", len(got.Kinds), len(kinds))
+	}
+	for i, c := range got.Kinds {
+		if i > 0 && got.Kinds[i-1].Kind >= c.Kind {
+			t.Errorf("order: %s before %s", got.Kinds[i-1].Kind, c.Kind)
+		}
+		want := map[string]int{"feed-update-failed": 2, "feed-record-unreadable": 1}[c.Kind]
+		if c.Count != want || c.Severity != kinds[c.Kind].severity || c.Scope != kinds[c.Kind].scope {
+			t.Errorf("%+v, want count %d", c, want)
+		}
+	}
+	if len(got.Checks) != 2 || got.Checks["feed"] != Warning || got.Checks["cluster"] != Critical {
+		t.Errorf("checks = %v", got.Checks)
+	}
+}

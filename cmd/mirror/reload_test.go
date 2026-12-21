@@ -152,7 +152,6 @@ func TestConfigReloadRefusesABrokenFile(t *testing.T) {
 		{"missing TLS files", pullWithoutToken + "\n[repository]\ntls = \"certificate\"\ntls_cert_file = \"" +
 			filepath.ToSlash(filepath.Join(t.TempDir(), "none.crt")) + "\"\ntls_key_file = \"" +
 			filepath.ToSlash(filepath.Join(t.TempDir(), "none.key")) + "\"\n", "repository.tls_cert_file"},
-		{"metrics", pullWithoutToken + "\n[metrics]\nenabled = true\n", "no metrics port yet"},
 		{"secret", pullWithoutToken + "\n[user]\nweb_ui = false\n[admin]\nweb_ui = false\n[oidc]\nissuer = \"https://login.example.com/\"\nclient_id = \"mirror\"\n" +
 			"client_secret = \"env:MIRROR_TEST_UNSET_SECRET\"\n[oidc.role_map]\na = \"admin\"\n",
 			"oidc.client_secret"},

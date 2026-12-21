@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"path/filepath"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/certs"
 	"github.com/tobias-nawa/mirror/internal/config"
@@ -46,23 +47,34 @@ type portSpec struct {
 	handler http.Handler
 }
 
-// portSpecs returns the repository port, the user port, and the admin port of s. The bare health routes are on the
-// repository port and the user port; the admin port has the detailed health behind a login (decision 0040,
-// docs/concepts/06-architecture.md).
+// portSpecs returns the repository port, the user port, the admin port, and the metrics port of s. The bare health
+// routes are on the repository port and the user port; the admin port has the detailed health behind a login
+// (decision 0040, docs/concepts/06-architecture.md).
 func (n *node) portSpecs(s *config.Settings) []portSpec {
 	return []portSpec{
 		{"repository", s.Repository.Listener, true, true, n.repository},
 		{"user", s.User.Listener, s.User.Opened(), true, n.user},
 		{"admin", s.Admin.Listener, s.Admin.Opened(), false, n.admin},
+		{"metrics", metricsListener(s.Metrics), s.Metrics.Enabled, false, n.metrics},
 	}
 }
 
-// openPorts starts the repository port, the user port, and the admin port, as far as each is turned on. A port
-// that cannot be opened stops the start.
+// offReason is the reason of the log line of a port that is off.
+func offReason(name string) string {
+	if name == "metrics" {
+		return "metrics.enabled is false"
+	}
+	return "web_ui and api are false"
+}
+
+// openPorts starts the repository port, the user port, the admin port, and the metrics port, as far as each is
+// turned on. A port that cannot be opened stops the start.
 func (n *node) openPorts(anyPort bool) error {
+	sources := certSources{}
+	defer func() { n.tlsPorts.Store(&sources) }()
 	for _, p := range n.portSpecs(n.settings()) {
 		if !p.on {
-			n.log.Info("port is off: web_ui and api are false", "port", p.name)
+			n.log.Info("port is off: "+offReason(p.name), "port", p.name)
 			continue
 		}
 		cfg, err := portConfig(p.name, p.l, p.health, n.certs)
@@ -79,10 +91,30 @@ func (n *node) openPorts(anyPort bool) error {
 		if err := srv.Start(); err != nil {
 			return err
 		}
+		sources.add(p.name, cfg, n.certs)
 		n.servers = append(n.servers, &port{name: p.name, srv: srv})
 		n.log.Info("port listens", "port", p.name, "addresses", fmt.Sprint(srv.Addrs()), "tls", string(cfg.TLS))
 	}
 	return nil
+}
+
+// certSources give the end of validity of the server certificate of each port in force that serves TLS, by port,
+// for the metrics.
+type certSources map[string]func() time.Time
+
+// add records the source of a port that serves TLS: the server certificate of the CA, read without renewing it, so
+// a scrape never issues one, or the fixed certificate of the operator.
+func (c certSources) add(name string, cfg server.Config, issuer *certs.Server) {
+	switch {
+	case cfg.TLS == server.TLSMirrorCA && issuer != nil:
+		c[name] = issuer.NotAfter
+	case cfg.TLS == server.TLSCertificate && cfg.GetCertificate != nil:
+		// The certificate of the operator does not depend on the client hello and never changes until a reload.
+		if cert, err := cfg.GetCertificate(&tls.ClientHelloInfo{}); err == nil && cert != nil {
+			end := leafEnd(cert)
+			c[name] = func() time.Time { return end }
+		}
+	}
 }
 
 // portConfig maps the settings of one port to the config of its server. A port in the mode mirror-ca gets its

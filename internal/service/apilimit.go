@@ -230,3 +230,83 @@ func (l *lockout) evict(now time.Time) {
 	delete(l.m, oldest.Value.(*lockEntry).key)
 	from.Remove(oldest)
 }
+
+// auditThrottle bounds the login.fail entries of the requests that the metrics port refuses while their client is
+// locked out: one entry per client key and minute, which carries the number of the refusals it stands for. A failed
+// credential itself always writes its entry; the lockout bounds those to failLimit a minute.
+type auditThrottle struct {
+	mu sync.Mutex
+	m  map[netip.Prefix]*throttleEntry
+}
+
+type throttleEntry struct {
+	// addr is the address of the last refusal, which the entry of a sweep names.
+	addr    netip.Addr
+	last    time.Time
+	skipped int
+}
+
+// pendingRefusals are refusals of one client that no entry carries yet.
+type pendingRefusals struct {
+	addr  netip.Addr
+	count int
+}
+
+func newAuditThrottle() *auditThrottle { return &auditThrottle{m: map[netip.Prefix]*throttleEntry{}} }
+
+// take reports whether a refusal of addr at now writes its entry, and how many refusals since the last entry did
+// not; those count in the entry that take allows.
+func (t *auditThrottle) take(addr netip.Addr, now time.Time) (bool, int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	key := lockKey(addr)
+	e, ok := t.m[key]
+	if !ok {
+		if len(t.m) >= maxLockEntries {
+			t.prune(now)
+		}
+		if len(t.m) >= maxLockEntries {
+			// The table holds the most recent clients of a flood; a new one writes and is not tracked.
+			return true, 0
+		}
+		e = &throttleEntry{}
+		t.m[key] = e
+	}
+	e.addr = addr
+	if !e.last.IsZero() && now.Sub(e.last) < failWindow {
+		e.skipped++
+		return false, 0
+	}
+	skipped := e.skipped
+	e.last, e.skipped = now, 0
+	return true, skipped
+}
+
+// due returns the refusals of each client whose last entry is a minute old or older and that no entry carries, and
+// counts them as written. It drops the clients without such refusals whose last entry is older than a lock.
+func (t *auditThrottle) due(now time.Time) []pendingRefusals {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []pendingRefusals
+	for k, e := range t.m {
+		switch {
+		case e.skipped > 0 && now.Sub(e.last) >= failWindow:
+			out = append(out, pendingRefusals{addr: e.addr, count: e.skipped})
+			e.last, e.skipped = now, 0
+		case e.skipped == 0 && now.Sub(e.last) >= lockTime:
+			delete(t.m, k)
+		}
+	}
+	return out
+}
+
+// prune drops the clients whose last entry is older than a lock: their next refusal writes an entry anyway. A
+// sweep writes the count of their refusals a minute after their last entry, so prune rarely drops one; when it
+// does, at most the refusals of one minute of a flood go uncounted.
+func (t *auditThrottle) prune(now time.Time) {
+	for k, e := range t.m {
+		if now.Sub(e.last) >= lockTime {
+			delete(t.m, k)
+		}
+	}
+}

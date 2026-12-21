@@ -103,6 +103,7 @@ func (n *node) startSweeps() {
 		// The error comes from the database, never from a request.
 		n.accounts.RunSweeps(ctx, func(err error) { n.log.Error("the sweep of sessions failed", "error", err) })
 	})
+	wg.Go(func() { n.runGauges(ctx) })
 	if n.alerts != nil {
 		wg.Go(func() {
 			// The error comes from the database, never from a request.

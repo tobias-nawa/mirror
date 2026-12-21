@@ -6,6 +6,7 @@ package alerts
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -63,5 +64,45 @@ func (a *Alerts) CheckStates(ctx context.Context) (map[string]CheckState, error)
 			out[name] = CheckState{Since: t}
 		}
 	}
+	return out, nil
+}
+
+// KindCount is the number of active alerts of one kind on this node: the cluster alerts and its node alerts.
+type KindCount struct {
+	Kind     string
+	Severity Severity
+	Scope    Scope
+	Count    int
+}
+
+// Counts are the active alerts of this node for the metrics (docs/concepts/12-alerts-and-metrics.md, "Metric
+// families"): a count for every kind that mirror raises, in the order of the names, with 0 for a kind without an
+// active alert, and the severity of the most severe active alert of each check that has one. A kind of another
+// version counts in the cluster check, as in CheckStates, but has no count: a metric takes only label values that
+// this version fixes (decision 0053).
+type Counts struct {
+	Kinds  []KindCount
+	Checks map[string]Severity
+}
+
+// Counts reads the active alerts once.
+func (a *Alerts) Counts(ctx context.Context) (Counts, error) {
+	counts, err := a.st.ActiveCounts(ctx, a.node)
+	if err != nil {
+		return Counts{}, err
+	}
+	out := Counts{Kinds: make([]KindCount, 0, len(kinds)), Checks: map[string]Severity{}}
+	active := map[string]int{}
+	for _, c := range counts {
+		active[c.Kind] += c.Count
+		name, sev := checkName(c.Kind), Severity(c.Severity)
+		if c.Count > 0 && sev.rank() > out.Checks[name].rank() {
+			out.Checks[name] = sev
+		}
+	}
+	for name, k := range kinds {
+		out.Kinds = append(out.Kinds, KindCount{Kind: name, Severity: k.severity, Scope: k.scope, Count: active[name]})
+	}
+	slices.SortFunc(out.Kinds, func(x, y KindCount) int { return strings.Compare(x.Kind, y.Kind) })
 	return out, nil
 }

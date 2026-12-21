@@ -251,8 +251,8 @@ func TestStartWithoutAFileUsesTheDefaultFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := checkMetrics(s); err != nil {
-		t.Fatal(err)
+	if s.Metrics.Enabled {
+		t.Error("the metrics port is on by default")
 	}
 	file, err := config.Load("mirror.toml", []byte(config.DefaultFile))
 	if err != nil {

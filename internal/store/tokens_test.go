@@ -166,8 +166,12 @@ func TestClosedStoreReads(t *testing.T) {
 	mustClose(t, s)
 	ctx := context.Background()
 	for name, fn := range map[string]func() error{
-		"Token":      func() error { _, err := s.Token(ctx, "a"); return err },
-		"Tokens":     func() error { _, err := s.Tokens(ctx); return err },
+		"Token":  func() error { _, err := s.Token(ctx, "a"); return err },
+		"Tokens": func() error { _, err := s.Tokens(ctx); return err },
+		"CountExpiring": func() error {
+			_, err := s.CountExpiring(ctx, created, created.Add(time.Hour))
+			return err
+		},
 		"User":       func() error { _, err := s.User(ctx, 1); return err },
 		"Users":      func() error { _, err := s.Users(ctx); return err },
 		"UserByName": func() error { _, err := s.UserByName(ctx, "a"); return err },
@@ -317,5 +321,40 @@ func refuseRotatedRows(t *testing.T, s *Store) {
 		"replaced_by, grace_until) VALUES ('x', 'api', 'n', " + blob1 + ", 'a', 1, 2, 'm1', 1)"); err == nil ||
 		!strings.Contains(err.Error(), "not rotated") {
 		t.Errorf("a new row that is rotated: %v", err)
+	}
+}
+
+// TestCountExpiring counts the machine tokens in force that end within the window: not a personal one, not a
+// revoked or rotated one, and not one that ended or ends later.
+func TestCountExpiring(t *testing.T) {
+	s := newStore(t)
+	owner := createUser(t, s, localUser("alice", "admin"))
+	now := created.Add(80 * 24 * time.Hour)
+	in := sampleToken("in", 0, "api", "status.read")
+	later := sampleToken("later", 0, "api", "status.read")
+	later.ExpiresAt = created.Add(200 * 24 * time.Hour)
+	ended := sampleToken("ended", 0, "pull", "pull")
+	ended.ExpiresAt = now
+	personal := sampleToken("personal", owner, "api", "status.read")
+	revoked := sampleToken("revoked", 0, "api", "status.read")
+	old, next := sampleToken("old", 0, "api", "status.read"), sampleToken("next", 0, "api", "status.read")
+	next.RotatedFrom, next.ExpiresAt = "old", later.ExpiresAt
+	err := write(s, func(ctx context.Context, a *Agreed) error {
+		for _, tk := range []Token{in, later, ended, personal, revoked, old, next} {
+			if err := a.CreateToken(ctx, tk); err != nil {
+				return err
+			}
+		}
+		if err := a.RevokeToken(ctx, "revoked", now); err != nil {
+			return err
+		}
+		return a.MarkRotated(ctx, "old", "next", now)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.CountExpiring(context.Background(), now, now.Add(14*24*time.Hour))
+	if err != nil || got != 1 {
+		t.Errorf("CountExpiring = %d, %v; want 1", got, err)
 	}
 }

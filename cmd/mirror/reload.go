@@ -115,9 +115,6 @@ func reloadSettings(file string) (*config.Settings, error) {
 	if err := s.CheckFiles(true); err != nil {
 		return nil, err
 	}
-	if err := checkMetrics(s); err != nil {
-		return nil, err
-	}
 	return s, nil
 }
 

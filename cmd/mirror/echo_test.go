@@ -4,9 +4,14 @@
 package main
 
 import (
+	"bytes"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/installer"
 )
 
 func TestSecretLike(t *testing.T) {
@@ -95,5 +100,80 @@ func TestFlagHelp(t *testing.T) {
 	if code != exitUsage || !strings.Contains(errOut, "run mirror token list -h for the flags") ||
 		strings.Contains(errOut, "colour") {
 		t.Errorf("a wrong flag: %d %q", code, errOut)
+	}
+}
+
+func TestRun(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		wantCode   int
+		wantStdout string
+		wantStderr string
+	}{
+		{name: "version", args: []string{"version"}, wantCode: exitOK, wantStdout: "mirror dev (unknown) go"},
+		{name: "version flag", args: []string{"--version"}, wantCode: exitOK, wantStdout: "mirror dev (unknown) go"},
+		{name: "help", args: []string{"help"}, wantCode: exitOK, wantStdout: "Usage: mirror <command>"},
+		{name: "no command", args: nil, wantCode: exitUsage, wantStderr: "Usage: mirror <command>"},
+		{name: "unknown command", args: []string{"start"}, wantCode: exitUsage, wantStderr: `unknown command "start"`},
+		{name: "install flag", args: []string{"install", "--force"}, wantCode: exitUsage, wantStderr: "-apply"},
+		{name: "uninstall flag", args: []string{"uninstall", "--all"}, wantCode: exitUsage, wantStderr: "-purge"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if got := run(tt.args, &stdout, &stderr); got != tt.wantCode {
+				t.Errorf("exit code = %d, want %d", got, tt.wantCode)
+			}
+			if !strings.Contains(stdout.String(), tt.wantStdout) {
+				t.Errorf("stdout = %q, want it to contain %q", stdout.String(), tt.wantStdout)
+			}
+			if !strings.Contains(stderr.String(), tt.wantStderr) {
+				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.wantStderr)
+			}
+			if tt.wantStdout == "" && stdout.Len() != 0 {
+				t.Errorf("stdout = %q, want it empty", stdout.String())
+			}
+			if tt.wantStderr == "" && stderr.Len() != 0 {
+				t.Errorf("stderr = %q, want it empty", stderr.String())
+			}
+		})
+	}
+}
+
+// TestInstalledConfigLoads checks that the config file of every installation loads and names the paths of its
+// layout. The config check takes the paths of the system it runs on as absolute.
+func TestInstalledConfigLoads(t *testing.T) {
+	modes := []installer.Mode{installer.LinuxSystem, installer.LinuxUser, installer.Darwin}
+	if runtime.GOOS == "windows" {
+		modes = []installer.Mode{installer.Windows}
+	}
+	paths := installer.SystemPaths{Home: "/srv/alice", UID: 1000, ProgramFiles: `C:\Program Files`,
+		ProgramData: `C:\ProgramData`, SystemDir: `C:\Windows\system32`}
+	for _, m := range modes {
+		l, err := installer.NewLayout(m, paths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := installer.ConfigFile(config.DefaultFile, l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := config.Load(l.Config, []byte(text))
+		if err != nil {
+			t.Fatalf("%s: %v", m, err)
+		}
+		if s.Database.KeyFile != l.Key || s.Host.SocketDir != l.SocketDir {
+			t.Errorf("%s: key %q, socket folder %q", m, s.Database.KeyFile, s.Host.SocketDir)
+		}
+		if (s.Host.Group == "") != (m == installer.LinuxUser) {
+			t.Errorf("%s: group %q", m, s.Host.Group)
+		}
+	}
+	if installCommand.NewKey == nil || installCommand.NewBlobKey == nil || installCommand.DefaultConfig == "" {
+		t.Error("the install command lacks a key writer or the default file")
+	}
+	if _, terminal := installCommand.Ask(); terminal {
+		t.Log("the test runs on a terminal")
 	}
 }

@@ -50,6 +50,9 @@ func TestReloadKeepsTheStoredReadTime(t *testing.T) {
 	if read, _ := e.feed.LastRead(ctx); !read.Equal(testNow) {
 		t.Errorf("LastRead after the reload = %v, want the stored %v", read, testNow)
 	}
+	if got := e.feed.ReadTimes(); len(got) != 2 || !got["npm"].Equal(testNow) || !got["pypi"].Equal(testNow) {
+		t.Errorf("ReadTimes = %v", got)
+	}
 	wantStatus(t, e.lookup("pypi", "evil", "1.0"), Reported, "MAL-2025-9")
 }
 

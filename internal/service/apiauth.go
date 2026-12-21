@@ -7,10 +7,14 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // sessionCookies are the names of the session cookies of mirror (docs/concepts/05-roles-and-auth.md, "Sessions"):
@@ -66,17 +70,26 @@ func (a *API) Public(ctx context.Context, cred Credentials) error {
 	if err := a.locked(ctx); err != nil {
 		return err
 	}
-	if len(cred.Cookie) > 0 {
-		// A part without a name may be a session cookie to a client, and a header without any part hides nothing
-		// that a check could see; both are refused like a session cookie.
-		if mayHoldSession(cred.Cookie) {
-			return NewProblem(ProblemSessionOnAPI, msgSessionOnAPI)
-		}
-		if len(cookieParts(cred.Cookie)) == 0 {
-			return NewProblem(ProblemSessionOnAPI, msgBadCookie)
-		}
+	if err := cookieProblem(cred.Cookie); err != nil {
+		return err
 	}
 	return a.setupMode(ctx)
+}
+
+// cookieProblem refuses the Cookie headers of a request that takes only tokens when they may carry a session.
+func cookieProblem(lines []string) error {
+	if len(lines) == 0 {
+		return nil
+	}
+	// A part without a name may be a session cookie to a client, and a header without any part hides nothing that
+	// a check could see; both are refused like a session cookie.
+	if mayHoldSession(lines) {
+		return NewProblem(ProblemSessionOnAPI, msgSessionOnAPI)
+	}
+	if len(cookieParts(lines)) == 0 {
+		return NewProblem(ProblemSessionOnAPI, msgBadCookie)
+	}
+	return nil
 }
 
 // Authenticate checks the caller of an API request, in this order: the lockout of the client address, the
@@ -223,4 +236,109 @@ func basicSecond(cred string) (string, bool) {
 		}
 	}
 	return second, true
+}
+
+// Messages of the metrics port. They name no token.
+const (
+	msgMetricsKind  = "the metrics port takes an API token with the scope metrics.read; send one"
+	msgMetricsScope = "this token lacks the scope metrics.read, which the metrics port needs"
+	msgMetricsRate  = "this token asked for the metrics more than 12 times in a minute; wait and ask again"
+	msgMetricsGate  = "this token has 2 scrapes running; wait for one to end"
+)
+
+// CheckMetrics checks the caller of a scrape of the metrics port (docs/concepts/12-alerts-and-metrics.md, "The
+// metrics port"): the lockout of the client address, the session cookie, an API token with metrics.read as bearer
+// token or Basic password, and the limits of the token, 12 scrapes a minute and 2 at the same time. Setup mode does
+// not refuse a scrape: the operator creates the token on the host, and a node in setup is worth watching. It
+// returns the function that ends the scrape. A failed credential counts toward the lockout and writes a login.fail
+// entry; a refusal while the address is locked writes one entry a minute, and SweepRefused the rest.
+func (a *API) CheckMetrics(ctx context.Context, cred Credentials) (func(), error) {
+	if !clientAddress(ctx).IsValid() {
+		a.logger.Error("a scrape has no client address")
+		return nil, NewProblem(ProblemUnauthenticated, msgNoAddress)
+	}
+	if err := a.locked(ctx); err != nil {
+		if ok, skipped := a.refused.take(clientAddress(ctx), a.now()); ok {
+			a.auditRefused(ctx, clientAddress(ctx), "locked", skipped+1)
+		}
+		return nil, err
+	}
+	if err := cookieProblem(cred.Cookie); err != nil {
+		return nil, err
+	}
+	raw, present, ok := bearerOrBasic(cred.Authorization)
+	switch {
+	case !present:
+		return nil, NewProblem(ProblemUnauthenticated, msgNoToken)
+	case !ok:
+		return nil, a.metricsFailed(ctx, msgUnreadable)
+	}
+	actor, err := a.accounts.Authenticate(ctx, raw)
+	var ended *auth.EndedError
+	switch {
+	case errors.As(err, &ended):
+		return nil, NewProblem(ProblemUnauthenticated, ended.Error())
+	case errors.Is(err, auth.ErrUnauthenticated):
+		return nil, a.metricsFailed(ctx, msgBadToken)
+	case err != nil:
+		a.logger.Error("the token check of a scrape failed", "cause", authFailure(err))
+		return nil, NewProblem(ProblemAuthUnavailable, msgCheckDown)
+	}
+	if t, _ := actor.Token(); t.Kind != auth.APIToken {
+		return nil, a.metricsFailed(ctx, msgMetricsKind)
+	}
+	if !auth.TokenUsableOn(actor, auth.MetricsPort) {
+		return nil, NewProblem(ProblemForbidden, msgMetricsScope)
+	}
+	return a.enterScrape(APICaller{actor: actor}.TokenID())
+}
+
+// enterScrape takes one scrape of the token key from its limits and returns the function that ends it. The limit
+// of scrapes at the same time comes first, so a scrape it refuses takes nothing from the budget of the minute.
+func (a *API) enterScrape(key string) (func(), error) {
+	if !a.metricsGate.enter(key) {
+		return nil, &Problem{Code: ProblemRateLimited, RetryAfter: 1, Detail: msgMetricsGate}
+	}
+	if wait := a.metricsRate.take(key, 1, a.now()); wait > 0 {
+		a.metricsGate.leave(key)
+		return nil, &Problem{Code: ProblemRateLimited, RetryAfter: wait, Detail: msgMetricsRate}
+	}
+	return func() { a.metricsGate.leave(key) }, nil
+}
+
+// metricsFailed counts a failed credential of a scrape toward the lockout, writes its entry, and returns
+// unauthenticated.
+func (a *API) metricsFailed(ctx context.Context, msg string) error {
+	err := a.failed(ctx, msg)
+	a.auditRefused(ctx, clientAddress(ctx), "failed", 1)
+	return err
+}
+
+// SweepRefused writes the entries of the refusals of locked clients that no entry carries yet, once their minute
+// is over, so the count reaches the audit log when the flood stops (as the end of a login wait does). The node runs
+// it in a sweep.
+func (a *API) SweepRefused(ctx context.Context) {
+	for _, p := range a.refused.due(a.now()) {
+		a.auditRefused(ctx, p.addr, "locked", p.count)
+	}
+}
+
+// auditRefused writes the login.fail entry of refused credentials of the metrics port: the client by its address,
+// no port, since the audit log has none for the metrics port, and the notes port, method, result, and the number of
+// refusals the entry stands for when it is more than one. A failed write is logged; the request is refused anyway.
+func (a *API) auditRefused(ctx context.Context, addr netip.Addr, result string, refused int) {
+	ev := audit.Event{Time: a.now().UTC(), Kind: audit.LoginFail, Actor: audit.Client(addr), Port: audit.NoPort,
+		Address: addr, Notes: []audit.Note{{Name: "port", Value: "metrics"}, {Name: "method", Value: "token"},
+			{Name: "result", Value: result}}}
+	if refused > 1 {
+		ev.Notes = append(ev.Notes, audit.Note{Name: "refused", Value: strconv.Itoa(refused)})
+	}
+	ctx = context.WithoutCancel(ctx)
+	err := a.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
+		_, err := a.log.Append(ctx, w, ev)
+		return err
+	})
+	if err != nil {
+		a.logger.Error("a refused credential of the metrics port has no audit log entry", "cause", "audit log")
+	}
 }
