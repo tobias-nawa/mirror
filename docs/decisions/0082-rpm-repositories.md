@@ -48,10 +48,15 @@ tree, and binds every served byte to a checksum mirror fetched itself from the c
 | Compression | gzip and uncompressed lists are read. zstd, xz, bzip2, and zchunk are refused with `format-unsupported` until the decoder decision |
 
 Limits on the package list, all starting values: 1 GiB unpacked, 300,000 packages, 1 MiB between two `<` (one
-text or one tag), 64 nested elements, 4 MiB of text in one package, and the metadata time limit of the core. A list
-with a comment, a CDATA section, a document type, or a processing instruction after the XML declaration is refused.
-mirror reads each package list once per checksum, at most 2 at once over all mirrors with 16 more waiting, and keeps
-the parsed lists in memory up to 600,000 packages in total, the least recently used first out. It also keeps the
+text or one tag), 64 nested elements, 4 MiB of text and attributes in one package, one `location` per package, and
+the metadata time limit of the core. A list with a comment, a CDATA section, a document type, or a processing
+instruction after the XML declaration is refused.
+
+mirror reads each package list once per checksum, at most 1 at once per mirror with 4 more waiting; a read that no
+request waits for any more is canceled. The parsed lists stay in memory up to `types.rpm.max_listed_packages`
+(600,000 by default), and a new list evicts lists unused for 5 minutes, the least recently used first. A list that
+does not fit is refused with `size-limit` and raises the alert `index-full`; mirror does not read it again for 5
+minutes. The same code in `internal/ecosystem/distro` serves the other distribution types. mirror also keeps the
 last 4 lists of each repository, so a client that read `repomd.xml` just before the upstream changed it still gets
 its packages. What mirror remembers about the folders and lists of a repository is kept per mirror and upstream
 URL.

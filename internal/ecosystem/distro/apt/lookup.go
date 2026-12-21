@@ -49,7 +49,7 @@ func (a *Adapter) inMemory(ctx context.Context, f distro.DecodingFetcher, sc sco
 	error) {
 	var firstErr error
 	for _, d := range a.served.dirs(sc.key()) {
-		idx, err := a.packagesIndex(ctx, f, d.refs[0])
+		idx, err := a.packagesIndex(ctx, f, sc, d.refs[0])
 		if err != nil {
 			firstErr = cmp.Or(firstErr, err)
 		} else if p, ok := idx.lookup(path); ok {
@@ -95,7 +95,7 @@ func (a *Adapter) restored(ctx context.Context, f distro.DecodingFetcher, sc sco
 			continue
 		}
 		a.served.add(sc.key(), l.dir+dir, ref)
-		idx, err := a.packagesIndex(ctx, f, ref)
+		idx, err := a.packagesIndex(ctx, f, sc, ref)
 		if err != nil {
 			firstErr = cmp.Or(firstErr, err)
 			continue
@@ -124,9 +124,10 @@ func found(path string, p pkgFile) ecosystem.Metadata {
 
 func (r indexRef) key() string { return HashSHA256 + ":" + r.sum }
 
-// packagesIndex returns the index of ref, read once per checksum. Mirrors share an index only when their indexes
-// are byte for byte the same.
-func (a *Adapter) packagesIndex(ctx context.Context, f distro.DecodingFetcher, ref indexRef) (*index, error) {
+// packagesIndex returns the index of ref, read once per checksum, with the build bounds of the mirror and upstream
+// of sc. Mirrors share an index only when their indexes are byte for byte the same.
+func (a *Adapter) packagesIndex(ctx context.Context, f distro.DecodingFetcher, sc scope, ref indexRef) (*index,
+	error) {
 	if ref.sum == "" {
 		return nil, ecosystem.Errorf(ecosystem.CodeFormatUnsupported,
 			"the Release file states no sha256 of the unpacked Packages index")
@@ -135,7 +136,7 @@ func (a *Adapter) packagesIndex(ctx context.Context, f distro.DecodingFetcher, r
 		return nil, ecosystem.Errorf(ecosystem.CodeFormatUnsupported,
 			"the upstream offers the Packages index in no form mirror can read; it reads gzip and uncompressed")
 	}
-	return a.indexes.Get(ctx, ref.key(), func(ctx context.Context) (*index, int64, error) {
+	return a.indexes.Get(ctx, sc.key(), ref.key(), func(ctx context.Context) (*index, int64, error) {
 		body, err := f.GetDecoded(ctx, distro.Source(ref.path), ref.encoding, maxPackagesBytes)
 		if err != nil {
 			return nil, 0, err

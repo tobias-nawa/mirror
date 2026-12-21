@@ -184,6 +184,9 @@ type TypeSettings struct {
 	PrivateNamespaces []string `key:"private_namespaces"`
 	Policy            Policy   `key:"policy"`
 	Cache             Cache    `key:"cache"`
+	// MaxListedPackages bounds the packages of the package lists that a node keeps in memory for a distribution
+	// type; nil means DefaultMaxListedPackages.
+	MaxListedPackages *int `key:"max_listed_packages"`
 }
 
 // Mirror is the table [mirrors.<name>].

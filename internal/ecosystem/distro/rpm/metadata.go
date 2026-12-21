@@ -158,7 +158,7 @@ func (a *Adapter) primaryIndex(ctx context.Context, f distro.DecodingFetcher, sc
 			"the package list of this repository is in a form mirror cannot check: %s", md.primary)
 	}
 	key := alg + ":" + sum
-	idx, err := a.indexes.Get(ctx, key, func(ctx context.Context) (*index, int64, error) {
+	idx, err := a.indexes.Get(ctx, scope, key, func(ctx context.Context) (*index, int64, error) {
 		body, err := f.GetDecoded(ctx, distro.Source(listPath), enc, maxPrimaryBytes)
 		if err != nil {
 			return nil, 0, err

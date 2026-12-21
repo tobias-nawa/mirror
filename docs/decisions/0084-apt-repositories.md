@@ -56,8 +56,14 @@ Limits, all starting values: a `Release` file lists at most 65,536 files, with l
 index is at most 1 GiB unpacked and 300,000 packages; a line is at most 256 KiB, and a stanza at most 4 MiB and 256
 fields, every line counted, continuation lines included. A field named twice in one stanza, a continuation line of
 `Package`, `Version`, `Filename`, `SHA256`, or `SHA512`, or a line that is neither a field nor a continuation refuses
-the whole index. mirror reads an index once per checksum, with the bounds on builds and parsed packages of the RPM
-adapter. What mirror remembers about folders and indexes is kept per mirror and upstream URL.
+the whole index.
+
+mirror reads an index once per checksum, at most 1 at once per mirror with 4 more waiting; a read that no request
+waits for any more is canceled. The parsed indexes stay in memory up to `types.apt.max_listed_packages` (600,000 by
+default), and a new index evicts indexes unused for 5 minutes, the least recently used first. An index that does not
+fit refuses its packages with `size-limit` and raises the alert `index-full`; mirror does not read it again for 5
+minutes. These are the rules of the RPM adapter ([decision 0082](0082-rpm-repositories.md)). What mirror remembers
+about folders and indexes is kept per mirror and upstream URL.
 
 What the client still checks: the signature of `InRelease` or `Release.gpg` with its own keys, `Valid-Until`, the
 checksum of every index against the `Release` file, and the size and checksum of every package against the index.

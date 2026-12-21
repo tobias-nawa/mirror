@@ -60,18 +60,23 @@ const (
 	maxPackagesBytes = 1 << 30
 	// maxPackages bounds the stanzas of one Packages index, and so the memory of its index.
 	maxPackages = 300_000
-	// maxIndexedPackages bounds the packages of all indexes the adapter keeps.
-	maxIndexedPackages = 600_000
+	// DefaultMaxListed is the default of types.apt.max_listed_packages: the packages of all indexes the adapter
+	// keeps in memory. SetMaxListed changes it.
+	DefaultMaxListed = 600_000
 	// maxReleaseDepth is the number of folders above an index file in which the adapter looks for the Release
 	// file. The deepest index of Debian sits five folders below its suite (main/binary-amd64/by-hash/SHA256/).
 	maxReleaseDepth = 6
 	// absentTTL is how long a folder without a Release file is not asked again.
 	absentTTL = 10 * time.Minute
 	maxAbsent = 4096
-	// maxBuilds bounds the Packages indexes read at once, over all mirrors; maxQueued the reads that wait. One read
-	// streams up to maxPackagesBytes through the decompressor and builds an index of up to maxPackages entries.
-	maxBuilds = 2
-	maxQueued = 16
+	// maxBuilds bounds the Packages indexes that one mirror reads at once, maxQueued the reads of one mirror that
+	// wait, as for RPM (decision 0082). One read streams up to maxPackagesBytes through the decompressor and builds
+	// an index of up to maxPackages entries.
+	maxBuilds = 1
+	maxQueued = 4
+	// minIdle is how long an index stays safe from eviction after its last use, and how long an index that does
+	// not fit is refused before it is read again.
+	minIdle = 5 * time.Minute
 	// buildTimeout bounds a read whose request has no deadline; the core gives every request one.
 	buildTimeout = 2 * time.Minute
 	// recordTimeout bounds the write of an index path to the index log.
@@ -127,7 +132,10 @@ type Adapter struct {
 	maxPackages int
 }
 
-var _ ecosystem.Adapter = (*Adapter)(nil)
+var (
+	_ ecosystem.Adapter  = (*Adapter)(nil)
+	_ distro.ListLimiter = (*Adapter)(nil)
+)
 
 // New returns the adapter. It refuses options without a normalizer or a version rule.
 func New(opts Options) (*Adapter, error) {
@@ -139,11 +147,14 @@ func New(opts Options) (*Adapter, error) {
 		now = time.Now
 	}
 	return &Adapter{normalize: opts.Normalize, versionKey: opts.VersionKey, now: now,
-		indexes: distro.NewCache[*index](distro.CacheOptions{MaxWeight: maxIndexedPackages, MaxBuilds: maxBuilds,
-			MaxQueued: maxQueued, Timeout: buildTimeout}),
+		indexes: distro.NewCache[*index](distro.CacheOptions{MaxWeight: DefaultMaxListed, MaxBuilds: maxBuilds,
+			MaxQueued: maxQueued, Timeout: buildTimeout, MinIdle: minIdle, Now: now}),
 		absent: distro.NewAbsent(absentTTL, maxAbsent),
 		served: newServedIndexes(), log: opts.Indexes, maxPackages: maxPackages}, nil
 }
+
+// SetMaxListed sets types.apt.max_listed_packages: the packages of all indexes the adapter keeps in memory.
+func (a *Adapter) SetMaxListed(n int) { a.indexes.SetMaxWeight(int64(n)) }
 
 // Type returns "apt".
 func (a *Adapter) Type() string { return Type }

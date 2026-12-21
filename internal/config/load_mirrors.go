@@ -85,13 +85,30 @@ func (l *loader) loadTypes(root tbl) {
 		if !ok {
 			continue
 		}
-		tr.keys("private_namespaces", "policy", "cache")
+		tr.keys("private_namespaces", "policy", "cache", "max_listed_packages")
 		ts := l.s.Types[name]
+		l.loadMaxListed(tr, name, ts)
 		if v, ok := tr.list("private_namespaces"); ok {
 			ts.PrivateNamespaces = tr.namespaces(v)
 		}
 		l.loadPolicyTable(tr, "policy", level{kind: levelType, typ: name, above: *l.s.Policy.Cooldown}, &ts.Policy)
 		l.loadCacheTable(tr, "cache", levelType, &ts.Cache)
+	}
+}
+
+// loadMaxListed reads types.<type>.max_listed_packages, which only a type that keeps package lists in memory has.
+func (l *loader) loadMaxListed(r tbl, typ string, ts *TypeSettings) {
+	if !r.t.Has("max_listed_packages") {
+		return
+	}
+	if !slices.Contains(listedTypes, typ) {
+		r.fail("max_listed_packages", "is a key of the package types %s only.", strings.Join(listedTypes, ", "))
+		return
+	}
+	n := 0
+	r.integer("max_listed_packages", minListedPackages, maxListedPackages, &n)
+	if n > 0 {
+		ts.MaxListedPackages = &n
 	}
 }
 

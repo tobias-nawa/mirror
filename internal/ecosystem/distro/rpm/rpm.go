@@ -54,19 +54,24 @@ const (
 	maxPrimaryBytes = 1 << 30
 	// maxPackages bounds the packages of one package list, and so the memory of its index.
 	maxPackages = 300_000
-	// maxIndexedPackages bounds the packages of all indexes the adapter keeps.
-	maxIndexedPackages = 600_000
+	// DefaultMaxListed is the default of types.rpm.max_listed_packages: the packages of all indexes the adapter
+	// keeps in memory. SetMaxListed changes it.
+	DefaultMaxListed = 600_000
 	// maxRootDepth is the number of folders above a package file in which the adapter looks for repodata/. A
 	// Fedora package sits two folders below its repository (Packages/<letter>/).
 	maxRootDepth = 4
 	// absentTTL is how long a folder without repodata/repomd.xml is not asked again.
 	absentTTL = 10 * time.Minute
 	maxAbsent = 4096
-	// maxBuilds bounds the package lists read at once, over all mirrors. One read streams up to maxPrimaryBytes
-	// through the decompressor and builds an index of up to maxPackages entries, about 100 MB; two at once bound
-	// that memory and the load on the upstreams, and a third request waits. maxQueued bounds the reads that wait.
-	maxBuilds = 2
-	maxQueued = 16
+	// maxBuilds bounds the package lists that one mirror reads at once. One read streams up to maxPrimaryBytes
+	// through the decompressor and builds an index of up to maxPackages entries; one at a time per mirror bounds
+	// that memory and the load on the upstream, and the requests of one mirror cannot hold up another. maxQueued
+	// bounds the reads of one mirror that wait.
+	maxBuilds = 1
+	maxQueued = 4
+	// minIdle is how long an index stays safe from eviction after its last use, and how long a list that does not
+	// fit is refused before it is read again.
+	minIdle = 5 * time.Minute
 	// buildTimeout bounds a read whose request has no deadline; the core gives every request one.
 	buildTimeout = 2 * time.Minute
 )
@@ -76,7 +81,7 @@ const (
 	MediaRepomd    = "text/xml"
 	MediaSignature = "application/pgp-signature"
 	MediaKeys      = "application/pgp-keys"
-	MediaText      = "text/plain; charset=utf-8"
+	MediaText      = distro.MediaText
 )
 
 // Normalizer maps a package name to the form the policy compares; it has the signature of policy.Normalizer.
@@ -119,11 +124,14 @@ func New(opts Options) (*Adapter, error) {
 		now = time.Now
 	}
 	return &Adapter{normalize: opts.Normalize, versionKey: opts.VersionKey, now: now,
-		indexes: distro.NewCache[*index](distro.CacheOptions{MaxWeight: maxIndexedPackages, MaxBuilds: maxBuilds,
-			MaxQueued: maxQueued, Timeout: buildTimeout}),
+		indexes: distro.NewCache[*index](distro.CacheOptions{MaxWeight: DefaultMaxListed, MaxBuilds: maxBuilds,
+			MaxQueued: maxQueued, Timeout: buildTimeout, MinIdle: minIdle, Now: now}),
 		absent: distro.NewAbsent(absentTTL, maxAbsent),
 		recent: newRecentIndexes(), maxPackages: maxPackages}, nil
 }
+
+// SetMaxListed sets types.rpm.max_listed_packages: the packages of all indexes the adapter keeps in memory.
+func (a *Adapter) SetMaxListed(n int) { a.indexes.SetMaxWeight(int64(n)) }
 
 // Type returns "rpm".
 func (a *Adapter) Type() string { return Type }

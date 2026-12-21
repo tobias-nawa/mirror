@@ -245,3 +245,25 @@ func TestFlatRepository(t *testing.T) {
 		t.Errorf("%+v, %v", md, err)
 	}
 }
+
+// An index that does not fit in types.apt.max_listed_packages refuses its packages with size-limit, reports
+// ErrIndexFull once for the alert, and is not read again on the next request.
+func TestPackageFileIndexFull(t *testing.T) {
+	a, f, ctx := testAdapter(t), newFake(), context.Background()
+	h := strings.Repeat("a", 64)
+	gz := archive(f, deb{"a1", "1", "pool/1.deb", h}, deb{"a2", "1", "pool/2.deb", h})
+	a.SetMaxListed(1)
+	if _, err := a.Metadata(ctx, f, fileReq(IndexPackage, gz)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := a.Metadata(ctx, f, fileReq("", "pool/1.deb"))
+	wantCode(t, err, ecosystem.CodeSizeLimit)
+	if !errors.Is(err, ecosystem.ErrIndexFull) {
+		t.Errorf("the first refusal does not report ErrIndexFull: %v", err)
+	}
+	_, err = a.Metadata(ctx, f, fileReq("", "pool/1.deb"))
+	wantCode(t, err, ecosystem.CodeSizeLimit)
+	if errors.Is(err, ecosystem.ErrIndexFull) || f.count(gz) != 1 {
+		t.Errorf("the second request: %v, index read %d times", err, f.count(gz))
+	}
+}
