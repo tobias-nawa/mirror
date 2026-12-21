@@ -160,7 +160,34 @@ func mainTarget(mc *config.Mirror) (upstream.Target, error) {
 			return upstream.Target{}, errors.New("upstream_ca_file holds no certificate in PEM")
 		}
 	}
+	if t.Credential, err = credential(mc); err != nil {
+		return upstream.Target{}, err
+	}
 	return t, nil
+}
+
+// credential builds the Authorization header of upstream_auth from the secret it names. The client sends it only to
+// the origin of the upstream, and the core stores the files of this mirror encrypted (decision 0026). No error holds
+// the secret.
+func credential(mc *config.Mirror) (upstream.Credential, error) {
+	if mc.UpstreamAuth == "" || mc.UpstreamAuth == "none" {
+		return upstream.Credential{}, nil
+	}
+	secret, err := config.ReadSecret(mc.UpstreamSecret)
+	if err != nil {
+		return upstream.Credential{}, fmt.Errorf("upstream_secret: %w", err)
+	}
+	defer clear(secret)
+	var c upstream.Credential
+	if mc.UpstreamAuth == "basic" {
+		c, err = upstream.BasicCredential(mc.UpstreamUser, string(secret))
+	} else {
+		c, err = upstream.BearerCredential(string(secret))
+	}
+	if err != nil {
+		return upstream.Credential{}, fmt.Errorf("upstream_auth: %w", err)
+	}
+	return c, nil
 }
 
 // maxArtifactSize is the effective cache.max_artifact_size of the mirror: the mirror, the package type, the global

@@ -17,6 +17,10 @@ import (
 	"path/filepath"
 )
 
+// KeyIDFileName is the name of the key id file in the storage folder, for the config check, which cannot import
+// this package. A folder with this file holds encrypted blobs, or may.
+const KeyIDFileName = keyIDName
+
 // keyIDName is the file in the storage folder that names the key of its encrypted blobs (decision 0072). It holds
 // a value derived from the key, never the key.
 const keyIDName = "blob-key-id"
@@ -39,6 +43,9 @@ func keyID(k *Key) []byte {
 // checkKeyID compares the key of the store with the key id in the folder. A store with a key writes the id on its
 // first start; a store without a key, or with another key, on a folder that has an id refuses to start.
 func (s *Store) checkKeyID() error {
+	if s.replacing {
+		return nil
+	}
 	got, err := s.readKeyID()
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

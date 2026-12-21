@@ -57,6 +57,8 @@ type Store struct {
 	shards sync.Map
 	// key is the key of encrypted blobs, nil when the store was opened without one.
 	key *Key
+	// replacing is set by ReplaceKey: the key id is written, not compared.
+	replacing bool
 }
 
 // Open checks and prepares the storage folder at dir, an absolute path. It creates the folder, private, if its parent
@@ -64,7 +66,7 @@ type Store struct {
 // before any download starts. A store opened by Open stores no encrypted blob, and an encrypted blob fails its check
 // in it; OpenWithKey opens a store that has the key.
 func Open(dir string) (*Store, error) {
-	return open(dir, nil)
+	return open(dir, nil, false)
 }
 
 // OpenWithKey is Open for a store that also writes and reads encrypted blobs with k (decision 0026). The store keeps
@@ -73,10 +75,14 @@ func OpenWithKey(dir string, k *Key) (*Store, error) {
 	if k == nil {
 		return nil, ErrNoKey
 	}
-	return open(dir, k)
+	return open(dir, k, false)
 }
 
-func open(dir string, k *Key) (*Store, error) {
+// HasKey reports whether the store was opened with the key of encrypted blobs, so it can write them.
+func (s *Store) HasKey() bool { return s.key != nil }
+
+// open opens the store. replacing skips the check of the key id, for the KeyReplacer only.
+func open(dir string, k *Key, replacing bool) (*Store, error) {
 	if k != nil {
 		// One cipher before the folder is touched: a key that cannot be used stops the start, before any blob is
 		// read with it.
@@ -94,7 +100,7 @@ func open(dir string, k *Key) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open storage folder: %w", err)
 	}
-	s := &Store{root: root, key: k}
+	s := &Store{root: root, key: k, replacing: replacing}
 	if err := s.prepare(dir); err != nil {
 		_ = s.Close()
 		return nil, err

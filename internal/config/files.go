@@ -19,14 +19,16 @@ import (
 const maxSecretSize = 64 << 10
 
 // CheckFiles runs the checks of the start that read files and the environment (docs/concepts/07-configuration.md,
-// A broken file stops the start): the database has its key file, the CA folder holds both of its files or neither,
-// the TLS and CA files exist, and private keys are readable by the service user only. With readSecrets it also
+// A broken file stops the start): the database has its key file, the key file of encrypted blobs is sound, the CA
+// folder holds both of its files or neither, the TLS and CA files exist, and private keys are readable by the
+// service user only. With readSecrets it also
 // resolves every secret reference; without, only the form of a reference is checked, which Load did.
 //
 // No finding repeats a path or a secret: the position points to the key in the file. The error is an ErrorList.
 func (s *Settings) CheckFiles(readSecrets bool) error {
 	c := &fileChecker{s: s}
 	c.database()
+	c.blobKey()
 	c.authority()
 	for _, p := range []struct {
 		name string
@@ -181,26 +183,34 @@ func (c *fileChecker) secret(key string, ref SecretRef) {
 	}
 }
 
-// secretContent checks that the file is private and holds a secret: not empty after one line break at the end is removed, and at
-// most maxSecretSize bytes.
+// secretContent checks that the file is private and holds a secret, and clears what it read.
 func secretContent(path string) string {
+	data, msg := readSecretFile(path)
+	clear(data)
+	return msg
+}
+
+// readSecretFile reads a secret file: private, at most maxSecretSize bytes, and not empty after one line break at the
+// end is removed. It returns the secret without that line break, or the finding.
+func readSecretFile(path string) ([]byte, string) {
 	f, msg := openFile(path, true)
 	if msg != "" {
-		return msg
+		return nil, msg
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxSecretSize+1))
 	switch {
 	case err != nil:
-		return "cannot read the file: " + reason(err) + "."
+		clear(data)
+		return nil, "cannot read the file: " + reason(err) + "."
 	case len(data) > maxSecretSize:
-		return "the file is larger than 64 KiB. Name the file that holds only the secret."
+		clear(data)
+		return nil, "the file is larger than 64 KiB. Name the file that holds only the secret."
 	}
 	data = bytes.TrimSuffix(data, []byte("\n"))
 	data = bytes.TrimSuffix(data, []byte("\r"))
-	clear(data)
 	if len(data) == 0 {
-		return "the file is empty. Write the secret into it."
+		return nil, "the file is empty. Write the secret into it."
 	}
-	return ""
+	return data, ""
 }

@@ -15,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -255,6 +257,14 @@ func (c *Core) newState(s *config.Settings, doers map[string]Doer) (*coreState, 
 	st, err := newCoreState(s, doers)
 	if err != nil {
 		return nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(st.mirrors)) {
+		// A store without the key would refuse every file of the mirror at its first download; the start says
+		// so first.
+		if st.mirrors[name].credentials && !c.blobs.HasKey() {
+			return nil, fmt.Errorf("mirror %s: the upstream needs credentials, and the storage folder was opened "+
+				"without the key of encrypted blobs", name)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), entryReadTimeout)
 	defer cancel()

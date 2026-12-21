@@ -125,6 +125,8 @@ func TestNew(t *testing.T) {
 		{"policy does not merge", func(o *Options) {
 			o.Settings.Mirrors["main"].Policy.Deny = []config.Rule{{Package: "Bad Name!"}}
 		}},
+		// The storage folder of openStores has no key, so it cannot write the files of an upstream with credentials.
+		{"credentials without a key", func(o *Options) { o.Settings.Mirrors["main"].UpstreamAuth = "bearer" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -84,6 +84,7 @@ mirror-data/
   mirror.db                database.path
   database.key             database.key_file
   blob.key                 the key of the encrypted blobs
+  key-replaced             left by mirror storage replace-key until the next start logs it
 ```
 
 - `blobs/` holds one file per blob. The name is the sha256 of the content in 64 hex characters, in a folder named by
@@ -340,18 +341,23 @@ mirror encrypts the blobs of an upstream that needs credentials, with AES-GCM fr
 ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)). The format is in
 [decision 0072](../decisions/0072-chunk-format-of-encrypted-blobs.md).
 
-- What is encrypted: every file and every metadata document of such an upstream. A blob that a public upstream also
-  sent is stored once; whichever copy was stored first stays.
-- The feature ships together with credentials for upstreams. Until then mirror has no upstream with credentials and
-  stores no encrypted blob.
+- What is encrypted: every blob that a mirror with `upstream_auth` other than `"none"` stores. A blob that a public
+  upstream also sent is stored once; whichever copy was stored first stays. A mirror that gets credentials later
+  keeps the plain blobs it stored before.
 - A file is split into chunks of 64 KiB, and each chunk is sealed under a key of its own for the file, with its
   place in the file. A changed, cut, reordered, or swapped chunk fails.
 - The name and the hash record are the sha256 of the bytes the upstream sent, with and without encryption. Rules 1,
   4, and 5 decrypt an encrypted blob and hash its content; a serve opens each chunk again before it sends it.
-- The key is the file `blob.key` next to the database key. The storage folder holds `blob-key-id`, a value derived
-  from the key. A start with another key, or with no key, on a folder that has encrypted blobs is refused, and no
-  blob is moved. Replacing a lost key is a step of the operator (planned); the encrypted blobs are then fetched
-  again and must match their hash records.
+- The key is the file `blob.key` next to the database key. The first start creates it, also when no mirror has
+  credentials yet. The storage folder holds `blob-key-id`, a value derived from the key. A start with another key,
+  or with no key, on a folder that has encrypted blobs is refused, and no blob is moved. `mirror config check` checks
+  the key file as the start does and never prints it.
+- `mirror storage replace-key` replaces a lost or leaked key, with mirror stopped
+  ([Replace the key of encrypted blobs](11-host-operation.md#replace-the-key-of-encrypted-blobs)). The encrypted
+  blobs then go to quarantine, are fetched again, and must match their hash records.
+- On disk an encrypted blob takes 49 bytes and 16 bytes per 64 KiB more than its content. `cache.max_size` and
+  `cache.min_free_disk` count the size on disk; `cache.max_artifact_size` counts the content, as the upstream sends
+  it.
 - A missing key or a cipher that cannot run is an error of the process: the read and the scrub refuse the file and
   move nothing. Only a chunk that fails its tag, or a file that breaks the format, goes to quarantine.
 - Encryption protects a copy of the storage folder, such as a backup or a snapshot. The copy still shows the sha256

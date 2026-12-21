@@ -46,6 +46,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runStatus(args[1:], stdout, stderr)
 	case "token":
 		return runToken(args[1:], stdout, stderr)
+	case "storage":
+		return runStorage(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return exitOK
@@ -65,6 +67,7 @@ Commands:
             the state of the running mirror; exit code 5 when it is not running
   config    write, check, and show the config file ("mirror config help")
   token     create, list, rotate, and revoke machine tokens of the running mirror ("mirror token help")
+  storage   replace the key of encrypted blobs, with mirror stopped ("mirror storage help")
   version   print the version, commit, Go version, and platform
   help      print this text
 

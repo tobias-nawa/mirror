@@ -65,6 +65,7 @@ type File struct {
 	f      *os.File
 	sr     *io.SectionReader
 	digest Digest
+	disk   int64
 }
 
 // Read reads from the verified content.
@@ -78,6 +79,9 @@ func (f *File) Seek(offset int64, whence int) (int64, error) { return f.sr.Seek(
 
 // Size returns the number of verified bytes.
 func (f *File) Size() int64 { return f.sr.Size() }
+
+// DiskSize returns the size of the file on disk: Size, plus the overhead of the format of an encrypted blob.
+func (f *File) DiskSize() int64 { return f.disk }
 
 // Digest returns the digest the content matched.
 func (f *File) Digest() Digest { return f.digest }
@@ -106,7 +110,7 @@ func (s *Store) openVerified(ctx context.Context, a Area, d Digest) (*File, erro
 			return nil, err
 		}
 		if h.found == d {
-			return &File{f: h.f, sr: io.NewSectionReader(h.reader(h.f), 0, h.n), digest: d}, nil
+			return &File{f: h.f, sr: io.NewSectionReader(h.reader(h.f), 0, h.n), digest: d, disk: h.rawN}, nil
 		}
 		err = s.mismatch(a, d, h)
 		_ = h.f.Close()

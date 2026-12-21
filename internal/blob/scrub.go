@@ -17,7 +17,10 @@ type Finding struct {
 	Area   Area
 	Digest Digest // the digest of the name; zero for a stray entry
 	Found  Digest // the digest of the content; zero when the file could not be read
-	Size   int64
+	// Size is the size of the content, DiskSize the size of the file on disk. They differ for an encrypted blob by
+	// the overhead of its format (decision 0072); the cache limits count DiskSize.
+	Size     int64
+	DiskSize int64
 	// Stray names an entry whose name or type the layout does not define, relative to the area folder. The scrub
 	// reads and changes nothing for it.
 	Stray string
@@ -145,7 +148,7 @@ func (s *Store) scrubFile(ctx context.Context, a Area, d Digest, lim *limiter) (
 		return out, true, nil
 	}
 	defer func() { _ = h.f.Close() }()
-	out.Found, out.Size = h.found, h.n
+	out.Found, out.Size, out.DiskSize = h.found, h.n, h.rawN
 	if h.found == d {
 		return out, true, nil
 	}

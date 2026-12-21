@@ -72,7 +72,11 @@ Start settings of the node: they exist only in the file of that node.
 | `database.ignore_settings` | boolean | `false` | `false`; `true`: mirror ignores every setting and every list entry in the database, and the file is the whole truth | `ignore_settings = true` |
 | `database.migrate_at_start` | boolean | `true` | `true`: mirror applies pending migrations at the start, after a backup; `false`: mirror refuses to start while a migration is pending | `migrate_at_start = false` |
 
-- The storage folder holds only `blobs/`, `tmp/`, and `quarantine/` (`docs/concepts/09-storage-and-cache.md`).
+- The storage folder holds only `blobs/`, `tmp/`, `quarantine/`, and the files `layout-version` and `blob-key-id`
+  (`docs/concepts/09-storage-and-cache.md`).
+- The folder of `database.key_file` also holds `blob.key`, the key of encrypted blobs. The first start creates it,
+  with the rights of the key file of the database. Back up both key files; without `blob.key`, the encrypted blobs
+  are fetched again after `mirror storage replace-key`.
 - Only the storage folder, the folder of `database.path`, the folder of `tls.ca_dir`, and the folders mirror creates
   must be private. mirror creates a missing parent folder private and does not check one that exists, so
   `dir = "/srv/cache"` works with `/srv` at mode 0755 and owner root. An error names the folder with its full path.
@@ -437,8 +441,10 @@ The name is part of the package path: clients reach the mirror `npmjs` at `/npm/
   public, like every host but `upstream_private_host`.
 - With `pull_without_token = true`, a request without a token gets every file the mirror serves, also a file that
   mirror has to fetch first. Every check stays in force.
-- The three `upstream_auth` keys ship together with the encryption of the files of such an upstream
-  ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)). A version before that refuses them.
+- With `upstream_auth`, mirror sends the credentials only to the origin of `upstream`, and stores the files of the
+  mirror encrypted with the key `blob.key` next to `database.key_file`
+  ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)). Files stored before the mirror got
+  credentials stay plain.
 
 File hosts that a package type declares for a known public upstream. Every other upstream has none:
 

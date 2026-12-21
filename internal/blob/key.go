@@ -58,6 +58,12 @@ var errZeroKey = errors.New("holds only zero bytes")
 // temp file next to it and then links it to the name, so the key file appears whole or not at all, and a name that
 // exists, also as a link, is never replaced. Errors name the file, not its full path.
 func CreateKey(path string) error {
+	return writeKey(path, os.Link)
+}
+
+// writeKey writes a new random key to a temp file next to path, syncs it, and gives it the name path with place:
+// os.Link, which never replaces a file, or os.Rename, which replaces one in one step.
+func writeKey(path string, place func(oldname, newname string) error) error {
 	name := filepath.Base(path)
 	key := make([]byte, KeySize)
 	defer clear(key)
@@ -78,7 +84,7 @@ func CreateKey(path string) error {
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return fmt.Errorf("write key file %s: %w", name, pathless(err))
 	}
-	if err := os.Link(tmp, path); err != nil {
+	if err := place(tmp, path); err != nil {
 		return fmt.Errorf("create key file %s: %w", name, pathless(err))
 	}
 	return nil

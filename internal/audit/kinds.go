@@ -47,6 +47,7 @@ const (
 	QuarantineDownload   Kind = "quarantine.download"
 	SessionEnd           Kind = "session.end"
 	SettingChange        Kind = "setting.change"
+	StorageKeyReplace    Kind = "storage.key-replace"
 	TokenCreate          Kind = "token.create"
 	TokenRevoke          Kind = "token.revoke"
 	TokenRotate          Kind = "token.rotate"
@@ -63,8 +64,8 @@ var kinds = []Kind{
 	ExemptionWithdraw, FeedUpdate,
 	Login, LoginFail, Logout, MalwareMark, MalwareRelease, MirrorAdd, MirrorChange, MirrorRemove, PackageBlock,
 	PackageFirstDownload, PackageServe, PolicyAllow, PolicyAllowRemove, PolicyDeny, PolicyDenyRemove,
-	PublishTimeChange, QuarantineDelete, QuarantineDownload, SessionEnd, SettingChange, TokenCreate, TokenRevoke,
-	TokenRotate, UserChange, UserCreate, UserDisable, UserEnable, UserPassword,
+	PublishTimeChange, QuarantineDelete, QuarantineDownload, SessionEnd, SettingChange, StorageKeyReplace,
+	TokenCreate, TokenRevoke, TokenRotate, UserChange, UserCreate, UserDisable, UserEnable, UserPassword,
 }
 
 // Kinds returns every kind, in order.

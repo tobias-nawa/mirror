@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
@@ -184,6 +185,10 @@ func TestConfigReloadRestartKeys(t *testing.T) {
 	// CreateKey makes the file private on every system, which the checks of the start ask of a key file.
 	keyCopy := filepath.Join(other, "other.key")
 	if err := store.CreateKey(keyCopy); err != nil {
+		t.Fatal(err)
+	}
+	// The key of encrypted blobs lives next to the key file, and the storage folder holds its key id.
+	if err := blob.CreateKey(filepath.Join(other, blob.KeyFileName)); err != nil {
 		t.Fatal(err)
 	}
 	before := r.n.settings()

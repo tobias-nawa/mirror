@@ -4,6 +4,8 @@
 package config
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -30,6 +32,27 @@ func (r SecretRef) MarshalText() ([]byte, error) { return []byte(r.String()), ni
 
 // IsSet reports whether the key names a secret.
 func (r SecretRef) IsSet() bool { return r.Kind != "" }
+
+// ReadSecret returns the secret that r names, as the start reads it: the value of the variable, or the content of
+// the private file without one line break at the end. The error names the reference, never the secret; the caller
+// clears the bytes when it is done.
+func ReadSecret(r SecretRef) ([]byte, error) {
+	switch r.Kind {
+	case "env":
+		v, ok := os.LookupEnv(r.Target)
+		if !ok || v == "" {
+			return nil, errors.New("the environment variable " + r.Target + " is not set or is empty")
+		}
+		return []byte(v), nil
+	case "file":
+		data, msg := readSecretFile(r.Target)
+		if msg != "" {
+			return nil, errors.New(filepath.Base(r.Target) + ": " + strings.TrimSuffix(msg, "."))
+		}
+		return data, nil
+	}
+	return nil, errors.New("no secret is named")
+}
 
 // msgNotARef is the message for a value that is not a reference. It does not repeat the value: a pasted password
 // must not reach the terminal or the log.

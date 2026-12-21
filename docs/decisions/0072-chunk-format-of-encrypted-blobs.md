@@ -85,13 +85,15 @@ The key:
   storage folder.
 - It is checked like the key file of the database: a regular file, not a link, of exactly 32 bytes, that only the
   user mirror runs as can read ([decision 0025](0025-windows-acl-with-x-sys.md)). A key of 32 zero bytes is
-  refused. mirror writes a new key to a synced temp file and links it to the name, so the file appears whole, and a
-  file that exists is never replaced.
+  refused. The first start writes a new key to a synced temp file and links it to the name, so the file appears
+  whole, and a file that exists is never replaced.
 - The storage folder holds the file `blob-key-id`: HKDF-SHA256 of the key with the info `mirror blob key id v1`, 32
   bytes, written through a synced temp file and a rename at the first start with the key. A start with another key,
   or with no key, on a folder that has the file is refused, so a mixed-up key file stops mirror and moves no blob.
-- Replacing the key is a step of the operator, with a command that comes with the start of mirror with a key
-  (planned). mirror never replaces it by itself, and no message tells the operator to remove the key file.
+- Replacing the key is a step of the operator: `mirror storage replace-key`, with mirror stopped
+  (`docs/concepts/11-host-operation.md`). It renames a synced temp file over the old key, moves every blob that no
+  longer opens to quarantine, and writes the new key id last. mirror never replaces the key by itself, and no message
+  tells the operator to remove the key file.
 - An error names the file and never its folder or a byte of the key. The key prints as a redacted text in every
   format, also in JSON, in a log line, and inside a struct that holds it.
 

@@ -57,10 +57,6 @@ func TestLoadMirrors(t *testing.T) {
 			`mirrors.m.upstream_auth is "bearer" and upstream_secret is not set.`},
 		{"secret without auth", npmMirror + "upstream_secret = \"env:X\"",
 			`mirrors.m.upstream_secret is not used with upstream_auth = "none".`},
-		{"credentials need encryption", npmMirror + "upstream_auth = \"bearer\"\nupstream_secret = \"env:X\"",
-			"mirrors.m.upstream_auth is not supported yet: files of an upstream with credentials need the encryption"},
-		{"basic needs encryption", npmMirror + "upstream_auth = \"basic\"\nupstream_user = \"u\"\n" +
-			"upstream_secret = " + lit("file:"+absPath()), "is not supported yet"},
 		{"secret value", npmMirror + "upstream_auth = \"bearer\"\nupstream_secret = \"hunter2\"",
 			"m.toml:6:19: mirrors.m.upstream_secret must be a reference (file: or env:). Move the value to a file"},
 		{"relative secret file", npmMirror + "upstream_auth = \"bearer\"\nupstream_secret = \"file:secret\"",

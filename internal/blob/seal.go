@@ -45,6 +45,13 @@ const (
 	chunkKeyInfo = "mirror blob chunk key v1"
 )
 
+// SealedSize returns the size on disk of an encrypted blob with n bytes of content: the header, the content, and a
+// tag per chunk. An empty file has one chunk.
+func SealedSize(n int64) int64 {
+	chunks := max(1, (n+chunkSize-1)/chunkSize)
+	return int64(headerSize) + n + chunks*tagSize
+}
+
 // ErrNoKey means the store was opened without the key of encrypted blobs, so it cannot store one.
 var ErrNoKey = errors.New("the storage folder was opened without the key of encrypted blobs")
 

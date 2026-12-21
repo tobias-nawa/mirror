@@ -201,7 +201,7 @@ func (n *node) open(opts startOptions) error {
 	return nil
 }
 
-// openData opens the key file, the storage folder, the database, and the node id. The storage folder comes before
+// openData opens the key files, the storage folder, the database, and the node id. The storage folder comes before
 // the database: its lock keeps a second mirror on the same folders from migrating the database at the same time.
 func (n *node) openData() error {
 	p := n.paths
@@ -216,8 +216,11 @@ func (n *node) openData() error {
 	if err := ensureFolder(filepath.Dir(p.storage)); err != nil {
 		return fmt.Errorf("storage.dir: %w", err)
 	}
-	if n.blobs, err = blob.Open(p.storage); err != nil {
+	if n.blobs, created, err = openBlobs(p); err != nil {
 		return err
+	}
+	if created {
+		n.log.Info("created the key file of encrypted blobs", "path", blobKeyPath(p))
 	}
 	n.st, err = store.Open(p.database, p.keyFile, store.Options{Version: version,
 		ManualMigration: !n.settings().Database.MigrateAtStart})
@@ -269,6 +272,9 @@ func (n *node) openCore(opts startOptions) error {
 			return err
 		}
 		coreFeed = service.FeedOf(n.feed)
+	}
+	if err := n.auditKeyReplaced(ctx, log); err != nil {
+		return err
 	}
 	n.core, err = service.New(service.Options{Settings: n.settings(), Store: n.st, Blobs: n.blobs, Audit: log,
 		Auth: service.NewTokens(n.accounts), Feed: coreFeed, Upstreams: doers, Logger: n.log})

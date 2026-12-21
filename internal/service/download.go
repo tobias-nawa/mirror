@@ -68,7 +68,7 @@ func (r *request) download(ctx context.Context, vf *versionFacts, ff *fileFacts)
 		return fail(ans.Code, ans.Message)
 	}
 	defer func() { _ = body.Close() }()
-	t, err := r.c.blobs.CreateTemp()
+	t, err := r.createTemp()
 	if err != nil {
 		r.c.logger.Error("a temp file cannot be created", "error", logErr(err))
 		return fail(codeStorageFull, msgStorage)
@@ -90,6 +90,15 @@ func (r *request) download(ctx context.Context, vf *versionFacts, ff *fileFacts)
 		return r.writeRecord(ctx, rec, vf, ff)
 	}
 	return outcome{digest: d}
+}
+
+// createTemp returns the temp file of a download: encrypted for a mirror whose upstream needs credentials, whose
+// files are private to the organization (decision 0026), and plain for the rest.
+func (r *request) createTemp() (*blob.Temp, error) {
+	if r.m.credentials {
+		return r.c.blobs.CreateEncryptedTemp()
+	}
+	return r.c.blobs.CreateTemp()
 }
 
 // algorithms returns the hashes to compute: every stated one the core knows, or for a first download the one its

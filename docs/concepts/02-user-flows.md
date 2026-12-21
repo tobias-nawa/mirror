@@ -86,8 +86,9 @@ planned design; the binary only prints its version today.
 1. `mirrors-list`: "Add mirror" opens `mirror-add`.
 2. Package type, for example npm.
 3. Name, for example `npmjs`. The form shows the path that clients will use: `/npm/npmjs/` on the repository port.
-4. Upstream URL, for example `https://registry.npmjs.org`. The form has no field for a credential until files from
-   such upstreams are stored encrypted ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)).
+4. Upstream URL, for example `https://registry.npmjs.org`. The form has no field for a credential: credentials are
+   set in the config file, and the files of such upstreams are stored encrypted
+   ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)).
 5. Policy: inherit, or override single values. The form shows each effective value and where it comes from, for
    example "cooldown 3 days, from the global level". A value that relaxes the policy, such as a shorter cooldown,
    needs a reason ([decision 0017](../decisions/0017-operators-set-their-policy.md)). OCI and Linux distribution

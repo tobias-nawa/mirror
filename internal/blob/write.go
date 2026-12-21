@@ -125,6 +125,15 @@ func (t *Temp) Fill(r io.Reader, maxSize int64) (Digest, int64, error) {
 	return d, n, nil
 }
 
+// DiskSize returns the size the filled temp file takes on disk, and its blob after Commit: the content size, plus
+// the overhead of the format for an encrypted blob. It is 0 before Fill.
+func (t *Temp) DiskSize() int64 {
+	if !t.filled || t.seal == nil {
+		return t.size
+	}
+	return SealedSize(t.size)
+}
+
 // Reader returns the content of a filled temp file, for a check that reads inside the file before Commit, or to
 // serve a file that is not stored. An encrypted temp file reads as its plain content, and each chunk is
 // authenticated when it is read. It is valid until Commit or Discard.

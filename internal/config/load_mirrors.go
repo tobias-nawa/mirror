@@ -255,7 +255,8 @@ func (r tbl) upstreamRules(m *Mirror) {
 	r.authRules(m)
 }
 
-// authRules checks upstream_auth against the user and the secret it needs.
+// authRules checks upstream_auth against the user and the secret it needs. The core stores the files of a mirror
+// with credentials encrypted (decision 0026).
 func (r tbl) authRules(m *Mirror) {
 	auth := m.UpstreamAuth
 	switch {
@@ -268,11 +269,6 @@ func (r tbl) authRules(m *Mirror) {
 			"holds the secret.", auth)
 	case auth == "none" && r.t.Has("upstream_secret"):
 		r.fail("upstream_secret", `is not used with upstream_auth = "none". Remove the key.`)
-	case auth != "none":
-		// Decision 0026: files of an upstream with credentials are stored encrypted, and that ships together with
-		// these keys.
-		r.fail("upstream_auth", "is not supported yet: files of an upstream with credentials need the encryption "+
-			"of issue #120. Remove the upstream_auth keys.")
 	}
 }
 

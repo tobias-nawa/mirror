@@ -123,6 +123,7 @@ entry or the longer cooldown that the operator wrote.
 | The named file can be read | `MIRROR_CONFIG` points to a path that does not exist |
 | Syntax, inside the subset | a missing quote; a key that is defined twice; an inline table |
 | The database has its key file | the database exists and the file of `database.key_file` does not |
+| The key of encrypted blobs | `blob.key` next to the key file of the database is a link, does not hold 32 bytes, holds only zero bytes, or can be read by others; or it is missing and the storage folder holds `blob-key-id` |
 | `version` | missing; `version = 2` on a binary that reads version 1 |
 | Every key and table is known, in the exact spelling | `cooldwon = "7d"`; `Cooldown = "7d"` |
 | Types and allowed values | `cooldown = 3`; `mode = "auto"` in `[cache]`; an `http` upstream without `upstream_plain_http` |
@@ -282,6 +283,12 @@ client_secret = "env:MIRROR_OIDC_CLIENT_SECRET"
 - `mirror serve` creates the key file with mode 0600 at the first start, when neither the database nor the key file
   exists. The installer may create it earlier. A database without its key file stops the start: a new key could not
   read it.
+- The key of encrypted blobs is the file `blob.key` in the folder of `database.key_file`, under the same permission
+  rule (`docs/concepts/09-storage-and-cache.md`, Encrypted blobs). The first start creates it. A key that does not
+  belong to the storage folder stops the start; `mirror storage replace-key` replaces a lost one.
+- The secret of `upstream_secret` goes only to the origin of `upstream`, never to a file host or a redirect to
+  another origin, and the files of that mirror are stored encrypted
+  ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)).
 - A secret that an admin enters in the admin web UI or sends through the admin API, for a key the file does not set,
   is stored in the database and encrypted per field ([decision 0032](../decisions/0032-built-in-database-only.md)).
   There it is always the secret itself: a value that starts with `file:` or `env:` is refused
