@@ -39,6 +39,11 @@ var ErrTokenServer = errors.New("the token server of the upstream is not allowed
 // the target, to its origin only.
 type bearerKey struct{}
 
+// noCredentialKey is the context key that marks a token request: guard sends it, and every redirect of it, without
+// the credential of any target. A token server is input of the upstream, so it gets a credential only when the
+// config names one for it explicitly (docs/concepts/14-oci-images.md), which no setting does yet.
+type noCredentialKey struct{}
+
 // bearerFor is a Bearer token for one origin.
 type bearerFor struct {
 	origin origin
@@ -104,7 +109,11 @@ func (c *Client) doToken(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return c.do(req, req)
 	}
-	key := tokenCacheKey(o, req.URL.Path)
+	repo := repositoryOf(req.URL.Path)
+	key := o.String()
+	if repo != "" {
+		key += "\x00" + repo
+	}
 	if cred, ok := c.tokens.get(key); ok {
 		resp, err := c.do(withBearer(req, o, cred), req)
 		if err != nil || resp.StatusCode != http.StatusUnauthorized {
@@ -122,7 +131,7 @@ func (c *Client) doToken(req *http.Request) (*http.Response, error) {
 		return resp, nil
 	}
 	_ = resp.Body.Close()
-	cred, until, err := c.fetchToken(req.Context(), ch)
+	cred, until, err := c.fetchToken(req.Context(), ch, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -135,32 +144,34 @@ func withBearer(req *http.Request, o origin, cred Credential) *http.Request {
 	return req.Clone(context.WithValue(req.Context(), bearerKey{}, bearerFor{origin: o, cred: cred}))
 }
 
-// tokenCacheKey names the token of a request: its origin and the repository of an OCI path, the part between /v2/
-// and the last /manifests/, /blobs/, /tags/, or /referrers/ (OCI distribution specification). A token covers one
-// repository, the scope its server gave it for. A path of another form shares the key of its origin.
-func tokenCacheKey(o origin, path string) string {
+// repositoryOf returns the repository of an OCI path, the part between /v2/ and the last /manifests/, /blobs/,
+// /tags/, or /referrers/ (OCI distribution specification), or "" for a path of another form. A token covers one
+// repository, so the cache keeps it by origin and repository, and the challenge may ask only for its pull scope.
+func repositoryOf(path string) string {
 	_, rest, ok := strings.Cut(path, "/v2/")
 	if !ok {
-		return o.String()
+		return ""
 	}
 	end := -1
 	for _, word := range []string{"/manifests/", "/blobs/", "/tags/", "/referrers/"} {
 		end = max(end, strings.LastIndex(rest, word))
 	}
 	if end <= 0 {
-		return o.String()
+		return ""
 	}
-	return o.String() + "\x00" + rest[:end]
+	return rest[:end]
 }
 
-// fetchToken asks the token server of ch for a token (token authentication of the distribution specification). The
-// realm must be an https URL on a host of TokenServers that is a target of the client, so the credential the
-// client holds for that target goes to no other host. It returns the token and the time its use ends.
-func (c *Client) fetchToken(ctx context.Context, ch bearerChallenge) (Credential, time.Time, error) {
-	u, err := c.realmURL(ch)
+// fetchToken asks the token server of ch for a pull token of repo (token authentication of the distribution
+// specification). The realm must be an https URL on a host of TokenServers that is a target of the client. The
+// token request carries no credential, also when the token server is the host of the upstream. It returns the
+// token and the time its use ends.
+func (c *Client) fetchToken(ctx context.Context, ch bearerChallenge, repo string) (Credential, time.Time, error) {
+	u, err := c.realmURL(ch, repo)
 	if err != nil {
 		return Credential{}, time.Time{}, err
 	}
+	ctx = context.WithValue(ctx, noCredentialKey{}, true)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return Credential{}, time.Time{}, tokenRefused("the realm is not a URL")
@@ -206,8 +217,18 @@ func tokenLife(expiresIn int64) time.Duration {
 	return time.Duration(expiresIn) * time.Second
 }
 
-// realmURL checks the realm of ch and returns the URL of the token request, with service and scope in the query.
-func (c *Client) realmURL(ch bearerChallenge) (*url.URL, error) {
+// realmURL checks the realm and the scope of ch and returns the URL of the token request, with service and scope in
+// the query. The scope must be the pull of repo, the repository of the request, and nothing else: a challenge that
+// asks for push, for another repository, or for several scopes is not one mirror answers. A request outside a
+// repository takes no scope.
+func (c *Client) realmURL(ch bearerChallenge, repo string) (*url.URL, error) {
+	want := ""
+	if repo != "" {
+		want = "repository:" + repo + ":pull"
+	}
+	if ch.scope != want {
+		return nil, tokenRefused("the challenge asks for a scope other than the pull of the requested repository")
+	}
 	u, err := url.Parse(ch.realm)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || u.Fragment != "" {
 		return nil, tokenRefused("the realm is not an https URL")
@@ -225,13 +246,19 @@ func (c *Client) realmURL(ch bearerChallenge) (*url.URL, error) {
 		if p.value == "" {
 			continue
 		}
-		if len(p.value) > maxTokenParam || strings.ContainsFunc(p.value, func(r rune) bool { return r < ' ' || r > '~' }) {
+		if !tokenParam(p.value) {
 			return nil, tokenRefused("the challenge has a %s that is not printable ASCII", p.name)
 		}
 		q.Set(p.name, p.value)
 	}
 	u.RawQuery = q.Encode()
 	return u, nil
+}
+
+// tokenParam reports whether v may go to the token server as a query parameter: printable ASCII, at most
+// maxTokenParam bytes.
+func tokenParam(v string) bool {
+	return len(v) <= maxTokenParam && !strings.ContainsFunc(v, func(r rune) bool { return r < ' ' || r > '~' })
 }
 
 func tokenRefused(format string, args ...any) error {

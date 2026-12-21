@@ -45,8 +45,8 @@ type Options struct {
 	// MaxRedirects is the most redirects one request follows, from 0 to 10.
 	MaxRedirects int
 	// TokenServers are the hosts that may answer a Bearer challenge of an upstream with a token (token.go). Each
-	// one is the host of an https target, whose credential goes to it with the token request. Empty: a Bearer
-	// challenge is the answer as it is.
+	// one is the host of an https target. The token request carries no credential of any target, also when the
+	// token server is the host of the upstream. Empty: a Bearer challenge is the answer as it is.
 	TokenServers []string
 }
 
@@ -298,6 +298,9 @@ func (g guard) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	cred := t.credential
+	if req.Context().Value(noCredentialKey{}) != nil {
+		cred = Credential{}
+	}
 	if b, ok := req.Context().Value(bearerKey{}).(bearerFor); ok && b.origin == t.origin {
 		// The token of the token flow goes to the origin it was asked for, in place of the credential of the
 		// target; a redirect to another origin gets that origin's credential, if any.
