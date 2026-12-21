@@ -267,3 +267,136 @@ func (n actorNames) view(e audit.Entry) AuditView {
 	}
 	return v
 }
+
+// AuditVerifyRequest is the body of verifyAuditChain as the client sent it; VerifyAudit checks every field.
+type AuditVerifyRequest struct {
+	Since, Until string
+	Heads        []AuditHeadText
+}
+
+// AuditHeadText is a head of an earlier export (AuditHead of api/openapi.yaml).
+type AuditHeadText struct {
+	Record, Node string
+	Seq          int64
+	SHA256       string
+}
+
+// AuditVerification is a chain check: its job, the node that runs it, and the report once it is done.
+type AuditVerification struct {
+	Job
+	Node    string
+	Checked int64
+	// Report is set when the state is done.
+	Report *audit.Report
+}
+
+// jobAuditVerify is the kind of the job of a chain check; one runs at a time on a node.
+const jobAuditVerify = "audit-verify"
+
+// maxHeads is the maxItems of AuditVerifyRequest.heads.
+const maxHeads = 10000
+
+// jobIDPattern is the Id of api/openapi.yaml; a job id is rand.Text, 26 characters A to Z and 2 to 7.
+var jobIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// AuditVerificationPath is the path of the result of a chain check (getAuditVerification).
+func AuditVerificationPath(id string) string { return "/api/v1/audit/verifications/" + id }
+
+// VerifyAudit starts a check of the hash chain of each node (verifyAuditChain). body decodes the request; it runs
+// after the check of the scope, so a caller without audit.read learns nothing from the answer to its body. The
+// check changes nothing and writes no audit log entry.
+func (a *API) VerifyAudit(ctx context.Context, who APICaller, body func(*AuditVerifyRequest) error) (AuditVerification,
+	error) {
+	if err := a.Require(who, "audit.read"); err != nil {
+		return AuditVerification{}, err
+	}
+	var req AuditVerifyRequest
+	if err := body(&req); err != nil {
+		return AuditVerification{}, err
+	}
+	f, heads, err := verifyInput(req)
+	if err != nil {
+		return AuditVerification{}, err
+	}
+	// The filter is checked before the job starts, so a bad range gets invalid-request, not a failed job.
+	if _, err := a.log.Query(ctx, f, audit.Cursor{}, 1); err != nil {
+		return AuditVerification{}, a.auditFailed(err)
+	}
+	job, err := a.jobs.start(jobAuditVerify, audit.Token(who.TokenID()).String(), AuditVerificationPath,
+		func(ctx context.Context) (any, error) { return a.runVerify(ctx, f, heads) })
+	if err != nil {
+		return AuditVerification{}, err
+	}
+	return a.verification(job), nil
+}
+
+// runVerify is the job of a chain check. A failure is a database that cannot be read, which the log of the node
+// gets; the check then found nothing about the chain.
+func (a *API) runVerify(ctx context.Context, f audit.Filter, heads []audit.Head) (audit.Report, error) {
+	r, err := a.log.Verify(ctx, f, heads...)
+	if err != nil {
+		a.logger.Error("a chain check of the audit log failed", "cause", "database read")
+	}
+	return r, err
+}
+
+// verifyInput checks the body of verifyAuditChain and returns the time range and the heads.
+func verifyInput(req AuditVerifyRequest) (audit.Filter, []audit.Head, error) {
+	var f audit.Filter
+	q := Query{v: map[string]string{}}
+	// The members are checked as query values; their names are JSON pointers into the body.
+	for name, v := range map[string]string{"/since": req.Since, "/until": req.Until} {
+		if v != "" {
+			q.v[name] = v
+		}
+	}
+	var err error
+	if f.From, err = q.Time("/since"); err != nil {
+		return f, nil, err
+	}
+	if f.To, err = q.Time("/until"); err != nil {
+		return f, nil, err
+	}
+	if len(req.Heads) > maxHeads {
+		return f, nil, invalid("/heads", "at most 10000 heads; send the heads of one export")
+	}
+	heads := make([]audit.Head, 0, len(req.Heads))
+	for i, h := range req.Heads {
+		at := "/heads/" + strconv.Itoa(i)
+		if h.Record != "head" || !nodePattern.MatchString(h.Node) || h.Seq < 1 || !sha256Pattern.MatchString(h.SHA256) {
+			return f, nil, invalid(at, "a head is {\"record\": \"head\", \"node\", \"seq\" from 1, \"sha256\" in "+
+				"lower-case hex}, as an export writes it")
+		}
+		head := audit.Head{Node: h.Node, Seq: h.Seq}
+		sum, _ := hex.DecodeString(h.SHA256)
+		copy(head.Hash[:], sum)
+		heads = append(heads, head)
+	}
+	return f, heads, nil
+}
+
+// AuditVerificationOf returns a chain check of this node by its id (getAuditVerification).
+func (a *API) AuditVerificationOf(_ context.Context, who APICaller, rawID string) (AuditVerification, error) {
+	if err := a.Require(who, "audit.read"); err != nil {
+		return AuditVerification{}, err
+	}
+	if !jobIDPattern.MatchString(rawID) {
+		return AuditVerification{}, invalid("id", "an id is 1 to 64 characters A to Z, a to z, 0 to 9, _, and -")
+	}
+	job, ok := a.jobs.get(rawID)
+	if !ok || job.Kind != jobAuditVerify {
+		return AuditVerification{}, NewProblem(ProblemNotFound, "this node has no chain check with this id; a "+
+			"node keeps a finished check for 24 hours")
+	}
+	return a.verification(job), nil
+}
+
+func (a *API) verification(job Job) AuditVerification {
+	v := AuditVerification{Job: job, Node: a.node}
+	if r, ok := job.Result.(audit.Report); ok && job.State == JobDone {
+		v.Report, v.Checked = &r, r.Checked
+	}
+	return v
+}

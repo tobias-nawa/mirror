@@ -29,6 +29,8 @@ type fakeCore struct {
 	tokens             admin.TokenPage
 	audit              admin.AuditPage
 	args               []string
+	verification       admin.AuditVerification
+	verifyReq          admin.AuditVerifyRequest
 }
 
 func (f *fakeCore) Authenticate(_ context.Context, cred admin.Credentials) (admin.Caller, error) {
@@ -61,6 +63,20 @@ func (f *fakeCore) ListAudit(context.Context, admin.Caller, admin.Query) (admin.
 func (f *fakeCore) AuditEntry(_ context.Context, _ admin.Caller, node, seq string) (admin.AuditView, error) {
 	f.args = []string{node, seq}
 	return f.audit.Items[0], f.readErr
+}
+
+// VerifyAudit decodes the body as the core does: after its own checks, which the fake skips.
+func (f *fakeCore) VerifyAudit(_ context.Context, _ admin.Caller, body func(*admin.AuditVerifyRequest) error) (
+	admin.AuditVerification, error) {
+	if err := body(&f.verifyReq); err != nil {
+		return admin.AuditVerification{}, err
+	}
+	return f.verification, f.readErr
+}
+
+func (f *fakeCore) AuditVerification(_ context.Context, _ admin.Caller, id string) (admin.AuditVerification, error) {
+	f.args = []string{id}
+	return f.verification, f.readErr
 }
 
 func (f *fakeCore) Status(context.Context, admin.Caller) (admin.Status, error) {

@@ -31,9 +31,12 @@ func TestServe(t *testing.T) {
 		Serve(w, httptest.NewRequest("GET", "/api/v1/thing?secret=1", nil), c, fn)
 		return w
 	}
-	w := run(func(context.Context) (Answer, error) { return Answer{Status: 201, Body: map[string]int{"a": 1}}, nil })
-	if w.Code != 201 || strings.TrimSpace(w.Body.String()) != `{"a":1}` || w.Header().Get("Content-Type") != "application/json" {
-		t.Errorf("json: %d %s", w.Code, w.Body)
+	w := run(func(context.Context) (Answer, error) {
+		return Answer{Status: 201, Body: map[string]int{"a": 1}, Location: "/api/v1/things/1"}, nil
+	})
+	if w.Code != 201 || strings.TrimSpace(w.Body.String()) != `{"a":1}` || w.Header().Get("Content-Type") != "application/json" ||
+		w.Header().Get("Location") != "/api/v1/things/1" {
+		t.Errorf("json: %d %s %v", w.Code, w.Body, w.Header())
 	}
 	w = run(func(context.Context) (Answer, error) {
 		return Answer{Status: 200, Raw: []byte("pem"), ContentType: "application/pem-certificate-chain"}, nil

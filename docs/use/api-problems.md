@@ -8,8 +8,8 @@ that heading. Within `/api/v1` the headings and their anchors never change
 [the API concept](../concepts/08-api.md#errors).
 
 The first routes exist: `getMe` and `getCaCertificate` on the user port and the admin port; `getStatus`,
-`listUsers`, `getUser`, `listTokens`, `getToken`, `listAuditEntries`, and `getAuditEntry` on the admin port. The other
-operations of `api/openapi.yaml` are planned.
+`listUsers`, `getUser`, `listTokens`, `getToken`, `listAuditEntries`, `getAuditEntry`, `verifyAuditChain`, and
+`getAuditVerification` on the admin port. The other operations of `api/openapi.yaml` are planned.
 
 ## invalid-request
 

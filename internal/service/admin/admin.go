@@ -112,3 +112,32 @@ func (o *Ops) ListAudit(ctx context.Context, who Caller, q Query) (AuditPage, er
 func (o *Ops) AuditEntry(ctx context.Context, who Caller, node, seq string) (AuditView, error) {
 	return o.api.AuditEntry(ctx, who, node, seq)
 }
+
+// The types of the chain check of the audit log.
+type (
+	AuditVerifyRequest = service.AuditVerifyRequest
+	AuditHeadText      = service.AuditHeadText
+	AuditVerification  = service.AuditVerification
+	Job                = service.Job
+)
+
+// The states of a job.
+const (
+	JobRunning = service.JobRunning
+	JobDone    = service.JobDone
+	JobFailed  = service.JobFailed
+)
+
+// AuditVerificationPath is the path of the result of a chain check.
+func AuditVerificationPath(id string) string { return service.AuditVerificationPath(id) }
+
+// VerifyAudit starts a chain check of the audit log; body decodes the request after the check of the scope.
+func (o *Ops) VerifyAudit(ctx context.Context, who Caller, body func(*AuditVerifyRequest) error) (AuditVerification,
+	error) {
+	return o.api.VerifyAudit(ctx, who, body)
+}
+
+// AuditVerification returns a chain check of this node.
+func (o *Ops) AuditVerification(ctx context.Context, who Caller, id string) (AuditVerification, error) {
+	return o.api.AuditVerificationOf(ctx, who, id)
+}
