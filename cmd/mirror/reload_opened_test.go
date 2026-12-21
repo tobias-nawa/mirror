@@ -19,8 +19,8 @@ func opener(key, owner string) string {
 	return key + "_reason = \"why " + key + "\"\n" + key + "_owner = \"" + owner + "\"\n"
 }
 
-// release is a [[malware_releases]] entry of the mirror npmjs for version.
-func release(version string) string {
+// malwareRelease is a [[malware_releases]] entry of the mirror npmjs for version.
+func malwareRelease(version string) string {
 	return "\n[policy]\nallow_malware_release = true\nallow_malware_release_reason = \"false reports\"\n" +
 		"allow_malware_release_owner = \"alice\"\n[[malware_releases]]\nmirror = \"npmjs\"\npackage = \"undici\"\n" +
 		"version = \"" + version + "\"\nowner = \"alice\"\nreason = \"a fix\"\nexpires = \"2099-01-01T00:00:00Z\"\n"
@@ -44,7 +44,7 @@ func TestReloadOpensAnew(t *testing.T) {
 	for _, c := range []struct {
 		name, before, after, key, mirror string
 	}{
-		{"replaced release", release("8.14.1"), release("8.14.2"), "malware_releases[0]", "npmjs"},
+		{"replaced release", malwareRelease("8.14.1"), malwareRelease("8.14.2"), "malware_releases[0]", "npmjs"},
 		{"wider namespaces", namespaces(`["@x/*"]`), namespaces(`["@x/*", "@y/*"]`),
 			"mirrors.npmjs.policy.serve_private_namespaces", "npmjs"},
 		{"wider file hosts", "upstream_file_hosts = [\"files.example\"]\n" + opener("upstream_file_hosts", "bob"),

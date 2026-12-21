@@ -9,17 +9,23 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"strconv"
 
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/installer"
 	"github.com/tobias-nawa/mirror/internal/store"
+	"github.com/tobias-nawa/mirror/internal/updater"
 )
 
-// Set at build time with -ldflags "-X main.version=... -X main.commit=...".
+// Set at build time with -ldflags "-X main.version=... -X main.commit=... -X main.sequence=...". sequence is the
+// sequence number of the release manifest of this release (docs/concepts/15-updates.md); packager names the package
+// manager of an operating system that built this binary, which then never updates itself.
 var (
-	version = "dev"
-	commit  = "unknown"
+	version  = "dev"
+	commit   = "unknown"
+	sequence = "0"
+	packager = ""
 )
 
 // Exit codes of the command line.
@@ -59,7 +65,46 @@ func run(args []string, stdout, stderr io.Writer) int {
 var commands = map[string]func(args []string, stdout, stderr io.Writer) int{
 	"config": runConfig, "certs": runCerts, "serve": runServe, "status": runStatus, "token": runToken,
 	"audit": runAudit, "session": runSession, "install": installCommand.Install, "uninstall": installCommand.Uninstall,
-	"alert": runAlert, "cache": runCache, "blocked": runBlocked,
+	"alert": runAlert, "cache": runCache, "blocked": runBlocked, "update": runUpdate,
+}
+
+// runUpdate runs mirror update check, which asks the running mirror, and mirror update, which installs.
+func runUpdate(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "check" {
+		return runUpdateCheck(args[1:], stdout, stderr)
+	}
+	// A broken number would let a lower sequence pass, so the command stops (fail closed).
+	seq, err := strconv.ParseUint(sequence, 10, 63)
+	if err != nil {
+		fmt.Fprintf(stderr, "mirror update: the sequence number built into this program, %q, is not a number.\n",
+			echoArg(sequence))
+		return exitFail
+	}
+	return updateCommand(seq).Run(args, stdout, stderr)
+}
+
+// updateCommand is mirror update with the values of this build, the reader of the config file, and the schema of
+// the database, which the updater package does not import.
+func updateCommand(seq uint64) updater.Command {
+	return updater.Command{Version: version, Sequence: seq, Packager: packager, Schema: store.SchemaVersion,
+		Settings: updateSettings, Ask: func() (io.Reader, bool) { return answerIn() }}
+}
+
+// updateSettings reads the global cooldown and the database file of the config file at path.
+func updateSettings(path string) (updater.Settings, error) {
+	data, err := readFile(path)
+	if err != nil {
+		return updater.Settings{}, err
+	}
+	s, err := config.Load(path, data)
+	if err != nil {
+		return updater.Settings{}, err
+	}
+	cooldown := *config.Defaults().Policy.Cooldown
+	if s.Policy.Cooldown != nil {
+		cooldown = *s.Policy.Cooldown
+	}
+	return updater.Settings{Cooldown: cooldown, Database: s.Database.Path}, nil
 }
 
 // installCommand runs mirror install and mirror uninstall with the default config file and the code that writes
@@ -83,6 +128,10 @@ Commands:
             set mirror up as a service; without --apply it only shows the steps
   uninstall [--user] [--purge] [--apply] [--yes]
             remove the service; --purge also deletes the data; without --apply it only shows the steps
+  update [--version <tag>] [--from <folder>] [--restore <backup>] [--skip-cooldown] [--wait <duration>] [--apply] [--yes]
+            install a newer signed release and restart the service; without --apply it only shows the steps
+  update check [--config <path>] [--now] [--json]
+            what the running mirror found at its last daily check for a new version
   alert     list and acknowledge the alerts of the running mirror ("mirror alert help")
   cache     show the use of the cache of the running mirror ("mirror cache help")
   blocked   list the blocks that the running mirror recorded ("mirror blocked help")

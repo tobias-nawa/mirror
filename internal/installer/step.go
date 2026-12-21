@@ -34,6 +34,10 @@ const (
 	// Remove deletes one file; RemoveAll deletes a folder and everything in it.
 	Remove
 	RemoveAll
+	// Swap moves the program at Path aside to Aside and the new program at Src into its place; SwapBack moves the
+	// program at Src back to Path (mirror update).
+	Swap
+	SwapBack
 )
 
 // Step is one change. Path is the path on the target system; the host maps it below its root in tests.
@@ -50,8 +54,10 @@ type Step struct {
 	Data []byte
 	// Show prints Data in a dry run: the service definitions, so the operator reads what the service may do.
 	Show bool
-	// Src is the program that CopyBinary copies.
+	// Src is the program that CopyBinary copies, or the program that Swap and SwapBack move to Path.
 	Src string
+	// Aside is where Swap keeps the program it replaces.
+	Aside string
 	// Argv is the program and its arguments for Run. The program is an absolute path, and no element is passed
 	// to a shell.
 	Argv []string
@@ -147,6 +153,10 @@ func (a ACL) SDDL(sid func(string) (string, error)) (string, error) {
 	return b.String(), nil
 }
 
+// pathVerbs are the words of the steps that name only a path.
+var pathVerbs = map[Kind]string{StartService: "start service  ", StopService: "stop service   ",
+	DeleteService: "delete service ", Remove: "remove file    "}
+
 // String describes the step in one line, in the words of the dry run.
 func (s Step) String() string {
 	var line string
@@ -167,16 +177,14 @@ func (s Step) String() string {
 	case CreateService:
 		line = fmt.Sprintf("create service %s, account %s, start automatic: %s", s.Service.Name, s.Service.Account,
 			quoteArgs(append([]string{s.Path}, s.Service.Args...)))
-	case StartService:
-		line = "start service  " + s.Path
-	case StopService:
-		line = "stop service   " + s.Path
-	case DeleteService:
-		line = "delete service " + s.Path
-	case Remove:
-		line = "remove file    " + s.Path
+	case StartService, StopService, DeleteService, Remove:
+		line = pathVerbs[s.Kind] + s.Path
 	case RemoveAll:
 		line = "remove folder  " + s.Path + " and everything in it"
+	case Swap:
+		line = "swap program   " + s.Path + " -> " + s.Aside + ", " + s.Src + " -> " + s.Path
+	case SwapBack:
+		line = "move program   " + s.Src + " -> " + s.Path
 	default:
 		line = fmt.Sprintf("unknown step %d", s.Kind)
 	}

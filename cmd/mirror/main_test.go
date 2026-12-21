@@ -5,9 +5,12 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/installer"
@@ -28,6 +31,9 @@ func TestRun(t *testing.T) {
 		{name: "unknown command", args: []string{"start"}, wantCode: exitUsage, wantStderr: `unknown command "start"`},
 		{name: "install flag", args: []string{"install", "--force"}, wantCode: exitUsage, wantStderr: "-apply"},
 		{name: "uninstall flag", args: []string{"uninstall", "--all"}, wantCode: exitUsage, wantStderr: "-purge"},
+		{name: "update flag", args: []string{"update", "--force"}, wantCode: exitUsage, wantStderr: "-apply"},
+		{name: "update elsewhere", args: []string{"update"}, wantCode: exitFail,
+			wantStderr: "was not installed by mirror install"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -85,5 +91,45 @@ func TestInstalledConfigLoads(t *testing.T) {
 	}
 	if _, terminal := installCommand.Ask(); terminal {
 		t.Log("the test runs on a terminal")
+	}
+}
+
+func TestUpdateSequence(t *testing.T) {
+	saved := sequence
+	t.Cleanup(func() { sequence = saved })
+	sequence = "x"
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"update"}, &stdout, &stderr); code != exitFail ||
+		!strings.Contains(stderr.String(), "is not a number") {
+		t.Errorf("exit %d: %s", code, stderr.String())
+	}
+}
+
+func TestUpdateSettings(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mirror.toml")
+	data := "version = 1\n\n[policy]\ncooldown = \"5d\"\n\n[database]\npath = \"" +
+		filepath.ToSlash(filepath.Join(dir, "m.db")) + "\"\n"
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := updateSettings(path)
+	if err != nil || s.Cooldown != 5*24*time.Hour || !strings.HasSuffix(s.Database, "m.db") {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if err := os.WriteFile(path, []byte("version = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := updateSettings(path); err != nil || s.Cooldown != 3*24*time.Hour {
+		t.Errorf("default cooldown: %+v %v", s, err)
+	}
+	if err := os.WriteFile(path, []byte("version = 9\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := updateSettings(path); err == nil {
+		t.Error("a broken config file")
+	}
+	if _, err := updateSettings(filepath.Join(dir, "missing.toml")); err == nil {
+		t.Error("a missing config file")
 	}
 }

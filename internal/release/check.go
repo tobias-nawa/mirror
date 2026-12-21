@@ -68,6 +68,18 @@ func Check(in Input, st State, req Request) (Result, error) {
 	return check(builtin, in, st, req)
 }
 
+// Keys are public keys in SSH wire form: the release keys, main first, then spare, and the timestamp keys.
+type Keys struct {
+	Release, Timestamp [][]byte
+}
+
+// CheckWith is Check against other keys. Tests of other packages use it with keys of their own
+// (internal/release/releasetest); the program checks with Check, against the keys inside the binary, and no setting,
+// file, or flag reaches CheckWith.
+func CheckWith(k Keys, in Input, st State, req Request) (Result, error) {
+	return check(keyring{release: k.Release, timestamp: k.Timestamp}, in, st, req)
+}
+
 func check(keys keyring, in Input, st State, req Request) (Result, error) {
 	if req.Now.IsZero() {
 		return Result{}, errors.New("the check of a release manifest needs the time of the machine")

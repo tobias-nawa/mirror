@@ -4602,6 +4602,7 @@ components:
         - "token.create"
         - "token.revoke"
         - "token.rotate"
+        - "update.install"
         - "user.change"
         - "user.create"
         - "user.disable"

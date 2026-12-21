@@ -129,3 +129,82 @@ func printable(s string) string {
 		return r
 	}, s)
 }
+
+// runUpdateCheck runs `mirror update check`: the result of the last daily check for a new release, from the running
+// mirror; --now checks at once (docs/concepts/11-host-operation.md, The command list). It exits with 4 when the
+// result needs a person and with 5 when mirror is not running.
+func runUpdateCheck(args []string, stdout, stderr io.Writer) int {
+	flags := newFlagSet("mirror update check", stderr)
+	file := flags.String("config", "", "the config file `path`; default: $"+configEnv)
+	now := flags.Bool("now", false, "check at once")
+	asJSON := flags.Bool("json", false, "print one JSON object")
+	if code := parseFlags(flags, args, stderr); code >= 0 {
+		return code
+	}
+	c, code := hostClient(configPath(*file), stderr)
+	if c == nil {
+		return code
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return updateCheck(ctx, c, *now, *asJSON, stdout, stderr)
+}
+
+func updateCheck(ctx context.Context, c *hostcall.Client, now, asJSON bool, stdout, stderr io.Writer) int {
+	var u hostcall.UpdateCheck
+	items := 0
+	exit, err := c.Call(ctx, hostcall.CallUpdateCheck, hostcall.UpdateCheckArgs{Now: now}, false,
+		func(raw json.RawMessage) error {
+			if items++; items > 1 {
+				return errors.New("mirror sent more than one result")
+			}
+			return hostcall.Strict(raw, &u)
+		})
+	switch {
+	case err != nil:
+		fmt.Fprintln(stderr, "mirror:", err)
+		return hostcall.Exit(err)
+	case items != 1:
+		fmt.Fprintln(stderr, "mirror: mirror sent no result")
+		return exitFail
+	}
+	if asJSON {
+		if err := json.NewEncoder(stdout).Encode(u); err != nil {
+			return exitFail
+		}
+		return exit
+	}
+	for _, row := range updateRows(u) {
+		fmt.Fprintf(stdout, "%-12s%s\n", row[0], printable(row[1]))
+	}
+	return exit
+}
+
+// updateRows are the lines of `mirror update check`, in the order of the updates page of the terminal UI.
+func updateRows(u hostcall.UpdateCheck) [][2]string {
+	day := func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") }
+	rows := [][2]string{{"running", u.Running}}
+	switch {
+	case !u.Enabled:
+		return append(rows, [2]string{"newest", "unknown"}, [2]string{"check", "off (update.check = false)"})
+	case u.Newest == "":
+		rows = append(rows, [2]string{"newest", "unknown"})
+	default:
+		rows = append(rows, [2]string{"newest", u.Newest + ", released " + day(u.Published)})
+		if u.Outcome == "cooldown" || u.Outcome == "available" {
+			rows = append(rows, [2]string{"offered", "from " + day(u.Offered)})
+		}
+	}
+	last := "none yet"
+	if !u.CheckedAt.IsZero() {
+		last = day(u.CheckedAt) + ", " + u.Outcome
+	}
+	rows = append(rows, [2]string{"last check", last})
+	if u.Reason != "" {
+		rows = append(rows, [2]string{"reason", u.Reason})
+	}
+	if u.Freshness != "" {
+		rows = append(rows, [2]string{"freshness", "newest release unknown: " + u.Freshness})
+	}
+	return append(rows, [2]string{"next check", day(u.Next)})
+}

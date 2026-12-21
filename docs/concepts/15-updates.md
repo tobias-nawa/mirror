@@ -1,7 +1,10 @@
 # Updates of mirror
 
 How an installed mirror learns of a new version and how a person moves it there and back. The install scripts and
-mirror check a release the same way. Nothing on this page is built yet; it is planned with issue #105. It relies on
+mirror check a release the same way. Built: the checks (`internal/release`), the daily check, and `mirror update`.
+Not built yet: the release keys and the timestamp job (issue #46), so every check fails closed with "no key built
+in"; the restore of a backup on the way back and with `--restore` (issue #103); the cluster rule (issue #110). It
+relies on
 the signed releases of issue #46, the migrations of [decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md),
 the installer of issue #273, the install scripts of issue #266, and
 [decision 0083](../decisions/0083-one-signed-manifest-and-an-online-timestamp.md).
@@ -232,6 +235,12 @@ before it goes on.
   ([self-hosted runners reference](https://docs.github.com/en/actions/reference/runners/self-hosted-runners)).
 - The request sends no cookie, no query, and the `User-Agent` `mirror` without a version.
 - It runs the checks 1 to 5 of [Verification](#verification). It downloads no program.
+- The node keeps the result in its database: the highest sequence number seen, the revocations, the outcome of the
+  last check with its reason, and the last release it accepted. A check that fails keeps that release.
+  `mirror update check` shows the result, and `mirror update check --now` checks at once; it exits with 4 while an
+  alert of the check is active.
+- The log line of a check names its outcome, and for a release that passed the signature check its version; never
+  a reason, which can hold text of the release page.
 
 | Result | Alert | Dashboard, terminal UI, `mirror update check`, log |
 |---|---|---|
@@ -262,14 +271,22 @@ terminal, as `mirror install` does.
    [Package managers and containers](#package-managers-and-containers).
 2. Check the rights: root or an Administrator; for an installation with `--user`, that user.
 3. Fetch and check the manifest ([Verification](#verification), [Which manifest counts](#which-manifest-counts)).
-4. Download the program for this system into a new file next to the installed program, created by the command with
-   mode 0700 or an access list for SYSTEM and Administrators, and check its size and SHA-256.
+4. Download the program for this system into a new file next to the installed program (`mirror.new`,
+   `mirror.new.exe`), created by the command with mode 0700, and check its size and SHA-256 on disk; then it gets
+   the mode of the program, 0755. On Windows it inherits the access list of the program folder, which only SYSTEM,
+   Administrators, and TrustedInstaller may change.
 5. Rename the installed program to `mirror.previous` (`mirror.previous.exe`) and move the new file into its place.
    Write the file `updated` in the data folder: the old and the new version, the flags, the time, and the account
-   of the caller. Rewrite the service definition when the new release writes another one. Restart the service.
+   of the caller. Rewrite the service definition when the new release writes another one (not built yet: every
+   release so far writes the same one). Restart the service.
 6. Wait up to `--wait` (default 5 minutes; a migration of a large database takes time) until the local socket
-   answers with the new version and ready.
+   answers with the new version and ready: the command runs `mirror status` of the program in place every 2
+   seconds, which exits with 0 only when a mirror of its own version answers and serves.
 7. Write the new sequence number to `release-state`. Print the version and the time it took.
+
+`release-state` holds the line `mirror-release-state 1`, the line `sequence <n>`, and one line `revoke <key id>` per
+revocation. The command writes it through a new file and a rename. A file that does not parse stops the command; a
+missing file starts from the number inside the binary.
 
 At its start the new version reads `updated`, writes the audit log entry `update.install` with that account, and
 removes the file, as `mirror serve` does with `restored` ([restore](11-host-operation.md#restore)).
@@ -296,10 +313,12 @@ When the new version does not answer within `--wait`, or a step of 5 fails:
 
 1. Stop the service.
 2. Move `mirror.previous` back into place, and the service definition of the old version with it.
-3. If the database has a schema newer than the old program reads, run the old program with
+3. If the database has a schema newer than the old program reads (a backup of the database with a time after the
+   start of the update is there), run the old program with
    `mirror backup restore <name>` for the backup that the new version wrote before its first migration, named
    `<database file>.schema-<n>.<time>.backup` with a time after the start of the update
-   ([restore](11-host-operation.md#restore)). Changes made after that backup are lost.
+   ([restore](11-host-operation.md#restore)). Changes made after that backup are lost. Until that command exists
+   (issue #103), the command leaves the service stopped and names the backup.
 4. Start the service and wait as in step 6.
 5. Exit 1 with the reason, and point to the log of the failed start.
 

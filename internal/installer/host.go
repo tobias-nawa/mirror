@@ -47,6 +47,8 @@ type Host interface {
 	Run(argv []string) error
 	// Service creates, starts, stops, or deletes the Windows service.
 	Service(s Step) error
+	// Move makes the renames of Swap and SwapBack.
+	Move(s Step) error
 	// Remove deletes one file; a missing file is fine. RemoveAll deletes a folder with everything in it.
 	Remove(path string) error
 	RemoveAll(path string) error
@@ -78,23 +80,30 @@ func apply(h Host, s Step) error {
 	case CopyBinary:
 		return h.CopyBinary(s)
 	case Run:
-		err := h.Run(s.Argv)
-		var exit *ExitError
-		switch {
-		case errors.As(err, &exit) && (s.WantFail || s.AnyExit || slices.Contains(s.AllowExit, exit.Code)):
-			return nil
-		case err == nil && s.WantFail:
-			return errStillThere
-		}
-		return err
+		return runStep(h, s)
 	case CreateService, StartService, StopService, DeleteService:
 		return h.Service(s)
 	case Remove:
 		return h.Remove(s.Path)
 	case RemoveAll:
 		return h.RemoveAll(s.Path)
+	case Swap, SwapBack:
+		return h.Move(s)
 	}
 	return fmt.Errorf("unknown step %d", s.Kind)
+}
+
+// runStep runs the program of a step and reads its exit code with AllowExit, AnyExit, and WantFail.
+func runStep(h Host, s Step) error {
+	err := h.Run(s.Argv)
+	var exit *ExitError
+	switch {
+	case errors.As(err, &exit) && (s.WantFail || s.AnyExit || slices.Contains(s.AllowExit, exit.Code)):
+		return nil
+	case err == nil && s.WantFail:
+		return errStillThere
+	}
+	return err
 }
 
 // ServiceConfig is the definition of a registered Windows service, as the service manager reports it.
