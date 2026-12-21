@@ -55,12 +55,28 @@ type Store struct {
 	locks            digestLocks
 	// shards holds a shardKey for each shard folder whose rights passed the check, so a folder is checked once.
 	shards sync.Map
+	// key is the key of encrypted blobs, nil when the store was opened without one.
+	key *Key
 }
 
 // Open checks and prepares the storage folder at dir, an absolute path. It creates the folder, private, if its parent
 // exists, takes the lock, checks the layout and the rights, and removes the temp files a crash left behind. It must run
-// before any download starts.
+// before any download starts. A store opened by Open stores no encrypted blob, and an encrypted blob fails its check
+// in it; OpenWithKey opens a store that has the key.
 func Open(dir string) (*Store, error) {
+	return open(dir, nil)
+}
+
+// OpenWithKey is Open for a store that also writes and reads encrypted blobs with k (decision 0026). The store keeps
+// k until Close.
+func OpenWithKey(dir string, k *Key) (*Store, error) {
+	if k == nil {
+		return nil, ErrNoKey
+	}
+	return open(dir, k)
+}
+
+func open(dir string, k *Key) (*Store, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, fmt.Errorf("storage folder %q is not an absolute path", dir)
 	}
@@ -71,7 +87,7 @@ func Open(dir string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open storage folder: %w", err)
 	}
-	s := &Store{root: root}
+	s := &Store{root: root, key: k}
 	if err := s.prepare(dir); err != nil {
 		_ = s.Close()
 		return nil, err
