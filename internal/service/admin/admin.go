@@ -32,6 +32,10 @@ type (
 	UserPage    = service.Page[service.UserView]
 	TokenPage   = service.Page[service.TokenView]
 	AuditPage   = service.Page[service.AuditView]
+	// AlertView is an alert as a token reads it: never who acknowledged or the note.
+	AlertView    = service.AlertView
+	AlertSubject = service.AlertSubject
+	AlertPage    = service.Page[service.AlertView]
 )
 
 // The query parameters of the list operations.
@@ -39,6 +43,7 @@ var (
 	UserListParams  = service.UserListParams
 	TokenListParams = service.TokenListParams
 	AuditListParams = service.AuditListParams
+	AlertListParams = service.AlertListParams
 )
 
 // AdminPort is the one port of the admin API.
@@ -122,6 +127,17 @@ func (o *Ops) ListAudit(ctx context.Context, who Caller, q Query) (AuditPage, er
 // AuditEntry returns one audit log entry.
 func (o *Ops) AuditEntry(ctx context.Context, who Caller, node, seq string) (AuditView, error) {
 	return o.api.AuditEntry(ctx, who, node, seq)
+}
+
+// ListAlerts returns one page of the alerts, the newest first. No operation of the admin API acknowledges an alert
+// (decision 0051).
+func (o *Ops) ListAlerts(ctx context.Context, who Caller, q Query) (AlertPage, error) {
+	return o.api.ListAlerts(ctx, who, q)
+}
+
+// GetAlert returns one alert.
+func (o *Ops) GetAlert(ctx context.Context, who Caller, id string) (AlertView, error) {
+	return o.api.GetAlert(ctx, who, id)
 }
 
 // The types of the chain check of the audit log.

@@ -135,8 +135,8 @@ type reloadRecord struct {
 // new value (docs/concepts/07-configuration.md, Reload). A value is never a secret: the settings hold only
 // references, and a private key or a secret file shows only that its content changed. A reload with many changes
 // gets several entries. For each setting that the reload opens, one more config.reload entry carries what a start
-// writes into config.start: its mirror, package, version, reason, key, value, owner, and end (decision 0029). All
-// entries are written together; an error means nothing was written.
+// writes into config.start: its mirror, package, version, reason, key, value, owner, and end (decision 0029), and
+// raises the alert default-opened. All entries are written together; an error means nothing was written.
 func (n *node) recordReload(ctx context.Context, rec reloadRecord) error {
 	now := time.Now()
 	e := audit.Event{Time: now, Kind: audit.ConfigReload, Actor: rec.actor, Port: audit.LocalSocket,
@@ -153,7 +153,11 @@ func (n *node) recordReload(ctx context.Context, rec reloadRecord) error {
 			oe := audit.Event{Time: now, Kind: audit.ConfigReload, Actor: rec.actor, Port: audit.LocalSocket,
 				Mirror: o.Mirror, Package: o.Package, Version: o.Version, Reason: o.Reason,
 				Notes: append(slices.Clone(rec.notes), openedNotes(o)...)}
-			if _, err := n.audit.Append(ctx, w, oe); err != nil {
+			entry, err := n.audit.Append(ctx, w, oe)
+			if err == nil {
+				err = n.raiseOpened(ctx, w, o, entry)
+			}
+			if err != nil {
 				return fmt.Errorf("%s: %w", o.Key, err)
 			}
 		}

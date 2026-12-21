@@ -175,13 +175,16 @@ func TestReleaseAnswersItsReports(t *testing.T) {
 		{"one of them", db, []string{"MAL-1"}, CodeMalwareRelease},
 		{"a new report", db, []string{"MAL-1", "MAL-3"}, CodeMalware},
 		{"no ids", db, nil, CodeMalware},
+		{"no release", p, []string{"MAL-1"}, CodeMalware},
 		{"the config file, a new report", fromFile, []string{"MAL-3"}, CodeMalwareRelease},
 		{"the config file, no ids", fromFile, nil, CodeMalwareRelease},
 	} {
 		x := in
 		x.Policy, x.Feed.Reports = c.p, c.reports
-		if d := Decide(x); d.Code != c.want {
-			t.Errorf("%s: %+v, want %s", c.name, d, c.want)
+		// A release that a new report ended raises an alert; a version without a release blocks without one.
+		voided := c.want == CodeMalware && c.p == db
+		if d := Decide(x); d.Code != c.want || d.Alert != voided {
+			t.Errorf("%s: %+v, want %s, alert %v", c.name, d, c.want, voided)
 		}
 	}
 	g.Reports = []string{}

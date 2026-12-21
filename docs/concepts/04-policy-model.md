@@ -40,8 +40,8 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 - A release made through the admin API names the feed reports that listed the version when it was made, at most 100,
   and its expiry is at most `policy.malware_release_max_lifetime` ahead (7 days by default, decision 0077). It counts
   only while every report that lists the version is one of them: a new report ends its effect, because the person
-  who released the version never saw it. A version that the feed lists for more reports than a release can name
-  cannot be released. A release of the config file names no reports and answers any.
+  who released the version never saw it, and the block raises the alert `malware-release-voided`. A version that
+  the feed lists for more reports than a release can name cannot be released. A release of the config file names no reports and answers any.
 - A release never moves a file out of quarantine. mirror fetches the file again from the upstream, and it must match
   the hash record; when the upstream no longer has the file, the request fails with `not-found`. When the release
   ends, the fetched copy goes to quarantine. `docs/concepts/09-storage-and-cache.md` owns this rule.

@@ -119,9 +119,10 @@ func (w *walk) beforeAge() (Decision, bool) {
 func (w *walk) feed() (Decision, bool) {
 	f, now, v := w.in.Feed, w.in.Now, w.in.Version
 	if f.Status == FeedListed {
-		if !w.p.releasedAt(v.Package, v.Version, now, f.Reports) {
+		released, voided := w.p.releasedAt(v.Package, v.Version, now, f.Reports)
+		if !released {
 			d := block(CodeMalware, 3)
-			d.Quarantine = true
+			d.Quarantine, d.Alert = true, voided
 			return d, true
 		}
 		w.released = true
@@ -237,19 +238,22 @@ func (p *Policy) exempt(pkg, version string, now time.Time) bool {
 // releasedAt reports whether a release of the exact version is in force: it counts only while
 // policy.allow_malware_release is on. A release of the database counts only while the feed lists the version for
 // reports that it answered, each of them: a new report ends its effect, because the person who released the
-// version never saw it.
-//
-// TODO(#232): raise the alert of docs/concepts/12-alerts-and-metrics.md when a new report ends a release.
-func (p *Policy) releasedAt(pkg, version string, now time.Time, reports []string) bool {
+// version never saw it. voided is true when a new report ended a release that would be in force otherwise: the
+// block then raises the alert malware-release-voided (docs/concepts/12-alerts-and-metrics.md).
+func (p *Policy) releasedAt(pkg, version string, now time.Time, reports []string) (released, voided bool) {
 	if !p.allowMalwareRelease {
-		return false
+		return false, false
 	}
 	for _, g := range p.releases {
-		if g.Package == pkg && g.Version == version && now.Before(g.Expires) && answers(g, reports) {
-			return true
+		if g.Package != pkg || g.Version != version || !now.Before(g.Expires) {
+			continue
 		}
+		if answers(g, reports) {
+			return true, false
+		}
+		voided = true
 	}
-	return false
+	return false, voided
 }
 
 // answers reports whether the release g answers every report of the feed. A release of the config file has no

@@ -3,8 +3,13 @@
 Which conditions raise an alert, where an alert shows, how a monitoring system reads the state of mirror, and which
 numbers mirror reports.
 
-Planned design. Today mirror writes an alert only as a log line with the attribute `alert`, which holds the kind; the
-alert state, the status endpoint, and the metrics port are not built, and `metrics.enabled = true` stops the start.
+Partly built. mirror stores the alerts of the kinds it raises today: `hash-mismatch`, `blob-damaged`,
+`publish-time-changed`, `break-glass-login`, `own-approval`, the feed and checksum database kinds,
+`local-socket-unavailable`, and `default-opened`. Each one shows in the status endpoint and in `listAlerts` and
+`getAlert`. A check without an active alert reports `off`, never `ok`, until every kind of the check is raised. The
+acknowledgment exists in the core; the admin web UI and `mirror alert ack` that call it are not built. A kind
+that no code raises yet stays a log line with the attribute `alert`. The metrics port is not built, and
+`metrics.enabled = true` stops the start.
 
 mirror offers its alerts and numbers for a monitoring system to read and sends nothing itself
 ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md),
@@ -65,8 +70,10 @@ An attacker who controls an upstream or the feed can cause many events. These ru
 - At most 100 alerts of one kind are active per mirror, or per kind for a kind without a mirror. Past that, one
   summary alert of that kind and mirror counts the further events; its subject names the kind and the mirror only.
   It ends like the alerts it counts.
-- `break-glass-login` folds nothing and has no cap: each attempt is an alert of its own and never goes into a
-  summary. Its number is bounded by the waits after failed logins, which double from 30 seconds up to 1 hour, and by
+- `break-glass-login` on the admin port folds nothing and has no cap: each attempt is an alert of its own and never
+  goes into a summary. On another port, where the break-glass admin does not exist, the attempts fold into one alert
+  per port, because callers without a session from many addresses must not raise critical alerts without a bound.
+  Its number on the admin port is bounded by the waits after failed logins, which double from 30 seconds up to 1 hour, and by
   the 100th failure in a row, which disables the secret ([roles](05-roles-and-auth.md#break-glass-admin); in a
   cluster the leader counts the failures for every node, [decision 0061](../decisions/0061-logins-and-sessions-in-a-cluster.md)). The API concept limits
   requests that fail with `401` to 10 per minute per client address (issue
@@ -121,11 +128,11 @@ Who may acknowledge ([decision 0051](../decisions/0051-alerts-are-acknowledged-b
 
 | Rule | Value |
 |---|---|
-| Tables | `alerts`: `id`, `kind`, `severity`, `scope`, `node`, `subject_key`, `subject`, `count`, `raised_at`, `last_seen_at`, `state`, `ended_at`, `acknowledged_by`, `note`, `raise_entry_node`, `raise_entry_seq`. `alert_events`: `alert_id`, `audit_entry_node`, `audit_entry_seq`, at most 100 rows per alert. Node and sequence number name an audit log entry on every node. Planned with a migration of the database ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)). |
+| Tables | `alerts`: `id`, `kind`, `severity`, `scope`, `node`, `subject_key`, `subject`, `count`, `raised_at`, `last_seen_at`, `state`, `ended_at`, `acknowledged_by`, `note`, `raise_entry_node`, `raise_entry_seq`. `alert_events`: `alert_id`, `audit_entry_node`, `audit_entry_seq`, at most 100 rows per alert. `alert_causes`: `alert_id`, `actor`, the principal of each own action that an event of the alert came from, so the rule of the own action holds past the 100 links. Node and sequence number name an audit log entry on every node. Created by a migration of the database ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)). |
 | Which state | a cluster alert and every acknowledgment are agreed state, written by the apply function; a node alert is state of its node ([architecture](06-architecture.md)) |
 | Restart | the alerts survive it. A measured alert is checked again after the start; an alert that needs an acknowledgment ends only with one. |
-| Database unavailable | an alert that mirror cannot write, such as `audit-unavailable` or `auth-unavailable`, is held in memory, logged, shown in the terminal UI, and written with its `alert.raise` entry when the database answers again. The status endpoint and the metrics port show it as long as they can check a token. When the database cannot be read at all, both answer `503` with the code `unavailable`. The failed scrape is then the alert: the rule `MirrorDown` of [the metrics port](#the-metrics-port). |
-| Ended alerts | kept for 90 days, then deleted; their audit log entries stay. The planned global setting `alerts.keep_ended` (duration, `"30d"` or longer) goes into the config reference with the alert state. |
+| Database unavailable | an alert that mirror cannot write, such as `audit-unavailable` or `auth-unavailable`, is held in memory, logged, shown in the terminal UI, and written with its `alert.raise` entry when the database answers again. It keeps the time of its event, and later raises and clears wait behind it in their order; one that the rules of the tables refuse is logged and dropped. The status endpoint and the metrics port show it as long as they can check a token. When the database cannot be read at all, both answer `503` with the code `unavailable`. The failed scrape is then the alert: the rule `MirrorDown` of [the metrics port](#the-metrics-port). |
+| Ended alerts | kept for 90 days, then deleted; their audit log entries stay. The global setting `alerts.keep_ended` (duration, `"30d"` or longer) changes the time ([config reference](../use/config-reference.md#alerts)). |
 
 ### Who sees an acknowledgment
 
@@ -177,6 +184,7 @@ ends with an acknowledgment.
 | `tag-moved` | warning | cluster | an OCI tag points to another digest than the one recorded ([security defaults](03-security-defaults.md)) | acknowledged; what a client gets is decided with issue [#36](https://github.com/tobias-nawa/mirror/issues/36) | yes |
 | `feed-record-skipped` | warning | node | the malware feed names a record id in the form of a token of mirror, and the record is left out | acknowledged | yes |
 | `malware-release` | warning | cluster | a release of a version that the feed reports comes into force ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | acknowledged | yes |
+| `malware-release-voided` | warning | cluster | a new feed report lists a version whose release did not name it, so the release ends its effect and the version is blocked again ([policy model](04-policy-model.md)) | acknowledged | yes |
 | `own-approval` | warning | cluster | a security admin or an admin approved an own request with `policy.approve_own_request` ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | acknowledged | yes |
 | `cluster-port-open` | warning | node | an operator opened the cluster port ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)); the audit log entry is `cluster.port-open` | acknowledged | yes |
 
@@ -308,14 +316,15 @@ The admin API also lists the alerts that ended, newest first, page by page with 
 | `alerts` | the active alerts, with the fields of [the alert model](#the-alert-model); time values in RFC 3339, UTC. Never what [an alert never contains](#what-an-alert-never-contains), a setting value, or a secret reference. |
 | `truncated` | `true` when more than 500 alerts are active |
 
-A check takes the most severe state of its active alerts. `off` means the check does not run, such as `update` with
-`update.check = false`.
+A check takes the most severe state of its active alerts, since the newest raise among the alerts of that state. It
+counts every active alert, also past the 500 of the list. `off` means the check does not run, such as `update` with
+`update.check = false`. A check that goes back to `off` when its last alert ends shows that end as its time.
 
 | Check | Alert kinds |
 |---|---|
 | `serving` | `no-quorum` |
 | `integrity` | `hash-mismatch`, `download-mismatch`, `download-invalid`, `blob-damaged`, `blob-missing`, `tag-moved`, `publish-time-changed`, `checksum-database-misbehavior`, `checksum-database-unavailable`, `first-sight-mismatch` |
-| `access` | `break-glass-login`, `own-approval`, `malware-release`, `token-expiring`, `default-opened`, `local-socket-unavailable` |
+| `access` | `break-glass-login`, `own-approval`, `malware-release`, `malware-release-voided`, `token-expiring`, `default-opened`, `local-socket-unavailable` |
 | `feed` | `feed-unavailable`, `feed-update-failed`, `feed-record-unreadable`, `feed-record-skipped` |
 | `upstreams` | `upstream-unavailable`, `stale-metadata` |
 | `storage` | `storage-full`, `disk-low`, `scrub-slow` |

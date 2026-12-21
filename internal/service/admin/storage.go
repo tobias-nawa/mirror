@@ -24,7 +24,7 @@ type (
 	ReleaseView     = malware.ReleaseView
 	ReleasePage     = service.Page[malware.ReleaseView]
 	ReleaseRequest  = malware.CreateRequest
-	AuditExport     = service.AuditExport
+	AuditExport     = service.AuditFile
 )
 
 // The query parameters of the lists of storage, quarantine, and releases, and of the export.
@@ -99,5 +99,5 @@ func (o *Ops) DeleteRelease(ctx context.Context, who Caller, id string, ifMatch 
 
 // ExportAudit checks an export of the audit log (exportAuditEntries); its Write writes the lines.
 func (o *Ops) ExportAudit(ctx context.Context, who Caller, q Query) (AuditExport, error) {
-	return o.api.ExportAudit(ctx, who, q)
+	return o.api.ExportAuditFile(ctx, who, q)
 }

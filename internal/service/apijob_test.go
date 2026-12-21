@@ -186,9 +186,9 @@ func TestJobProgressAndEnds(t *testing.T) {
 	}
 }
 
-// TestExportAudit: an export needs audit.read and valid filters, writes the lines, and runs at most twice per node
+// TestExportAuditFile: an export needs audit.read and valid filters, writes the lines, and runs at most twice per node
 // and once per token.
-func TestExportAudit(t *testing.T) {
+func TestExportAuditFile(t *testing.T) {
 	x := newAPITest(t, true, nil)
 	ctx := addrCtx("192.0.2.1")
 	caller := func(name string, scopes ...auth.Scope) APICaller {
@@ -208,24 +208,24 @@ func TestExportAudit(t *testing.T) {
 		}
 		return q
 	}
-	if _, err := x.api.ExportAudit(ctx, caller("s", auth.StatusRead), q("")); codeOf(err) != ProblemForbidden {
+	if _, err := x.api.ExportAuditFile(ctx, caller("s", auth.StatusRead), q("")); codeOf(err) != ProblemForbidden {
 		t.Errorf("scope: %v", err)
 	}
-	if _, err := x.api.ExportAudit(ctx, a, q("kind=made.up")); codeOf(err) != ProblemInvalidRequest {
+	if _, err := x.api.ExportAuditFile(ctx, a, q("kind=made.up")); codeOf(err) != ProblemInvalidRequest {
 		t.Errorf("a bad filter: %v", err)
 	}
-	first, err := x.api.ExportAudit(ctx, a, q(""))
+	first, err := x.api.ExportAuditFile(ctx, a, q(""))
 	if err != nil || first.Name != "mirror-audit-node-1-20261218T140500Z.jsonl" {
 		t.Fatalf("first: %+v, %v", first, err)
 	}
-	if _, err := x.api.ExportAudit(ctx, a, q("")); codeOf(err) != ProblemRateLimited {
+	if _, err := x.api.ExportAuditFile(ctx, a, q("")); codeOf(err) != ProblemRateLimited {
 		t.Errorf("a second export of one token: %v", err)
 	}
-	second, err := x.api.ExportAudit(ctx, b, q(""))
+	second, err := x.api.ExportAuditFile(ctx, b, q(""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := x.api.ExportAudit(ctx, c, q("")); codeOf(err) != ProblemRateLimited {
+	if _, err := x.api.ExportAuditFile(ctx, c, q("")); codeOf(err) != ProblemRateLimited {
 		t.Errorf("a third export on the node: %v", err)
 	}
 	var out bytes.Buffer
@@ -242,7 +242,7 @@ func TestExportAudit(t *testing.T) {
 func checkExportFails(t *testing.T, x *apiTest, a, c APICaller, q Query) {
 	t.Helper()
 	ctx := addrCtx("192.0.2.1")
-	third, err := x.api.ExportAudit(ctx, c, q)
+	third, err := x.api.ExportAuditFile(ctx, c, q)
 	if err != nil {
 		t.Fatalf("after the others ended: %v", err)
 	}
@@ -254,7 +254,7 @@ func checkExportFails(t *testing.T, x *apiTest, a, c APICaller, q Query) {
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	late, err := x.api.ExportAudit(canceled, a, q)
+	late, err := x.api.ExportAuditFile(canceled, a, q)
 	if err != nil {
 		t.Fatal(err)
 	}

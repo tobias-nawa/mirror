@@ -12,6 +12,8 @@ type Kind string
 // The kinds of entries.
 const (
 	AlertAcknowledge     Kind = "alert.acknowledge"
+	AlertClear           Kind = "alert.clear"
+	AlertRaise           Kind = "alert.raise"
 	CacheEvict           Kind = "cache.evict"
 	CachePin             Kind = "cache.pin"
 	CacheUnpin           Kind = "cache.unpin"
@@ -60,7 +62,8 @@ const (
 )
 
 var kinds = []Kind{
-	AlertAcknowledge, CacheEvict, CachePin, CacheUnpin, ClusterPortClose, ClusterPortOpen, ConfigReload, ConfigStart,
+	AlertAcknowledge, AlertClear, AlertRaise, CacheEvict, CachePin, CacheUnpin, ClusterPortClose, ClusterPortOpen,
+	ConfigReload, ConfigStart,
 	ExemptionApprove, ExemptionAsk, ExemptionGrant, ExemptionReject, ExemptionRevoke, ExemptionShorten,
 	ExemptionWithdraw, FeedUpdate,
 	Login, LoginFail, Logout, MalwareMark, MalwareRelease, MalwareReleaseRemove, MirrorAdd, MirrorChange, MirrorRemove,
@@ -76,6 +79,18 @@ func Kinds() []Kind { return slices.Clone(kinds) }
 func (k Kind) Known() bool {
 	_, found := slices.BinarySearch(kinds, k)
 	return found
+}
+
+// PullKinds are the kinds of a file handed out, a download from quarantine included: what `mirror audit export
+// --kind pull` selects (docs/concepts/11-host-operation.md, Audit export).
+func PullKinds() []Kind { return []Kind{PackageFirstDownload, PackageServe, QuarantineDownload} }
+
+// ChangeKinds are the kinds of a change of state: every kind except a pull, a block, and a login or logout, which
+// record a request and change nothing. `mirror audit export --kind change` selects them.
+func ChangeKinds() []Kind {
+	return slices.DeleteFunc(Kinds(), func(k Kind) bool {
+		return slices.Contains(PullKinds(), k) || slices.Contains([]Kind{PackageBlock, Login, LoginFail, Logout}, k)
+	})
 }
 
 // packageKinds name a package on a mirror, so their entries need both. A quarantined file belongs to no one mirror,

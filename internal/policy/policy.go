@@ -80,7 +80,8 @@ type Decision struct {
 	// WouldBlock is the code of the block that dry run did not apply. The audit log records it. It is empty unless
 	// dry run changed the result of check 8 or 9.
 	WouldBlock Code
-	// Alert is true when the decision raises an alert: a hash that differs from the hash record.
+	// Alert is true when the decision raises an alert: a hash that differs from the hash record, or a new feed
+	// report that ended a release of the version (the alert malware-release-voided).
 	Alert bool
 	// Quarantine is true when the cached files of the version go to quarantine: the feed reports it as malware.
 	Quarantine bool

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/archive"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/blob"
@@ -159,7 +160,7 @@ func recordDigest(rec store.HashRecord) blob.Digest {
 // blob store moved to quarantine and which is recorded there with the cause blob-damaged
 // (docs/concepts/09-storage-and-cache.md, "On a mismatch").
 //
-// TODO(#30): record the blob as absent in the database. TODO(#109): the alert blob-damaged.
+// TODO(#30): record the blob as absent in the database.
 func (r *request) refetch(ctx context.Context, err error, s subject) bool {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -167,17 +168,29 @@ func (r *request) refetch(ctx context.Context, err error, s subject) bool {
 			"package", logText(s.pkg), "version", logText(s.version))
 		return true
 	case errors.Is(err, blob.ErrMismatch):
-		r.c.logger.Warn("alert: a stored file is damaged; mirror fetches it again", "alert", codeBlobDamaged,
-			"mirror", r.m.name, "package", logText(s.pkg), "version", logText(s.version), "error", logErr(err))
-		var me *blob.MismatchError
-		if errors.As(err, &me) {
-			_ = r.c.RecordScrubFinding(ctx, blob.Finding{Area: me.Area, Digest: me.Want, Found: me.Found,
-				Quarantined: me.Quarantined})
-		}
+		r.damaged(ctx, err, s)
 		return true
 	}
 	r.c.logger.Error("a stored file cannot be opened", "mirror", r.m.name, "error", logErr(err))
 	return false
+}
+
+// damaged records a blob that the blob store moved to quarantine with the cause blob-damaged, and raises the alert
+// blob-damaged. The alert is written apart from the request: a failed write of it must not stop the fetch that
+// repairs the file, and the alert state holds it in memory until the database answers.
+func (r *request) damaged(ctx context.Context, err error, s subject) {
+	var me *blob.MismatchError
+	if errors.As(err, &me) {
+		_ = r.c.RecordScrubFinding(ctx, blob.Finding{Area: me.Area, Digest: me.Want, Found: me.Found,
+			Quarantined: me.Quarantined})
+	}
+	if r.c.alerts != nil {
+		_ = r.c.alerts.Raise(context.WithoutCancel(ctx), alerts.Event{Kind: codeBlobDamaged,
+			Subject: r.alertSubject(s.pkg, s.version, s.file)})
+		return
+	}
+	r.c.logger.Warn("alert: a stored file is damaged; mirror fetches it again", "alert", codeBlobDamaged,
+		"mirror", r.m.name, "package", logText(s.pkg), "version", logText(s.version), "error", logErr(err))
 }
 
 // send writes the audit log entry of the serve, then hands the verified blob to the repository port. No byte
