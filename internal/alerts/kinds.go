@@ -60,6 +60,9 @@ var kinds = map[string]kind{
 			"restarts. Report it, then ack."},
 	"break-glass-login": {Critical, ClusterScope, true, "access", true, true,
 		"Someone tried to log in as the break-glass admin. Check the audit entry with the client address, then ack."},
+	"index-full": {Critical, NodeScope, true, "serving", false, false,
+		"The package lists of a package type do not fit within types.<type>.max_listed_packages, and the " +
+			"packages of a repository are refused. Raise the setting if the node has the memory, then ack."},
 	"blob-damaged": {Warning, NodeScope, true, "integrity", false, false,
 		"A stored file did not match its name and was moved to quarantine; mirror fetches it again. Check the " +
 			"disk, then ack."},

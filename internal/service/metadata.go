@@ -8,8 +8,12 @@ import (
 	"context"
 	"errors"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 )
+
+// alertIndexFull is the alert of a package list that does not fit in types.<type>.max_listed_packages.
+const alertIndexFull = "index-full"
 
 const msgFacts = "mirror cannot read the hash records or publish times it needs to decide; retry later, or tell " +
 	"the operator"
@@ -24,6 +28,9 @@ func (r *request) fetchMetadata(ctx context.Context) (ecosystem.Metadata, ecosys
 	mctx, cancel := context.WithTimeout(ctx, r.c.lim.MetadataTimeout)
 	defer cancel()
 	md, err := r.a.Metadata(mctx, r.fetcher(), r.req)
+	if errors.Is(err, ecosystem.ErrIndexFull) {
+		r.indexFull(ctx)
+	}
 	if err != nil {
 		if !r.logUpstreamRefusal(err) {
 			r.c.logger.Info("the metadata cannot be read", "mirror", r.m.name, "package", logText(r.req.Package),
@@ -32,6 +39,19 @@ func (r *request) fetchMetadata(ctx context.Context) (ecosystem.Metadata, ecosys
 		return ecosystem.Metadata{}, refuseError(r.req, err, ecosystem.CodeUpstreamUnavailable), false
 	}
 	return md, ecosystem.Answer{}, true
+}
+
+// indexFull raises index-full. The adapter returns ErrIndexFull once for each package list that did not fit, and
+// refuses the requests that follow for a while without it, so this is not one alert write per request.
+func (r *request) indexFull(ctx context.Context) {
+	if r.c.alerts == nil {
+		r.c.logger.Warn("alert: the package lists in memory reach types.<type>.max_listed_packages", "alert",
+			alertIndexFull, "mirror", r.m.name, "type", r.m.typ)
+		return
+	}
+	// Written apart from the request, like blob-damaged: the alert state keeps it until the database answers.
+	_ = r.c.alerts.Raise(context.WithoutCancel(ctx), alerts.Event{Kind: alertIndexFull,
+		Subject: alerts.Subject{Mirror: r.m.name, Type: r.m.typ}})
 }
 
 // metadata answers a metadata request: steps 5 to 7 of "One package request" for every version, then Render

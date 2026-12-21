@@ -198,3 +198,17 @@ func TestLoadDocumentedPyPIUpstream(t *testing.T) {
 		t.Errorf("mirrors.pypi.upstream = %q, want the simple index of pypi.org", got)
 	}
 }
+
+func TestLoadMaxListed(t *testing.T) {
+	runLoadCases(t, []loadCase{
+		{"listed packages of npm", "[types.npm]\nmax_listed_packages = 20000",
+			"types.npm.max_listed_packages is a key of the package types rpm, apt, apk, pacman only."},
+		{"listed packages too few", "[types.rpm]\nmax_listed_packages = 9999",
+			"types.rpm.max_listed_packages must be from 10000 to 50000000."},
+		{"listed packages as text", "[types.rpm]\nmax_listed_packages = \"many\"", "must be an integer"},
+	})
+	s := mustLoad(t, "[types.apt]\nmax_listed_packages = 50000000\n")
+	if s.MaxListedPackages("apt") != 50_000_000 || s.MaxListedPackages("rpm") != DefaultMaxListedPackages {
+		t.Errorf("apt = %d, rpm = %d", s.MaxListedPackages("apt"), s.MaxListedPackages("rpm"))
+	}
+}

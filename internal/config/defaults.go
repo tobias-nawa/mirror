@@ -16,6 +16,28 @@ var packageTypes = []string{"go", "pypi", "npm", "oci", "cargo", "maven", "nuget
 // type stops the start: a key that does nothing would look like protection.
 var typesWithCooldown = []string{"go", "pypi", "npm", "cargo", "maven", "nuget"}
 
+// listedTypes keep the package lists of their repositories in memory, bounded by types.<type>.max_listed_packages.
+var listedTypes = []string{"rpm", "apt", "apk", "pacman"}
+
+// DefaultMaxListedPackages is the built-in types.<type>.max_listed_packages: about 180 MB of memory
+// (docs/use/config-reference.md, Package types).
+const DefaultMaxListedPackages = 600_000
+
+// The range of types.<type>.max_listed_packages: one large repository fits in the lowest value, and the highest
+// stays within the memory of a large server.
+const (
+	minListedPackages = 10_000
+	maxListedPackages = 50_000_000
+)
+
+// MaxListedPackages returns types.<typ>.max_listed_packages of s, or the default where the file does not set it.
+func (s *Settings) MaxListedPackages(typ string) int {
+	if ts := s.Types[typ]; ts != nil && ts.MaxListedPackages != nil {
+		return *ts.MaxListedPackages
+	}
+	return DefaultMaxListedPackages
+}
+
 // roles are the roles that oidc.role_map can name (docs/concepts/05-roles-and-auth.md).
 var roles = []string{"reader", "developer", "security-admin", "admin"}
 

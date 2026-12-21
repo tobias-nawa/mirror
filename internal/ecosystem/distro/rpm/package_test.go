@@ -8,6 +8,7 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -222,6 +223,9 @@ func TestPrimaryBroken(t *testing.T) {
 		"deep":          {[]byte("<metadata>" + strings.Repeat("<a>", maxDepth) + strings.Repeat("</a>", maxDepth) + "</metadata>"), ecosystem.CodeSizeLimit},
 		"package text":  {[]byte(`<metadata><package type="rpm"><checksum>` + strings.Repeat(strings.Repeat("a", maxRun-16)+"<x/>", maxPackageText/(maxRun-16)+1) + "</checksum></package></metadata>"), ecosystem.CodeSizeLimit},
 		"long in a tag": {[]byte(`<metadata><package type="rpm"><name>` + strings.Repeat("x", maxRun+1)), ecosystem.CodeSizeLimit},
+		"two locations": {[]byte(`<metadata><package type="rpm"><location href="a.rpm"/><location href="b.rpm"/></package></metadata>`), ecosystem.CodeUpstreamUnavailable},
+		"attributes":    {attrList(` x="`+strings.Repeat("a", maxRun-16)+`"`, maxPackageText/(maxRun-16)+1), ecosystem.CodeSizeLimit},
+		"many attrs":    {attrList(manyAttrs(maxPackageText/attrCost/16+1), 16), ecosystem.CodeSizeLimit},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) { wantCode(t, listErr(t, a, tt.list), tt.code) })
@@ -236,6 +240,21 @@ func TestPrimaryBroken(t *testing.T) {
 	a.maxPackages = 1
 	two := primaryXML(good, pkg{name: "b", ver: "1", rel: "1", href: "b.rpm", sum: good.sum})
 	wantCode(t, listErr(t, a, two), ecosystem.CodeSizeLimit)
+}
+
+// attrList returns a package list with one package that has n elements, each with the attributes attrs.
+func attrList(attrs string, n int) []byte {
+	return []byte(`<metadata><package type="rpm"><location href="a.rpm"/>` + strings.Repeat("<x"+attrs+"/>", n) +
+		"</package></metadata>")
+}
+
+// manyAttrs returns n empty attributes with distinct names.
+func manyAttrs(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, " a%d=\"\"", i)
+	}
+	return b.String()
 }
 
 func TestRecentList(t *testing.T) {
@@ -298,5 +317,26 @@ func TestRunGuardSplit(t *testing.T) {
 		if err := read(s); err != errMarkup {
 			t.Errorf("%q: %v", s, err)
 		}
+	}
+}
+
+// Above types.rpm.max_listed_packages a list is refused with ErrIndexFull, and then with the same code, without
+// being read again, until minIdle passed.
+func TestMaxListed(t *testing.T) {
+	a := testAdapter(t)
+	a.SetMaxListed(1)
+	h := strings.Repeat("1", 64)
+	two := primaryXML(pkg{name: "a", ver: "1", rel: "1", href: "demo.rpm", sum: h},
+		pkg{name: "b", ver: "1", rel: "1", href: "b.rpm", sum: h})
+	err := listErr(t, a, two)
+	wantCode(t, err, ecosystem.CodeSizeLimit)
+	if !errors.Is(err, ecosystem.ErrIndexFull) {
+		t.Errorf("err = %v, want ErrIndexFull", err)
+	}
+	a.SetMaxListed(2)
+	err = listErr(t, a, two)
+	wantCode(t, err, ecosystem.CodeSizeLimit)
+	if errors.Is(err, ecosystem.ErrIndexFull) {
+		t.Errorf("a refused list was read again at once: %v", err)
 	}
 }

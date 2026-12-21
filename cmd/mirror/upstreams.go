@@ -21,6 +21,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/cargo"
+	"github.com/tobias-nawa/mirror/internal/ecosystem/distro"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/distro/rpm"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/gomod"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/maven"
@@ -67,6 +68,16 @@ func newAdapters(sums gomod.Sums) ([]ecosystem.Adapter, error) {
 	}
 	gm := gomod.New(gomod.Options{Sums: sums})
 	return []ecosystem.Adapter{gm, npm.New(), py, cg, mv, ng, rp}, nil
+}
+
+// limitLists puts types.<type>.max_listed_packages of s in force on every adapter that keeps package lists in
+// memory.
+func limitLists(ads []ecosystem.Adapter, s *config.Settings) {
+	for _, a := range ads {
+		if l, ok := a.(distro.ListLimiter); ok {
+			l.SetMaxListed(s.MaxListedPackages(a.Type()))
+		}
+	}
 }
 
 // newSums returns the reader of the Go checksum database on the database of the node (decision 0042); alert raises

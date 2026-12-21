@@ -105,7 +105,7 @@ func (a *Adapter) decodePrimary(r io.Reader) (*index, error) {
 
 // primaryError keeps a limit error of the guards and wraps any other error of the decoder.
 func primaryError(err error) error {
-	for _, limit := range []error{errRun, errMarkup, errDepth, errPackageText} {
+	for _, limit := range []error{errRun, errMarkup, errDepth, errPackageText, errLocations} {
 		if errors.Is(err, limit) {
 			return limit
 		}
