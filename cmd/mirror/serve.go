@@ -6,7 +6,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -50,8 +49,7 @@ type startOptions struct {
 
 // runServe runs `mirror serve`.
 func runServe(args []string, _, stderr io.Writer) int {
-	flags := flag.NewFlagSet("mirror serve", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags := newFlagSet("mirror serve", stderr)
 	file := flags.String("config", "", "the config file `path`; default: $"+configEnv)
 	if code := parseFlags(flags, args, stderr); code >= 0 {
 		return code
