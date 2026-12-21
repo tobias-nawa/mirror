@@ -101,6 +101,9 @@ func (o *Ops) checkCreate(who service.APICaller, req CreateRequest) error {
 		return service.Invalid("/name", "a mirror name has 1 to 63 characters a to z, 0 to 9, and -, not at the "+
 			"start or end")
 	}
+	if config.IsOCIPathWord(req.Name) {
+		return service.Invalid("/name", "the name is a word of the OCI routes below /v2/; choose another name")
+	}
 	if err := checkTexts(req.Keys); err != nil {
 		return err
 	}

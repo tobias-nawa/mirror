@@ -12,9 +12,19 @@ import (
 // packageTypes are the words of the package path /<type>/<name>/ (docs/use/config-reference.md, Levels).
 var packageTypes = []string{"go", "pypi", "npm", "oci", "cargo", "maven", "nuget", "rpm", "apt", "apk", "pacman"}
 
-// typesWithCooldown have a publish time that the cooldown counts from (decision 0005). A cooldown key for another
-// type stops the start: a key that does nothing would look like protection.
-var typesWithCooldown = []string{"go", "pypi", "npm", "cargo", "maven", "nuget"}
+// typesWithCooldown have a cooldown: from the publish time of a version (decision 0005), or for oci from the first
+// sight of the digest a tag moved to (decision 0081). A cooldown key for another type stops the start: a key that
+// does nothing would look like protection.
+var typesWithCooldown = []string{"go", "pypi", "npm", "oci", "cargo", "maven", "nuget"}
+
+// ociPathWords are the words of the OCI routes below /v2/ (docs/concepts/14-oci-images.md). A mirror is the first
+// segment after /v2/ (decision 0079), so no mirror takes one of them as its name. Names with "_" fail the name rule
+// already; they are listed so the rule says what it protects.
+var ociPathWords = []string{"v2", "_catalog", "manifests", "blobs", "tags", "referrers", "uploads"}
+
+// IsOCIPathWord reports whether name is a word of the OCI routes, which no mirror takes as its name. The admin API
+// checks it first, so its answer points at the name.
+func IsOCIPathWord(name string) bool { return slices.Contains(ociPathWords, name) }
 
 // roles are the roles that oidc.role_map can name (docs/concepts/05-roles-and-auth.md).
 var roles = []string{"reader", "developer", "security-admin", "admin"}

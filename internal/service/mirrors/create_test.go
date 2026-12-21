@@ -74,6 +74,7 @@ func TestCreateRefuses(t *testing.T) {
 		"literal secret":    {f.admin, secret("s"), service.ProblemInvalidRequest, "/upstream_secret"},
 		"bad name":          {f.admin, npm("Bad", nil), service.ProblemInvalidRequest, "/name"},
 		"file name":         {f.admin, npm("npm-main", nil), service.ProblemAlreadyExists, ""},
+		"oci path word":     {f.admin, npm("blobs", nil), service.ProblemInvalidRequest, "/name"},
 		"control character": {f.admin, npm("x", Keys{"policy.reason": "a\x00b"}), service.ProblemInvalidRequest, "/policy/reason"},
 		"plain http": {f.admin, npm("x", Keys{"upstream": "http://registry.npmjs.org/"}),
 			service.ProblemInvalidRequest, "/upstream"},

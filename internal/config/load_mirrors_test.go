@@ -90,9 +90,9 @@ func TestLoadMirrorPolicies(t *testing.T) {
 			"[mirrors.m.policy]\nserve_private_namespaces = [\"@x/*\"]\nreason = \"r\"",
 			"m.toml:8:28: mirrors.m.policy.serve_private_namespaces opens a strict default without " +
 				"serve_private_namespaces_reason and serve_private_namespaces_owner."},
-		{"oci mirror cooldown", "[mirrors.d]\ntype = \"oci\"\nupstream = \"https://registry-1.docker.io/\"\n" +
+		{"apk mirror cooldown", "[mirrors.d]\ntype = \"apk\"\nupstream = \"https://dl-cdn.alpinelinux.org/\"\n" +
 			"[mirrors.d.policy]\ncooldown = \"3d\"",
-			"m.toml:6:12: mirrors.d.policy.cooldown is not allowed: the package type oci has no cooldown."},
+			"m.toml:6:12: mirrors.d.policy.cooldown is not allowed: the package type apk has no cooldown."},
 		{"pypi mirror install scripts", "[mirrors.p]\ntype = \"pypi\"\nupstream = \"https://pypi.org/simple/\"\n" +
 			"[mirrors.p.policy]\ninstall_scripts = \"block\"", "only the package type npm has install scripts."},
 		{"mirror shorter than type", "[types.npm.policy]\ncooldown = \"7d\"\n" + npmMirror +
@@ -107,8 +107,8 @@ func TestLoadMirrorPolicies(t *testing.T) {
 		{"package shorter than mirror", npmMirror + "[mirrors.m.policy]\ncooldown = \"7d\"\n" +
 			"[mirrors.m.packages.\"left-pad\".policy]\ncooldown = \"5d\"",
 			`mirrors.m.packages.left-pad.policy.cooldown is shorter than "7d"`},
-		{"oci package cooldown", "[mirrors.d]\ntype = \"oci\"\nupstream = \"https://r/\"\n" +
-			"[mirrors.d.packages.a.policy]\ncooldown = \"3d\"", "the package type oci has no cooldown."},
+		{"apk package cooldown", "[mirrors.d]\ntype = \"apk\"\nupstream = \"https://r/\"\n" +
+			"[mirrors.d.packages.a.policy]\ncooldown = \"3d\"", "the package type apk has no cooldown."},
 	})
 }
 
@@ -197,4 +197,32 @@ func TestLoadDocumentedPyPIUpstream(t *testing.T) {
 	if got := s.Mirrors["pypi"].Upstream; got != "https://pypi.org/simple/" {
 		t.Errorf("mirrors.pypi.upstream = %q, want the simple index of pypi.org", got)
 	}
+}
+
+// TestLoadOCI: an OCI mirror has the cooldown and the dry run of decision 0081, types.oci.default_mirror names an
+// OCI mirror of the file, and no mirror takes a word of the OCI routes as its name (decision 0079).
+func TestLoadOCI(t *testing.T) {
+	const oci = "[mirrors.hub]\ntype = \"oci\"\nupstream = \"https://registry-1.docker.io/\"\n"
+	s := mustLoad(t, "[types.oci]\ndefault_mirror = \"hub\"\n[types.oci.policy]\ncooldown = \"5d\"\n"+oci+
+		"[mirrors.hub.policy]\ncooldown = \"7d\"\ndry_run = true\ndry_run_until = \"2026-12-31T00:00:00Z\"\n"+
+		"reason = \"trial\"\n[mirrors.hub.packages.\"library/alpine\".policy]\ncooldown = \"10d\"\n")
+	if s.Types["oci"].DefaultMirror != "hub" || *s.Types["oci"].Policy.Cooldown != 5*day ||
+		*s.Mirrors["hub"].Policy.Cooldown != 7*day || s.Mirrors["hub"].Policy.DryRun == nil {
+		t.Errorf("oci settings %+v %+v", s.Types["oci"], s.Mirrors["hub"].Policy)
+	}
+	if mustLoad(t, oci).Types["oci"].DefaultMirror != "" {
+		t.Error("a default mirror without the key")
+	}
+	runLoadCases(t, []loadCase{
+		{"default mirror missing", "[types.oci]\ndefault_mirror = \"hub\"",
+			`m.toml:3:18: types.oci.default_mirror names "hub", which is no OCI mirror of the config file.`},
+		{"default mirror of another type", "[types.oci]\ndefault_mirror = \"m\"\n" + npmMirror,
+			`types.oci.default_mirror names "m", which is no OCI mirror`},
+		{"default mirror of npm", "[types.npm]\ndefault_mirror = \"m\"\n" + npmMirror, "m.toml:3:1: unknown key."},
+		{"default mirror not a string", "[types.oci]\ndefault_mirror = 1", "m.toml:3:18: default_mirror is an integer"},
+		{"mirror v2", "[mirrors.v2]\ntype = \"oci\"\nupstream = \"https://r/\"",
+			`the mirror name "v2" is a word of the OCI routes below /v2/.`},
+		{"npm mirror blobs", "[mirrors.blobs]\ntype = \"npm\"\nupstream = \"https://r/\"",
+			`the mirror name "blobs" is a word of the OCI routes`},
+	})
 }

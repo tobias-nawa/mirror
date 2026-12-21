@@ -16,10 +16,13 @@ const (
 	// TypeWithCooldown is every other package type with a cooldown and without check 5: Go modules, PyPI, Maven,
 	// NuGet.
 	TypeWithCooldown
-	// TypeWithoutCooldown is OCI and the Linux distribution packages. Decision 0005 fixes their cooldown at none.
+	// TypeWithoutCooldown is the Linux distribution packages. Decision 0005 fixes their cooldown at none.
 	TypeWithoutCooldown
 	// TypeCargo has a cooldown and the external source check (check 5).
 	TypeCargo
+	// TypeOCI has a cooldown that holds back a moved tag, and no publish time: its walk ends after check 4, and
+	// the adapter reads the cooldown through TagCooldown (decision 0081).
+	TypeOCI
 )
 
 // hasCheckFive reports whether check 5 runs for the package type: npm and Cargo (docs/concepts/04-policy-model.md).
@@ -248,6 +251,16 @@ func (p *Policy) cooldownFor(pkg string) time.Duration {
 		return d
 	}
 	return p.cooldown
+}
+
+// TagCooldown returns how long a tag of the OCI repository pkg keeps the digest it served after the upstream moved
+// it: the effective cooldown, 0 when dry run is on at now, which serves the move at once and keeps the audit log
+// entry. It is 0 for every type but OCI.
+func (p *Policy) TagCooldown(pkg string, now time.Time) time.Duration {
+	if p.kind != TypeOCI || p.dryRunActive(now) {
+		return 0
+	}
+	return p.cooldownFor(pkg)
 }
 
 // dryRunActive reports whether dry run is on at now. From the end time on the mirror blocks as with dry run off.

@@ -85,10 +85,17 @@ func (l *loader) loadTypes(root tbl) {
 		if !ok {
 			continue
 		}
-		tr.keys("private_namespaces", "policy", "cache")
+		keys := []string{"private_namespaces", "policy", "cache"}
+		if name == "oci" {
+			keys = append(keys, "default_mirror")
+		}
+		tr.keys(keys...)
 		ts := l.s.Types[name]
 		if v, ok := tr.list("private_namespaces"); ok {
 			ts.PrivateNamespaces = tr.namespaces(v)
+		}
+		if v, ok := tr.str("default_mirror"); ok && name == "oci" {
+			ts.DefaultMirror = v
 		}
 		l.loadPolicyTable(tr, "policy", level{kind: levelType, typ: name, above: *l.s.Policy.Cooldown}, &ts.Policy)
 		l.loadCacheTable(tr, "cache", levelType, &ts.Cache)
@@ -144,6 +151,11 @@ func (l *loader) loadMirrors(root tbl) {
 		if !validMirrorName(name) {
 			l.add(r.t.Errorf(name, "invalid mirror name. A name has 1 to 63 characters: a to z, 0 to 9, and -, "+
 				"not at the start or end."))
+			continue
+		}
+		if IsOCIPathWord(name) {
+			l.add(r.t.Errorf(name, "the mirror name %q is a word of the OCI routes below /v2/. Choose another "+
+				"name.", name))
 			continue
 		}
 		if mr, ok := r.sub(name); ok {

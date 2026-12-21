@@ -182,8 +182,11 @@ type Rule struct {
 // TypeSettings is the table [types.<type>].
 type TypeSettings struct {
 	PrivateNamespaces []string `key:"private_namespaces"`
-	Policy            Policy   `key:"policy"`
-	Cache             Cache    `key:"cache"`
+	// DefaultMirror is types.oci.default_mirror: the OCI mirror of a path below /v2/ whose first segment is no
+	// mirror, for a client that knows only a host (decision 0079). Empty: such a path is refused.
+	DefaultMirror string `key:"default_mirror"`
+	Policy        Policy `key:"policy"`
+	Cache         Cache  `key:"cache"`
 }
 
 // Mirror is the table [mirrors.<name>].

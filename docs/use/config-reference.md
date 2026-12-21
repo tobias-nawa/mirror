@@ -289,10 +289,13 @@ Agreed settings.
 | `policy.allow_malware_release`, `policy.approve_own_request`, `policy.exemption_max_lifetime` | yes | no | no | no |
 | `policy.external_sources` | no | no | of the types `npm` and `cargo` | no |
 
-- The types `oci`, `rpm`, `apt`, `apk`, and `pacman` have no cooldown
+- The types `rpm`, `apt`, `apk`, and `pacman` have no cooldown
   ([decision 0005](../decisions/0005-default-cooldown.md)). The global cooldown and the global dry run do not apply
   to them, and a cooldown or dry run key for one of them stops the start: a dry run changes only the publish time
   check and the cooldown, and a key that does nothing would look like protection.
+- For `oci` the cooldown is how long a tag keeps the digest it served after the upstream moved it; a pull by
+  digest is never delayed, and a dry run serves a moved tag at once
+  ([decision 0081](../decisions/0081-oci-tag-moves-wait-for-the-cooldown.md)).
 - A key at a level where it is not allowed stops the start.
 - A cooldown may be shorter or longer than the one of the level above
   ([decision 0017](../decisions/0017-operators-set-their-policy.md)). A `policy` table that sets a shorter cooldown
@@ -393,6 +396,13 @@ Agreed settings.
 | `types.<type>.private_namespaces` | list of strings | empty | an exact name, or a prefix that ends in `*` | `private_namespaces = ["@example-corp/*", "example-corp-billing"]` |
 | `types.<type>.policy` | table | see [Policy](#policy) | | `[types.npm.policy]` |
 | `types.<type>.cache` | table | see [Cache](#cache) | | `[types.oci.cache]` |
+| `types.oci.default_mirror` | string | empty | the name of an OCI mirror of the config file | `default_mirror = "docker-hub"` |
+
+`types.oci.default_mirror` serves a client that knows only a host, such as the Docker daemon: a path below `/v2/`
+whose first segment is no OCI mirror goes to this mirror, with the whole path as the repository. Empty, such a path
+is refused. A mirror name wins over a repository of the same first segment
+([decision 0079](../decisions/0079-oci-mirrors-under-v2.md)). No mirror may be named after a word of the OCI routes:
+`v2`, `_catalog`, `manifests`, `blobs`, `tags`, `referrers`, `uploads`.
 
 A name in a private namespace is never looked up at an upstream, in any mirror of that type. The one exception is the
 mirror whose `policy.serve_private_namespaces` names the entry: it serves the namespace from its upstream, and every
@@ -853,7 +863,8 @@ version = 1
 # Policy for every mirror. The same keys can be set per package type and per mirror, and the cooldown per package:
 # tables [types.<type>.policy], [mirrors.<name>.policy], and [mirrors.<name>.packages."<package>".policy].
 [policy]
-# A version must have been public for this long before it is served. Not used for oci, rpm, apt, apk, pacman.
+# A version must have been public for this long before it is served. For oci: how long a moved tag keeps its old
+# digest. Not used for rpm, apt, apk, pacman.
 # A table that sets a shorter cooldown than the level above, or dry_run = true, needs a reason.
 # cooldown = "3d"
 # true: dry run. The policy records what it would block. A hash mismatch still blocks.
@@ -875,6 +886,11 @@ version = 1
 [types.npm.policy]
 # "flag" marks packages with install scripts. "block" blocks them.
 # install_scripts = "flag"
+
+# The OCI mirror for a client that knows only a host, such as the Docker daemon. Empty: a path below /v2/ without
+# a mirror name is refused.
+[types.oci]
+# example: default_mirror = "docker-hub"
 
 # Cache limits. The same keys can be set per mirror in [mirrors.<name>.cache].
 [cache]

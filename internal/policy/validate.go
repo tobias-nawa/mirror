@@ -57,7 +57,7 @@ func validate(l Layers) error {
 }
 
 func validateDurations(l Layers) error {
-	if l.Type.Kind == TypeUnknown || l.Type.Kind > TypeCargo {
+	if l.Type.Kind == TypeUnknown || l.Type.Kind > TypeOCI {
 		return errUnknownType
 	}
 	if l.Global.FeedMaxAge < 0 {

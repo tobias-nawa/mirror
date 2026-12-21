@@ -30,6 +30,7 @@ func (l *loader) rules() {
 	}
 	l.pathRules()
 	l.cacheRules()
+	l.defaultMirrorRule()
 	l.startWarnings()
 }
 
@@ -180,6 +181,19 @@ func (s *Settings) artifactLimit(typ string, m *Mirror) Size {
 		return *v
 	}
 	return typeCache[typ].maxArtifact
+}
+
+// defaultMirrorRule checks types.oci.default_mirror: empty, or the name of an OCI mirror of the file. Any other
+// name would send the pulls of a Docker daemon to a mirror that is not there, or to one of another type.
+func (l *loader) defaultMirrorRule() {
+	name := l.s.Types["oci"].DefaultMirror
+	if name == "" {
+		return
+	}
+	if m := l.s.Mirrors[name]; m == nil || m.Type != "oci" {
+		l.at(fmt.Sprintf("types.oci.default_mirror names %q, which is no OCI mirror of the config file. Name a "+
+			"mirror of the type oci, or remove the key.", name), "types.oci.default_mirror")
+	}
 }
 
 // cacheRules checks that each cache.max_size is at least the largest cache.max_artifact_size in force under it: a
