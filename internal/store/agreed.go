@@ -13,8 +13,8 @@ import (
 )
 
 // The tables of migration 1 get their API with the code that uses them:
-// TODO(#30): blobs, blob_uses, and pins, with the package request; deny_entries, allow_entries, exemptions, and
-// malware_releases, with the admin API.
+// TODO(#30): blobs, blob_uses, and pins, with the package request; exemptions and malware_releases, with the admin
+// API.
 // TODO(#30): quarantine_files, with the package request that moves a marked file to quarantine/.
 
 // ErrNotFound means the database has no row for the key.

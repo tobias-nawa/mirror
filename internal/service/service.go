@@ -100,7 +100,9 @@ type Core struct {
 	changes reportedTimes
 	// feedMaxAge is feed.max_age, for Ready.
 	feedMaxAge time.Duration
-	closed     atomic.Bool
+	// fileOnly is database.ignore_settings: the deny and allow entries of the database are not read.
+	fileOnly bool
+	closed   atomic.Bool
 }
 
 // New checks the options and builds the policy of every mirror. A mirror whose policy does not merge, whose
@@ -115,7 +117,8 @@ func New(opts Options) (*Core, error) {
 		return nil, errors.New("service: a token check is required")
 	}
 	c := &Core{st: opts.Store, blobs: opts.Blobs, log: opts.Audit, auth: opts.Auth, feed: opts.Feed,
-		now: opts.Now, logger: opts.Logger, lim: withDefaults(opts.Limits), feedMaxAge: opts.Settings.Feed.MaxAge}
+		now: opts.Now, logger: opts.Logger, lim: withDefaults(opts.Limits), feedMaxAge: opts.Settings.Feed.MaxAge,
+		fileOnly: opts.Settings.Database.IgnoreSettings}
 	if c.feed == nil {
 		c.feed = noFeed{}
 	}
@@ -164,6 +167,9 @@ type request struct {
 	req    ecosystem.Request
 	caller caller
 	now    time.Time
+	// pol is the policy of the mirror with the entries of the database as this request read them; nil blocks
+	// with policy-unavailable.
+	pol *policy.Policy
 }
 
 // Serve answers one package request. It has the signature of repoapi.Core, and cmd/mirror passes the Core to
@@ -188,8 +194,14 @@ func (c *Core) Serve(ctx context.Context, req ecosystem.Pull) ecosystem.Answer {
 	parsed.AnonymousPull = m.anonymous
 	parsed.Private = m.credentials || m.inPrivateNamespace(parsed.Package)
 	r := &request{c: c, m: m, a: req.Adapter, req: parsed, caller: who, now: c.now().UTC()}
+	if r.pol, err = c.policyOf(ctx, m); err != nil {
+		c.logger.Error("the deny and allow entries of the database cannot be read", "mirror", m.name,
+			"error", logErr(err))
+		return refuse(parsed, codePolicyUnavailable, "mirror cannot read the policy of this mirror now; retry "+
+			"later, or tell the operator")
+	}
 	if parsed.Package != "" {
-		d, done := policy.DecideName(policy.NameInput{Now: r.now, Confirmation: confirmation(), Policy: m.policy,
+		d, done := policy.DecideName(policy.NameInput{Now: r.now, Confirmation: confirmation(), Policy: r.pol,
 			Package: parsed.Package})
 		if done {
 			return r.blocked(ctx, subject{pkg: parsed.Package}, d)

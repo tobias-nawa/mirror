@@ -56,6 +56,8 @@ const (
 	ProblemJobRunning           = service.ProblemJobRunning
 	ProblemRequestTooLarge      = service.ProblemRequestTooLarge
 	ProblemUnsupportedMediaType = service.ProblemUnsupportedMediaType
+	ProblemSetInFile            = service.ProblemSetInFile
+	ProblemPreconditionFailed   = service.ProblemPreconditionFailed
 )
 
 // ParseQuery checks the query of a request against the parameters of an operation.
@@ -148,4 +150,45 @@ func (o *Ops) VerifyAudit(ctx context.Context, who Caller, body func(*AuditVerif
 // AuditVerification returns a chain check of this node.
 func (o *Ops) AuditVerification(ctx context.Context, who Caller, id string) (AuditVerification, error) {
 	return o.api.AuditVerificationOf(ctx, who, id)
+}
+
+// The types of the deny and allow entries.
+type (
+	EntryView    = service.EntryView
+	EntryRequest = service.EntryRequest
+	EntryList    = service.EntryList
+	EntryPage    = service.Page[service.EntryView]
+)
+
+// The two lists of entries.
+const (
+	DenyList  = service.DenyList
+	AllowList = service.AllowList
+)
+
+// EntryListParams are the query parameters of the lists of entries.
+var EntryListParams = service.EntryListParams
+
+// EntryPath is the path of an entry.
+func EntryPath(list EntryList, id string) string { return service.EntryPath(list, id) }
+
+// ListEntries returns one page of the deny or allow entries.
+func (o *Ops) ListEntries(ctx context.Context, who Caller, list EntryList, q Query) (EntryPage, error) {
+	return o.api.ListEntries(ctx, who, list, q)
+}
+
+// GetEntry returns one deny or allow entry.
+func (o *Ops) GetEntry(ctx context.Context, who Caller, list EntryList, id string) (EntryView, error) {
+	return o.api.GetEntry(ctx, who, list, id)
+}
+
+// CreateEntry adds a deny or allow entry; body decodes the request after the check of the scope.
+func (o *Ops) CreateEntry(ctx context.Context, who Caller, list EntryList, body func(*EntryRequest) error) (
+	EntryView, error) {
+	return o.api.CreateEntry(ctx, who, list, body)
+}
+
+// DeleteEntry removes a deny or allow entry of the database; ifMatch are the If-Match headers of the request.
+func (o *Ops) DeleteEntry(ctx context.Context, who Caller, list EntryList, id string, ifMatch []string) error {
+	return o.api.DeleteEntry(ctx, who, list, id, ifMatch)
 }

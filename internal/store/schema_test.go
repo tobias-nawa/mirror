@@ -193,6 +193,19 @@ func recordConstraintCases() []struct{ name, stmt, want string } {
 		{"deleted publish time", "DELETE FROM publish_times", "never deleted"},
 		{"replaced publish time", "INSERT OR REPLACE INTO publish_times VALUES ('npm', 'left-pad', '1.3.0', '', 0, 3)",
 			"never replaced"},
+		{"changed deny entry", "UPDATE deny_entries SET reason = 'other'", "never changed"},
+		{"changed allow entry", "UPDATE allow_entries SET version = '1.3.1'", "never changed"},
+		{"replaced deny entry", "INSERT OR REPLACE INTO deny_entries (id, level, scope, package, reason, created_by, " +
+			"created_at) SELECT id, 'type', 'go', 'x', 'r', 'bob', 2 FROM deny_entries", "never replaced"},
+		{"replaced allow entry", "INSERT OR REPLACE INTO allow_entries (level, scope, package, version, reason, " +
+			"created_by, created_at) VALUES ('mirror', 'npm-main', 'left-pad', '1.3.0', 'other', 'bob', 2)",
+			"never replaced"},
+		{"long deny entry", "INSERT INTO deny_entries (level, scope, package, reason, created_by, created_at) " +
+			"VALUES ('type', 'go', '" + strings.Repeat("p", 1025) + "', 'r', 'bob', 2)", "longer than"},
+		{"long allow reason", "INSERT INTO allow_entries (level, scope, package, reason, created_by, created_at) " +
+			"VALUES ('type', 'go', 'p', '" + strings.Repeat("r", 4097) + "', 'bob', 2)", "longer than"},
+		{"long allow version", "INSERT INTO allow_entries (level, scope, package, version, reason, created_by, " +
+			"created_at) VALUES ('type', 'go', 'p', '" + strings.Repeat("1", 257) + "', 'r', 'bob', 2)", "longer than"},
 	}
 }
 
@@ -211,7 +224,7 @@ func constraintCases() []struct{ name, stmt, want string } {
 		{"deny entry of an unknown type", "INSERT INTO deny_entries (level, scope, package, reason, created_by, " +
 			"created_at) VALUES ('type', 'gem', 'evil', 'r', 'alice', 1)", "CHECK"},
 		{"second deny entry", "INSERT INTO deny_entries (level, scope, package, reason, created_by, created_at) " +
-			"VALUES ('type', 'npm', 'evil-*', 'again', 'bob', 2)", "UNIQUE"},
+			"VALUES ('type', 'npm', 'evil-*', 'again', 'bob', 2)", "never replaced"},
 		{"deny entry without reason", "INSERT INTO deny_entries (level, scope, package, reason, created_by, " +
 			"created_at) VALUES ('type', 'npm', 'bad', '', 'alice', 1)", "CHECK"},
 		{"allow entry for a prefix", "INSERT INTO allow_entries (level, scope, package, reason, created_by, " +

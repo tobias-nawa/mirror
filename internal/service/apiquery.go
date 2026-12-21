@@ -364,3 +364,34 @@ func sortKeyInt(n int64) string {
 
 // sortKeyTime returns t as a text that sorts like the time: the microseconds since 1970, zero-padded.
 func sortKeyTime(t time.Time) string { return sortKeyInt(t.UnixMicro()) }
+
+// sortKeyText cuts a name to what a cursor holds, at the start of a character. Names that share the cut start are
+// then ordered by id, so the order stays total.
+func sortKeyText(s string) string {
+	if len(s) <= maxCursorPart {
+		return s
+	}
+	s = s[:maxCursorPart]
+	for !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+var mirrorNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// etagPattern is the IfMatch parameter of api/openapi.yaml: one strong entity tag, never "*".
+var etagPattern = regexp.MustCompile(`^"[!#-~]{1,64}"$`)
+
+// ifMatch reads the If-Match header of a change (docs/concepts/08-api.md, "Changes").
+func ifMatch(values []string) (string, error) {
+	if len(values) == 0 {
+		return "", NewProblem(ProblemPreconditionRequired, "this change needs If-Match with the ETag of the "+
+			"object; read the object with GET and send its ETag")
+	}
+	if len(values) != 1 || !etagPattern.MatchString(values[0]) {
+		return "", invalid("If-Match", "If-Match takes the one ETag that GET returned, in double quotes; "+
+			"* is refused")
+	}
+	return values[0], nil
+}

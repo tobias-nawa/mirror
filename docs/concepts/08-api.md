@@ -5,11 +5,12 @@ lists, changes, and limits. The schema of both APIs is [`api/openapi.yaml`](../.
 ([decision 0010](../decisions/0010-admin-api-versioning.md)).
 
 Built: the steps every route shares (authentication, scopes, problem details, limits, the checks of the query, the
-cursor, and the request body, jobs) and the operations `getMe`, `getCaCertificate`, `getStatus`, `listUsers`,
-`getUser`, `listTokens`, `getToken`, `listAuditEntries`, `getAuditEntry`, `verifyAuditChain`, and
-`getAuditVerification`. The contract tests 1 to 6, 11, 13, and 14 run against the routes that exist and list the
-operations of the schema that are not built yet; test 7 runs against every built operation that takes `If-Match`, and
-none is built yet. Every other operation is planned. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
+cursor, and the request body, jobs, `ETag` and `If-Match`) and the operations `getMe`, `getCaCertificate`,
+`getStatus`, `listUsers`, `getUser`, `listTokens`, `getToken`, `listAuditEntries`, `getAuditEntry`,
+`verifyAuditChain`, `getAuditVerification`, and the deny and allow entries (`listDenyEntries`, `createDenyEntry`,
+`getDenyEntry`, `deleteDenyEntry`, and the same four of the allow entries). The contract tests 1 to 7, 11, 13, and
+14 run against the routes that exist and list the operations of the schema that are not built yet. Every other
+operation is planned. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
 `docs/concepts/05-roles-and-auth.md`, reason codes in `docs/concepts/04-policy-model.md`, and config keys in
 `docs/use/config-reference.md`.
 

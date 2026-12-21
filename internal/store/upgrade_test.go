@@ -117,3 +117,42 @@ func upgradeAddsTheReadScopes(t *testing.T, from int) {
 		}
 	}
 }
+
+// TestUpgradeGuardsPolicyEntries opens a database of schema version 8, whose deny and allow entries have no guard
+// triggers, with one entry in each list. The upgrade keeps both, and from then on an entry is never changed.
+func TestUpgradeGuardsPolicyEntries(t *testing.T) {
+	s, dir := rawStore(t)
+	ctx := context.Background()
+	ms, err := loadMigrations(migrationFiles, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migrate(ctx, ms[:8], testOptions); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"deny_entries", "allow_entries"} {
+		if _, err := s.db.writable.Exec("INSERT INTO " + table + " (level, scope, package, version, reason, " +
+			"created_by, created_at) VALUES ('type', 'npm', 'axios', '1.14.1', 'r', 'system', 1)"); err != nil {
+			t.Fatalf("an entry in schema version 8: %v", err)
+		}
+	}
+	path := s.path
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	up, err := Open(path, filepath.Join(dir, "database.key"), testOptions)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer mustClose(t, up)
+	for _, list := range []EntryList{DenyEntries, AllowEntries} {
+		if got, err := up.PolicyEntries(ctx, list, "", ""); err != nil || len(got) != 1 || got[0].Package != "axios" {
+			t.Errorf("list %d after the upgrade: %+v, %v", list, got, err)
+		}
+		table, _ := list.table()
+		if _, err := up.db.writable.Exec("UPDATE " + table + " SET reason = 'x'"); err == nil ||
+			!strings.Contains(err.Error(), "never changed") {
+			t.Errorf("a change of list %d after the upgrade: %v", list, err)
+		}
+	}
+}

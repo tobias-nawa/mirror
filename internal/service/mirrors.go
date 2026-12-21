@@ -4,6 +4,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/policy"
+	"github.com/tobias-nawa/mirror/internal/store"
 	"github.com/tobias-nawa/mirror/internal/version"
 )
 
@@ -58,7 +60,7 @@ type mirror struct {
 
 // buildMirrors builds every mirror of s.
 //
-// TODO(#30): the settings, entries, and exemptions an admin saves through the admin API join the layers here.
+// TODO(#30): the settings and exemptions an admin saves through the admin API join the layers here.
 func buildMirrors(s *config.Settings, doers map[string]Doer) (map[string]*mirror, error) {
 	out := make(map[string]*mirror, len(s.Mirrors))
 	repo := strings.TrimSuffix(s.RepositoryURL(), "/")
@@ -233,4 +235,34 @@ func (m *mirror) inPrivateNamespace(pkg string) bool {
 		}
 	}
 	return false
+}
+
+// policyOf returns the policy of m with the deny and allow entries of the database added, read for this request,
+// so an entry is in force from the request after its commit, also for a version in the cache. With
+// database.ignore_settings the file is the whole truth and the database is not read. An entry that does not fit the
+// rules of its package type gives a nil policy, which blocks every version with policy-unavailable: a request is
+// never decided on a part of the policy. An error means the entries cannot be read.
+func (c *Core) policyOf(ctx context.Context, m *mirror) (*policy.Policy, error) {
+	if c.fileOnly {
+		return m.policy, nil
+	}
+	var lists [2][]policy.Entry
+	for i, list := range []store.EntryList{store.DenyEntries, store.AllowEntries} {
+		rows, err := c.st.PolicyEntries(ctx, list, m.typ, m.name)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range rows {
+			lists[i] = append(lists[i], policy.Entry{Package: e.Package, Version: e.Version, Reason: e.Reason})
+		}
+	}
+	if len(lists[0])+len(lists[1]) == 0 {
+		return m.policy, nil
+	}
+	p, err := m.policy.WithEntries(lists[0], lists[1])
+	if err != nil {
+		c.logger.Error("an entry of the database does not fit the rules of its package type", "mirror", m.name)
+		return nil, nil
+	}
+	return p, nil
 }

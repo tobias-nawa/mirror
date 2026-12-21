@@ -187,3 +187,22 @@ func TestFailedLoginHidesThePassword(t *testing.T) {
 		t.Errorf("Query of a failed login: %+v, %v", p, err)
 	}
 }
+
+func TestCheckField(t *testing.T) {
+	for _, c := range []struct {
+		name, s string
+		ok      bool
+	}{
+		{"package", "left-pad", true},
+		{"package", strings.Repeat("p", maxName+1), false},
+		{"version", strings.Repeat("1", maxVersion+1), false},
+		{"reason", "incident 7", true},
+		{"reason", "see mirror_api_0123", false},
+		{"reason", "a\nb", false},
+		{"file", "x", false},
+	} {
+		if err := CheckField(c.name, c.s); (err == nil) != c.ok || err != nil && strings.Contains(err.Error(), c.s) {
+			t.Errorf("%s %.20q: %v", c.name, c.s, err)
+		}
+	}
+}

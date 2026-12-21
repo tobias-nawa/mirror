@@ -370,6 +370,11 @@ An allow entry names a package or one exact version, never a prefix
 ([decision 0017](../decisions/0017-operators-set-their-policy.md)). It lifts the publish time check and the cooldown,
 and no other check.
 
+An admin adds and removes entries in the database through the admin API as well (`createDenyEntry` with the scope
+`packages.block`, `createAllowEntry` with `policy.write`). They add to the entries of this file and are in force from
+the next request. An entry of the file is read only there, and the file wins when both hold the same entry. With
+`database.ignore_settings = true` the entries of the database are not used.
+
 ```toml
 [[mirrors.npmjs.policy.deny]]
 package = "event-stream"

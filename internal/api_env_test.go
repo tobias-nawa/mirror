@@ -204,6 +204,9 @@ type apiEnv struct {
 	secrets []string
 	// verifyID is the id of a finished chain check, for the path of getAuditVerification.
 	verifyID string
+	// reader is a token with every scope a machine token holds; samples counts the sample bodies sent.
+	reader  string
+	samples int
 }
 
 // noCore is the core of the repository port in these tests: a request that reaches it is counted.
@@ -370,6 +373,9 @@ func (e *apiEnv) target(t *testing.T, pattern string) string {
 	}
 	if strings.HasPrefix(pattern, "/api/v1/audit/verifications/") {
 		return strings.Replace(pattern, "{id}", e.verificationID(t), 1)
+	}
+	if base, ok := strings.CutSuffix(pattern, "/{id}"); ok && strings.HasSuffix(base, "-entries") {
+		return base + "/" + e.entryID(t, base)
 	}
 	ctx := context.Background()
 	users, err := e.st.Users(ctx)

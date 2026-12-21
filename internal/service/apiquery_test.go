@@ -350,3 +350,21 @@ func FuzzDecodeCursor(f *testing.F) {
 		}
 	})
 }
+
+// FuzzEntryRequestParts checks the two parsers of client text in a change of an entry: an id is a file id, a
+// positive number, or refused; If-Match passes only one quoted ETag, unchanged.
+func FuzzEntryRequestParts(f *testing.F) {
+	for _, s := range []string{"1", "f0123", "0", "-1", "9223372036854775808", "a/b", `"0123abcd"`, "*", `W/"a"`, ""} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		id, file, err := parseEntryID(s)
+		if err == nil && (file != strings.HasPrefix(s, "f") || (!file && id < 1)) {
+			t.Fatalf("%q: id %d, file %v", s, id, file)
+		}
+		tag, err := ifMatch([]string{s})
+		if err == nil && (tag != s || !strings.HasPrefix(s, `"`) || !strings.HasSuffix(s, `"`)) {
+			t.Fatalf("%q passes as %q", s, tag)
+		}
+	})
+}

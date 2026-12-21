@@ -136,3 +136,17 @@ func (a *API) setupMode(ctx context.Context) error {
 	a.hasUsers.Store(true)
 	return nil
 }
+
+// change runs fn as one change of agreed state with its audit log entry. A problem of fn reaches the caller; any
+// other failure is logged with a fixed text and nothing changed.
+func (a *API) change(ctx context.Context, fn func(*store.Agreed) error) error {
+	err := a.st.WriteAgreed(ctx, fn)
+	var p *Problem
+	switch {
+	case err == nil, errors.As(err, &p), errors.Is(err, context.DeadlineExceeded):
+		return err
+	}
+	a.logger.Error("an API change failed", "cause", "database write")
+	return NewProblem(ProblemInternal, "mirror cannot store the change now, and nothing changed; the log of the "+
+		"node has the details")
+}
