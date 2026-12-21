@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/policy"
 	"github.com/tobias-nawa/mirror/internal/service"
@@ -235,11 +236,25 @@ func note(name string, id int64) audit.Note {
 // ownApproval is the note that marks an own approval in the audit log, and the alert it raises.
 var ownApproval = audit.Note{Name: "approval", Value: "own"}
 
-// raiseOwnApproval logs the alert own-approval after the commit. Today an alert is a log line with the attribute
-// alert (docs/concepts/12-alerts-and-metrics.md); it names ids only, never a text from the request, not even the
-// mirror name: the exemption id leads to the rest.
-// TODO(#232): store the alert with the change, so that it reaches the status endpoint and survives a crash.
-func (o *Ops) raiseOwnApproval(exemption, user int64) {
+// raiseOwnApproval raises the alert own-approval in the transaction of the change, linked to its entry e. The
+// approver me is its cause, so me cannot acknowledge it (decision 0051). Without an alert state it does nothing.
+func (o *Ops) raiseOwnApproval(ctx context.Context, tx *store.Agreed, e audit.Entry, t target, me int64) (
+	alerts.Change, error) {
+	al := o.api.Alerts()
+	if al == nil {
+		return alerts.Change{}, nil
+	}
+	return al.RaiseIn(ctx, tx.AuditLog(), alerts.Event{Kind: alertOwnApproval, Subject: alerts.Subject{
+		Mirror: t.mirror, Type: t.typ, Package: t.pkg, Version: t.version}, Entry: &e, Cause: audit.User(me)})
+}
+
+// logOwnApproval logs the alert own-approval after the commit. Without an alert state the line names ids only,
+// never a text from the request, not even the mirror name: the exemption id leads to the rest.
+func (o *Ops) logOwnApproval(c alerts.Change, exemption, user int64) {
+	if al := o.api.Alerts(); al != nil {
+		al.Log(c)
+		return
+	}
 	o.api.Logger().Warn("alert: an exemption was approved by the user it is for", "alert", alertOwnApproval,
 		"exemption", exemption, "user", user)
 }

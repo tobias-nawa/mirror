@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/blob"
@@ -45,6 +46,7 @@ type node struct {
 	accounts *auth.Manager
 	core     *service.Core
 	audit    *audit.Log
+	alerts   *alerts.Alerts
 	adapters []ecosystem.Adapter
 	// doers are the upstream clients of the mirrors in force.
 	doers   map[string]service.Doer
@@ -246,15 +248,20 @@ func (n *node) openCore(opts startOptions) error {
 	if err != nil {
 		return err
 	}
+	if err := n.openAlerts(log); err != nil {
+		return err
+	}
 	if err := n.auditOpeners(ctx, log); err != nil {
 		return err
 	}
+	n.clearClosed(ctx, n.settings())
 	n.audit = log
-	n.accounts, err = auth.NewManager(n.st, authSettings(n.settings().Auth), service.AuthAudit(log))
+	n.accounts, err = auth.NewManager(n.st, authSettings(n.settings().Auth), service.AuthAuditWithAlerts(log,
+		n.alerts))
 	if err != nil {
 		return err
 	}
-	sums, err := newSums(n.st, n.log)
+	sums, err := newSums(n.st, n.log, n.sumsAlert)
 	if err != nil {
 		return err
 	}
@@ -277,7 +284,7 @@ func (n *node) openCore(opts startOptions) error {
 		return err
 	}
 	n.core, err = service.New(service.Options{Settings: n.settings(), Store: n.st, Blobs: n.blobs, Audit: log,
-		Auth: service.NewTokens(n.accounts), Feed: coreFeed, Upstreams: doers, Logger: n.log})
+		Auth: service.NewTokens(n.accounts), Feed: coreFeed, Upstreams: doers, Logger: n.log, Alerts: n.alerts})
 	if err != nil {
 		return err
 	}
@@ -290,8 +297,8 @@ func (n *node) openCore(opts startOptions) error {
 // default was open, for example from when its entries name addresses in place of tokens (decision 0029,
 // docs/use/config-reference.md, Settings that open a strict default). The entries commit together, and an entry
 // that cannot be written stops the start: an opened default must not be in force without its record. Each one,
-// a port with tls = "off" or "proxy" included, then raises the alert default-opened, which is info and logs at info
-// (docs/concepts/12-alerts-and-metrics.md).
+// a port with tls = "off" or "proxy" included, raises the alert default-opened in the same transaction, which is
+// info and logs at info (docs/concepts/12-alerts-and-metrics.md).
 func (n *node) auditOpeners(ctx context.Context, log *audit.Log) error {
 	opened := n.settings().Opened()
 	if len(opened) == 0 {
@@ -302,7 +309,11 @@ func (n *node) auditOpeners(ctx context.Context, log *audit.Log) error {
 		for _, o := range opened {
 			e := audit.Event{Time: now, Kind: audit.ConfigStart, Actor: audit.System, Mirror: o.Mirror,
 				Package: o.Package, Version: o.Version, Reason: o.Reason, Notes: openedNotes(o)}
-			if _, err := log.Append(ctx, w, e); err != nil {
+			entry, err := log.Append(ctx, w, e)
+			if err == nil {
+				err = n.raiseOpened(ctx, w, o, entry)
+			}
+			if err != nil {
 				return fmt.Errorf("%s: %w", o.Key, err)
 			}
 		}
@@ -317,7 +328,7 @@ func (n *node) auditOpeners(ctx context.Context, log *audit.Log) error {
 	return nil
 }
 
-// alertOpened raises the alert default-opened for o, at the start and at a reload that opens it.
+// alertOpened logs the alert default-opened for o, at the start and at a reload that opens it, with its key.
 func (n *node) alertOpened(o config.Opened) {
 	attrs := []any{"alert", alertDefaultOpened, "setting", o.Key}
 	if o.Mirror != "" {

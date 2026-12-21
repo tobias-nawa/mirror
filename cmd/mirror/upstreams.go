@@ -64,13 +64,14 @@ func newAdapters(sums gomod.Sums) ([]ecosystem.Adapter, error) {
 	return []ecosystem.Adapter{gm, npm.New(), py, cg, mv, ng}, nil
 }
 
-// newSums returns the reader of the Go checksum database on the database of the node (decision 0042).
-func newSums(st gosumdb.State, logger *slog.Logger) (*gosumdb.DB, error) {
+// newSums returns the reader of the Go checksum database on the database of the node (decision 0042); alert raises
+// and clears its alerts.
+func newSums(st gosumdb.State, logger *slog.Logger, alert func(kind string, raised bool)) (*gosumdb.DB, error) {
 	c, err := gosumdb.NewClient()
 	if err != nil {
 		return nil, err
 	}
-	return gosumdb.New(gosumdb.Options{State: st, Client: c, Logger: logger})
+	return gosumdb.New(gosumdb.Options{State: st, Client: c, Logger: logger, Alert: alert})
 }
 
 // upstreamClients builds the SSRF-safe client of every mirror. Its targets are the origin of the upstream, the file

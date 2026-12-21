@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/feed"
 	"github.com/tobias-nawa/mirror/internal/policy"
@@ -245,5 +247,46 @@ func TestPackIDs(t *testing.T) {
 	}
 	if got := fmt.Sprint(packIDs(nil, 10, 10)); got != "[[]]" {
 		t.Errorf("packIDs of no ids = %s", got)
+	}
+}
+
+// sweepFaults runs op with a context that ends at the n-th check, for n = 0, 1, and on, until op succeeds.
+func sweepFaults(t *testing.T, name string, op func(context.Context) error) {
+	t.Helper()
+	for n := range 2000 {
+		if err := op(newFaultCtx(context.Background(), n)); err == nil {
+			if n == 0 {
+				t.Errorf("%s: succeeded with a context that ended at once", name)
+			}
+			return
+		}
+	}
+	t.Fatalf("%s: never succeeded", name)
+}
+
+// TestFeedAlertFaults fails each database call of the feed.update transaction with its alerts once: an update that
+// fails, skips, and keeps an unreadable record, then one that clears them.
+func TestFeedAlertFaults(t *testing.T) {
+	st, _, _ := openStores(t)
+	log, err := audit.New(context.Background(), st, "node-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	al, err := alerts.New(alerts.Options{Store: st, Audit: log, Node: "node-1", Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := FeedAuditWithAlerts(log, func() time.Time { return testNow }, al)
+	update := func(r feed.Result) func(context.Context) error {
+		return func(ctx context.Context) error {
+			return st.WriteAgreed(ctx, func(ag *store.Agreed) error { return a.Updated(ctx, ag, r) })
+		}
+	}
+	sweepFaults(t, "failed", update(feed.Result{Type: "npm", Ecosystem: "npm", Err: errors.New("down"), Skipped: 1,
+		Unreadable: []string{"MAL-1"}}))
+	sweepFaults(t, "cleared", update(feed.Result{Type: "npm", Ecosystem: "npm"}))
+	if all, _, err := al.Active(context.Background(), 10); err != nil || len(all) != 1 ||
+		all[0].Kind != "feed-record-skipped" {
+		t.Errorf("active: %+v, %v", all, err)
 	}
 }

@@ -200,6 +200,9 @@ func auditEveryOpener(t *testing.T) (*config.Settings, map[string]audit.Entry, s
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := n.openAlerts(log); err != nil {
+		t.Fatal(err)
+	}
 	if err := n.auditOpeners(ctx, log); err != nil {
 		t.Fatal(err)
 	}
@@ -286,6 +289,9 @@ func TestAuditOpenersWritesAllOrNothing(t *testing.T) {
 	ctx := context.Background()
 	log, err := audit.New(ctx, n.st, n.nodeID)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.openAlerts(log); err != nil {
 		t.Fatal(err)
 	}
 	if err := n.auditOpeners(ctx, log); err == nil || !strings.Contains(err.Error(), "policy.approve_own_request") {

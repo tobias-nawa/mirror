@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/archive"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/blob"
@@ -74,7 +75,7 @@ func (r *request) serveFile(ctx context.Context, vf *versionFacts, ff *fileFacts
 		if ans, ok := r.quarantined(err, ff.record, d); !ok {
 			return ans
 		}
-		if !r.refetch(err, d.subject) {
+		if !r.refetch(ctx, err, d.subject) {
 			return refuse(r.req, codeBlobDamaged, msgBlobDamaged)
 		}
 	}
@@ -157,12 +158,18 @@ func recordDigest(rec store.HashRecord) blob.Digest {
 // refetch reports whether a blob that failed to open is fetched again: a missing one, and a damaged one, which the
 // blob store moved to quarantine (docs/concepts/09-storage-and-cache.md, "On a mismatch").
 //
-// TODO(#30): record the blob as absent in the database. TODO(#109): the alert blob-damaged.
-func (r *request) refetch(err error, s subject) bool {
+// TODO(#30): record the blob as absent in the database.
+func (r *request) refetch(ctx context.Context, err error, s subject) bool {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		r.c.logger.Warn("a stored file is missing; mirror fetches it again", "mirror", r.m.name,
 			"package", logText(s.pkg), "version", logText(s.version))
+		return true
+	case errors.Is(err, blob.ErrMismatch) && r.c.alerts != nil:
+		// The alert is written apart from the request: a failed write of it must not stop the fetch that repairs
+		// the file, and the alert state holds it in memory until the database answers.
+		_ = r.c.alerts.Raise(context.WithoutCancel(ctx), alerts.Event{Kind: codeBlobDamaged,
+			Subject: r.alertSubject(s.pkg, s.version, s.file)})
 		return true
 	case errors.Is(err, blob.ErrMismatch):
 		r.c.logger.Warn("alert: a stored file is damaged; mirror fetches it again", "alert", codeBlobDamaged,
