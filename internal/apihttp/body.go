@@ -60,19 +60,58 @@ func ReadMergePatch(r *http.Request, dst any) error {
 	return readBody(r, dst, "application/merge-patch+json")
 }
 
+// ReadMergePatchNulls decodes a JSON merge patch like ReadMergePatch, but a member at the top of the object may be
+// null, which removes its value (RFC 7396, section 2). It returns the names of the null members, each once;
+// encoding/json leaves their fields of dst as they are, and an unknown member is refused even when it is null. A
+// null below the top is refused: no patch of the schema takes one there.
+func ReadMergePatchNulls(r *http.Request, dst any) ([]string, error) {
+	nulls := []string{}
+	err := readBodyNulls(r, dst, "application/merge-patch+json", &nulls)
+	return nulls, err
+}
+
 func readBody(r *http.Request, dst any, mediaType string) error {
-	if err := checkMediaType(r.Header.Values("Content-Type"), mediaType); err != nil {
+	return readBodyNulls(r, dst, mediaType, nil)
+}
+
+// readBodyNulls is readBody; with nulls, a null member at the top of the object is allowed and its name added.
+func readBodyNulls(r *http.Request, dst any, mediaType string, nulls *[]string) error {
+	body, err := readRaw(r, mediaType)
+	if err != nil {
 		return err
+	}
+	return decodeJSON(body, dst, nulls)
+}
+
+// ReadMergePatchRaw reads a JSON merge patch whose member names are key paths of the config, such as
+// mirrors.npmjs.policy.cooldown, which the form of ReadJSON refuses. It checks what ReadMergePatch checks before
+// the members: the type, the size, an object, UTF-8, and no half of a surrogate pair. The caller decodes the members
+// with rules of its own.
+func ReadMergePatchRaw(r *http.Request) ([]byte, error) {
+	body, err := readRaw(r, "application/merge-patch+json")
+	if err != nil {
+		return nil, err
+	}
+	if err := checkText(body); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// readRaw reads the body of r with the type mediaType and at most MaxBody bytes.
+func readRaw(r *http.Request, mediaType string) ([]byte, error) {
+	if err := checkMediaType(r.Header.Values("Content-Type"), mediaType); err != nil {
+		return nil, err
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooLarge) || len(body) > MaxBody:
-		return &BodyError{Code: CodeRequestTooLarge, Detail: "the body is larger than 1 MiB; send less"}
+		return nil, &BodyError{Code: CodeRequestTooLarge, Detail: "the body is larger than 1 MiB; send less"}
 	case err != nil:
-		return invalidBody("", "the body cannot be read; send it again")
+		return nil, invalidBody("", "the body cannot be read; send it again")
 	}
-	return decodeJSON(body, dst)
+	return body, nil
 }
 
 // checkMediaType allows one Content-Type, want, with no parameter but charset=utf-8.
@@ -109,7 +148,26 @@ func BodyTime(pointer, v string) (time.Time, error) {
 }
 
 // decodeJSON checks the form of body and then decodes it into dst.
-func decodeJSON(body []byte, dst any) error {
+func decodeJSON(body []byte, dst any, nulls *[]string) error {
+	if err := checkText(body); err != nil {
+		return err
+	}
+	if err := checkMembers(body, nulls); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return decodeFailed(err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return invalidBody("", "the body holds more than one JSON value; send one object")
+	}
+	return nil
+}
+
+// checkText checks that body is an object in UTF-8 without half of a surrogate pair.
+func checkText(body []byte) error {
 	// Every request body of the schema is an object; null would decode into nothing and change nothing.
 	if trimmed := bytes.TrimSpace(body); len(trimmed) == 0 || trimmed[0] != '{' {
 		return invalidBody("", "the request needs a JSON object as its body")
@@ -120,17 +178,6 @@ func decodeJSON(body []byte, dst any) error {
 	}
 	if unpairedSurrogate(body) {
 		return invalidBody("", "the body escapes half of a UTF-16 surrogate pair; send the character as UTF-8")
-	}
-	if err := checkMembers(body); err != nil {
-		return err
-	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return decodeFailed(err)
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return invalidBody("", "the body holds more than one JSON value; send one object")
 	}
 	return nil
 }
@@ -160,8 +207,8 @@ func decodeFailed(err error) error {
 //
 // null is refused because no schema of a POST body allows it, and encoding/json would leave the field unchanged, so
 // null and a missing member would look the same. A JSON merge patch (RFC 7396) uses null to remove a member; the
-// PATCH routes need a reader of their own for that.
-func checkMembers(body []byte) error {
+// PATCH routes read it with ReadMergePatchNulls, which passes nulls: a null member at the top is then added to it.
+func checkMembers(body []byte, nulls *[]string) error {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var stack []level
@@ -189,6 +236,9 @@ func checkMembers(body []byte) error {
 		if top >= 0 {
 			stack[top].enter()
 		}
+		if topNull(tok, stack, nulls) {
+			continue
+		}
 		if err := checkValue(tok, pointer(stack)); err != nil {
 			return err
 		}
@@ -196,6 +246,16 @@ func checkMembers(body []byte) error {
 			return err
 		}
 	}
+}
+
+// topNull adds the member of a null at the top of a merge patch to nulls and reports whether it did. nulls is nil
+// for a body that takes no null.
+func topNull(tok json.Token, stack []level, nulls *[]string) bool {
+	if tok != nil || nulls == nil || len(stack) != 1 || !stack[0].object {
+		return false
+	}
+	*nulls = append(*nulls, stack[0].name)
+	return true
 }
 
 // level is one open object or array of checkMembers.

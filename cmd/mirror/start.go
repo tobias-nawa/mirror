@@ -37,9 +37,11 @@ type node struct {
 	live *config.Live
 	// path is the config file, absolute, or empty for the built-in defaults; stderr and opts are those of the
 	// start, which a reload uses again.
-	path     string
-	stderr   io.Writer
-	opts     startOptions
+	path   string
+	stderr io.Writer
+	opts   startOptions
+	// health records the fetches from each upstream, for the upstream state of the API.
+	health   *upstreamHealth
 	paths    dataPaths
 	nodeID   string
 	st       *store.Store
@@ -74,6 +76,9 @@ type node struct {
 	// changes the node only while it is set.
 	reloadMu reloadLock
 	servers  []*port
+	// file is the content of the config file of the last start or reload, nil for the built-in defaults: a change
+	// of the settings of the database is loaded with it (Apply).
+	file []byte
 	// contents are the contents of the files that the settings in force name, to show a renewed certificate.
 	contents map[string]config.Content
 	running  bool
@@ -95,18 +100,20 @@ type port struct {
 // core, and only then the ports. A failure closes what it opened and returns the error; a port that is turned on and
 // cannot be opened stops the start.
 func start(path string, stderr io.Writer, opts startOptions) (*node, error) {
-	s, err := loadSettings(path, stderr)
+	s, data, err := loadSettings(path, stderr)
 	if err != nil {
 		return nil, err
 	}
 	logs := newLogSwitch(newLogger(stderr, s.Log).Handler())
-	n := &node{live: config.NewLive(s), log: slog.New(logs), logs: logs, stderr: stderr, started: time.Now()}
+	n := &node{live: config.NewLive(s), log: slog.New(logs), logs: logs, stderr: stderr, started: time.Now(),
+		file: data, health: newUpstreamHealth(time.Now)}
 	if path == "" {
 		n.log.Info("no config file, using the built-in defaults")
 	} else if n.path, err = filepath.Abs(path); err != nil {
 		return nil, fmt.Errorf("the path of the config file: %w", err)
 	}
-	for _, w := range s.Warnings(time.Now()) {
+	// The mirrors of the database are not read yet; openCore logs their warnings once it has.
+	for _, w := range s.FileWarnings(time.Now()) {
 		n.log.Warn("config file warning", "finding", w.Error())
 	}
 	n.contents = s.Contents()
@@ -121,35 +128,37 @@ func start(path string, stderr io.Writer, opts startOptions) (*node, error) {
 
 // loadSettings reads and checks the config file, or returns the built-in defaults without one. Every finding is
 // printed to stderr, one line each, with the line and the reason.
-func loadSettings(path string, stderr io.Writer) (*config.Settings, error) {
-	s, err := checkedSettings(path)
+func loadSettings(path string, stderr io.Writer) (*config.Settings, []byte, error) {
+	s, data, err := checkedSettings(path)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return nil, errReported
+		return nil, nil, errReported
 	}
 	if err := checkMetrics(s); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return s, nil
+	return s, data, nil
 }
 
 // checkedSettings reads and checks the config file as the start does, or returns the built-in defaults without one.
-// The error holds every finding, one per line, with the line and the reason.
-func checkedSettings(path string) (*config.Settings, error) {
+// The error holds every finding, one per line, with the line and the reason. The content of the file comes back
+// with the settings, nil without a file: the settings of the database are added to it once the database is open.
+func checkedSettings(path string) (*config.Settings, []byte, error) {
 	s := config.Defaults()
+	var data []byte
 	if path != "" {
-		data, err := readFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("%s: cannot read the config file: %v", path, err)
+		var err error
+		if data, err = readFile(path); err != nil {
+			return nil, nil, fmt.Errorf("%s: cannot read the config file: %v", path, err)
 		}
 		if s, err = config.Load(path, data); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if err := s.CheckFiles(true); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return s, nil
+	return s, data, nil
 }
 
 // checkMetrics refuses metrics.enabled: a port that is turned on and cannot be opened stops the start
@@ -182,6 +191,9 @@ func (n *node) open(opts startOptions) error {
 	}
 	n.paths = paths
 	if err := n.openData(); err != nil {
+		return err
+	}
+	if err := n.addStored(); err != nil {
 		return err
 	}
 	if err := n.openCA(); err != nil {
@@ -240,6 +252,18 @@ func (n *node) openData() error {
 	return nil
 }
 
+// addStored adds the settings and the private namespaces of the database to the settings of the file, once the
+// database is open and before anything reads the settings. A setting of the database that breaks a rule of the
+// config reference stops the start with the finding.
+func (n *node) addStored() error {
+	next, err := n.withStored(context.Background(), n.path, n.file, n.settings())
+	if err != nil {
+		return fmt.Errorf("the settings of the database: %w", err)
+	}
+	n.live.Store(next)
+	return nil
+}
+
 // openCore builds the audit log, the accounts, the upstream clients, and the core. It keeps opts for the reloads.
 func (n *node) openCore(opts startOptions) error {
 	n.opts = opts
@@ -251,6 +275,15 @@ func (n *node) openCore(opts startOptions) error {
 	if err := n.openAlerts(log); err != nil {
 		return err
 	}
+	s, taken, err := n.withDatabaseMirrors(ctx, n.settings())
+	if err != nil {
+		return err
+	}
+	n.live.Store(s)
+	for _, w := range s.DatabaseWarnings() {
+		n.log.Warn("database setting warning", "finding", w.Error())
+	}
+	n.dropTaken(ctx, log, taken)
 	if err := n.auditOpeners(ctx, log); err != nil {
 		return err
 	}
@@ -305,7 +338,7 @@ func (n *node) auditOpeners(ctx context.Context, log *audit.Log) error {
 	err := n.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
 		for _, o := range opened {
 			e := audit.Event{Time: now, Kind: audit.ConfigStart, Actor: audit.System, Mirror: o.Mirror,
-				Package: o.Package, Version: o.Version, Reason: o.Reason, Notes: openedNotes(o)}
+				Package: o.Package, Version: o.Version, Reason: o.Reason, Notes: service.OpenedNotes(o)}
 			entry, err := log.Append(ctx, w, e)
 			if err == nil {
 				err = n.raiseOpened(ctx, w, o, entry)
@@ -335,21 +368,7 @@ func (n *node) alertOpened(o config.Opened) {
 }
 
 // alertDefaultOpened is the alert of a setting in force that opens a strict default.
-const alertDefaultOpened = "default-opened"
-
-// openedNotes returns the notes of the config.start entry of o: the key first, then each fact that o has.
-func openedNotes(o config.Opened) []audit.Note {
-	notes := []audit.Note{{Name: "key", Value: o.Key}}
-	for _, n := range []audit.Note{{Name: "value", Value: o.Value}, {Name: "owner", Value: o.Owner}} {
-		if n.Value != "" {
-			notes = append(notes, n)
-		}
-	}
-	if !o.Expires.IsZero() {
-		notes = append(notes, audit.Note{Name: "expires", Value: o.Expires.UTC().Format(time.RFC3339)})
-	}
-	return notes
-}
+const alertDefaultOpened = service.AlertDefaultOpened
 
 // shutdown cancels the feed updater, closes the ports and lets the requests in progress finish, then waits for the
 // updater and lets the downloads of the core finish, all until ctx ends, and then closes the database and the
@@ -411,8 +430,8 @@ func (n *node) closeLocal(ctx context.Context) error {
 	return err
 }
 
-// close closes what a start opened, in the reverse order: the ports of a start that failed, the database, and the
-// storage folder.
+// close closes what a start opened, in the reverse order: the ports of a start that failed, the lock on the CA
+// folder, the database, and the storage folder.
 func (n *node) close() error {
 	n.reloadMu.Lock()
 	serving := len(n.servers) > 0
@@ -428,6 +447,9 @@ func (n *node) close() error {
 	}
 	if err := n.stopSweeps(context.Background()); err != nil {
 		errs = append(errs, err)
+	}
+	if n.ca != nil {
+		errs = append(errs, n.ca.Close())
 	}
 	if n.st != nil {
 		errs = append(errs, n.st.Close())

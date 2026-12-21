@@ -192,20 +192,25 @@ func (a *API) Decide(ctx context.Context, mirror, pkg, raw, version string) (pol
 }
 
 // AppendAudit appends ev in the transaction of a change, as who on the port of the call, at the time of the call.
+// Changes that do not fit one entry go into several (audit.Log.AppendParts).
 func (a *API) AppendAudit(ctx context.Context, tx *store.Agreed, who APICaller, ev audit.Event) error {
-	_, err := a.AppendAuditEntry(ctx, tx, who, ev)
-	return err
+	return a.log.AppendParts(ctx, tx.AuditLog(), a.stamped(ctx, who, ev))
 }
 
-// AppendAuditEntry is AppendAudit that returns the entry, for an alert that links it.
+// AppendAuditEntry is AppendAudit in one entry that it returns, for an alert that links it.
 func (a *API) AppendAuditEntry(ctx context.Context, tx *store.Agreed, who APICaller, ev audit.Event) (audit.Entry,
 	error) {
+	return a.log.Append(ctx, tx.AuditLog(), a.stamped(ctx, who, ev))
+}
+
+// stamped returns ev with the time, the actor, the address, and the port of the call of who.
+func (a *API) stamped(ctx context.Context, who APICaller, ev audit.Event) audit.Event {
 	ev.Time, ev.Actor, ev.Address = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx)
 	ev.Port = audit.AdminPort
 	if who.port == UserAPIPort {
 		ev.Port = audit.UserPort
 	}
-	return a.log.Append(ctx, tx.AuditLog(), ev)
+	return ev
 }
 
 // Alerts returns the alert state of the node, nil without one.
@@ -295,4 +300,141 @@ func PageOf[T any](a *API, items []Sorted[T], desc bool, p PageRequest) (Page[T]
 		all[i] = sortable[T]{key: s.Key, id: s.ID, item: s.Item}
 	}
 	return listPage(a, all, desc, p)
+}
+
+// AppendAuditParts appends ev as AppendAudit does, split into several entries when its changes do not fit one.
+func (a *API) AppendAuditParts(ctx context.Context, tx *store.Agreed, who APICaller, ev audit.Event) error {
+	ev.Time, ev.Actor, ev.Address = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx)
+	ev.Port = audit.AdminPort
+	if who.port == UserAPIPort {
+		ev.Port = audit.UserPort
+	}
+	return a.log.AppendParts(ctx, tx.AuditLog(), ev)
+}
+
+// MaxEntries is the most entries of one list on one scope; tests make it small.
+func (a *API) MaxEntries() int { return a.maxEntries }
+
+// OpenedNotes returns the notes of the audit log entry of a setting that opens a strict default: the key first, then
+// each fact that o has. A start, a reload, and a change through the admin API write the same notes.
+func OpenedNotes(o config.Opened) []audit.Note {
+	notes := []audit.Note{{Name: "key", Value: o.Key}}
+	for _, n := range []audit.Note{{Name: "value", Value: o.Value}, {Name: "owner", Value: o.Owner}} {
+		if n.Value != "" {
+			notes = append(notes, n)
+		}
+	}
+	if !o.Expires.IsZero() {
+		notes = append(notes, audit.Note{Name: "expires", Value: o.Expires.UTC().Format(time.RFC3339)})
+	}
+	return notes
+}
+
+// AlertDefaultOpened is the alert of a setting in force that opens a strict default
+// (docs/concepts/12-alerts-and-metrics.md).
+const AlertDefaultOpened = "default-opened"
+
+// OpenedSubject is the subject of the alert default-opened of o: the key, and the mirror, the package, and the
+// version that it opens, or the port of a key tls.
+func OpenedSubject(o config.Opened) alerts.Subject {
+	s := alerts.Subject{Setting: o.Key, Mirror: o.Mirror, Package: o.Package, Version: o.Version}
+	if port, ok := strings.CutSuffix(o.Key, ".tls"); ok && o.Mirror == "" {
+		s.Port = port
+	}
+	return s
+}
+
+// AppendOpened writes, in the transaction tx, the setting.change entry of a setting that a change of who opens
+// anew, with the notes that a reload writes for it, and raises the alert default-opened on that entry. The node logs
+// the alert once the change is in force.
+func (a *API) AppendOpened(ctx context.Context, tx *store.Agreed, who APICaller, o config.Opened) error {
+	ev := audit.Event{Kind: audit.SettingChange, Mirror: o.Mirror, Package: o.Package, Version: o.Version,
+		Reason: o.Reason, Notes: OpenedNotes(o)}
+	ev.Time, ev.Actor, ev.Address, ev.Port = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx), audit.AdminPort
+	e, err := a.log.Append(ctx, tx.AuditLog(), ev)
+	if err != nil || a.alerts == nil {
+		return err
+	}
+	_, err = a.alerts.RaiseIn(ctx, tx.AuditLog(), alerts.Event{Kind: AlertDefaultOpened, Subject: OpenedSubject(o),
+		Entry: &e})
+	return err
+}
+
+// ApplyMirrors runs a change of the mirrors of the database and puts it in force on this node, as one step that no
+// reload and no other change of a mirror runs into. next builds the settings that the change leaves from the
+// settings in force; when it fails, nothing changed. change writes the change with its audit log entry; when it
+// fails, nothing is put in force. cmd/mirror builds the upstream clients and the mirrors of the core for next before
+// change runs, so a change that is stored is also served.
+type ApplyMirrors func(ctx context.Context, next func(cur *config.Settings) (*config.Settings, error),
+	change func() error) error
+
+// CheckUpstream sends the test request of the mirror name with the settings m to its upstream, through the
+// SSRF-safe client of the mirror (docs/concepts/02-user-flows.md, flow 2). The error is a *Problem with the code
+// upstream-unavailable or upstream-check-failed, and names no text of the upstream.
+type CheckUpstream func(ctx context.Context, name string, m *config.Mirror) error
+
+// ChangeMirrors runs a change of the mirrors of the database (see ApplyMirrors). Without the hook of cmd/mirror it
+// changes the settings of the API only, one change at a time.
+func (a *API) ChangeMirrors(ctx context.Context, next func(cur *config.Settings) (*config.Settings, error),
+	change func() error) error {
+	if a.applyMirrors != nil {
+		return a.applyMirrors(ctx, next, change)
+	}
+	a.mirrorsMu.Lock()
+	defer a.mirrorsMu.Unlock()
+	s, err := next(a.settings.Load())
+	if err != nil {
+		return err
+	}
+	if err := change(); err != nil {
+		return err
+	}
+	a.settings.Store(s)
+	return nil
+}
+
+// errNoUpstreamCheck is the answer for a new upstream on a node without the test request.
+var errNoUpstreamCheck = NewProblem(ProblemUpstreamUnavailable, "this node cannot send the test request to the "+
+	"upstream, so nothing was saved; tell the operator")
+
+// CheckMirrorUpstream sends the test request of a new or changed upstream (see CheckUpstream). An error that is no
+// *Problem becomes upstream-unavailable with a fixed text: no text of the upstream reaches the caller.
+func (a *API) CheckMirrorUpstream(ctx context.Context, name string, m *config.Mirror) error {
+	if a.checkUpstream == nil {
+		return errNoUpstreamCheck
+	}
+	err := a.checkUpstream(ctx, name, m)
+	var p *Problem
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &p) && (p.Code == ProblemUpstreamUnavailable || p.Code == ProblemUpstreamCheckFailed):
+		return p
+	}
+	return NewProblem(ProblemUpstreamUnavailable, "the test request to the upstream failed, so nothing was saved; "+
+		"check the address and the private host, then try again")
+}
+
+// CACertificatePEM returns the CA certificate of mirror in PEM, or nil when the node has none, such as a node whose
+// ports use the certificate of the operator.
+func (a *API) CACertificatePEM() []byte { return a.caCert }
+
+// UpstreamFetch is what this node knows of the fetches from the upstream of one mirror (UpstreamState of
+// api/openapi.yaml): whether the last one was served, the time of the last one that was, and since when the
+// fetches fail.
+type UpstreamFetch struct {
+	OK    bool
+	Last  time.Time
+	Since time.Time
+}
+
+// UpstreamHealth returns the fetches from the upstream of the mirror name, and false when this node sent none.
+type UpstreamHealth func(name string) (UpstreamFetch, bool)
+
+// UpstreamFetch returns the fetches from the upstream of the mirror name on this node (see UpstreamHealth).
+func (a *API) UpstreamFetch(name string) (UpstreamFetch, bool) {
+	if a.health == nil {
+		return UpstreamFetch{}, false
+	}
+	return a.health(name)
 }

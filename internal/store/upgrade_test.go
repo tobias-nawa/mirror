@@ -121,17 +121,23 @@ func upgradeAddsTheReadScopes(t *testing.T, from int) {
 // schema8 returns a database of schema version 8 with the statements run, closed, and the paths to open it.
 func schema8(t *testing.T, stmts ...string) (path, key string) {
 	t.Helper()
+	return schemaAt(t, 8, stmts...)
+}
+
+// schemaAt returns a database of schema version n with the statements run, closed, and the paths to open it.
+func schemaAt(t *testing.T, n int, stmts ...string) (path, key string) {
+	t.Helper()
 	s, dir := rawStore(t)
 	ms, err := loadMigrations(migrationFiles, "migrations")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.migrate(context.Background(), ms[:8], testOptions); err != nil {
+	if err := s.migrate(context.Background(), ms[:n], testOptions); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range stmts {
 		if _, err := s.db.writable.Exec(q); err != nil {
-			t.Fatalf("%s in schema version 8: %v", q, err)
+			t.Fatalf("%s in schema version %d: %v", q, n, err)
 		}
 	}
 	path = s.path
@@ -212,10 +218,10 @@ func TestUpgradeRefusesExemptionWithoutType(t *testing.T) {
 	}
 }
 
-// TestUpgradeRefusesReleaseWithoutType: schema version 13 had no writer for malware releases, so a row from it has
+// TestUpgradeRefusesReleaseWithoutType: schema version 14 had no writer for malware releases, so a row from it has
 // no known package type, and the upgrade stops with the name of the constraint.
 func TestUpgradeRefusesReleaseWithoutType(t *testing.T) {
-	path, key := schema8(t, "INSERT INTO malware_releases (mirror, package, version, owner, reason, expires_at, "+
+	path, key := schemaAt(t, 14, "INSERT INTO malware_releases (mirror, package, version, owner, reason, expires_at, "+
 		"released_by, released_at) VALUES ('m', 'evil', '1.0.0', 'o', 'r', 9, 'alice', 1)")
 	s, err := Open(path, key, testOptions)
 	if err == nil || !strings.Contains(err.Error(), "malware_release_has_package_type") {
@@ -223,5 +229,38 @@ func TestUpgradeRefusesReleaseWithoutType(t *testing.T) {
 			mustClose(t, s)
 		}
 		t.Errorf("upgrade with a release: %v", err)
+	}
+}
+
+// v13Setting inserts a setting of schema version 13, which has no package type.
+const v13Setting = "INSERT INTO settings (key, value, reason, owner, changed_by, changed_at) VALUES "
+
+// TestUpgradeGivesMirrorRowsTheirType: the rows of a mirror added through the API in schema version 13 get the
+// package type of their row mirrors.<name>.type; a row under mirrors. without such a row stops the upgrade.
+func TestUpgradeGivesMirrorRowsTheirType(t *testing.T) {
+	path, key := schemaAt(t, 13,
+		v13Setting+"('mirrors.api.type', '\"npm\"', '', '', 'token:t', 1)",
+		v13Setting+"('mirrors.api.upstream', '\"https://registry.example/\"', '', '', 'token:t', 1)",
+		v13Setting+"('policy.cooldown', '\"3d\"', '', '', 'token:t', 1)")
+	up, err := Open(path, key, testOptions)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer mustClose(t, up)
+	rows, err := up.Settings(context.Background())
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("rows %+v, %v", rows, err)
+	}
+	for _, r := range rows {
+		if want := map[bool]string{true: "npm", false: ""}[strings.HasPrefix(r.Key, "mirrors.")]; r.MirrorType != want {
+			t.Errorf("%s has the type %q, want %q", r.Key, r.MirrorType, want)
+		}
+	}
+	path, key = schemaAt(t, 13, v13Setting+"('mirrors.lone.cache.mode', '\"keep\"', '', '', 'token:t', 1)")
+	if s, err := Open(path, key, testOptions); err == nil || !strings.Contains(err.Error(), "package type") {
+		if s != nil {
+			mustClose(t, s)
+		}
+		t.Errorf("upgrade with a mirror row without a type: %v", err)
 	}
 }

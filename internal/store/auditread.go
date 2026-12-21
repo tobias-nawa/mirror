@@ -134,6 +134,24 @@ func (s *Store) AuditEntries(ctx context.Context, f AuditFilter, p AuditPage) ([
 	return s.auditRows(ctx, "SELECT "+auditColumns+" FROM audit_log"+where+order+" LIMIT ?", append(args, p.Limit)...)
 }
 
+// MaxAuditLatest is the most entries that one read of LatestAuditEntries returns.
+const MaxAuditLatest = 100_000
+
+// LatestAuditEntries returns the newest entry that f selects of each mirror, package, and version, the newest first,
+// at most limit of them. The database groups the entries, so the repeats of a version are never read out.
+func (s *Store) LatestAuditEntries(ctx context.Context, f AuditFilter, limit int) ([]AuditEntry, error) {
+	if limit < 1 || limit > MaxAuditLatest {
+		return nil, fmt.Errorf("read the audit log: a read has 1 to %d entries, not %d", MaxAuditLatest, limit)
+	}
+	if err := f.check(); err != nil {
+		return nil, fmt.Errorf("read the audit log: %w", err)
+	}
+	where, args := f.where(AuditPage{})
+	return s.auditRows(ctx, "SELECT "+auditColumns+" FROM audit_log WHERE id IN (SELECT max(id) FROM audit_log"+
+		where+" GROUP BY mirror, package, version ORDER BY max(id) DESC LIMIT ?) ORDER BY id DESC",
+		append(args, limit)...)
+}
+
 // CountAudit counts the entries that f selects with an id up to upTo, and stops counting at most: a count costs as
 // much as a read.
 func (s *Store) CountAudit(ctx context.Context, f AuditFilter, upTo int64, most int) (int, error) {

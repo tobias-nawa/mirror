@@ -64,8 +64,8 @@ func cacheStore(t *testing.T) *Store {
 		sumC+"', 50, 'absent', 3), ('"+sumD+"', 7, 'present', 4)",
 		"INSERT INTO blob_uses VALUES ('npm-main', '"+sumA+"', 1, 40), ('npm-main', '"+sumB+"', 1, 10), "+
 			"('npm-other', '"+sumA+"', 1, 0), ('npm-main', '"+sumC+"', 1, 0)",
-		"INSERT INTO pins (mirror, package, version, pinned_by, pinned_at) VALUES ('npm-main', 'left-pad', "+
-			"'1.3.0', 'alice', 1)")
+		"INSERT INTO pins (mirror, type, package, version, pinned_by, pinned_at) VALUES ('npm-main', 'npm', "+
+			"'left-pad', '1.3.0', 'alice', 1)")
 	return s
 }
 
@@ -217,14 +217,14 @@ func TestCacheUses(t *testing.T) {
 		MovedAt: time.UnixMicro(5)}); err != nil {
 		t.Fatal(err)
 	}
-	all, per, q, err := s.CacheUses(ctx)
+	all, per, q, err := s.CacheSizes(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if all != (CacheUse{Bytes: 407, Blobs: 3, PinnedBytes: 100}) || q != (QuarantineUse{Files: 1, Bytes: 300}) {
-		t.Errorf("CacheUses = %+v, %+v", all, q)
+	if all != (CacheSize{Bytes: 407, Blobs: 3, PinnedBytes: 100}) || q != (QuarantineUse{Files: 1, Bytes: 300}) {
+		t.Errorf("CacheSizes = %+v, %+v", all, q)
 	}
-	want := []CacheUse{{"npm-main", 400, 2, 100}, {"npm-other", 100, 1, 0}}
+	want := []CacheSize{{"npm-main", 400, 2, 100}, {"npm-other", 100, 1, 0}}
 	if fmt.Sprint(per) != fmt.Sprint(want) {
 		t.Errorf("per mirror %v; want %v", per, want)
 	}
@@ -310,7 +310,7 @@ func TestCacheReadsFail(t *testing.T) {
 		"Blobs":              func() error { _, err := s.Blobs(ctx, BlobQuery{Limit: 1}); return err },
 		"BlobOf":             func() error { _, err := s.BlobOf(ctx, sumA); return err },
 		"BlobUses":           func() error { _, err := s.BlobUses(ctx, BlobUseQuery{SHA256: sumA, Limit: 1}); return err },
-		"CacheUses":          func() error { _, _, _, err := s.CacheUses(ctx); return err },
+		"CacheSizes":         func() error { _, _, _, err := s.CacheSizes(ctx); return err },
 		"mirrorUses":         func() error { _, err := s.mirrorUses(ctx); return err },
 		"QuarantinedFiles":   func() error { _, err := s.QuarantinedFiles(ctx); return err },
 		"quarantineMirrors": func() error {
@@ -339,8 +339,8 @@ func sampleRelease(version string) MalwareRelease {
 		ReleasedAt: releasedAt, Reports: []string{"MAL-1", "MAL-2"}}
 }
 
-// checkRemoved checks that the release id is gone and cannot be removed again.
-func checkRemoved(t *testing.T, s *Store, id int64) {
+// checkReleaseRemoved checks that the release id is gone and cannot be removed again.
+func checkReleaseRemoved(t *testing.T, s *Store, id int64) {
 	t.Helper()
 	ctx := context.Background()
 	if _, err := s.MalwareRelease(ctx, id); !errors.Is(err, ErrNotFound) {
@@ -386,7 +386,7 @@ func TestMalwareReleases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkRemoved(t, s, first.ID)
+	checkReleaseRemoved(t, s, first.ID)
 	var third MalwareRelease
 	if err := write(s, func(ctx context.Context, a *Agreed) (err error) {
 		third, err = a.AddMalwareRelease(ctx, sampleRelease("1.0.0"))
