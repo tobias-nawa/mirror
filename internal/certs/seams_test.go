@@ -19,6 +19,18 @@ type failingReader struct{}
 
 func (failingReader) Read([]byte) (int, error) { return 0, errBroken }
 
+// limitedReader gives n random bytes, then fails.
+type limitedReader struct{ n int }
+
+func (r *limitedReader) Read(p []byte) (int, error) {
+	if r.n <= 0 {
+		return 0, errBroken
+	}
+	n := min(len(p), r.n)
+	r.n -= n
+	return defaultRandom.Read(p[:n])
+}
+
 // failAfter returns a function that reports whether call number n or later fails, counting from 1.
 func failAfter(n int) func() bool {
 	calls := 0
@@ -77,6 +89,7 @@ func TestCreateWhenTheSystemFails(t *testing.T) {
 		{"root key", 1, 0, 0, 0, false, "create the root key"},
 		{"intermediate key", 2, 0, 0, 0, false, "create the intermediate key"},
 		{"random numbers", 0, 0, 0, 0, true, "create a serial number"},
+		{"random numbers for the intermediate", 0, 0, 0, 0, false, "create a serial number"},
 		{"root certificate", 0, 1, 0, 0, false, "create the CA certificate"},
 		{"read the root", 0, 0, 1, 0, false, "read the new CA certificate"},
 		{"intermediate certificate", 0, 2, 0, 0, false, "create the intermediate certificate"},
@@ -85,6 +98,10 @@ func TestCreateWhenTheSystemFails(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			breakSeams(t, c.keys, c.certs, c.parses, c.marshal, c.rnd)
+			if c.name == "random numbers for the intermediate" {
+				// The root takes one serial number, the intermediate the next.
+				random = &limitedReader{n: 16}
+			}
 			dir := filepath.Join(t.TempDir(), "ca")
 			_, err := LoadOrCreate(dir, defaultNames, Options{Now: newClock().now})
 			wantErr(t, err, c.want)

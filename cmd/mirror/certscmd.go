@@ -64,11 +64,8 @@ func certsNewCA(args []string, stdout, stderr io.Writer) int {
 			return exitFail
 		}
 	}
-	paths, err := resolvePaths(s)
-	if err != nil {
-		fmt.Fprintln(stderr, "mirror certs new-ca:", err)
-		return exitFail
-	}
+	// A relative tls.ca_dir counts from the working directory, as for mirror serve (docs/use/config-reference.md).
+	caDir := s.TLS.CADir
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if !stopped(ctx, clientFor(s), stderr) {
@@ -76,11 +73,11 @@ func certsNewCA(args []string, stdout, stderr io.Writer) int {
 	}
 	names := strings.Join(s.TLS.Names, ", ")
 	fmt.Fprintf(stderr, "The new CA may sign for %s and the names below them. Every client must trust the new "+
-		"ca.crt; the old CA files move to a folder old-<time> in %s.\n", printable(names), printable(paths.caDir))
+		"ca.crt; the old CA files move to a folder old-<time> in %s.\n", printable(names), printable(caDir))
 	if !*yes && !confirmNewCA(stderr) {
 		return exitFail
 	}
-	ca, kept, err := certs.Replace(paths.caDir, s.TLS.Names, certs.Options{})
+	ca, kept, err := certs.Replace(caDir, s.TLS.Names, certs.Options{})
 	if err != nil {
 		fmt.Fprintln(stderr, "mirror certs new-ca:", err)
 		return exitFail
@@ -89,7 +86,7 @@ func certsNewCA(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "CA certificate: %s\n", printable(ca.CertPath()))
 	fmt.Fprintf(stdout, "SHA-256 fingerprint: %s\n", ca.Fingerprint())
 	if kept != "" {
-		fmt.Fprintf(stdout, "old CA files: %s\n", printable(filepath.Join(paths.caDir, kept)))
+		fmt.Fprintf(stdout, "old CA files: %s\n", printable(filepath.Join(caDir, kept)))
 	}
 	return exitOK
 }
