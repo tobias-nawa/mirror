@@ -34,6 +34,7 @@ type fakeCore struct {
 	entries            entryFake
 	alerts             admin.AlertPage
 	ex                 exFake
+	mi                 miFake
 }
 
 func (f *fakeCore) Authenticate(_ context.Context, cred admin.Credentials) (admin.Caller, error) {

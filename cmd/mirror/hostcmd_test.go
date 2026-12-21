@@ -215,7 +215,8 @@ func TestSessionCommandsRefuse(t *testing.T) {
 		args []string
 		want string
 	}{
-		{exitFail, []string{"end", "--yes", h.secrets[1]}, "not valid"},
+		// "--" ends the flags: a secret that starts with "-" is an argument then (TestNoFlagEcho covers it without).
+		{exitFail, []string{"end", "--yes", "--", h.secrets[1]}, "not valid"},
 		{exitFail, []string{"end", "--yes", "0123456789abcdef"}, "no session with reference"},
 		{exitFail, []string{"end", "--yes", "0123456789ABCDEF"}, "16 digits 0-9 and a-f"},
 		{exitUsage, []string{"list", "--all"}, "not defined"},
