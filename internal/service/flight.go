@@ -59,7 +59,7 @@ func (fs *flights) do(ctx context.Context, key string, fn func(context.Context) 
 	defer fs.leave(f)
 	select {
 	case <-f.done:
-		return f.out
+		return f.open()
 	case <-ctx.Done():
 		return fail(ecosystem.CodeUpstreamUnavailable, "the request ended before the download did; retry")
 	}
@@ -72,6 +72,9 @@ func (fs *flights) leave(f *flight) {
 	f.waiters--
 	select {
 	case <-f.done:
+		if f.waiters == 0 && f.out.pass != nil {
+			f.out.pass.Close()
+		}
 		return
 	default:
 	}
@@ -97,8 +100,12 @@ func (fs *flights) run(ctx context.Context, key string, f *flight, fn func(conte
 		}
 		fs.mu.Lock()
 		delete(fs.m, key)
-		fs.mu.Unlock()
+		if f.waiters == 0 && f.out.pass != nil {
+			// Nobody waits for the file that is served without being stored.
+			f.out.pass.Close()
+		}
 		close(f.done)
+		fs.mu.Unlock()
 	}()
 	select {
 	case fs.slots <- struct{}{}:
@@ -134,4 +141,19 @@ func (fs *flights) close(ctx context.Context) error {
 	fs.mu.Unlock()
 	<-done
 	return ctx.Err()
+}
+
+// open returns the outcome for one waiting request, with a file of its own when the file is served without being
+// stored.
+func (f *flight) open() outcome {
+	out := f.out
+	if out.pass == nil {
+		return out
+	}
+	file, err := out.pass.Open()
+	if err != nil {
+		return fail(codeStorageFull, msgStorage)
+	}
+	out.file = file
+	return out
 }

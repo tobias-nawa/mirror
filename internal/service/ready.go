@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/service/cache"
 )
 
@@ -68,3 +69,32 @@ func (c *Core) RunCleanup(ctx context.Context, onErr func(error)) {
 
 // Evictor returns the cleanup runs of the node, for an eviction on request.
 func (c *Core) Evictor() *cache.Evictor { return c.evictor }
+
+// storageFull raises storage-full about the limit s names (docs/concepts/12-alerts-and-metrics.md). Without an alert
+// state it logs the alert.
+func (c *Core) storageFull(ctx context.Context, s alerts.Subject) {
+	c.fullAt.Store(c.now().UnixNano())
+	c.full.Store(true)
+	if c.alerts == nil {
+		c.logger.Error("alert: the cache limits cannot be met; files are served without being stored",
+			"alert", codeStorageFull, "setting", s.Setting, "mirror", s.Mirror)
+		return
+	}
+	_ = c.alerts.Raise(context.WithoutCancel(ctx), alerts.Event{Kind: codeStorageFull, Subject: s})
+}
+
+// fullHold is how long after the last failed store storage-full stays, so a disk at its limit, where stores fail
+// and pass by turns, keeps one alert (docs/concepts/12-alerts-and-metrics.md).
+const fullHold = 10 * time.Minute
+
+// storedAgain clears storage-full once a file was stored at least fullHold after the last failed store. The flag
+// starts set, so the first store after a start clears an alert that an earlier run of the node left.
+func (c *Core) storedAgain(ctx context.Context) {
+	if c.alerts == nil || c.now().UnixNano()-c.fullAt.Load() < int64(fullHold) || !c.full.CompareAndSwap(true, false) {
+		return
+	}
+	if err := c.alerts.ClearExcept(context.WithoutCancel(ctx), codeStorageFull, nil); err != nil {
+		c.full.Store(true)
+		c.logger.Error("the alert storage-full cannot be cleared", "error", logErr(err))
+	}
+}

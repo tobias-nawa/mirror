@@ -77,6 +77,9 @@ var kinds = map[string]kind{
 			"then release the version again or leave it blocked, and ack."},
 	"own-approval": {Warning, ClusterScope, true, "access", false, false,
 		"An exemption was approved by the user it is for. Another security admin or admin checks it, then acks."},
+	"storage-full": {Critical, NodeScope, false, "storage", false, false,
+		"The cache limits cannot be met, so files that are not in the cache are served without being stored. " +
+			"Free disk space, or raise the limit."},
 	"feed-update-failed": {Warning, NodeScope, false, "feed", false, false,
 		"The malware feed data of a package type cannot be updated and stays as it was. The feed.update entry " +
 			"has the reason."},

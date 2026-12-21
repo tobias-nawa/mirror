@@ -5,12 +5,18 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/blob"
+	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
+	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // stateFeed is a feed that says when it was read.
@@ -155,4 +161,75 @@ func TestDownloadWithoutStorage(t *testing.T) {
 	}
 	status, body := e.get("file/demo@1.0/demo-1.0.tar.gz", goodToken)
 	wantStatus(t, status, body, http.StatusForbidden, codeStorageFull)
+}
+
+// TestFullCacheServesWithoutStoring: a file over the cache limits is verified, gets its hash record, and is served
+// from its temp file without being stored, with storage-full; the next file that fits is stored and clears the
+// alert. A mirror in off stores nothing and raises nothing.
+func TestFullCacheServesWithoutStoring(t *testing.T) {
+	e := newEnv(t, "pypi", func(s *config.Settings) {
+		limit := config.Size(4)
+		s.Cache.MaxSize = &limit
+	})
+	al := withAlerts(t, e)
+	s := e.core.state.Load().settings
+	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "too large"}}})
+	status, body := e.get("file/demo@1.0/a.tar.gz", goodToken)
+	wantStatus(t, status, body, http.StatusOK, "")
+	if body != "too large" {
+		t.Errorf("body %q", body)
+	}
+	wantStored(t, e, "too large", false)
+	full := activeOf(t, al)[codeStorageFull]
+	if len(full) != 1 || full[0].Subject.Setting != "cache.max_size" || full[0].Subject.Limit != "4" {
+		t.Fatalf("storage-full alerts %+v", full)
+	}
+	if _, err := e.st.HashRecord(context.Background(), store.HashKey{Type: "pypi", Package: "demo", Version: "1.0",
+		File: "file/demo@1.0/a.tar.gz"}); err != nil {
+		t.Errorf("hash record of a file served without being stored: %v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(e.blobDir, "tmp")); err != nil || len(entries) != 0 {
+		t.Errorf("temp files %v, %v", entries, err)
+	}
+	limit := config.Size(1 << 20)
+	s.Cache.MaxSize = &limit
+	e.publish("demo", ver{v: "1.1", published: old, files: []upFile{{name: "b.tar.gz", content: "fits"}}})
+	status, body = e.get("file/demo@1.1/b.tar.gz", goodToken)
+	wantStatus(t, status, body, http.StatusOK, "")
+	wantStored(t, e, "fits", true)
+	if full := activeOf(t, al)[codeStorageFull]; len(full) != 1 {
+		t.Errorf("storage-full within fullHold of the failed store: %+v", full)
+	}
+	e.core.fullAt.Store(e.core.now().Add(-fullHold).UnixNano())
+	e.publish("demo", ver{v: "1.3", published: old, files: []upFile{{name: "d.tar.gz", content: "later"}}})
+	status, body = e.get("file/demo@1.3/d.tar.gz", goodToken)
+	wantStatus(t, status, body, http.StatusOK, "")
+	if full := activeOf(t, al)[codeStorageFull]; len(full) != 0 {
+		t.Errorf("storage-full after a store past fullHold: %+v", full)
+	}
+	s.Mirrors["main"].Cache.Mode = "off"
+	e.publish("demo", ver{v: "1.2", published: old, files: []upFile{{name: "c.tar.gz", content: "off"}}})
+	status, body = e.get("file/demo@1.2/c.tar.gz", goodToken)
+	wantStatus(t, status, body, http.StatusOK, "")
+	wantStored(t, e, "off", false)
+	if full := activeOf(t, al)[codeStorageFull]; len(full) != 0 {
+		t.Errorf("storage-full in off: %+v", full)
+	}
+}
+
+// wantStored checks whether the blob of content is stored on the node of e.
+func wantStored(t *testing.T, e *env, content string, want bool) {
+	t.Helper()
+	sum := sha256.Sum256([]byte(content))
+	d, err := blob.DigestFromBytes(sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := e.blobs.Open(context.Background(), d)
+	if err == nil {
+		_ = f.Close()
+	}
+	if got := err == nil; got != want {
+		t.Errorf("blob of %q stored: %v, want %v", content, got, want)
+	}
 }

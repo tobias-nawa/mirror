@@ -197,7 +197,7 @@ ends with an acknowledgment.
 | `policy-unavailable` | critical | node | the policy could not be read, so a version was blocked | the policy was read for 5 minutes without a failure | no |
 | `auth-unavailable` | critical | node | the database could not be read to check a credential, so a request was refused ([fail closed](05-roles-and-auth.md#fail-closed)) | credentials were checked for 5 minutes without a failure | no |
 | `audit-unavailable` | critical | node | an audit log entry could not be written, so the request failed | entries were written for 5 minutes without a failure | no |
-| `storage-full` | critical | node | the cache limits cannot be met and a file could not be stored ([when the limits cannot be met](09-storage-and-cache.md#when-the-limits-cannot-be-met)) | a file can be stored again; a failed store within 10 minutes after that reopens the same alert | no |
+| `storage-full` | critical | node | the cache limits cannot be met and a file could not be stored ([when the limits cannot be met](09-storage-and-cache.md#when-the-limits-cannot-be-met)) | a file was stored 10 minutes or more after the last failed store; a failed store before that keeps the same alert | no |
 
 ### Upkeep and capacity
 

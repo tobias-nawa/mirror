@@ -53,6 +53,8 @@ func NewEvictor(o EvictorOptions) *Evictor { return &Evictor{o: o} }
 // Result is what one cleanup run did.
 type Result struct {
 	// Bytes are the bytes of the files removed, by the reason of the eviction that removed them.
+	//
+	// TODO(#282): add them to mirror_cache_evicted_bytes once the node has a metrics port.
 	Bytes map[string]int64
 	// Removed counts the files removed, Ended the uses ended, and Held the blobs left because a File of them was
 	// open; the next run tries them again.
@@ -64,7 +66,10 @@ type Result struct {
 // last in that transaction, so a file that cannot be removed leaves the database as it was.
 //
 // TODO(#240): count an encrypted blob by its size on disk, once blob.File has DiskSize.
-func (e *Evictor) Run(ctx context.Context) (Result, error) {
+func (e *Evictor) Run(ctx context.Context) (Result, error) { return e.run(ctx, need{}) }
+
+// run is Run that also makes room for a blob that is about to be stored.
+func (e *Evictor) run(ctx context.Context, n need) (Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.o.Uses.writing.Lock()
@@ -73,7 +78,7 @@ func (e *Evictor) Run(ctx context.Context) (Result, error) {
 	if _, err := e.o.Uses.flush(ctx); err != nil {
 		return res, err
 	}
-	plan, err := e.plan(ctx)
+	plan, err := e.plan(ctx, n)
 	if err != nil {
 		return res, err
 	}
@@ -89,7 +94,7 @@ func (e *Evictor) Run(ctx context.Context) (Result, error) {
 }
 
 // plan reads the uses, the volume, and the limits, and makes the plan of the run.
-func (e *Evictor) plan(ctx context.Context) (Plan, error) {
+func (e *Evictor) plan(ctx context.Context, n need) (Plan, error) {
 	s := e.o.Settings()
 	vol, err := e.o.Blobs.Volume()
 	if err != nil {
@@ -108,10 +113,8 @@ func (e *Evictor) plan(ctx context.Context) (Plan, error) {
 		return Plan{}, err
 	}
 	l := LimitsOf(s)
-	l.Free, l.Pinned, l.Now = vol.Free, pinned, e.o.Now()
-	if s.Cache.MinFreeDisk != nil {
-		l.MinFree = vol.Size / 100 * int64(*s.Cache.MinFreeDisk)
-	}
+	l.Free, l.Pinned, l.Now, l.MinFree = vol.Free, pinned, e.o.Now(), minFree(s, vol)
+	l.reserve(n)
 	return MakePlan(uses, unused, l), nil
 }
 

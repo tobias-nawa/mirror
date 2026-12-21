@@ -87,7 +87,10 @@ func (r *request) serveFile(ctx context.Context, vf *versionFacts, ff *fileFacts
 	if out.fail != nil {
 		return r.failed(ctx, d.subject, out.fail)
 	}
-	f, err := r.c.blobs.Open(ctx, out.digest)
+	f, err := out.file, error(nil)
+	if f == nil {
+		f, err = r.c.blobs.Open(ctx, out.digest)
+	}
 	if err != nil {
 		r.c.logger.Error("a blob cannot be opened after its download", "mirror", r.m.name, "error", logErr(err))
 		return refuse(r.req, codeBlobDamaged, msgBlobDamaged)
@@ -205,8 +208,12 @@ func (r *request) send(ctx context.Context, f *blob.File, d decision) ecosystem.
 		r.c.logger.Error("the audit log entry of a serve cannot be written", "mirror", r.m.name, "error", logErr(err))
 		return refuse(r.req, codeAuditUnavailable, msgAuditUnavailable)
 	}
+	// A file served without being stored is no blob of the cache, so it has no use to record.
+	//
 	// TODO(#240): the size on disk, File.DiskSize, once the blobs of private upstreams are encrypted.
-	r.c.uses.Served(r.m.name, f.Digest().String(), f.Size())
+	if !f.Passing() {
+		r.c.uses.Served(r.m.name, f.Digest().String(), f.Size())
+	}
 	return ecosystem.Answer{Outcome: ecosystem.OutcomeServe, Body: f, Length: f.Size()}
 }
 
@@ -253,7 +260,7 @@ func (r *request) failed(ctx context.Context, s subject, f *failure) ecosystem.A
 // with a fixed text and returned: the scrub stops its pass on it. It is the Visit of blob.ScrubOptions for the part
 // that the database holds.
 //
-// TODO(#248): run the scrub as a background job per cache.scrub_interval and cache.scrub_rate, with this as its Visit.
+// TODO(#261): run the scrub as a background job per cache.scrub_interval and cache.scrub_rate, with this as its Visit.
 func (c *Core) RecordScrubFinding(ctx context.Context, f blob.Finding) error {
 	if !f.Quarantined || f.Area != blob.AreaBlobs || f.Found.IsZero() {
 		return nil

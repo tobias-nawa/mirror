@@ -285,8 +285,12 @@ everything it may evict, or the write fails for lack of space. A start in this s
 - A file that is not in the cache goes through steps 1 to 6 of the write path, is served from the verified temp file,
   and is removed. Temp files may use the reserve of `cache.min_free_disk`.
 - If the temp file cannot be written, the request fails with `storage-full`. Nothing unverified is sent.
-- mirror raises an alert that names the limit and the volume. The alert ends when a file can be stored again; every
-  cleanup run tries.
+- mirror raises `storage-full`, which names the setting of the limit, the mirror of a limit of a mirror, the limit,
+  and the bytes the file would need; a write that failed for lack of space names `storage.dir`. The alert ends when
+  a file is stored again ([alerts](12-alerts-and-metrics.md)); every cleanup run tries.
+- Before a store, a file that does not fit starts a cleanup run that leaves room for it. A mirror in `keep` evicts
+  nothing for it, and a file that the run cannot make room for is served without being stored. A file that another
+  mirror stored already takes no room.
 - Hash records and audit log entries are still written. A request whose audit log entry cannot be written fails
   with `audit-unavailable`.
 

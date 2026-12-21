@@ -66,8 +66,11 @@ type File struct {
 	f      *os.File
 	sr     *io.SectionReader
 	digest Digest
-	// release ends the hold of a blob on its eviction; nil for a file of quarantine.
+	// release ends the hold of a blob on its eviction, or of a passing file on its temp file; nil for a file of
+	// quarantine.
 	release func()
+	// passing is set for the content of a temp file that is served without being stored; f is then nil.
+	passing bool
 }
 
 // Read reads from the verified content.
@@ -85,11 +88,17 @@ func (f *File) Size() int64 { return f.sr.Size() }
 // Digest returns the digest the content matched.
 func (f *File) Digest() Digest { return f.digest }
 
+// Passing reports whether the content is a temp file that is served without being stored (Temp.Pass).
+func (f *File) Passing() bool { return f.passing }
+
 // Close closes the file, and lets eviction remove the blob once no other File of it is open.
 func (f *File) Close() error {
 	if f.release != nil {
 		f.release()
 		f.release = nil
+	}
+	if f.f == nil {
+		return nil
 	}
 	return f.f.Close()
 }

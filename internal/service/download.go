@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/archive"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/blob"
@@ -30,6 +32,11 @@ type failure struct {
 type outcome struct {
 	digest blob.Digest
 	fail   *failure
+	// pass is set for a verified file that is served without being stored; flights.do opens a file of it for each
+	// request that waited, and closes it when the last one left.
+	pass *blob.Passing
+	// file is the open file of pass for one request.
+	file *blob.File
 }
 
 func fail(code, msg string) outcome { return outcome{fail: &failure{code: code, msg: msg}} }
@@ -82,16 +89,30 @@ func (r *request) download(ctx context.Context, vf *versionFacts, ff *fileFacts)
 	if out.fail != nil {
 		return out
 	}
-	if err := t.Commit(d); err != nil {
-		r.c.logger.Error("a verified file cannot be stored", "mirror", r.m.name, "error", logErr(err))
+	var pass *blob.Passing
+	if r.room(ctx, d, n) {
+		if err := t.Commit(d); err != nil {
+			r.c.logger.Error("a verified file cannot be stored", "mirror", r.m.name, "error", logErr(err))
+			r.diskFull(ctx, err)
+			return fail(codeStorageFull, msgStorage)
+		}
+	} else if pass, err = t.Pass(d); err != nil {
+		r.c.logger.Error("a verified file cannot be served", "mirror", r.m.name, "error", logErr(err))
 		return fail(codeStorageFull, msgStorage)
 	}
 	if ff.record == nil {
 		if out := r.writeRecord(ctx, rec, vf, ff); out.fail != nil {
+			if pass != nil {
+				pass.Close()
+			}
 			return out
 		}
 	}
+	if pass != nil {
+		return outcome{digest: d, pass: pass}
+	}
 	r.stored(ctx, d, n)
+	r.c.storedAgain(ctx)
 	return outcome{digest: d}
 }
 
@@ -131,6 +152,7 @@ func (r *request) fillFailure(ctx context.Context, err error) outcome {
 		return fail(ecosystem.CodeSizeLimit, fmt.Sprintf("the file is larger than the size limit of %d bytes",
 			r.m.maxArtifact))
 	case blob.DiskFull(err):
+		r.diskFull(ctx, err)
 		return fail(codeStorageFull, msgStorage)
 	case ctx.Err() != nil:
 		return fail(ecosystem.CodeUpstreamUnavailable, "the download did not end in time; retry later")
@@ -235,4 +257,26 @@ func (r *request) writeRecord(ctx context.Context, rec store.HashRecord, vf *ver
 		return fail(codeAuditUnavailable, msgAuditUnavailable)
 	}
 	return outcome{digest: recordDigest(rec)}
+}
+
+// room reports whether the verified file d of n bytes is stored, or served without being stored because the cache
+// limits cannot be met or the mirror is in off. A failed check stores it, as the node did before the check, and is
+// logged.
+func (r *request) room(ctx context.Context, d blob.Digest, n int64) bool {
+	ok, full, err := r.c.evictor.Room(ctx, r.m.name, d.String(), n)
+	if err != nil {
+		r.c.logger.Error("the room in the cache cannot be checked", "mirror", r.m.name, "error", logErr(err))
+	}
+	if full != nil {
+		r.c.storageFull(ctx, alerts.Subject{Setting: full.Setting, Mirror: full.Mirror,
+			Limit: strconv.FormatInt(full.Limit, 10), Value: strconv.FormatInt(full.Value, 10)})
+	}
+	return ok
+}
+
+// diskFull raises storage-full for a write that failed for lack of space on the volume of storage.dir.
+func (r *request) diskFull(ctx context.Context, err error) {
+	if blob.DiskFull(err) {
+		r.c.storageFull(ctx, alerts.Subject{Setting: "storage.dir"})
+	}
 }
