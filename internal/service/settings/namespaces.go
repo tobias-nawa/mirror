@@ -192,7 +192,8 @@ func checkNamespace(req NamespaceRequest) error {
 		return service.Invalid("/namespace", `an exact name, or a prefix that ends in *, such as "@example-corp/*", `+
 			"without spaces")
 	}
-	if err := audit.CheckField("namespace", req.Namespace); err != nil {
+	// The audit log takes a namespace by the rules of a package name.
+	if err := audit.CheckField("package", req.Namespace); err != nil {
 		return service.Invalid("/namespace", err.Error())
 	}
 	return nil

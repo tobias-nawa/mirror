@@ -51,10 +51,7 @@ func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostca
 	if args.File != file || file == "" {
 		return hostapi.Reloaded{}, invalid(n.otherFile(file, args.File))
 	}
-	next, data, err := reloadSettings(file)
-	if err == nil {
-		next, err = n.withStored(ctx, file, data, next)
-	}
+	next, data, err := n.reloadSettings(ctx, file)
 	if err != nil {
 		return hostapi.Reloaded{}, invalid(err.Error() + "\nNothing changed.")
 	}
@@ -109,6 +106,19 @@ func reloadSettings(file string) (*config.Settings, []byte, error) {
 		return nil, nil, err
 	}
 	if err := checkMetrics(s); err != nil {
+		return nil, nil, err
+	}
+	return s, data, nil
+}
+
+// reloadSettings reads and checks the config file as the function reloadSettings does, and adds the settings and the private
+// namespaces of the database to it.
+func (n *node) reloadSettings(ctx context.Context, file string) (*config.Settings, []byte, error) {
+	s, data, err := reloadSettings(file)
+	if err != nil {
+		return nil, nil, err
+	}
+	if s, err = n.withStored(ctx, file, data, s); err != nil {
 		return nil, nil, err
 	}
 	return s, data, nil

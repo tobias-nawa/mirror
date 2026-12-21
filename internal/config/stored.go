@@ -217,18 +217,14 @@ func addNamespaces(doc *Document, typ string, list []string) (bool, error) {
 	return false, nil
 }
 
-// CacheMode returns the cache.mode in force for the mirror name: that of the mirror, else that of its package type,
-// else the global one; "" for a mirror that s does not hold.
+// CacheMode returns the cache.mode in force for the mirror name: that of the mirror, else the global one; "" for a
+// mirror that s does not hold. A package type has no cache.mode.
 func (s *Settings) CacheMode(name string) string {
 	m := s.Mirrors[name]
 	if m == nil {
 		return ""
 	}
-	typeMode := ""
-	if ts := s.Types[m.Type]; ts != nil {
-		typeMode = ts.Cache.Mode
-	}
-	return firstNonEmpty(m.Cache.Mode, typeMode, s.Cache.Mode)
+	return firstNonEmpty(m.Cache.Mode, s.Cache.Mode)
 }
 
 // namespacesOf returns the private namespaces that the file declares, by package type.

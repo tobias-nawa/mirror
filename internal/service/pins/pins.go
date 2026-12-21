@@ -244,8 +244,7 @@ var errModeOff = service.NewProblem(service.ProblemPinned, `the cache.mode of th
 // and a version that the client of the package type can ask for. It returns the name in its normal form and the
 // key of the pin.
 func (o *Ops) check(req Request) (string, string, error) {
-	for _, f := range []struct{ name, v string }{{"mirror", req.Mirror}, {"package", req.Package},
-		{"version", req.Version}} {
+	for _, f := range []struct{ name, v string }{{"package", req.Package}, {"version", req.Version}} {
 		if err := audit.CheckField(f.name, f.v); err != nil {
 			return "", "", service.Invalid("/"+f.name, err.Error())
 		}

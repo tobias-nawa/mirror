@@ -51,6 +51,23 @@ func TestPins(t *testing.T) {
 	if got, err := s.Pin(ctx, other.ID); err != nil || got != other {
 		t.Errorf("one pin: %+v, %v", got, err)
 	}
+	removePinInTx(t, s, all, other)
+	if _, err := s.Pin(ctx, all.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a removed pin: %v", err)
+	}
+	if err := write(s, func(ctx context.Context, a *Agreed) error { return a.RemovePin(ctx, all.ID) }); !errors.Is(err,
+		ErrNotFound) {
+		t.Errorf("a second removal: %v", err)
+	}
+	// The id of a removed pin is never given to a later one.
+	if next := addPin(t, s, samplePin("npm-main", "b", "")); next.ID <= other.ID {
+		t.Errorf("id %d after the removal of id %d", next.ID, all.ID)
+	}
+}
+
+// removePinInTx reads the pins in a transaction and removes all there.
+func removePinInTx(t *testing.T, s *Store, all, other Pin) {
+	t.Helper()
 	err := write(s, func(ctx context.Context, a *Agreed) error {
 		n, err := a.CountPins(ctx, "npm-main")
 		in, ierr := a.Pin(ctx, all.ID)
@@ -62,17 +79,6 @@ func TestPins(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if _, err := s.Pin(ctx, all.ID); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a removed pin: %v", err)
-	}
-	if err := write(s, func(ctx context.Context, a *Agreed) error { return a.RemovePin(ctx, all.ID) }); !errors.Is(err,
-		ErrNotFound) {
-		t.Errorf("a second removal: %v", err)
-	}
-	// The id of a removed pin is never given to a later one.
-	if next := addPin(t, s, samplePin("npm-main", "b", "")); next.ID <= other.ID {
-		t.Errorf("id %d after the removal of id %d", next.ID, all.ID)
 	}
 }
 
@@ -146,18 +152,7 @@ func TestNamespaces(t *testing.T) {
 	if got, err := s.Namespace(ctx, exact.ID); err != nil || got != exact {
 		t.Errorf("one namespace: %+v, %v", got, err)
 	}
-	err := write(s, func(ctx context.Context, a *Agreed) error {
-		n, err := a.CountNamespaces(ctx, "npm")
-		in, ierr := a.Namespace(ctx, corp.ID)
-		list, lerr := a.Namespaces(ctx)
-		if err != nil || ierr != nil || lerr != nil || n != 1 || in != corp || len(list) != 2 {
-			t.Errorf("in the transaction: %d %+v %+v, %v %v %v", n, in, list, err, ierr, lerr)
-		}
-		return a.RemoveNamespace(ctx, corp.ID)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	removeNamespaceInTx(t, s, corp)
 	if s.EntryChanges() != before+3 {
 		t.Errorf("a removal counted no change")
 	}
@@ -170,6 +165,23 @@ func TestNamespaces(t *testing.T) {
 	}
 	if next := addNamespace(t, s, sampleNamespace("npm", "@other/*")); next.ID <= exact.ID {
 		t.Errorf("id %d is used again", next.ID)
+	}
+}
+
+// removeNamespaceInTx reads the namespaces in a transaction and removes corp there.
+func removeNamespaceInTx(t *testing.T, s *Store, corp Namespace) {
+	t.Helper()
+	err := write(s, func(ctx context.Context, a *Agreed) error {
+		n, err := a.CountNamespaces(ctx, "npm")
+		in, ierr := a.Namespace(ctx, corp.ID)
+		list, lerr := a.Namespaces(ctx)
+		if err != nil || ierr != nil || lerr != nil || n != 1 || in != corp || len(list) != 2 {
+			t.Errorf("in the transaction: %d %+v %+v, %v %v %v", n, in, list, err, ierr, lerr)
+		}
+		return a.RemoveNamespace(ctx, corp.ID)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

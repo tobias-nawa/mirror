@@ -54,6 +54,9 @@ type APIOptions struct {
 	// Applier puts a change of the settings of the database in force; cmd/mirror passes the reload path of the
 	// node. Nil refuses every change of the settings and the private namespaces.
 	Applier Applier
+	// MaxEntries bounds the entries of one list on one scope; 0 means store.MaxEntriesPerScope, a value above it
+	// is cut to it. Tests make it small.
+	MaxEntries int
 	// Now is the clock. Nil means time.Now.
 	Now    func() time.Time
 	Logger *slog.Logger
@@ -124,6 +127,9 @@ func NewAPI(opts APIOptions) (*API, error) {
 	a.jobs = newJobs(a.now, a.logger)
 	a.verifyLimit = verifyLimit
 	a.maxEntries = store.MaxEntriesPerScope
+	if opts.MaxEntries > 0 && opts.MaxEntries < a.maxEntries {
+		a.maxEntries = opts.MaxEntries
+	}
 	return a, nil
 }
 

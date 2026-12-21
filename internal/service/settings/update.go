@@ -5,6 +5,7 @@ package settings
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -33,10 +34,6 @@ func (o *Ops) Update(ctx context.Context, who service.APICaller, values []string
 	if err := o.api.Require(who, scopePolicy, scopeMirrors, scopeCache); err != nil {
 		return View{}, err
 	}
-	tag, err := service.IfMatch(values)
-	if err != nil {
-		return View{}, err
-	}
 	raw, err := body()
 	if err != nil {
 		return View{}, err
@@ -55,6 +52,13 @@ func (o *Ops) Update(ctx context.Context, who service.APICaller, values []string
 			return View{}, err
 		}
 		changes = append(changes, c)
+	}
+	if err := pinned(ctx, o.api.Store().Pins, o.api.Settings(), turnsOff(o.api.Settings(), changes)); err != nil {
+		return View{}, o.readFailed(err)
+	}
+	tag, err := service.IfMatch(values)
+	if err != nil {
+		return View{}, err
 	}
 	stored := func(ctx context.Context) (config.Stored, error) {
 		st, err := o.storedState(ctx)
@@ -214,12 +218,26 @@ func policyLevel(k config.Key) ([]string, bool) {
 	return nil, false
 }
 
+// ownReason are the keys of a policy table that open a strict default with a reason and an owner of their own,
+// which checkReasons asks for in place of policy.reason (decisions 0029 and 0044).
+var ownReason = map[string]bool{"serve_private_namespaces": true, "allow_malware_release": true,
+	"approve_own_request": true, "external_sources": true}
+
+// readFailed passes a problem on and makes any other error of a read internal.
+func (o *Ops) readFailed(err error) error {
+	var p *service.Problem
+	if errors.As(err, &p) {
+		return err
+	}
+	return o.api.ReadFailed("the pins", err)
+}
+
 // relaxes reports whether the change of the key name of a policy table, from old to next, can let more through.
 // Only a change that clearly tightens is free: a longer cooldown, dry_run off, and install_scripts block. Any
 // other change of a key that decides, and the removal of one, counts as relaxing. The reason, owner, and texts do
 // not decide.
 func relaxes(old, next *config.Policy, name string) bool {
-	if strings.HasSuffix(name, "reason") || strings.HasSuffix(name, "_owner") {
+	if strings.HasSuffix(name, "reason") || strings.HasSuffix(name, "_owner") || ownReason[name] {
 		return false
 	}
 	if next == nil {
@@ -286,21 +304,31 @@ func (o *Ops) store(ctx context.Context, tx *store.Agreed, who service.APICaller
 // checkPins refuses a cache.mode that turns off on a mirror with pins, of the file or of the database
 // (docs/concepts/09-storage-and-cache.md): such a mirror stores nothing to pin.
 func checkPins(ctx context.Context, tx *store.Agreed, old, next *config.Settings) error {
+	var off []string
 	for name := range next.Mirrors {
-		if next.CacheMode(name) != "off" || old.CacheMode(name) == "off" {
-			continue
+		if next.CacheMode(name) == "off" && old.CacheMode(name) != "off" {
+			off = append(off, name)
 		}
+	}
+	return pinned(ctx, tx.Pins, old, off)
+}
+
+// pinned returns pinned for the first of the mirrors that holds a pin of the file s or of the database.
+func pinned(ctx context.Context, rows func(context.Context, string) ([]store.Pin, error), s *config.Settings,
+	mirrors []string) error {
+	slices.Sort(mirrors)
+	for _, name := range mirrors {
 		var held []string
-		for _, p := range next.Pins {
+		for _, p := range s.Pins {
 			if p.Mirror == name {
 				held = append(held, p.Package)
 			}
 		}
-		rows, err := tx.Pins(ctx, name)
+		list, err := rows(ctx, name)
 		if err != nil {
 			return err
 		}
-		for _, p := range rows {
+		for _, p := range list {
 			held = append(held, p.Package)
 		}
 		if len(held) > 0 {
@@ -310,4 +338,22 @@ func checkPins(ctx context.Context, tx *store.Agreed, old, next *config.Settings
 		}
 	}
 	return nil
+}
+
+// turnsOff returns the mirrors of s whose cache.mode a change to "off" can turn off: the mirror of a key of a
+// mirror, or every mirror for the global key.
+func turnsOff(s *config.Settings, changes []change) []string {
+	var out []string
+	for _, c := range changes {
+		names := c.key.Names
+		if c.text != `"off"` || names[len(names)-1] != "mode" || c.key.Table() != "cache" {
+			continue
+		}
+		for name := range s.Mirrors {
+			if s.CacheMode(name) != "off" && (names[0] == "cache" || names[1] == name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }

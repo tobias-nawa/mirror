@@ -236,3 +236,88 @@ func FuzzParseKey(f *testing.F) {
 		}
 	})
 }
+
+func TestStoredHelpers(t *testing.T) {
+	file := storedFile + `
+[mirrors.npmjs.packages.left-pad.policy]
+cooldown = "8d"
+
+[mirrors.off]
+type = "npm"
+upstream = "https://registry.npmjs.org/"
+
+[mirrors.pypi-main.cache]
+mode = "keep"
+
+[mirrors.pypi-main]
+type = "pypi"
+upstream = "https://pypi.org/simple/"
+`
+	s, err := LoadStored("mirror.toml", []byte(file), Stored{Settings: map[string]string{
+		"mirrors.off.cache.mode": `"off"`}, Namespaces: map[string][]string{"npm": {"@db/*"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"npmjs": "on", "off": "off", "pypi-main": "keep", "gone": ""} {
+		if got := s.CacheMode(name); got != want {
+			t.Errorf("CacheMode(%s) = %q", name, got)
+		}
+	}
+	if got := s.FileNamespaces("npm"); !reflect.DeepEqual(got, []string{"@file/*"}) || s.FileNamespaces("deb") != nil {
+		t.Errorf("FileNamespaces: %v", got)
+	}
+	for _, c := range []struct {
+		level []string
+		want  *Policy
+	}{
+		{nil, &s.Policy},
+		{[]string{"types", "npm"}, &s.Types["npm"].Policy},
+		{[]string{"types", "deb"}, nil},
+		{[]string{"mirrors", "npmjs"}, &s.Mirrors["npmjs"].Policy},
+		{[]string{"mirrors", "gone"}, nil},
+		{[]string{"mirrors", "npmjs", "packages", "left-pad"}, s.Mirrors["npmjs"].Packages["left-pad"]},
+		{[]string{"mirrors", "npmjs", "other"}, nil},
+		{[]string{"feed"}, nil},
+	} {
+		if got := s.PolicyAt(c.level); got != c.want {
+			t.Errorf("PolicyAt(%v) = %p, want %p", c.level, got, c.want)
+		}
+	}
+	if QuoteKey("a b") != `"a b"` || QuoteKey("ab") != "ab" {
+		t.Error("QuoteKey")
+	}
+}
+
+// TestLoadStoredMirrors: a setting of a mirror that neither the file nor the database defines waits, and a mirror
+// that the database defines takes its settings.
+func TestLoadStoredMirrors(t *testing.T) {
+	s, err := LoadStored("mirror.toml", []byte(storedFile), Stored{Settings: map[string]string{
+		"mirrors.db.type": `"pypi"`, "mirrors.db.upstream": `"https://pypi.org/simple/"`,
+		"mirrors.db.policy.cooldown": `"9d"`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := s.Mirrors["db"]; m == nil || *m.Policy.Cooldown != 9*day || !s.FromDatabase("mirrors.db.type") {
+		t.Errorf("the mirror of the database: %+v", m)
+	}
+	// A file with mirrors = 1 is no table of mirrors.
+	if _, err := LoadStored("mirror.toml", []byte("version = 1\nmirrors = 1\n"), Stored{Settings: map[string]string{
+		"mirrors.x.policy.cooldown": `"9d"`}}); err == nil {
+		t.Error("a file with a value in place of [mirrors] was read")
+	}
+	// A namespace list of the file that is no list.
+	if _, err := LoadStored("mirror.toml", []byte("version = 1\n[types.npm]\nprivate_namespaces = 1\n"),
+		Stored{Namespaces: map[string][]string{"npm": {"@a/*"}}}); err == nil {
+		t.Error("a namespace was added to a value that is no list")
+	}
+	if _, err := LoadStored("mirror.toml", []byte("version = 1\ntypes = 1\n"),
+		Stored{Namespaces: map[string][]string{"npm": {"@a/*"}}}); err == nil {
+		t.Error("a namespace was added below a value")
+	}
+	if _, err := LoadStored("mirror.toml", []byte("version = 1\n[types]\nnpm = 1\n"), Stored{}); err == nil {
+		t.Error("a package type that is a value was read")
+	}
+	if _, err := LoadStored("mirror.toml", []byte("version = \n"), Stored{}); err == nil {
+		t.Error("a broken file was read")
+	}
+}

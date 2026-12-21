@@ -106,13 +106,17 @@ func removeRow(ctx context.Context, tx *sql.Tx, table, what string, id int64) er
 func (a *Agreed) Pin(ctx context.Context, id int64) (Pin, error) { return readPin(ctx, a.tx, id) }
 
 // Pins returns the pins of mirror in the transaction of a, as Store.Pins does.
-func (a *Agreed) Pins(ctx context.Context, mirror string) ([]Pin, error) { return readPins(ctx, a.tx, mirror) }
+func (a *Agreed) Pins(ctx context.Context, mirror string) ([]Pin, error) {
+	return readPins(ctx, a.tx, mirror)
+}
 
 // Pin returns the pin id, or an error that wraps ErrNotFound.
 func (s *Store) Pin(ctx context.Context, id int64) (Pin, error) { return readPin(ctx, s.db, id) }
 
 // Pins returns the pins of mirror, or of every mirror for the empty name, ordered by id.
-func (s *Store) Pins(ctx context.Context, mirror string) ([]Pin, error) { return readPins(ctx, s.db, mirror) }
+func (s *Store) Pins(ctx context.Context, mirror string) ([]Pin, error) {
+	return readPins(ctx, s.db, mirror)
+}
 
 func readPin(ctx context.Context, q queryer, id int64) (Pin, error) {
 	p, err := scanPin(q.QueryRowContext(ctx, "SELECT "+pinColumns+" FROM pins WHERE id = ?", id))
@@ -236,13 +240,19 @@ func (a *Agreed) Namespace(ctx context.Context, id int64) (Namespace, error) {
 }
 
 // Namespaces returns every private namespace in the transaction of a, as Store.Namespaces does.
-func (a *Agreed) Namespaces(ctx context.Context) ([]Namespace, error) { return readNamespaces(ctx, a.tx) }
+func (a *Agreed) Namespaces(ctx context.Context) ([]Namespace, error) {
+	return readNamespaces(ctx, a.tx)
+}
 
 // Namespace returns the private namespace id, or an error that wraps ErrNotFound.
-func (s *Store) Namespace(ctx context.Context, id int64) (Namespace, error) { return readNamespace(ctx, s.db, id) }
+func (s *Store) Namespace(ctx context.Context, id int64) (Namespace, error) {
+	return readNamespace(ctx, s.db, id)
+}
 
 // Namespaces returns every private namespace of the database, ordered by id.
-func (s *Store) Namespaces(ctx context.Context) ([]Namespace, error) { return readNamespaces(ctx, s.db) }
+func (s *Store) Namespaces(ctx context.Context) ([]Namespace, error) {
+	return readNamespaces(ctx, s.db)
+}
 
 func readNamespace(ctx context.Context, q queryer, id int64) (Namespace, error) {
 	n, err := scanNamespace(q.QueryRowContext(ctx, "SELECT "+namespaceColumns+" FROM private_namespaces WHERE id = ?",
