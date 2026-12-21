@@ -99,6 +99,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0074](0074-htmx-2-0-11-vendored.md) | The web UIs ship htmx 2.0.11 as one vendored file, pinned by SHA-256 | accepted |
 | [0075](0075-api-mirrors-are-settings-checked-as-the-file.md) | A mirror added through the admin API is stored as settings and checked as a mirror of the config file | accepted |
 | [0080](0080-install-scripts-check-a-signed-sha256sums.md) | The install scripts check a signed SHA256SUMS with ssh-keygen | accepted |
+| [0085](0085-leaf-packages-above-the-core.md) | Leaf packages above the core make room in cmd/mirror and internal/service | accepted |
 
 ## Open decisions
 
