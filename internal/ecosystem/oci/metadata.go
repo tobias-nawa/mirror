@@ -53,12 +53,16 @@ func (a *Adapter) Metadata(ctx context.Context, f ecosystem.Fetcher, req ecosyst
 func source(t target) string { return "v2/" + t.path() }
 
 // digestMetadata is the metadata of a manifest or a blob by digest: one version, the digest, with one file whose
-// hash is the digest.
+// hash is the digest. A manifest is fetched with the served media types in Accept, because a registry may refuse
+// an image index by digest without its media type there.
 func digestMetadata(t target) ecosystem.Metadata {
-	hexDigest := strings.TrimPrefix(t.ref, digestPrefix)
+	file := ecosystem.File{Path: t.path(), Source: source(t),
+		Hashes: []ecosystem.Hash{{Algorithm: HashSHA256, Value: strings.TrimPrefix(t.ref, digestPrefix)}}}
+	if t.end == endManifests {
+		file.Accept = ManifestAccept
+	}
 	return ecosystem.Metadata{Versions: []ecosystem.Version{{Package: t.repo, Version: t.ref,
-		Files: []ecosystem.File{{Path: t.path(), Source: source(t),
-			Hashes: []ecosystem.Hash{{Algorithm: HashSHA256, Value: hexDigest}}}}}}}
+		Files: []ecosystem.File{file}}}}
 }
 
 // tagDigest asks the upstream for the digest that tag t points to: with HEAD when the core can, because Docker Hub

@@ -51,11 +51,13 @@ publish time, so the walk ends after check 4.
   decides which digest the tag serves (see below), and then serves the manifest of that digest from the cache or by
   digest from the upstream. The policy decides the tag as a version first, so a deny entry on a tag blocks it.
 - The media type of a manifest comes from its `mediaType` field. An OCI image manifest, an OCI image index, a Docker
-  image manifest (schema 2), and a Docker manifest list are served; any other media type is refused. For a tag, the
-  `Content-Type` of the `HEAD` answer must be one of these types, or the tag is refused. For a manifest by digest, the
-  bytes match the digest, so their own field is the type: mirror reads the verified bytes, at most 4 MiB, the size
-  the specification asks every registry to accept, and takes the media type from them before it sends any header; a
-  larger manifest is refused with `size-limit`, and one without a served media type with `download-invalid`.
+  image manifest (schema 2), and a Docker manifest list are served; any other media type is refused. Every manifest
+  request to the upstream names these four types in `Accept`, because a registry may refuse a manifest whose type the
+  request does not accept. For a tag, the `Content-Type` of the `HEAD` answer must be one of these types, or the tag
+  is refused. For a manifest by digest, the bytes match the digest, so their own field is the type: mirror reads the
+  verified bytes, at most 4 MiB, the size the specification asks every registry to accept, and takes the media type
+  from them before it sends any header; a larger manifest is refused with `size-limit`, and one without a served
+  media type with `download-invalid`.
 - A blob that the upstream answers with a redirect to another host is fetched from that host only when it is in the
   file hosts of the upstream ([decision 0045](../decisions/0045-file-hosts-of-an-upstream.md)), without the
   credentials of the upstream.

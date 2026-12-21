@@ -55,7 +55,7 @@ func metadataOf(t *testing.T, f ecosystem.Fetcher, path string) (ecosystem.Metad
 
 func TestMetadataByDigest(t *testing.T) {
 	f := &fakeFetcher{}
-	for _, end := range []string{"manifests", "blobs"} {
+	for end, accept := range map[string]string{"manifests": ManifestAccept, "blobs": ""} {
 		path := "library/alpine/" + end + "/" + digestA
 		md, err := metadataOf(t, f, path)
 		want := ecosystem.File{Path: path, Source: "v2/" + path,
@@ -63,7 +63,7 @@ func TestMetadataByDigest(t *testing.T) {
 		if err != nil || len(md.Versions) != 1 || md.Versions[0].Version != digestA ||
 			md.Versions[0].Package != "library/alpine" || len(md.Versions[0].Files) != 1 ||
 			md.Versions[0].Files[0].Path != want.Path || md.Versions[0].Files[0].Source != want.Source ||
-			md.Versions[0].Files[0].Hashes[0] != want.Hashes[0] {
+			md.Versions[0].Files[0].Hashes[0] != want.Hashes[0] || md.Versions[0].Files[0].Accept != accept {
 			t.Errorf("%s: %+v, %v", end, md, err)
 		}
 	}
