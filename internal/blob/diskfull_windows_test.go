@@ -23,3 +23,6 @@ func TestDiskFull(t *testing.T) {
 		}
 	}
 }
+
+// errFullDisk is the error of a write on a full disk on this system.
+var errFullDisk error = &fs.PathError{Op: "sync", Path: "x", Err: windows.ERROR_DISK_FULL}

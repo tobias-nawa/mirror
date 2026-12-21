@@ -361,7 +361,7 @@ func (o hostOps) EvictCache(ctx context.Context, by hostcall.Caller, args hostca
 		len(args.Package) > maxPackageArg || len(args.Version) > maxVersionArg:
 		return nil, invalid("name a mirror and a package, and a version if you like, as mirror cache show lists")
 	}
-	uses, n, err := o.evictor.EvictPackage(ctx, args.Package, args.Version, cache.Request{Mirror: args.Mirror,
+	got, err := o.evictor.EvictPackage(ctx, args.Package, args.Version, cache.Request{Mirror: args.Mirror,
 		Change: func(fn func(*store.Agreed) error) error { return o.st.WriteAgreed(ctx, fn) },
 		Entry: func(tx *store.Agreed, ev audit.Event) error {
 			ev.Actor, ev.Port, ev.Notes = actor, audit.LocalSocket, append(ev.Notes, notes...)
@@ -373,7 +373,7 @@ func (o hostOps) EvictCache(ctx context.Context, by hostcall.Caller, args hostca
 	} else if err != nil {
 		return nil, o.failed(hostcall.CallCacheEvict, err)
 	}
-	return []hostcall.CacheEvicted{{Uses: uses, Bytes: n}}, nil
+	return []hostcall.CacheEvicted{{Uses: len(got.Ends), Bytes: got.Bytes(), Held: got.Held}}, nil
 }
 
 // cacheItems are the items of ShowCache for one mirror, or for all when mirror is empty. A mirror that the config

@@ -83,8 +83,9 @@ type sweeper struct {
 	done   chan struct{}
 }
 
-// startSweeps starts the sweep of sessions every 5 minutes and the sweep of the alerts every alertSweepInterval.
-// The first sweeps run at once, so the sessions of local accounts end at a start with auth.local_accounts off.
+// startSweeps starts the sweep of sessions every 5 minutes, the sweep of the alerts every alertSweepInterval, and
+// with a core the record of served blobs and the cleanup runs of the cache. The first sweeps and the first cleanup
+// run run at once, so the sessions of local accounts end at a start with auth.local_accounts off.
 func (n *node) startSweeps() {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &sweeper{cancel: cancel, done: make(chan struct{})}
@@ -97,6 +98,10 @@ func (n *node) startSweeps() {
 		wg.Go(func() {
 			// The error comes from the database, never from a request.
 			n.core.RunUses(ctx, func(err error) { n.log.Error("the record of served blobs failed", "error", err) })
+		})
+		wg.Go(func() {
+			// The error comes from the database or the storage folder, never from a request.
+			n.core.RunCleanup(ctx, func(err error) { n.log.Error("a cleanup run of the cache failed", "error", err) })
 		})
 	}
 	if n.alerts != nil {

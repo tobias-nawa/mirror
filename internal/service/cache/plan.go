@@ -54,6 +54,10 @@ type Eviction struct {
 type Plan struct {
 	Ends []Eviction
 	Drop map[string]bool
+	// Free is the free disk, Total the bytes of the blobs with a use, and Sizes the bytes of each mirror, once the
+	// plan is applied: room reads them to tell whether the plan makes the room a store needs.
+	Free, Total int64
+	Sizes       map[string]int64
 }
 
 // blobState is a blob during the planning: its size, its uses left, and whether one of them keeps it.
@@ -108,6 +112,7 @@ func MakePlan(uses []store.UseOfBlob, unused []store.UnusedBlob, l Limits) Plan 
 	}
 	p.global()
 	p.perMirror()
+	p.plan.Free, p.plan.Total = p.free, p.total
 	return p.plan
 }
 
@@ -218,8 +223,10 @@ func (p *planner) perMirror() {
 			size[name] -= x.b.size
 			x.b.uses = slices.DeleteFunc(x.b.uses, func(o store.UseOfBlob) bool { return o.Mirror == name })
 			if len(x.b.uses) == 0 {
+				p.total -= x.b.size
 				p.drop(x.b)
 			}
 		}
 	}
+	p.plan.Sizes = size
 }

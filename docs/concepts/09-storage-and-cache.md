@@ -61,7 +61,7 @@ to `cache.max_artifact_size` for each download in progress. A pin is refused for
 | Term | Meaning |
 |---|---|
 | use | A mirror uses a blob once it fetched and verified that file from its own upstream. The database records each use and when the mirror last served the blob. Eviction ends a use; the file is deleted when no mirror uses it. |
-| cleanup run | The job that evicts blobs. It runs every hour, and before a store that would break a limit. |
+| cleanup run | The job that evicts blobs. It runs at the start of the node, every hour, and before a store that would break a limit. |
 | pass-through | A file is fetched, verified, served, and not stored. |
 | scrub | The background job that reads every stored file and compares its hash. |
 
@@ -257,8 +257,9 @@ Each ended use writes a `cache.evict` audit log entry with the sha256, the size,
 deleted or another mirror still uses it. The run writes the entry as `system`; it is one transaction per blob, and
 the file is deleted last in it, so a file that cannot be deleted leaves the database as it was. A blob that no mirror
 uses, such as one of a removed mirror, is deleted with an entry that names no mirror. `evictBlob` and
-`mirror cache evict` evict on request, as the person who asked: a pin refuses them, a mirror in `keep` does not, and
-a blob that is being sent gets `wrong-state`.
+`mirror cache evict` evict on request, as the person who asked: a pin refuses them, and a mirror in `keep` does not.
+They too evict each blob in a transaction of its own. A blob that is being sent stays as it was: `evictBlob` gets
+`wrong-state`, and `mirror cache evict` evicts the other blobs and prints how many stay.
 
 Pins:
 
@@ -288,13 +289,19 @@ everything it may evict, or the write fails for lack of space. A start in this s
 - Blobs in the cache are served as before.
 - A file that is not in the cache goes through steps 1 to 6 of the write path, is served from the verified temp file,
   and is removed. Temp files may use the reserve of `cache.min_free_disk`.
-- If the temp file cannot be written, the request fails with `storage-full`. Nothing unverified is sent.
+- If the temp file cannot be written, the request fails with `storage-full`. Nothing unverified is sent. A store
+  that fails for lack of space after the temp file was written serves the verified temp file. Before it is served,
+  the temp file is hashed again.
 - mirror raises `storage-full`, which names the setting of the limit, the mirror of a limit of a mirror, the limit,
-  and the bytes the file would need; a write that failed for lack of space names `storage.dir`. The alert ends when
-  a file is stored again ([alerts](12-alerts-and-metrics.md)); every cleanup run tries.
+  and the bytes the file would need; a write that failed for lack of space names `storage.dir`. It raises at most
+  once a minute. The alert ends when a file is stored again ([alerts](12-alerts-and-metrics.md)): each file that is
+  not in the cache tries to be stored.
 - Before a store, a file that does not fit starts a cleanup run that leaves room for it. A mirror in `keep` evicts
   nothing for it, and a file that the run cannot make room for is served without being stored. A file that another
   mirror stored already takes no room.
+- The run evicts nothing when evicting all it may would still not make the room, and a file larger than a
+  `cache.max_size` starts no run. After a run that could not make room, a file of the same mirror and at least the
+  same size starts no run for one minute.
 - Hash records and audit log entries are still written. A request whose audit log entry cannot be written fails
   with `audit-unavailable`.
 

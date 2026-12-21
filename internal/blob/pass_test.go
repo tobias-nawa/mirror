@@ -6,6 +6,7 @@ package blob
 import (
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 )
@@ -79,6 +80,21 @@ func TestPassRefuses(t *testing.T) {
 	}
 }
 
+// TestPassHashesAgain: a temp file whose bytes changed after the download is not served, and it is removed.
+func TestPassHashesAgain(t *testing.T) {
+	s, dir := newStore(t)
+	tmp, d := filledTemp(t, s, "content")
+	if _, err := tmp.f.WriteAt([]byte("X"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := tmp.Pass(d); !errors.Is(err, ErrDigest) || p != nil {
+		t.Errorf("Pass of a changed file: %v, %v", p, err)
+	}
+	if n := len(tmpEntries(t, dir)); n != 0 {
+		t.Errorf("%d temp files left", n)
+	}
+}
+
 // TestPassOwnsTheFile: a Discard of the Temp after Pass leaves the content readable.
 func TestPassOwnsTheFile(t *testing.T) {
 	s, dir := newStore(t)
@@ -113,6 +129,34 @@ func wantPassing(t *testing.T, d Digest, files ...*File) {
 		got, err := io.ReadAll(f)
 		if err != nil || string(got) != "passing" || !f.Passing() || f.Digest() != d || f.Size() != 7 {
 			t.Errorf("content %q, %v", got, err)
+		}
+	}
+}
+
+// TestCommitOnAFullDisk: a sync that fails for lack of space keeps the temp file filled, so it can be served
+// with Pass; another failed sync removes it.
+func TestCommitOnAFullDisk(t *testing.T) {
+	s, dir := newStore(t)
+	for _, tt := range []struct {
+		err  error
+		pass bool
+	}{{errFullDisk, true}, {errors.New("i/o error"), false}} {
+		syncTemp = func(*os.File) error { return tt.err }
+		tmp, d := filledTemp(t, s, "content")
+		err := tmp.Commit(d)
+		syncTemp = (*os.File).Sync
+		if !errors.Is(err, tt.err) {
+			t.Fatalf("Commit: %v", err)
+		}
+		p, err := tmp.Pass(d)
+		if (err == nil) != tt.pass {
+			t.Fatalf("Pass after %v: %v", tt.err, err)
+		}
+		if p != nil {
+			p.Close()
+		}
+		if n := len(tmpEntries(t, dir)); n != 0 {
+			t.Errorf("%d temp files left", n)
 		}
 	}
 }

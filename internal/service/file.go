@@ -87,10 +87,7 @@ func (r *request) serveFile(ctx context.Context, vf *versionFacts, ff *fileFacts
 	if out.fail != nil {
 		return r.failed(ctx, d.subject, out.fail)
 	}
-	f, err := out.file, error(nil)
-	if f == nil {
-		f, err = r.c.blobs.Open(ctx, out.digest)
-	}
+	f, err := out.file, out.openErr
 	if err != nil {
 		r.c.logger.Error("a blob cannot be opened after its download", "mirror", r.m.name, "error", logErr(err))
 		return refuse(r.req, codeBlobDamaged, msgBlobDamaged)

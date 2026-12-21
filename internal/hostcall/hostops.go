@@ -159,10 +159,12 @@ type CacheEvictArgs struct {
 	Version string `json:"version,omitempty"`
 }
 
-// CacheEvicted is the one item of CallCacheEvict: the uses that ended and the bytes of their blobs.
+// CacheEvicted is the one item of CallCacheEvict: the uses that ended, the bytes of their blobs, and the blobs left
+// as they were because they were being sent.
 type CacheEvicted struct {
 	Uses  int   `json:"uses"`
 	Bytes int64 `json:"bytes"`
+	Held  int   `json:"held,omitempty"`
 }
 
 // CallBlockedList is the call of `mirror blocked list`.

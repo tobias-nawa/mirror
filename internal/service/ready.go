@@ -6,6 +6,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/alerts"
@@ -61,8 +62,8 @@ func (c *Core) RunUses(ctx context.Context, onErr func(error)) {
 	c.uses.Run(ctx, cache.FlushInterval, onErr)
 }
 
-// RunCleanup runs a cleanup run every cache.CleanupInterval until ctx ends (docs/concepts/09-storage-and-cache.md,
-// "Eviction"). The node runs it next to its other sweeps; onErr gets each failed run.
+// RunCleanup runs a cleanup run at once and then every cache.CleanupInterval until ctx ends
+// (docs/concepts/09-storage-and-cache.md, "Eviction"). The node runs it next to its other sweeps; onErr gets each failed run.
 func (c *Core) RunCleanup(ctx context.Context, onErr func(error)) {
 	c.evictor.Loop(ctx, cache.CleanupInterval, onErr)
 }
@@ -75,11 +76,32 @@ func (c *Core) Evictor() *cache.Evictor {
 	return c.evictor
 }
 
-// storageFull raises storage-full about the limit s names (docs/concepts/12-alerts-and-metrics.md). Without an alert
-// state it logs the alert.
+// fullState is the state of storage-full on this node. mu orders a raise and a clear, so a clear never ends an
+// alert that a failed store raised after the clear checked the time.
+type fullState struct {
+	mu sync.Mutex
+	// active is set while storage-full may be active; it starts set, so the first store after a start clears an
+	// alert that an earlier run of the node left.
+	active bool
+	// failed is the time of the last failed store, and raised the time of the last raise.
+	failed, raised time.Time
+}
+
+// raiseEvery is the least time between two raises of storage-full. On a full disk every download fails to store,
+// and each raise writes to the database; once a minute keeps the alert active at the cost of one write.
+const raiseEvery = time.Minute
+
+// storageFull raises storage-full about the limit s names (docs/concepts/12-alerts-and-metrics.md), at most once
+// per raiseEvery. Without an alert state it logs the alert.
 func (c *Core) storageFull(ctx context.Context, s alerts.Subject) {
-	c.fullAt.Store(c.now().UnixNano())
-	c.full.Store(true)
+	now := c.now()
+	c.full.mu.Lock()
+	defer c.full.mu.Unlock()
+	c.full.failed, c.full.active = now, true
+	if now.Sub(c.full.raised) < raiseEvery {
+		return
+	}
+	c.full.raised = now
 	if c.alerts == nil {
 		c.logger.Error("alert: the cache limits cannot be met; files are served without being stored",
 			"alert", codeStorageFull, "setting", s.Setting, "mirror", s.Mirror)
@@ -92,14 +114,19 @@ func (c *Core) storageFull(ctx context.Context, s alerts.Subject) {
 // and pass by turns, keeps one alert (docs/concepts/12-alerts-and-metrics.md).
 const fullHold = 10 * time.Minute
 
-// storedAgain clears storage-full once a file was stored at least fullHold after the last failed store. The flag
-// starts set, so the first store after a start clears an alert that an earlier run of the node left.
+// storedAgain clears storage-full once a file was stored at least fullHold after the last failed store.
 func (c *Core) storedAgain(ctx context.Context) {
-	if c.alerts == nil || c.now().UnixNano()-c.fullAt.Load() < int64(fullHold) || !c.full.CompareAndSwap(true, false) {
+	if c.alerts == nil {
+		return
+	}
+	c.full.mu.Lock()
+	defer c.full.mu.Unlock()
+	if !c.full.active || c.now().Sub(c.full.failed) < fullHold {
 		return
 	}
 	if err := c.alerts.ClearExcept(context.WithoutCancel(ctx), codeStorageFull, nil); err != nil {
-		c.full.Store(true)
 		c.logger.Error("the alert storage-full cannot be cleared", "error", logErr(err))
+		return
 	}
+	c.full.active, c.full.raised = false, time.Time{}
 }

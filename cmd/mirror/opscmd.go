@@ -248,7 +248,11 @@ func cacheEvict(args []string, stdout, stderr io.Writer) int {
 			if err := hostcall.Strict(raw, &e); err != nil {
 				return fmt.Errorf("mirror sent an answer that is not valid: %w", err)
 			}
-			_, err := fmt.Fprintf(stdout, "evicted %d uses, %s\n", e.Uses, byteText(e.Bytes))
+			held := ""
+			if e.Held > 0 {
+				held = fmt.Sprintf("; %d files were being sent and stay, run the command again", e.Held)
+			}
+			_, err := fmt.Fprintf(stdout, "evicted %d uses, %s%s\n", e.Uses, byteText(e.Bytes), held)
 			return err
 		})
 		if err != nil {

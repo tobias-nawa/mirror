@@ -4,6 +4,7 @@
 package blob
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -27,7 +28,9 @@ type Passing struct {
 
 // Pass turns a filled temp file into a Passing, which owns the file from then on: a Discard of the Temp does nothing.
 // want is the digest the caller verified, as for Commit; Pass refuses a zero or different value and removes the temp
-// file. The temp file stays in tmp/, where the next start removes it after a crash.
+// file. It hashes the temp file once more, as Store.Open hashes a stored blob before a serve (rule 1 of AGENTS.md):
+// the bytes it serves are the bytes it hashed. The temp file stays in tmp/, where the next start removes it after a
+// crash.
 func (t *Temp) Pass(want Digest) (*Passing, error) {
 	if t.closed || !t.filled {
 		return nil, ErrTempState
@@ -38,6 +41,10 @@ func (t *Temp) Pass(want Digest) (*Passing, error) {
 	}
 	r, err := t.Reader()
 	if err != nil {
+		return nil, err
+	}
+	if err := sameContent(r, want); err != nil {
+		_ = t.Discard()
 		return nil, err
 	}
 	f, root, name := t.f, t.s.tmp, t.name
@@ -81,4 +88,20 @@ func (p *Passing) release() {
 	if last {
 		_ = p.remove()
 	}
+}
+
+// sameContent hashes the whole content of r and compares it with want.
+func sameContent(r *io.SectionReader, want Digest) error {
+	h := sha256.New()
+	if _, err := io.CopyBuffer(h, r, make([]byte, readBuf)); err != nil {
+		return fmt.Errorf("read temp file: %w", err)
+	}
+	got, err := DigestFromBytes(h.Sum(nil))
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return fmt.Errorf("%w: the temp file changed after the download, found %s", ErrDigest, got)
+	}
+	return nil
 }

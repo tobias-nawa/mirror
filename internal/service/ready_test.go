@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
@@ -200,7 +202,9 @@ func TestFullCacheServesWithoutStoring(t *testing.T) {
 	if full := activeOf(t, al)[codeStorageFull]; len(full) != 1 {
 		t.Errorf("storage-full within fullHold of the failed store: %+v", full)
 	}
-	e.core.fullAt.Store(e.core.now().Add(-fullHold).UnixNano())
+	e.core.full.mu.Lock()
+	e.core.full.failed = e.core.now().Add(-fullHold)
+	e.core.full.mu.Unlock()
 	e.publish("demo", ver{v: "1.3", published: old, files: []upFile{{name: "d.tar.gz", content: "later"}}})
 	status, body = e.get("file/demo@1.3/d.tar.gz", goodToken)
 	wantStatus(t, status, body, http.StatusOK, "")
@@ -231,5 +235,81 @@ func wantStored(t *testing.T, e *env, content string, want bool) {
 	}
 	if got := err == nil; got != want {
 		t.Errorf("blob of %q stored: %v, want %v", content, got, want)
+	}
+}
+
+// TestStorageFullOnce: a failed store within raiseEvery of the last raise raises nothing, and a store clears the
+// alert only fullHold after the last failed store.
+func TestStorageFullOnce(t *testing.T) {
+	e := newEnv(t, "pypi", nil)
+	al := withAlerts(t, e)
+	at := time.Now()
+	e.core.now = func() time.Time { return at }
+	ctx := context.Background()
+	e.core.storageFull(ctx, alerts.Subject{Setting: "cache.max_size", Limit: "4", Value: "9"})
+	e.core.storageFull(ctx, alerts.Subject{Setting: "storage.dir"})
+	if full := activeOf(t, al)[codeStorageFull]; len(full) != 1 || full[0].Subject.Setting != "cache.max_size" {
+		t.Fatalf("storage-full within raiseEvery: %+v", full)
+	}
+	at = at.Add(raiseEvery)
+	e.core.storageFull(ctx, alerts.Subject{Setting: "storage.dir"})
+	if full := activeOf(t, al)[codeStorageFull]; len(full) != 2 {
+		t.Fatalf("storage-full after raiseEvery: %+v", full)
+	}
+	at = at.Add(fullHold - time.Second)
+	e.core.storedAgain(ctx)
+	if full := activeOf(t, al)[codeStorageFull]; len(full) != 2 {
+		t.Errorf("storage-full within fullHold: %+v", full)
+	}
+	at = at.Add(time.Second)
+	e.core.storedAgain(ctx)
+	if full := activeOf(t, al)[codeStorageFull]; len(full) != 0 {
+		t.Errorf("storage-full after fullHold: %+v", full)
+	}
+}
+
+// TestKeepHoldsTheBlob: a stored blob cannot be removed until the outcome releases it, so a cleanup run between
+// Commit and the open of each waiting request does not fail them; a store that fails ends in storage-full.
+func TestKeepHoldsTheBlob(t *testing.T) {
+	e := newEnv(t, "pypi", nil)
+	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter, now: time.Now()}
+	ctx := context.Background()
+	tmp, err := e.blobs.CreateTemp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, n, err := tmp.Fill(strings.NewReader("held"), 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, stored := r.keep(ctx, tmp, d, n)
+	if out.fail != nil || !stored {
+		t.Fatalf("keep: %+v, %v", out.fail, stored)
+	}
+	if err := e.blobs.Remove(d); !errors.Is(err, blob.ErrInUse) {
+		t.Errorf("Remove of a held blob: %v", err)
+	}
+	f, err := out.open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.release()
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.blobs.Remove(d); err != nil {
+		t.Errorf("Remove after the release: %v", err)
+	}
+	if tmp, err = e.blobs.CreateTemp(); err != nil {
+		t.Fatal(err)
+	}
+	if d, n, err = tmp.Fill(strings.NewReader("lost"), 64); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.blobs.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if out, stored := r.keep(ctx, tmp, d, n); out.fail == nil || out.fail.code != codeStorageFull || stored {
+		t.Errorf("keep on a closed store: %+v, %v", out.fail, stored)
 	}
 }

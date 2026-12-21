@@ -25,8 +25,8 @@ var (
 	ErrPinned = errors.New("a pin covers the blob")
 	// ErrNoMirror means the settings in force have no mirror of the name.
 	ErrNoMirror = errors.New("no mirror of the config has this name")
-	// ErrBusy means a blob of the request is being sent; nothing changed, and the request can be sent again. The
-	// function of a Change gets it, so it can turn it into an answer of its own.
+	// ErrBusy means every blob of the request is being sent; nothing changed, and the request can be sent again.
+	// The function of a Change gets it for each such blob, so it can turn it into an answer of its own.
 	ErrBusy = errors.New("the blob is being sent")
 )
 
@@ -42,57 +42,89 @@ type Request struct {
 	Entry func(tx *store.Agreed, ev audit.Event) error
 }
 
+// Evicted is what an eviction on request did: the uses that ended, with the blobs without a use that went, and
+// the count of blobs left as they were because a File of them was open.
+type Evicted struct {
+	Ends []Eviction
+	Held int
+}
+
+// Bytes returns the bytes of the blobs whose uses ended.
+func (v Evicted) Bytes() int64 {
+	var n int64
+	for _, ev := range v.Ends {
+		n += ev.Size
+	}
+	return n
+}
+
 // Evict ends the uses that r names and removes each blob that no use is left of, with an audit log entry for each
-// ended use, in one transaction. A pin refuses the whole request, as a pin also keeps a blob from a cleanup run;
-// a mirror in keep does not, as the person asks for exactly this. It runs while no cleanup run and no flush of
-// serves runs.
-func (e *Evictor) Evict(ctx context.Context, r Request) ([]Eviction, error) {
+// ended use. Each blob is evicted in a transaction of its own, as in a cleanup run, so a blob that is being sent is
+// left as it was while the others go; when every blob is being sent, Evict returns ErrBusy and nothing changed. A
+// pin refuses the whole request, as a pin also keeps a blob from a cleanup run; a mirror in keep does not, as the
+// person asks for exactly this. It runs while no cleanup run and no flush of serves runs. On another error it
+// returns what was evicted before it.
+func (e *Evictor) Evict(ctx context.Context, r Request) (Evicted, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.o.Uses.writing.Lock()
 	defer e.o.Uses.writing.Unlock()
 	ends, err := e.requested(ctx, r)
 	if err != nil {
-		return nil, err
+		return Evicted{}, err
 	}
-	var removed []string
-	err = r.Change(func(tx *store.Agreed) error {
-		removed = removed[:0]
+	var out Evicted
+	for _, sum := range uniqueSums(ends) {
+		of := slices.DeleteFunc(slices.Clone(ends), func(ev Eviction) bool { return ev.SHA256 != sum })
+		err := e.evictRequested(ctx, r, sum, of)
+		switch {
+		case errors.Is(err, ErrBusy):
+			out.Held++
+		case err != nil:
+			return out, err
+		default:
+			out.Ends = append(out.Ends, of...)
+		}
+	}
+	if len(out.Ends) == 0 {
+		return out, ErrBusy
+	}
+	return out, nil
+}
+
+// evictRequested ends the uses of one blob that a request names, and removes the blob when no use is left, in one
+// transaction of r.Change.
+func (e *Evictor) evictRequested(ctx context.Context, r Request, sum string, ends []Eviction) error {
+	removed := false
+	err := r.Change(func(tx *store.Agreed) error {
 		c := tx.AuditLog().Cache()
 		for _, ev := range ends {
 			if err := endRequested(ctx, c, ev); err != nil {
 				return err
 			}
 		}
-		for _, sum := range uniqueSums(ends) {
-			dropped, err := c.DropBlob(ctx, sum)
-			if err != nil {
-				return err
-			}
-			if dropped {
-				removed = append(removed, sum)
-			}
+		var err error
+		if removed, err = c.DropBlob(ctx, sum); err != nil {
+			return err
 		}
 		for _, ev := range ends {
-			if err := r.Entry(tx, evictEvent(e.o.Now(), audit.Actor{}, audit.NoPort, ev,
-				slices.Contains(removed, ev.SHA256))); err != nil {
+			if err := r.Entry(tx, evictEvent(e.o.Now(), audit.Actor{}, audit.NoPort, ev, removed)); err != nil {
 				return err
 			}
 		}
-		for _, sum := range removed {
-			if err := e.removeFile(sum); err != nil {
-				return err
-			}
+		if removed {
+			return e.removeFile(sum)
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	for _, sum := range removed {
+	e.o.Uses.forgetEnds(ends)
+	if removed {
 		e.o.Uses.forget(sum)
 	}
-	return ends, nil
+	return nil
 }
 
 // endRequested ends the use of one eviction, or every use of its blob when it names no mirror.
@@ -174,24 +206,18 @@ func uniqueSums(ends []Eviction) []string {
 }
 
 // EvictPackage evicts the blobs of the package pkg, or of its version when version is not "", that r.Mirror uses:
-// the files with a hash record of the package type of the mirror (`mirror cache evict`). It returns the uses that
-// ended and the bytes of their blobs.
-func (e *Evictor) EvictPackage(ctx context.Context, pkg, version string, r Request) (int, int64, error) {
+// the files with a hash record of the package type of the mirror (`mirror cache evict`).
+func (e *Evictor) EvictPackage(ctx context.Context, pkg, version string, r Request) (Evicted, error) {
 	m := e.o.Settings().Mirrors[r.Mirror]
 	if m == nil {
-		return 0, 0, ErrNoMirror
+		return Evicted{}, ErrNoMirror
 	}
 	sums, err := e.o.Store.BlobsOfPackage(ctx, m.Type, pkg, version)
 	if err != nil {
-		return 0, 0, err
+		return Evicted{}, err
 	}
 	r.Sums = sums
-	ends, err := e.Evict(ctx, r)
-	var n int64
-	for _, ev := range ends {
-		n += ev.Size
-	}
-	return len(ends), n, err
+	return e.Evict(ctx, r)
 }
 
 // Refusal is the text for a person of an error of Evict or EvictPackage that refuses the request, and "" for any
@@ -205,7 +231,7 @@ func Refusal(err error) string {
 	case errors.Is(err, ErrPinned):
 		return err.Error() + "; remove the pin first"
 	case errors.Is(err, ErrBusy):
-		return "a file of it is being sent, and nothing changed; run the command again"
+		return "every file of it is being sent, and nothing changed; run the command again"
 	}
 	return ""
 }

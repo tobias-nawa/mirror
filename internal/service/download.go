@@ -32,11 +32,14 @@ type failure struct {
 type outcome struct {
 	digest blob.Digest
 	fail   *failure
-	// pass is set for a verified file that is served without being stored; flights.do opens a file of it for each
-	// request that waited, and closes it when the last one left.
-	pass *blob.Passing
-	// file is the open file of pass for one request.
-	file *blob.File
+	// open opens the verified file for one request that waited: the stored blob, or the temp file that is served
+	// without being stored. flights.do calls it for each request before the request stops waiting, and calls
+	// release when the last one left, so the file stays until each one opened it.
+	open    func(context.Context) (*blob.File, error)
+	release func()
+	// file and openErr are the result of open for one request.
+	file    *blob.File
+	openErr error
 }
 
 func fail(code, msg string) outcome { return outcome{fail: &failure{code: code, msg: msg}} }
@@ -89,31 +92,48 @@ func (r *request) download(ctx context.Context, vf *versionFacts, ff *fileFacts)
 	if out.fail != nil {
 		return out
 	}
-	var pass *blob.Passing
-	if r.room(ctx, d, n) {
-		if err := t.Commit(d); err != nil {
-			r.c.logger.Error("a verified file cannot be stored", "mirror", r.m.name, "error", logErr(err))
-			r.diskFull(ctx, err)
-			return fail(codeStorageFull, msgStorage)
-		}
-	} else if pass, err = t.Pass(d); err != nil {
-		r.c.logger.Error("a verified file cannot be served", "mirror", r.m.name, "error", logErr(err))
-		return fail(codeStorageFull, msgStorage)
+	out, stored := r.keep(ctx, t, d, n)
+	if out.fail != nil {
+		return out
 	}
 	if ff.record == nil {
-		if out := r.writeRecord(ctx, rec, vf, ff); out.fail != nil {
-			if pass != nil {
-				pass.Close()
-			}
-			return out
+		if fout := r.writeRecord(ctx, rec, vf, ff); fout.fail != nil {
+			out.release()
+			return fout
 		}
 	}
-	if pass != nil {
-		return outcome{digest: d, pass: pass}
+	if stored {
+		r.stored(ctx, d, n)
+		r.c.storedAgain(ctx)
 	}
-	r.stored(ctx, d, n)
-	r.c.storedAgain(ctx)
-	return outcome{digest: d}
+	return out
+}
+
+// keep stores the verified temp file t, or makes it a file served without being stored when the cache limits
+// cannot be met or the mirror is in off, and returns the outcome that opens it. A stored blob is held from before
+// Commit until release, so no cleanup run removes it before the requests that waited opened it. A store that
+// fails for lack of space serves the temp file that Commit left. stored reports a committed blob.
+func (r *request) keep(ctx context.Context, t *blob.Temp, d blob.Digest, n int64) (out outcome, stored bool) {
+	if r.room(ctx, d, n) {
+		release := r.c.blobs.Hold(d)
+		err := t.Commit(d)
+		if err == nil {
+			return outcome{digest: d, release: release,
+				open: func(ctx context.Context) (*blob.File, error) { return r.c.blobs.Open(ctx, d) }}, true
+		}
+		release()
+		r.c.logger.Error("a verified file cannot be stored", "mirror", r.m.name, "error", logErr(err))
+		r.diskFull(ctx, err)
+	}
+	pass, err := t.Pass(d)
+	if err != nil {
+		if !errors.Is(err, blob.ErrTempState) {
+			r.c.logger.Error("a verified file cannot be served", "mirror", r.m.name, "error", logErr(err))
+		}
+		return fail(codeStorageFull, msgStorage), false
+	}
+	return outcome{digest: d, release: pass.Close,
+		open: func(context.Context) (*blob.File, error) { return pass.Open() }}, false
 }
 
 // stored records the blob and its use by this mirror, after the hash record (step 8 of the write path). A failed

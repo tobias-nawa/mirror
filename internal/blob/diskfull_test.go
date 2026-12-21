@@ -22,3 +22,6 @@ func TestDiskFull(t *testing.T) {
 		t.Error("ENOSPC is a full disk")
 	}
 }
+
+// errFullDisk is the error of a write on a full disk on this system.
+var errFullDisk error = &fs.PathError{Op: "sync", Path: "x", Err: syscall.ENOSPC}

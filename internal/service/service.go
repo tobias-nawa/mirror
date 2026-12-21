@@ -108,9 +108,7 @@ type Core struct {
 	// uses records which mirror stores and serves which blob.
 	uses    *cache.Uses
 	evictor *cache.Evictor
-	// full is set while storage-full may be active, and fullAt holds the time of the last failed store.
-	full    atomic.Bool
-	fullAt  atomic.Int64
+	full    fullState
 	changes reportedTimes
 	closed  atomic.Bool
 }
@@ -154,7 +152,7 @@ func New(opts Options) (*Core, error) {
 	c.flights = newFlights(c.lim)
 	// Through c.now, so a test that sets the clock of the core sets that of the uses too.
 	c.uses = cache.New(c.st, func() time.Time { return c.now() })
-	c.full.Store(true)
+	c.full.active = true
 	c.evictor = cache.NewEvictor(cache.EvictorOptions{Store: c.st, Blobs: c.blobs, Log: c.log, Uses: c.uses,
 		Settings: func() *config.Settings { return c.state.Load().settings }, Now: func() time.Time { return c.now() }})
 	return c, nil

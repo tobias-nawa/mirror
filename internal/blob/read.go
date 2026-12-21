@@ -117,6 +117,11 @@ func (s *Store) Open(ctx context.Context, d Digest) (*File, error) {
 	return f, nil
 }
 
+// Hold keeps Remove from removing the blob d until the returned function runs, once, as an open File does. A
+// download takes it before Commit and gives it up when every request that waited opened the blob, so a cleanup run
+// in between cannot remove the blob they are about to serve.
+func (s *Store) Hold(d Digest) func() { return s.hold(d) }
+
 // hold counts one more open File of the blob d until the returned function runs, once.
 func (s *Store) hold(d Digest) func() {
 	s.holdMu.Lock()

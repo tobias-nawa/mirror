@@ -142,7 +142,8 @@ func (t *Temp) Reader() (*io.SectionReader, error) {
 // Commit gives a filled temp file its name under blobs/. want is the digest the caller verified against the hash
 // record and the upstream metadata; Commit refuses a zero or different value, so no file is stored that the caller
 // did not check. It syncs the file, renames it, and syncs the folder. If the blob exists already, the temp file is
-// removed. On any error the temp file is removed and nothing has the final name.
+// removed. On any error the temp file is removed and nothing has the final name, but for a sync that failed for
+// lack of space (DiskFull): that temp file stays filled, so the caller can serve it with Pass or Discard it.
 func (t *Temp) Commit(want Digest) error {
 	if t.closed || !t.filled {
 		return ErrTempState
@@ -151,8 +152,10 @@ func (t *Temp) Commit(want Digest) error {
 		_ = t.Discard()
 		return fmt.Errorf("%w: computed %s, caller verified %q", ErrDigest, t.digest, want.String())
 	}
-	if err := t.f.Sync(); err != nil {
-		_ = t.Discard()
+	if err := syncTemp(t.f); err != nil {
+		if !DiskFull(err) {
+			_ = t.Discard()
+		}
 		return fmt.Errorf("sync temp file: %w", err)
 	}
 	fi, err := t.f.Stat()
@@ -171,6 +174,9 @@ func (t *Temp) Commit(want Digest) error {
 	}
 	return nil
 }
+
+// syncTemp syncs a temp file before Commit names it; a test replaces it to fail like a full disk.
+var syncTemp = (*os.File).Sync
 
 // Discard closes and removes the temp file. It does nothing after Commit or an earlier Discard.
 func (t *Temp) Discard() error {

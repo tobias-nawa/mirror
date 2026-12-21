@@ -6,6 +6,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"strings"
 	"sync"
@@ -15,8 +18,10 @@ import (
 	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // alertNode is a node with a database, an audit log, and the alert state.
@@ -238,5 +243,47 @@ func TestShutdownLate(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("shutdown: %v, want %q", err, want)
 		}
+	}
+}
+
+// TestSweepsRunTheCleanup checks that the node starts the cleanup runs of the cache with its sweeps: the first run
+// removes a blob that no mirror uses.
+func TestSweepsRunTheCleanup(t *testing.T) {
+	n := openNode(t)
+	if err := n.openCore(startOptions{feed: notListed{}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	data := []byte("no use")
+	sum := sha256.Sum256(data)
+	want, err := blob.DigestFromBytes(sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _, err := n.blobs.Write(bytes.NewReader(data), blob.WriteOptions{MaxSize: 64, Expect: want})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = errors.Join(n.st.RecordStoredBlob(ctx, store.BlobServe{Mirror: "npmjs", SHA256: d.String(),
+		Size: int64(len(data)), At: time.Now()}), n.st.WriteAgreed(ctx, func(a *store.Agreed) error {
+		_, err := a.AuditLog().Cache().EndUse(ctx, "npmjs", d.String())
+		return err
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.startSweeps()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if unused, err := n.st.UnusedBlobs(ctx); err == nil && len(unused) == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := n.stopSweeps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.blobs.Open(ctx, d); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the blob without a use after the first cleanup run: %v", err)
 	}
 }

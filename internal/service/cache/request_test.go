@@ -31,14 +31,14 @@ func TestEvict(t *testing.T) {
 	shared := f.put("npm-main", "shared", 1)
 	f.put("npm-other", "shared", 1)
 	ends, err := f.ev.Evict(f.ctx, f.request("npm-other", shared))
-	if err != nil || len(ends) != 1 {
+	if err != nil || len(ends.Ends) != 1 {
 		t.Fatalf("Evict of one mirror: %v, %v", ends, err)
 	}
 	if file, row := f.present(shared); !file || !row {
 		t.Errorf("after the end of one use: file %v, row %v", file, row)
 	}
 	f.uses.Served("npm-main", shared, 6)
-	if ends, err = f.ev.Evict(f.ctx, f.request("", shared)); err != nil || len(ends) != 1 {
+	if ends, err = f.ev.Evict(f.ctx, f.request("", shared)); err != nil || len(ends.Ends) != 1 {
 		t.Fatalf("Evict: %v, %v", ends, err)
 	}
 	if file, row := f.present(shared); file || row {
@@ -65,7 +65,8 @@ func TestEvictABlobWithoutAUse(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if ends, err := f.ev.Evict(f.ctx, f.request("", lone)); err != nil || len(ends) != 1 || ends[0].Mirror != "" {
+	if ends, err := f.ev.Evict(f.ctx, f.request("", lone)); err != nil || len(ends.Ends) != 1 ||
+		ends.Ends[0].Mirror != "" {
 		t.Errorf("Evict of a blob without a use: %v, %v", ends, err)
 	}
 }
@@ -104,6 +105,58 @@ func TestEvictRefuses(t *testing.T) {
 		}
 	}
 	if got := f.entries(); len(got) != 0 {
+		t.Errorf("entries %v", got)
+	}
+}
+
+// TestEvictForgetsTheUse: a serve after the end of a use records the use again, also within Step of the last
+// serve, as the blob stays for another mirror.
+func TestEvictForgetsTheUse(t *testing.T) {
+	f := newEvictFixture(t)
+	shared := f.put("npm-main", "shared", 1)
+	f.put("npm-other", "shared", 1)
+	f.uses.Served("npm-other", shared, 6)
+	if _, err := f.uses.Flush(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ev.Evict(f.ctx, f.request("npm-other", shared)); err != nil {
+		t.Fatal(err)
+	}
+	f.uses.Served("npm-other", shared, 6)
+	if _, err := f.uses.Flush(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	uses, err := f.st.UsesOfBlobs(f.ctx, shared)
+	if err != nil || len(uses) != 2 {
+		t.Errorf("uses after a serve: %+v, %v", uses, err)
+	}
+}
+
+// TestEvictPartlyHeld: a blob of a package that is being sent stays as it was, with its row and its file, while
+// the other blob of the package goes; the result counts both.
+func TestEvictPartlyHeld(t *testing.T) {
+	f := newEvictFixture(t)
+	gone := f.put("npm-main", "version one", 1)
+	held := f.put("npm-main", "version two", 1)
+	f.record(gone, "left-pad", "1.0.0")
+	f.record(held, "left-pad", "2.0.0")
+	d, _ := blob.ParseDigest(held)
+	h, err := f.blobs.Open(f.ctx, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = h.Close() }()
+	got, err := f.ev.EvictPackage(f.ctx, "left-pad", "", f.request("npm-main"))
+	if err != nil || len(got.Ends) != 1 || got.Ends[0].SHA256 != gone || got.Held != 1 || got.Bytes() != 11 {
+		t.Fatalf("EvictPackage: %+v, %v", got, err)
+	}
+	if file, row := f.present(gone); file || row {
+		t.Errorf("evicted blob: file %v, row %v", file, row)
+	}
+	if file, row := f.present(held); !file || !row {
+		t.Errorf("held blob: file %v, row %v", file, row)
+	}
+	if got := f.entries(); len(got) != 1 {
 		t.Errorf("entries %v", got)
 	}
 }

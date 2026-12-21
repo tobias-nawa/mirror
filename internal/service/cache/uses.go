@@ -202,3 +202,15 @@ func (u *Uses) forget(sum string) {
 	maps.DeleteFunc(u.pending, func(k key, _ store.BlobServe) bool { return k.sum == sum })
 	maps.DeleteFunc(u.recorded, func(k key, _ time.Time) bool { return k.sum == sum })
 }
+
+// forgetEnds drops the serves that wait and the recorded serves of the uses that ended, so a serve of a blob that
+// another mirror keeps records the use again, and a serve from before the eviction does not.
+func (u *Uses) forgetEnds(ends []Eviction) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, ev := range ends {
+		k := key{ev.Mirror, ev.SHA256}
+		delete(u.pending, k)
+		delete(u.recorded, k)
+	}
+}

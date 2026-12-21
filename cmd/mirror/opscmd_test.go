@@ -363,13 +363,10 @@ func TestEndList(t *testing.T) {
 	}
 }
 
-// TestCacheEvict: the files of a package that a mirror uses go, with a cache.evict entry of the operator; the hash
-// record stays, and a second call finds nothing.
-func TestCacheEvict(t *testing.T) {
-	h := newHostTest(t)
+// putPackage stores data as the file of an npm version that the mirror npmjs uses, with its hash record.
+func putPackage(t *testing.T, n *node, version string, data []byte) (blob.Digest, store.HashRecord) {
+	t.Helper()
 	ctx := context.Background()
-	n := h.r.n
-	data := []byte("left-pad 1.0.0")
 	sum := sha256.Sum256(data)
 	want, err := blob.DigestFromBytes(sum[:])
 	if err != nil {
@@ -379,8 +376,8 @@ func TestCacheEvict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := store.HashRecord{HashKey: store.HashKey{Type: "npm", Package: "left-pad", Version: "1.0.0",
-		File: "left-pad-1.0.0.tgz"}, SHA256: sum, Size: int64(len(data)), FirstSeen: time.Now(),
+	rec := store.HashRecord{HashKey: store.HashKey{Type: "npm", Package: "left-pad", Version: version,
+		File: "left-pad-" + version + ".tgz"}, SHA256: sum, Size: int64(len(data)), FirstSeen: time.Now(),
 		Source: store.FromUpstream}
 	err = errors.Join(n.st.WriteAgreed(ctx, func(a *store.Agreed) error { return a.PutHashRecord(ctx, rec) }),
 		n.st.RecordStoredBlob(ctx, store.BlobServe{Mirror: "npmjs", SHA256: d.String(), Size: int64(len(data)),
@@ -388,10 +385,28 @@ func TestCacheEvict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, _ := h.run(exitOK, "cache", "evict", "npmjs", "left-pad", "1.0.0"); out != "evicted 1 uses, 14B\n" {
+	return d, rec
+}
+
+// TestCacheEvict: the files of a package that a mirror uses go, with a cache.evict entry of the operator; a file
+// that is being sent stays and is counted, the hash record stays, and a second call finds nothing.
+func TestCacheEvict(t *testing.T) {
+	h := newHostTest(t)
+	ctx := context.Background()
+	n := h.r.n
+	_, rec := putPackage(t, n, "1.0.0", []byte("left-pad 1.0.0"))
+	held, _ := putPackage(t, n, "2.0.0", []byte("left-pad 2.0.0"))
+	f, err := n.blobs.Open(ctx, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if out, _ := h.run(exitOK, "cache", "evict", "npmjs", "left-pad"); out != "evicted 1 uses, 14B; 1 files were "+
+		"being sent and stay, run the command again\n" {
 		t.Errorf("evict: %q", out)
 	}
-	if _, errOut := h.run(exitFail, "cache", "evict", "npmjs", "left-pad"); !strings.Contains(errOut, "no file") {
+	if _, errOut := h.run(exitFail, "cache", "evict", "npmjs", "left-pad", "1.0.0"); !strings.Contains(errOut,
+		"no file") {
 		t.Errorf("second evict: %q", errOut)
 	}
 	if _, errOut := h.run(exitFail, "cache", "evict", "gone", "left-pad"); !strings.Contains(errOut, "no mirror") {

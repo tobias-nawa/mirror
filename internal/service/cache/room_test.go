@@ -6,6 +6,7 @@ package cache
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
@@ -87,5 +88,55 @@ func TestReserve(t *testing.T) {
 	l.reserve(need{Mirror: "b", Bytes: 0})
 	if l.MaxSize != 80 || l.MinFree != 30 || l.Mirrors["a"].MaxSize != 1 || l.Mirrors["b"].MaxSize != 0 {
 		t.Errorf("limits %+v", l)
+	}
+}
+
+// TestRoomTooLarge: a blob larger than a cache.max_size, or than the room the whole plan would make, evicts
+// nothing, and a store of the same mirror within roomRetry starts no cleanup run.
+func TestRoomTooLarge(t *testing.T) {
+	f := newEvictFixture(t)
+	a := f.put("npm-main", "first old blob", 5)
+	b := f.put("npm-main", "second old blob", 4)
+	tests := []struct {
+		name   string
+		global int64
+		mirror int64
+		free   int64
+		n      int64
+	}{
+		{"global max_size", 20, 0, 900, 21},
+		{"mirror max_size", 1000, 12, 900, 13},
+		{"free disk", 1000, 0, 150, 80},
+	}
+	for _, tt := range tests {
+		f.s.Cache.MaxSize = sizePtr(tt.global)
+		f.s.Mirrors["npm-main"].Cache.MaxSize = sizePtr(tt.mirror)
+		f.vol.volume.Free = tt.free
+		if ok, full, err := f.ev.Room(f.ctx, "npm-main", "new", tt.n); ok || full == nil || err != nil {
+			t.Errorf("%s: %v, %+v, %v", tt.name, ok, full, err)
+		}
+		if fileA, _ := f.present(a); !fileA {
+			t.Fatalf("%s: a blob was evicted", tt.name)
+		}
+		if fileB, _ := f.present(b); !fileB {
+			t.Fatalf("%s: a blob was evicted", tt.name)
+		}
+	}
+	// A run could make the room now, but a store of 80 bytes or more skips it until roomRetry passed. The volume
+	// of the test does not change, so the limit still holds after the run.
+	f.vol.volume.Free = 165
+	if _, _, err := f.ev.Room(f.ctx, "npm-main", "new", 80); err != nil {
+		t.Fatal(err)
+	}
+	if file, _ := f.present(a); !file {
+		t.Error("a store within roomRetry ran a cleanup run")
+	}
+	now := planNow.Add(roomRetry)
+	f.ev.o.Now = func() time.Time { return now }
+	if _, _, err := f.ev.Room(f.ctx, "npm-main", "new", 80); err != nil {
+		t.Fatal(err)
+	}
+	if file, _ := f.present(a); file {
+		t.Error("the cleanup run after roomRetry left the oldest blob")
 	}
 }

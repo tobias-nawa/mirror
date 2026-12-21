@@ -45,10 +45,14 @@ type EvictorOptions struct {
 type Evictor struct {
 	o  EvictorOptions
 	mu sync.Mutex
+
+	roomMu sync.Mutex
+	// noRoom holds per mirror the last store that a cleanup run could not make room for.
+	noRoom map[string]noRoom
 }
 
 // NewEvictor returns an Evictor.
-func NewEvictor(o EvictorOptions) *Evictor { return &Evictor{o: o} }
+func NewEvictor(o EvictorOptions) *Evictor { return &Evictor{o: o, noRoom: map[string]noRoom{}} }
 
 // Result is what one cleanup run did.
 type Result struct {
@@ -78,9 +82,12 @@ func (e *Evictor) run(ctx context.Context, n need) (Result, error) {
 	if _, err := e.o.Uses.flush(ctx); err != nil {
 		return res, err
 	}
-	plan, err := e.plan(ctx, n)
+	plan, l, err := e.plan(ctx, n)
 	if err != nil {
 		return res, err
+	}
+	if n.Bytes > 0 && !plan.reaches(l, n.Mirror) {
+		return res, errNoRoom
 	}
 	bySum := map[string][]Eviction{}
 	for _, ev := range plan.Ends {
@@ -93,29 +100,30 @@ func (e *Evictor) run(ctx context.Context, n need) (Result, error) {
 	return res, errors.Join(errs...)
 }
 
-// plan reads the uses, the volume, and the limits, and makes the plan of the run.
-func (e *Evictor) plan(ctx context.Context, n need) (Plan, error) {
+// plan reads the uses, the volume, and the limits, and makes the plan of the run. It returns the limits the plan
+// was made for, which leave the room n needs.
+func (e *Evictor) plan(ctx context.Context, n need) (Plan, Limits, error) {
 	s := e.o.Settings()
 	vol, err := e.o.Blobs.Volume()
 	if err != nil {
-		return Plan{}, fmt.Errorf("read the free disk of the storage folder: %w", err)
+		return Plan{}, Limits{}, fmt.Errorf("read the free disk of the storage folder: %w", err)
 	}
 	uses, err := e.o.Store.UsesOfBlobs(ctx)
 	if err != nil {
-		return Plan{}, err
+		return Plan{}, Limits{}, err
 	}
 	unused, err := e.o.Store.UnusedBlobs(ctx)
 	if err != nil {
-		return Plan{}, err
+		return Plan{}, Limits{}, err
 	}
 	pinned, err := FilePins(ctx, e.o.Store, s)
 	if err != nil {
-		return Plan{}, err
+		return Plan{}, Limits{}, err
 	}
 	l := LimitsOf(s)
 	l.Free, l.Pinned, l.Now, l.MinFree = vol.Free, pinned, e.o.Now(), minFree(s, vol)
 	l.reserve(n)
-	return MakePlan(uses, unused, l), nil
+	return MakePlan(uses, unused, l), l, nil
 }
 
 // LimitsOf returns the limits of s, without the volume, the file pins, and the time.
@@ -215,6 +223,7 @@ func (e *Evictor) apply(ctx context.Context, sum string, ends []Eviction, drop b
 		return fmt.Errorf("evict the blob %s: %w", sum, err)
 	}
 	res.Ended += len(ends)
+	e.o.Uses.forgetEnds(ends)
 	if removed {
 		e.o.Uses.forget(sum)
 		res.Removed++
@@ -253,18 +262,19 @@ func evictEvent(at time.Time, actor audit.Actor, port audit.Port, ev Eviction, r
 			{Name: "reason", Value: ev.Reason}, {Name: "file", Value: file}}}
 }
 
-// Loop runs a cleanup run every interval until ctx ends. onErr gets each failed run.
+// Loop runs a cleanup run at once and then every interval until ctx ends, so a node that was stopped for a while
+// keeps its limits from the start. onErr gets each failed run.
 func (e *Evictor) Loop(ctx context.Context, interval time.Duration, onErr func(error)) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
+		if _, err := e.Run(ctx); err != nil {
+			onErr(err)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if _, err := e.Run(ctx); err != nil {
-				onErr(err)
-			}
 		}
 	}
 }
