@@ -128,7 +128,9 @@ main_ruleset() {
                 required_review_thread_resolution: true,
                 allowed_merge_methods: ["squash"]}},
             {type: "required_status_checks", parameters: {
-                strict_required_status_checks_policy: true,
+                # Not strict: an up-to-date rule sends every open pull request back into CI after each merge; the push
+                # run on main checks the merged combination instead (docs/contribute/github.md)
+                strict_required_status_checks_policy: false,
                 required_status_checks: $checks}},
             {type: "code_scanning", parameters: {code_scanning_tools: [
                 {tool: "CodeQL", alerts_threshold: "errors", security_alerts_threshold: "high_or_higher"}]}}
