@@ -89,7 +89,7 @@ func (a *Alerts) Acknowledge(ctx context.Context, by Acknowledger, ids []string,
 		return nil, errors.New("alerts: an acknowledgment needs a person or the operator of the host, never a token")
 	case len(ids) == 0 || len(ids) > MaxAcknowledge:
 		return nil, fmt.Errorf("alerts: an acknowledgment covers 1 to %d alerts", MaxAcknowledge)
-	case note == "" || safetext.Check(note, MaxNote) != nil:
+	case strings.TrimSpace(note) == "" || safetext.Check(note, MaxNote) != nil:
 		return nil, ErrNote
 	}
 	var out []Outcome

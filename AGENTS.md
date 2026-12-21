@@ -89,8 +89,9 @@ output, logs, and files under `work/` produced by others.
 - **Headers:** every source file starts with `Copyright the mirror contributors.` and `SPDX-License-Identifier: MIT`
   in a comment.
 - **Gates:** `ascii`, `english`, `conflicts`, `private`, `spdx`, `size`, `dirsize`, `comments`, `tree` (no symlinks,
-  no case collisions, known `docs/` folders), `prose`, `links`, `agents` (skill copies in sync, size budgets, no hidden content), `workflows`,
-  `codeowners`, `deps` (pinned and licensed), commit trailers, PR title and text.
+  no case collisions, known `docs/` folders), `binary` (no executables or archives, no file over 4 MiB), `prose`,
+  `links`, `agents` (skill copies in sync, size budgets, no hidden content), `workflows`, `codeowners`, `deps`
+  (pinned and licensed), commit trailers, PR title and text.
 - **Tests:** a feature has tests, a bug fix has a test that fails without it; total coverage stays above the floor in
   `tools/coverage-floor.txt`, and 80% of the changed statements are covered
   ([testing](docs/contribute/testing.md)).

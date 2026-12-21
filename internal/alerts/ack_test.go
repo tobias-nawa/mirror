@@ -127,7 +127,7 @@ func TestAcknowledgeRules(t *testing.T) {
 		ids  []string
 		note string
 	}{
-		{nil, "n"}, {[]string{"x"}, ""}, {[]string{"x"}, strings.Repeat("n", MaxNote+1)},
+		{nil, "n"}, {[]string{"x"}, ""}, {[]string{"x"}, "   "}, {[]string{"x"}, strings.Repeat("n", MaxNote+1)},
 		{[]string{"x"}, "a\nb"}, {[]string{"x"}, "see mirror_api_0123456789"},
 		{make([]string, MaxAcknowledge+1), "n"},
 	} {

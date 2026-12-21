@@ -4,7 +4,8 @@ How the people who run the machine operate mirror on that machine: the commands,
 through which both reach the running mirror.
 
 Planned design: today `mirror serve`, `mirror config` with `reload`, `mirror version`, `mirror status`,
-`mirror token`, and the local socket exist; the other commands and the terminal UI do not. The terms are defined in
+`mirror token`, `mirror audit export`, `mirror session`, `mirror alert`, `mirror cache show`, `mirror blocked list`, and the local socket
+exist; the other commands and the terminal UI do not. The terms are defined in
 `docs/concepts/01-overview.md`. Screens are in `docs/screens/` (see [Screens](#screens)).
 
 ## Who does what
@@ -341,6 +342,7 @@ rights of the person who runs it; a file that only the service user can read nee
 | `mirror backup list` | the backups with name, time, size, and reason | no: with the running mirror it asks the socket, without it reads the folder of the database | 0, 1 | one line per backup | yes |
 | `mirror backup restore <name>` | replaces the database with a backup, with mirror stopped; see [Restore](#restore) | no: refuses while mirror runs | 0, 1, 2 | what it replaced and where it kept the old file | no |
 | `mirror certs show` | the CA certificate and the server certificates of every port: mode, names, end of validity | yes | 0, 1, 4, 5 | one line per certificate | yes |
+| `mirror certs new-ca [--yes]` | creates a new CA for the `tls.names` of the config file, deletes the old CA key, and keeps the old CA certificates in a folder `old-<time>` in `tls.ca_dir`; asks first, because every client must trust the new CA certificate; once a client trusts it, remove the old `ca.crt` from that client ([decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md)) | no: refuses while a mirror holds the lock on `tls.ca_dir`, which a running mirror does from start to stop | 0, 1, 2 | the path and the fingerprint of the new CA certificate, the folder of the old certificates, the step to remove the old `ca.crt` from clients | no |
 | `mirror certs renew` | issues a new server certificate from the CA now, for the ports in the mode `mirror-ca`; clients keep the CA certificate | yes | 0, 1, 5 | the new end of validity | no |
 | `mirror update check [--now]` | the result of the last check for a new version; `--now` asks the running mirror to check at once ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | yes | 0, 1, 4, 5 | running version, newest version, its release date, the end of its cooldown | yes |
 | `mirror update` | installs a new version (issue #105) | no | issue #105 | issue #105 | issue #105 |
@@ -355,7 +357,7 @@ something write an audit log entry.
 
 | Command | Does |
 |---|---|
-| `mirror blocked list [--mirror <name>]` | the blocked versions with their reason codes (`docs/concepts/04-policy-model.md`) |
+| `mirror blocked list [--since <time>] [--mirror <name>] [--package <name>]` | the latest recorded block of each version from the audit log, the newest first, with its reason code (`docs/concepts/04-policy-model.md`) and time. It shows what requests were answered, not a fresh decision: a version blocked by its cooldown then may pass now. `--since` defaults to 7 days and goes back at most 90; the repeats of a version count once; at most 10,000 versions |
 | `mirror cache show [--mirror <name>]` | the use of the cache per mirror against its limits (`docs/concepts/09-storage-and-cache.md`) |
 | `mirror cache evict <mirror> <package> [<version>]` | evicts the blobs of a package or a version; the hash records stay |
 | `mirror alert list`, `mirror alert ack <id>... --note <text>` | the active alerts; acknowledges alerts of events with a note ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md), [alerts](12-alerts-and-metrics.md#how-an-alert-ends)) |

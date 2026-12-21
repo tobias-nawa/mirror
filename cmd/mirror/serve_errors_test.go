@@ -116,7 +116,7 @@ func TestServeTLSModes(t *testing.T) {
 	tests := []struct {
 		name, port, want string
 	}{
-		{"certificate", "tls = \"certificate\"\ntls_cert_file = \"" + ca + "/ca.crt\"\ntls_key_file = \"" + ca +
+		{"certificate", "tls = \"certificate\"\ntls_cert_file = \"" + ca + "/ca-issuer.crt\"\ntls_key_file = \"" + ca +
 			"/ca.key\"\n", "tls=certificate"},
 		{"proxy", "tls = \"proxy\"\ntrusted_proxies = [\"192.0.2.5\"]\n", "tls=proxy"},
 		{"off", "tls = \"off\"\n", "port serves plain HTTP"},
