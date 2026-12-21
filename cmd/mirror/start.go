@@ -81,6 +81,11 @@ type node struct {
 	// tlsPorts holds the certificate sources of the ports in force, for the metrics, which read it while a reload
 	// replaces it.
 	tlsPorts atomic.Pointer[certSources]
+	// gauges are the numbers of the metrics from the last read of the database; gaugeMu lets one read at a time
+	// store them, and gaugeKick asks the sweep for a read now.
+	gauges    atomic.Pointer[gauges]
+	gaugeMu   sync.Mutex
+	gaugeKick chan struct{}
 	// contents are the contents of the files that the settings in force name, to show a renewed certificate.
 	contents map[string]config.Content
 	running  bool
@@ -108,7 +113,7 @@ func start(path string, stderr io.Writer, opts startOptions) (*node, error) {
 	}
 	logs := newLogSwitch(newLogger(stderr, s.Log).Handler())
 	n := &node{live: config.NewLive(s), log: slog.New(logs), logs: logs, stderr: stderr, started: time.Now(),
-		health: newUpstreamHealth(time.Now)}
+		health: newUpstreamHealth(time.Now), gaugeKick: make(chan struct{}, 1)}
 	if path == "" {
 		n.log.Info("no config file, using the built-in defaults")
 	} else if n.path, err = filepath.Abs(path); err != nil {
@@ -192,6 +197,12 @@ func (n *node) open(opts startOptions) error {
 	if !opts.noLocal {
 		if err := n.openLocal(opts.localCalls); err != nil {
 			return err
+		}
+	}
+	if n.settings().Metrics.Enabled {
+		// The first scrape gets numbers; a failed read leaves the scrapes at 503 until the sweep reads them.
+		if err := n.refreshGauges(context.Background(), time.Now()); err != nil {
+			n.log.Error("the numbers of the metrics were not read", "error", err)
 		}
 	}
 	if err := n.openPorts(opts.anyPort); err != nil {

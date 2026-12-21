@@ -50,6 +50,8 @@ type pendingPort struct {
 	p       *port
 	pending *server.Pending
 	fresh   bool
+	// cfg is the config the port takes with the reload.
+	cfg server.Config
 }
 
 // prepareReload builds every part of next that can fail and changes nothing: the accounts, the API, the upstream
@@ -177,14 +179,14 @@ func (r *reload) open() error {
 func (r *reload) prepare(p *port, spec portSpec, cfg server.Config) (pendingPort, error) {
 	if p != nil {
 		pending, err := p.srv.Prepare(cfg)
-		return pendingPort{p: p, pending: pending}, err
+		return pendingPort{p: p, pending: pending, cfg: cfg}, err
 	}
 	srv, err := server.New(cfg, spec.handler, r.n.core.Ready, r.n.log)
 	if err != nil {
 		return pendingPort{}, err
 	}
 	pending, err := srv.PrepareStart()
-	return pendingPort{p: &port{name: spec.name, srv: srv}, pending: pending, fresh: true}, err
+	return pendingPort{p: &port{name: spec.name, srv: srv}, pending: pending, fresh: true, cfg: cfg}, err
 }
 
 // abort closes the listeners that open opened.
@@ -214,23 +216,29 @@ func (r *reload) commit(ctx context.Context) {
 	n.certs = r.issuer
 	n.user.set(portHandler(r.next.User.API, n.userAPI, r.userUI))
 	n.admin.set(portHandler(r.next.Admin.API, n.adminAPI, r.adminUI))
-	sources := certSources{}
-	for _, rp := range r.ports {
-		sources.add(rp.spec.name, rp.cfg)
-	}
-	n.tlsPorts.Store(&sources)
 	servers := make([]*port, 0, len(r.pending))
+	// The certificate sources follow the servers in force: a port that did not take the reload keeps its source.
+	old, sources := n.tlsPorts.Load(), certSources{}
 	for _, pp := range r.pending {
 		if err := pp.pending.Commit(); err != nil {
 			n.log.Error("a port did not take the reload", "port", pp.p.name, "error", err)
 			if pp.fresh {
 				continue
 			}
+			if old != nil && (*old)[pp.p.name] != nil {
+				sources[pp.p.name] = (*old)[pp.p.name]
+			}
+		} else {
+			sources.add(pp.p.name, pp.cfg, r.issuer)
 		}
 		servers = append(servers, pp.p)
 		n.log.Info("port listens", "port", pp.p.name, "addresses", fmt.Sprint(pp.p.srv.Addrs()))
 	}
 	n.servers = servers
+	n.tlsPorts.Store(&sources)
+	if r.next.Metrics.Enabled {
+		n.kickGauges()
+	}
 	for _, p := range r.closing {
 		n.closePort(p)
 	}

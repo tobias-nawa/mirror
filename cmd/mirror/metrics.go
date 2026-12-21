@@ -74,20 +74,110 @@ func refusalOf(err error) *metrics.Refusal {
 	return &metrics.Refusal{Status: p.Status(), RetryAfter: p.RetryAfter, Message: p.Detail}
 }
 
-// collectMetrics returns the families of one scrape: first those that read the database, which can fail, then
-// those that the node holds.
-func (n *node) collectMetrics(ctx context.Context) ([]metrics.Family, error) {
-	s := n.settings()
-	var out []metrics.Family
-	for _, read := range []func(context.Context, *config.Settings) ([]metrics.Family, error){
-		n.storageFamilies, n.tokenFamilies, n.alertFamilies,
-	} {
-		fams, err := read(ctx, s)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, fams...)
+// Timing of the numbers that come from the database (docs/concepts/12-alerts-and-metrics.md, "The metrics port":
+// a scrape starts no work of its own). A sweep reads them every gaugeInterval, the use of the cache, which reads
+// every blob, every cacheInterval; a scrape takes the last read. Numbers older than gaugeStale are not served: a
+// scrape then answers 503, so a broken sweep shows as a failed scrape and not as numbers that stopped changing.
+const (
+	gaugeInterval = 15 * time.Second
+	cacheInterval = 5 * time.Minute
+	gaugeStale    = 4 * gaugeInterval
+)
+
+// errStale refuses a scrape without current numbers from the database.
+var errStale = errors.New("the numbers from the database are older than a minute")
+
+// gauges are the numbers of one read of the database for the metrics.
+type gauges struct {
+	at       time.Time
+	alerts   alerts.Counts
+	expiring int
+	// cacheAt is the time of the read of the use of the cache, which the reads in between keep.
+	// TODO(#30): count the blobs where the package request stores them and the eviction drops them.
+	cacheAt            time.Time
+	cacheBlobs, cached int64
+	// database is the size of the database file, or -1 when it cannot be read.
+	database int64
+}
+
+// refreshGauges reads the numbers of the metrics from the database at now. One read at a time: the last read to
+// start is the last one stored.
+func (n *node) refreshGauges(ctx context.Context, now time.Time) error {
+	n.gaugeMu.Lock()
+	defer n.gaugeMu.Unlock()
+	prev := n.gauges.Load()
+	g := &gauges{at: now, database: -1}
+	var err error
+	if g.alerts, err = n.alerts.Counts(ctx); err != nil {
+		return err
 	}
+	if g.expiring, err = n.st.CountExpiring(ctx, now, now.Add(expiringWithin)); err != nil {
+		return err
+	}
+	if prev != nil && now.Sub(prev.cacheAt) < cacheInterval {
+		g.cacheAt, g.cacheBlobs, g.cached = prev.cacheAt, prev.cacheBlobs, prev.cached
+	} else {
+		if g.cacheBlobs, g.cached, err = n.st.CacheTotal(ctx); err != nil {
+			return err
+		}
+		g.cacheAt = now
+	}
+	if fi, err := os.Stat(n.paths.database); err == nil {
+		g.database = fi.Size()
+	}
+	n.gauges.Store(g)
+	return nil
+}
+
+// sweepGauges is one turn of the sweep of the metrics: it writes the refusals of locked clients that no audit entry
+// carries, and reads the numbers while the metrics port is on.
+func (n *node) sweepGauges(ctx context.Context) {
+	if n.api != nil {
+		n.api.SweepRefused(ctx)
+	}
+	if !n.settings().Metrics.Enabled || n.alerts == nil {
+		n.gauges.Store(nil)
+		return
+	}
+	if err := n.refreshGauges(ctx, time.Now()); err != nil {
+		// The error comes from the database, never from a request.
+		n.log.Error("the numbers of the metrics were not read", "error", err)
+	}
+}
+
+// runGauges runs sweepGauges at once, every gaugeInterval, and when a reload turns the metrics port on, until ctx
+// ends.
+func (n *node) runGauges(ctx context.Context) {
+	t := time.NewTicker(gaugeInterval)
+	defer t.Stop()
+	for {
+		n.sweepGauges(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-n.gaugeKick:
+		}
+	}
+}
+
+// kickGauges has the sweep read the numbers now, without waiting.
+func (n *node) kickGauges() {
+	select {
+	case n.gaugeKick <- struct{}{}:
+	default:
+	}
+}
+
+// collectMetrics returns the families of one scrape from the values that the node holds.
+func (n *node) collectMetrics(context.Context) ([]metrics.Family, error) {
+	g := n.gauges.Load()
+	if g == nil || time.Since(g.at) > gaugeStale {
+		return nil, errStale
+	}
+	s := n.settings()
+	out := append(n.storageFamilies(g, s), n.alertFamilies(g)...)
+	out = append(out, gauge("mirror_tokens_expiring", "", float64(g.expiring)))
 	out = append(out, n.processFamilies()...)
 	out = append(out, n.certificateFamilies()...)
 	out = append(out, n.feedFamilies(s)...)
@@ -133,25 +223,22 @@ func (n *node) processFamilies() []metrics.Family {
 			Value: 1}}},
 		gauge("mirror_start_timestamp_seconds", "seconds", seconds(n.started)),
 		gauge("mirror_runtime_memory_bytes", "bytes", held),
-		gauge("mirror_ready", "", boolValue(n.core.Ready())),
+		// A node without a core, which only a test builds, is not ready.
+		gauge("mirror_ready", "", boolValue(n.core != nil && n.core.Ready())),
 	}
 }
 
 // storageFamilies are the use of the cache and the size of the database file.
-func (n *node) storageFamilies(ctx context.Context, s *config.Settings) ([]metrics.Family, error) {
-	use, err := n.st.CacheUse(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := []metrics.Family{gauge("mirror_cache_size_bytes", "bytes", float64(use.Bytes)),
-		gauge("mirror_cache_blobs", "", float64(use.Blobs))}
+func (n *node) storageFamilies(g *gauges, s *config.Settings) []metrics.Family {
+	out := []metrics.Family{gauge("mirror_cache_size_bytes", "bytes", float64(g.cached)),
+		gauge("mirror_cache_blobs", "", float64(g.cacheBlobs))}
 	if limit := sizeOf(s.Cache.MaxSize); limit > 0 {
 		out = append(out, gauge("mirror_cache_limit_bytes", "bytes", float64(limit)))
 	}
-	if fi, err := os.Stat(n.paths.database); err == nil {
-		out = append(out, gauge("mirror_database_size_bytes", "bytes", float64(fi.Size())))
+	if g.database >= 0 {
+		out = append(out, gauge("mirror_database_size_bytes", "bytes", float64(g.database)))
 	}
-	return out, nil
+	return out
 }
 
 // feedFamilies are feed.max_age and the time of the last complete update of each package type.
@@ -195,10 +282,8 @@ func (n *node) certificateFamilies() []metrics.Family {
 	}
 	if sources := n.tlsPorts.Load(); sources != nil {
 		for _, name := range []string{"repository", "user", "admin", "metrics"} {
-			if get, ok := (*sources)[name]; ok {
-				if c, err := get(&tls.ClientHelloInfo{}); err == nil && c != nil {
-					add(name, leafEnd(c))
-				}
+			if end, ok := (*sources)[name]; ok {
+				add(name, end())
 			}
 		}
 	}
@@ -225,52 +310,27 @@ func leafEnd(c *tls.Certificate) time.Time {
 // expiringWithin is the time before its end from which a machine token counts as expiring (token-expiring).
 const expiringWithin = 14 * 24 * time.Hour
 
-// tokenFamilies count the machine tokens in force that end within 14 days.
-func (n *node) tokenFamilies(ctx context.Context, _ *config.Settings) ([]metrics.Family, error) {
-	tokens, err := n.st.Tokens(ctx)
-	if err != nil {
-		return nil, err
-	}
-	now := time.Now()
-	var count int
-	for _, t := range tokens {
-		if t.OwnerID == 0 && t.RevokedAt.IsZero() && t.ReplacedBy == "" && t.ExpiresAt.After(now) &&
-			t.ExpiresAt.Sub(now) <= expiringWithin {
-			count++
-		}
-	}
-	return []metrics.Family{gauge("mirror_tokens_expiring", "", float64(count))}, nil
-}
-
 // alertFamilies are the active alerts of each kind, always one series per kind, and the state of each check of the
 // status endpoint as a stateset.
-func (n *node) alertFamilies(ctx context.Context, _ *config.Settings) ([]metrics.Family, error) {
-	counts, err := n.alerts.KindCounts(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (n *node) alertFamilies(g *gauges) []metrics.Family {
 	active := metrics.Family{Name: "mirror_alerts", Type: metrics.Gauge}
-	for _, c := range counts {
+	for _, c := range g.alerts.Kinds {
 		active.Samples = append(active.Samples, metrics.Sample{Labels: []metrics.Label{{Name: "kind", Value: c.Kind},
 			{Name: "severity", Value: string(c.Severity)}, {Name: "scope", Value: string(c.Scope)}},
 			Value: float64(c.Count)})
 	}
-	states, err := n.alerts.CheckStates(ctx)
-	if err != nil {
-		return nil, err
-	}
 	check := metrics.Family{Name: "mirror_check", Type: metrics.StateSet}
 	for _, name := range alerts.Checks {
 		state := "off"
-		if st := states[name]; st.Count > 0 {
-			state = string(st.Severity)
+		if sev, ok := g.alerts.Checks[name]; ok {
+			state = string(sev)
 		}
 		for _, v := range checkValues {
 			check.Samples = append(check.Samples, metrics.Sample{Labels: []metrics.Label{{Name: "check", Value: name},
 				{Name: "mirror_check", Value: v}}, Value: boolValue(v == state)})
 		}
 	}
-	return []metrics.Family{active, check}, nil
+	return []metrics.Family{active, check}
 }
 
 // checkValues are the states of a check. A check without an active alert reports off, as the status endpoint does:

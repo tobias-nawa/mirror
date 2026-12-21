@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/metrics"
+	"github.com/tobias-nawa/mirror/internal/server"
 	"github.com/tobias-nawa/mirror/internal/service"
 )
 
@@ -59,6 +61,19 @@ func (r *running) scrape(url, token, encoding string) (*http.Response, []byte) {
 	return resp, b
 }
 
+// waitGauges waits until the sweep, which a reload that turns the port on starts at once, has read the numbers, and
+// checks that the metrics port has a certificate source.
+func (r *running) waitGauges() {
+	r.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for r.n.gauges.Load() == nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if sources := r.n.tlsPorts.Load(); sources == nil || (*sources)["metrics"] == nil {
+		r.t.Error("no certificate source of the metrics port after the reload")
+	}
+}
+
 // sampleLine is a sample of the families that mirror writes: a name, labels from the fixed charset, and a number.
 var sampleLine = regexp.MustCompile(`^mirror_[a-z0-9_]+(\{[a-z_]+="[A-Za-z0-9._+-]+"(,[a-z_]+="[A-Za-z0-9._+-]+")*\})? ` +
 	`-?[0-9.e+]+$`)
@@ -70,6 +85,7 @@ func TestMetricsPortReload(t *testing.T) {
 	}
 	write("\n[metrics]\nenabled = true\n")
 	mustReload(t, path)
+	r.waitGauges()
 	url := r.url("metrics", "/metrics")
 	token := r.metricsToken(auth.MetricsRead)
 
@@ -99,6 +115,9 @@ func TestMetricsPortReload(t *testing.T) {
 	mustReload(t, path, "--yes")
 	if r.portOpen("metrics") {
 		t.Error("the metrics port is open after the reload turned it off")
+	}
+	if sources := r.n.tlsPorts.Load(); (*sources)["metrics"] != nil || (*sources)["repository"] == nil {
+		t.Errorf("certificate sources after the reload turned the port off: %v", *sources)
 	}
 }
 
@@ -164,6 +183,9 @@ func TestMetricsPortAtStart(t *testing.T) {
 		Subject: alerts.Subject{Type: "npm"}}); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.n.refreshGauges(context.Background(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	resp, body := r.scrape(r.url("metrics", "/metrics"), r.metricsToken(auth.MetricsRead), "")
 	text := string(body)
 	if resp.StatusCode != http.StatusOK {
@@ -181,8 +203,9 @@ func TestMetricsPortAtStart(t *testing.T) {
 	}
 }
 
-// TestMetricsReadsFail: a scrape whose database read fails gets no document, and the failure names no value.
-func TestMetricsReadsFail(t *testing.T) {
+// gaugeNode is a node with a database and alerts, and without ports.
+func gaugeNode(t *testing.T) *node {
+	t.Helper()
 	n := openNode(t)
 	l, err := audit.New(context.Background(), n.st, n.nodeID)
 	if err != nil {
@@ -191,21 +214,113 @@ func TestMetricsReadsFail(t *testing.T) {
 	if n.alerts, err = alerts.New(alerts.Options{Store: n.st, Audit: l, Node: n.nodeID}); err != nil {
 		t.Fatal(err)
 	}
+	return n
+}
+
+// TestScrapeReadsNoDatabase: a scrape takes the numbers of the last read of the sweep and does not read the
+// database; numbers that are too old or missing are not served.
+func TestScrapeReadsNoDatabase(t *testing.T) {
+	n := gaugeNode(t)
+	ctx := context.Background()
+	if _, err := n.collectMetrics(ctx); !errors.Is(err, errStale) {
+		t.Errorf("before the first read: %v", err)
+	}
+	if err := n.refreshGauges(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if err := n.st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
-	if _, err := n.collectMetrics(ctx); err == nil {
-		t.Error("collectMetrics without a database")
+	fams, err := n.collectMetrics(ctx)
+	if err != nil {
+		t.Fatalf("a scrape after the database closed: %v", err)
 	}
-	if _, err := n.tokenFamilies(ctx, n.settings()); err == nil {
-		t.Error("tokenFamilies without a database")
+	names := map[string]bool{}
+	for _, f := range fams {
+		names[f.Name] = true
 	}
-	if _, err := n.alertFamilies(ctx, n.settings()); err == nil {
-		t.Error("alertFamilies without a database")
+	for _, want := range []string{"mirror_cache_blobs", "mirror_tokens_expiring", "mirror_alerts", "mirror_check",
+		"mirror_database_size_bytes"} {
+		if !names[want] {
+			t.Errorf("no family %s", want)
+		}
+	}
+	// The read fails, and the numbers grow old: the scrape answers 503.
+	if err := n.refreshGauges(ctx, time.Now()); err == nil {
+		t.Error("a read without a database")
+	}
+	old := *n.gauges.Load()
+	old.at = time.Now().Add(-gaugeStale - time.Second)
+	n.gauges.Store(&old)
+	if _, err := n.collectMetrics(ctx); !errors.Is(err, errStale) {
+		t.Errorf("old numbers: %v", err)
 	}
 	if got := n.certificateFamilies(); got != nil {
 		t.Errorf("certificates of a node without a CA and ports: %v", got)
+	}
+}
+
+// TestRefreshGaugesKeepsTheCacheUse: the use of the cache, which reads every blob, is read every cacheInterval,
+// and a read that fails stores nothing.
+func TestRefreshGaugesKeepsTheCacheUse(t *testing.T) {
+	n := gaugeNode(t)
+	ctx := context.Background()
+	start := time.Now()
+	if err := n.refreshGauges(ctx, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.refreshGauges(ctx, start.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if g := n.gauges.Load(); !g.cacheAt.Equal(start) || !g.at.Equal(start.Add(time.Minute)) {
+		t.Errorf("a minute later: cache read at %v, numbers at %v", g.cacheAt, g.at)
+	}
+	if err := n.refreshGauges(ctx, start.Add(cacheInterval)); err != nil {
+		t.Fatal(err)
+	}
+	if g := n.gauges.Load(); !g.cacheAt.Equal(start.Add(cacheInterval)) {
+		t.Errorf("after cacheInterval: cache read at %v", g.cacheAt)
+	}
+	n.paths.database = filepath.Join(t.TempDir(), "none.db")
+	if err := n.refreshGauges(ctx, start.Add(2*cacheInterval)); err != nil || n.gauges.Load().database != -1 {
+		t.Errorf("without a database file: %v", err)
+	}
+}
+
+// TestSweepGauges: the sweep reads the numbers while the port is on and drops them while it is off.
+func TestSweepGauges(t *testing.T) {
+	n := gaugeNode(t)
+	ctx := context.Background()
+	n.sweepGauges(ctx)
+	if n.gauges.Load() != nil {
+		t.Error("numbers while the port is off")
+	}
+	s := *n.settings()
+	s.Metrics.Enabled = true
+	n.live.Store(&s)
+	n.sweepGauges(ctx)
+	if n.gauges.Load() == nil {
+		t.Fatal("no numbers while the port is on")
+	}
+	n.kickGauges()
+	n.kickGauges() // the channel is nil: neither blocks
+	if err := n.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	n.sweepGauges(ctx)
+}
+
+// TestCertSources: the CA certificate is read without renewing, the certificate of the operator is fixed, and a
+// port without TLS has no source.
+func TestCertSources(t *testing.T) {
+	r := startServe(t, testConfig(t, t.TempDir(), ""), newFakeRegistry(t))
+	c := certSources{}
+	c.add("repository", server.Config{TLS: server.TLSMirrorCA}, r.n.certs)
+	c.add("user", server.Config{TLS: server.TLSOff}, r.n.certs)
+	c.add("admin", server.Config{TLS: server.TLSCertificate, GetCertificate: r.n.certs.GetCertificate}, nil)
+	c.add("metrics", server.Config{TLS: server.TLSMirrorCA}, nil)
+	if len(c) != 2 || !c["repository"]().Equal(r.n.certs.NotAfter()) || !c["admin"]().Equal(r.n.certs.NotAfter()) {
+		t.Errorf("sources = %v", c)
 	}
 }
 

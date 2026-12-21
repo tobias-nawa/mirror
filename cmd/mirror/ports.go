@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"path/filepath"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/certs"
 	"github.com/tobias-nawa/mirror/internal/config"
@@ -83,7 +84,6 @@ func (n *node) openPorts(anyPort bool) error {
 		if anyPort {
 			cfg.Port = 0
 		}
-		sources.add(p.name, cfg)
 		srv, err := server.New(cfg, p.handler, n.core.Ready, n.log)
 		if err != nil {
 			return err
@@ -91,19 +91,29 @@ func (n *node) openPorts(anyPort bool) error {
 		if err := srv.Start(); err != nil {
 			return err
 		}
+		sources.add(p.name, cfg, n.certs)
 		n.servers = append(n.servers, &port{name: p.name, srv: srv})
 		n.log.Info("port listens", "port", p.name, "addresses", fmt.Sprint(srv.Addrs()), "tls", string(cfg.TLS))
 	}
 	return nil
 }
 
-// certSources are the sources of the server certificates of the ports in force that serve TLS, by port, for the
-// metrics. Each one reads the certificate in force, so a renewal by the CA shows at once.
-type certSources map[string]func(*tls.ClientHelloInfo) (*tls.Certificate, error)
+// certSources give the end of validity of the server certificate of each port in force that serves TLS, by port,
+// for the metrics.
+type certSources map[string]func() time.Time
 
-func (c certSources) add(name string, cfg server.Config) {
-	if cfg.GetCertificate != nil {
-		c[name] = cfg.GetCertificate
+// add records the source of a port that serves TLS: the server certificate of the CA, read without renewing it, so
+// a scrape never issues one, or the fixed certificate of the operator.
+func (c certSources) add(name string, cfg server.Config, issuer *certs.Server) {
+	switch {
+	case cfg.TLS == server.TLSMirrorCA && issuer != nil:
+		c[name] = issuer.NotAfter
+	case cfg.TLS == server.TLSCertificate && cfg.GetCertificate != nil:
+		// The certificate of the operator does not depend on the client hello and never changes until a reload.
+		if cert, err := cfg.GetCertificate(&tls.ClientHelloInfo{}); err == nil && cert != nil {
+			end := leafEnd(cert)
+			c[name] = func() time.Time { return end }
+		}
 	}
 }
 

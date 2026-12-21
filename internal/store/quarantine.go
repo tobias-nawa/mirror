@@ -117,13 +117,22 @@ type MirrorCacheUse struct {
 	Blobs, Bytes int64
 }
 
+// CacheTotal reads the number and the bytes of the blobs that are present, without the use of each mirror.
+func (s *Store) CacheTotal(ctx context.Context) (blobs, bytes int64, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT count(*), coalesce(sum(size), 0) FROM blobs WHERE state = 'present'").
+		Scan(&blobs, &bytes)
+	if err != nil {
+		return 0, 0, fmt.Errorf("read the use of the cache: %w", err)
+	}
+	return blobs, bytes, nil
+}
+
 // CacheUse reads the use of the cache from the tables blobs and blob_uses.
 func (s *Store) CacheUse(ctx context.Context) (CacheUse, error) {
 	var out CacheUse
-	err := s.db.QueryRowContext(ctx, "SELECT count(*), coalesce(sum(size), 0) FROM blobs WHERE state = 'present'").
-		Scan(&out.Blobs, &out.Bytes)
-	if err != nil {
-		return CacheUse{}, fmt.Errorf("read the use of the cache: %w", err)
+	var err error
+	if out.Blobs, out.Bytes, err = s.CacheTotal(ctx); err != nil {
+		return CacheUse{}, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT u.mirror, count(*), coalesce(sum(b.size), 0) FROM blob_uses u
 		JOIN blobs b ON b.sha256 = u.sha256 WHERE b.state = 'present' GROUP BY u.mirror ORDER BY u.mirror`)

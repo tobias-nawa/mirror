@@ -240,8 +240,16 @@ type auditThrottle struct {
 }
 
 type throttleEntry struct {
+	// addr is the address of the last refusal, which the entry of a sweep names.
+	addr    netip.Addr
 	last    time.Time
 	skipped int
+}
+
+// pendingRefusals are refusals of one client that no entry carries yet.
+type pendingRefusals struct {
+	addr  netip.Addr
+	count int
 }
 
 func newAuditThrottle() *auditThrottle { return &auditThrottle{m: map[netip.Prefix]*throttleEntry{}} }
@@ -264,6 +272,7 @@ func (t *auditThrottle) take(addr netip.Addr, now time.Time) (bool, int) {
 		e = &throttleEntry{}
 		t.m[key] = e
 	}
+	e.addr = addr
 	if !e.last.IsZero() && now.Sub(e.last) < failWindow {
 		e.skipped++
 		return false, 0
@@ -273,8 +282,27 @@ func (t *auditThrottle) take(addr netip.Addr, now time.Time) (bool, int) {
 	return true, skipped
 }
 
-// prune drops the clients whose last entry is older than a lock: their next refusal writes an entry anyway. The
-// count of refusals that no entry carried yet is lost with them, at most one minute of a flood per client.
+// due returns the refusals of each client whose last entry is a minute old or older and that no entry carries, and
+// counts them as written. It drops the clients without such refusals whose last entry is older than a lock.
+func (t *auditThrottle) due(now time.Time) []pendingRefusals {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []pendingRefusals
+	for k, e := range t.m {
+		switch {
+		case e.skipped > 0 && now.Sub(e.last) >= failWindow:
+			out = append(out, pendingRefusals{addr: e.addr, count: e.skipped})
+			e.last, e.skipped = now, 0
+		case e.skipped == 0 && now.Sub(e.last) >= lockTime:
+			delete(t.m, k)
+		}
+	}
+	return out
+}
+
+// prune drops the clients whose last entry is older than a lock: their next refusal writes an entry anyway. A
+// sweep writes the count of their refusals a minute after their last entry, so prune rarely drops one; when it
+// does, at most the refusals of one minute of a flood go uncounted.
 func (t *auditThrottle) prune(now time.Time) {
 	for k, e := range t.m {
 		if now.Sub(e.last) >= lockTime {

@@ -113,19 +113,26 @@ func serve(w http.ResponseWriter, r *http.Request, o Options) {
 	_, _ = w.Write(body)
 }
 
-// acceptsGzip reports whether the Accept-Encoding values list gzip with a quality above 0 (RFC 9110, section
-// 12.5.3). The wildcard is not taken: a client that wants gzip names it.
+// acceptsGzip reports whether the Accept-Encoding values accept gzip (RFC 9110, section 12.5.3): every entry is
+// read, an entry for gzip decides by its quality, and without one the wildcard does. A quality of 0 means "not
+// acceptable", so gzip;q=0 refuses gzip even when * allows everything else.
 func acceptsGzip(values []string) bool {
+	gzipQ, anyQ := -1.0, -1.0
 	for _, v := range values {
 		for part := range strings.SplitSeq(v, ",") {
 			coding, params, _ := strings.Cut(part, ";")
-			if !strings.EqualFold(strings.TrimSpace(coding), "gzip") {
-				continue
+			switch coding = strings.TrimSpace(coding); {
+			case strings.EqualFold(coding, "gzip"):
+				gzipQ = max(gzipQ, quality(params))
+			case coding == "*":
+				anyQ = max(anyQ, quality(params))
 			}
-			return quality(params) > 0
 		}
 	}
-	return false
+	if gzipQ >= 0 {
+		return gzipQ > 0
+	}
+	return anyQ > 0
 }
 
 // quality reads the q parameter of an Accept-Encoding entry: a missing q counts as 1, and one that does not parse

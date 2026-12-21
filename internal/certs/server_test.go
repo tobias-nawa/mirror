@@ -107,7 +107,14 @@ func TestRenewal(t *testing.T) {
 		t.Fatal("renewed before two thirds of the life")
 	}
 	clock.add(time.Second)
+	// NotAfter reads the certificate that is due and does not renew it.
+	if !srv.NotAfter().Equal(first.NotAfter) {
+		t.Fatalf("NotAfter = %v, want %v", srv.NotAfter(), first.NotAfter)
+	}
 	second := current(t, srv)
+	if !srv.NotAfter().Equal(second.NotAfter) {
+		t.Errorf("NotAfter after the renewal = %v, want %v", srv.NotAfter(), second.NotAfter)
+	}
 	if second.SerialNumber.Cmp(first.SerialNumber) == 0 {
 		t.Fatal("not renewed after two thirds of the life")
 	}

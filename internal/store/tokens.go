@@ -301,3 +301,15 @@ func scanToken(row interface{ Scan(...any) error }) (Token, error) {
 	}
 	return t, nil
 }
+
+// CountExpiring counts the machine tokens in force at now that expire by until: not revoked, not replaced by a
+// rotation, and not expired. It reads one count, for the metrics (docs/concepts/12-alerts-and-metrics.md).
+func (s *Store) CountExpiring(ctx context.Context, now, until time.Time) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM tokens WHERE owner_id IS NULL AND revoked_at IS NULL
+		AND replaced_by IS NULL AND expires_at > ? AND expires_at <= ?`, micros(now), micros(until)).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count the expiring tokens: %w", err)
+	}
+	return n, nil
+}

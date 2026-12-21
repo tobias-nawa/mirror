@@ -79,7 +79,9 @@ func TestHandlerGzip(t *testing.T) {
 		gz     bool
 	}{
 		{"gzip", true}, {"GZIP", true}, {"br, gzip;q=0.5", true}, {"gzip; q=1.0", true}, {"deflate", false},
-		{"gzip;q=0", false}, {"gzip;q=0.0", false}, {"gzip;q=x", false}, {"*", false}, {"gzip;level=1", true},
+		{"gzip;q=0", false}, {"gzip;q=0.0", false}, {"gzip;q=x", false}, {"*", true}, {"gzip;level=1", true},
+		{"*;q=0", false}, {"gzip;q=0, *", false}, {"*, gzip;q=0", false}, {"gzip;q=0, gzip;q=0.5", true},
+		{"deflate, *;q=0.1", true}, {"identity", false},
 	} {
 		w := rt.send(http.MethodGet, "/metrics", "Accept-Encoding", c.accept)
 		if got := w.Header().Get("Content-Encoding") == "gzip"; got != c.gz {

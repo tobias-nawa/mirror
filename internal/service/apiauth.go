@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -248,8 +249,9 @@ const (
 // CheckMetrics checks the caller of a scrape of the metrics port (docs/concepts/12-alerts-and-metrics.md, "The
 // metrics port"): the lockout of the client address, the session cookie, an API token with metrics.read as bearer
 // token or Basic password, and the limits of the token, 12 scrapes a minute and 2 at the same time. Setup mode does
-// not refuse a scrape: the operator creates the token on the host, and a node in setup is worth watching. It returns the function that ends the scrape. A failed credential counts toward the lockout and
-// writes a login.fail entry; a refusal while the address is locked writes one entry a minute.
+// not refuse a scrape: the operator creates the token on the host, and a node in setup is worth watching. It
+// returns the function that ends the scrape. A failed credential counts toward the lockout and writes a login.fail
+// entry; a refusal while the address is locked writes one entry a minute, and SweepRefused the rest.
 func (a *API) CheckMetrics(ctx context.Context, cred Credentials) (func(), error) {
 	if !clientAddress(ctx).IsValid() {
 		a.logger.Error("a scrape has no client address")
@@ -257,7 +259,7 @@ func (a *API) CheckMetrics(ctx context.Context, cred Credentials) (func(), error
 	}
 	if err := a.locked(ctx); err != nil {
 		if ok, skipped := a.refused.take(clientAddress(ctx), a.now()); ok {
-			a.auditRefused(ctx, "locked", skipped+1)
+			a.auditRefused(ctx, clientAddress(ctx), "locked", skipped+1)
 		}
 		return nil, err
 	}
@@ -291,13 +293,15 @@ func (a *API) CheckMetrics(ctx context.Context, cred Credentials) (func(), error
 	return a.enterScrape(APICaller{actor: actor}.TokenID())
 }
 
-// enterScrape takes one scrape of the token key from its limits and returns the function that ends it.
+// enterScrape takes one scrape of the token key from its limits and returns the function that ends it. The limit
+// of scrapes at the same time comes first, so a scrape it refuses takes nothing from the budget of the minute.
 func (a *API) enterScrape(key string) (func(), error) {
-	if wait := a.metricsRate.take(key, 1, a.now()); wait > 0 {
-		return nil, &Problem{Code: ProblemRateLimited, RetryAfter: wait, Detail: msgMetricsRate}
-	}
 	if !a.metricsGate.enter(key) {
 		return nil, &Problem{Code: ProblemRateLimited, RetryAfter: 1, Detail: msgMetricsGate}
+	}
+	if wait := a.metricsRate.take(key, 1, a.now()); wait > 0 {
+		a.metricsGate.leave(key)
+		return nil, &Problem{Code: ProblemRateLimited, RetryAfter: wait, Detail: msgMetricsRate}
 	}
 	return func() { a.metricsGate.leave(key) }, nil
 }
@@ -306,15 +310,23 @@ func (a *API) enterScrape(key string) (func(), error) {
 // unauthenticated.
 func (a *API) metricsFailed(ctx context.Context, msg string) error {
 	err := a.failed(ctx, msg)
-	a.auditRefused(ctx, "failed", 1)
+	a.auditRefused(ctx, clientAddress(ctx), "failed", 1)
 	return err
+}
+
+// SweepRefused writes the entries of the refusals of locked clients that no entry carries yet, once their minute
+// is over, so the count reaches the audit log when the flood stops (as the end of a login wait does). The node runs
+// it in a sweep.
+func (a *API) SweepRefused(ctx context.Context) {
+	for _, p := range a.refused.due(a.now()) {
+		a.auditRefused(ctx, p.addr, "locked", p.count)
+	}
 }
 
 // auditRefused writes the login.fail entry of refused credentials of the metrics port: the client by its address,
 // no port, since the audit log has none for the metrics port, and the notes port, method, result, and the number of
 // refusals the entry stands for when it is more than one. A failed write is logged; the request is refused anyway.
-func (a *API) auditRefused(ctx context.Context, result string, refused int) {
-	addr := clientAddress(ctx)
+func (a *API) auditRefused(ctx context.Context, addr netip.Addr, result string, refused int) {
 	ev := audit.Event{Time: a.now().UTC(), Kind: audit.LoginFail, Actor: audit.Client(addr), Port: audit.NoPort,
 		Address: addr, Notes: []audit.Note{{Name: "port", Value: "metrics"}, {Name: "method", Value: "token"},
 			{Name: "result", Value: result}}}

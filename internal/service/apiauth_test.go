@@ -234,11 +234,11 @@ func TestCheckMetricsLimits(t *testing.T) {
 	}
 	first()
 	second()
-	// Three taken; nine more fit into the minute, the tenth does not.
-	for i := range 9 {
+	// Two taken: the third, refused at once, takes nothing from the minute. Ten more fit, the eleventh does not.
+	for i := range 10 {
 		release, err := x.api.CheckMetrics(ctx, bearer("", tok))
 		if err != nil {
-			t.Fatalf("scrape %d: %v", i+4, err)
+			t.Fatalf("scrape %d: %v", i+3, err)
 		}
 		release()
 	}
@@ -271,27 +271,66 @@ func TestCheckMetricsLockout(t *testing.T) {
 			t.Fatalf("locked: %v", err)
 		}
 	}
-	x.clock = x.clock.Add(time.Minute)
+	// Before the minute is over the sweep writes nothing.
+	x.clock = x.clock.Add(time.Minute - time.Second)
+	x.api.SweepRefused(context.Background())
+	x.clock = x.clock.Add(time.Second)
 	if _, err := x.api.CheckMetrics(ctx, bearer("", tok)); codeOf(err) != ProblemRateLimited {
 		t.Fatalf("locked after a minute: %v", err)
 	}
-	rows := metricsEntries(t, x)
-	if len(rows) != failLimit+2 {
-		t.Fatalf("%d entries, want %d", len(rows), failLimit+2)
+	if _, err := x.api.CheckMetrics(ctx, bearer("", tok)); codeOf(err) != ProblemRateLimited {
+		t.Fatalf("locked: %v", err)
 	}
-	locked := `{"name":"result","value":"locked"}`
-	if d := string(rows[failLimit].Details); !strings.Contains(d, locked) || strings.Contains(d, "refused") {
-		t.Errorf("first locked entry: %s", d)
-	}
-	if d := string(rows[failLimit+1].Details); !strings.Contains(d, locked) ||
-		!strings.Contains(d, `{"name":"refused","value":"50"}`) {
-		t.Errorf("second locked entry: %s", d)
-	}
+	// The flood stops: the sweep a minute later writes the one refusal that no entry carries, once.
+	x.clock = x.clock.Add(time.Minute)
+	x.api.SweepRefused(context.Background())
+	x.api.SweepRefused(context.Background())
+	checkLockedEntries(t, x, []string{"", `{"name":"refused","value":"50"}`, ""})
 	x.clock = x.clock.Add(lockTime)
 	if release, err := x.api.CheckMetrics(ctx, bearer("", tok)); err != nil {
 		t.Errorf("after the lock: %v", err)
 	} else {
 		release()
+	}
+}
+
+// TestSweepRefused: the refusals after the last entry of a flood reach the audit log with the sweep, under the
+// address of the last refusal, and the sweep drops a client whose lock is long over.
+func TestSweepRefused(t *testing.T) {
+	x := newAPITest(t, true, nil)
+	for range failLimit {
+		_, _ = x.api.CheckMetrics(addrCtx("192.0.2.1"), bearer("", "mirror_api_wrong"))
+	}
+	for range 7 {
+		_, _ = x.api.CheckMetrics(addrCtx("192.0.2.1"), bearer("", "mirror_api_wrong"))
+	}
+	x.clock = x.clock.Add(time.Minute)
+	x.api.SweepRefused(context.Background())
+	checkLockedEntries(t, x, []string{"", `{"name":"refused","value":"6"}`})
+	if rows := metricsEntries(t, x); rows[len(rows)-1].Actor != "address:192.0.2.1" {
+		t.Errorf("actor %s", rows[len(rows)-1].Actor)
+	}
+	x.clock = x.clock.Add(lockTime)
+	x.api.SweepRefused(context.Background())
+	if n := len(x.api.refused.m); n != 0 {
+		t.Errorf("%d clients after the lock", n)
+	}
+}
+
+// checkLockedEntries checks the entries after the failLimit failed ones: each has the result locked and the note
+// refused of notes, or none where notes has "".
+func checkLockedEntries(t *testing.T, x *apiTest, notes []string) {
+	t.Helper()
+	rows := metricsEntries(t, x)
+	if len(rows) != failLimit+len(notes) {
+		t.Fatalf("%d entries, want %d", len(rows), failLimit+len(notes))
+	}
+	for i, want := range notes {
+		d := string(rows[failLimit+i].Details)
+		if !strings.Contains(d, `{"name":"result","value":"locked"}`) || want == "" && strings.Contains(d, "refused") ||
+			!strings.Contains(d, want) {
+			t.Errorf("locked entry %d: %s, want %q", i+1, d, want)
+		}
 	}
 }
 

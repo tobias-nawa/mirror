@@ -69,6 +69,10 @@ func (s *Server) SetNames(names []string) error {
 // Names returns the names of the current server certificate in normalized form.
 func (s *Server) Names() []string { return slices.Clone(s.cur.Load().names.all) }
 
+// NotAfter returns the end of validity of the current server certificate without renewing it, for the metrics:
+// reading it must not change it.
+func (s *Server) NotAfter() time.Time { return s.cur.Load().cert.Leaf.NotAfter }
+
 // GetCertificate returns the current server certificate and renews it when it is due. It fits
 // tls.Config.GetCertificate and does not depend on the client hello: every name is in the one certificate.
 func (s *Server) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {

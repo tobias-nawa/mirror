@@ -165,7 +165,7 @@ func TestReadsFailClosed(t *testing.T) {
 	f.raise(Event{Kind: "blob-damaged", Subject: pkg("m", "p", "1")})
 	id := f.only().ID
 	f.sweep("CheckStates", func(ctx context.Context) error { _, err := f.a.CheckStates(ctx); return err })
-	f.sweep("KindCounts", func(ctx context.Context) error { _, err := f.a.KindCounts(ctx); return err })
+	f.sweep("Counts", func(ctx context.Context) error { _, err := f.a.Counts(ctx); return err })
 	f.sweep("Active", func(ctx context.Context) error { _, _, err := f.a.Active(ctx, 10); return err })
 	f.sweep("List", func(ctx context.Context) error { _, _, err := f.a.List(ctx, Filter{}, Cursor{}, 10); return err })
 	f.sweep("Get", func(ctx context.Context) error { _, err := f.a.Get(ctx, id); return err })
