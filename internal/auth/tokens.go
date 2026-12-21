@@ -32,11 +32,33 @@ type TokenRequest struct {
 
 // IssuedToken is a new token. Secret is shown once and never again.
 type IssuedToken struct {
-	ID        string
-	Name      string
+	ID   string
+	Name string
+	Kind TokenKind
+	// Scopes and Mirrors are as stored, sorted; Mirrors is empty for every mirror.
+	Scopes    []string
+	Mirrors   []string
 	Secret    Secret
 	ExpiresAt time.Time
+	// RotatedFrom is the old token of a rotation, and OldWorksUntil the end of its overlap; both are empty for a
+	// new token.
+	RotatedFrom   string
+	OldWorksUntil time.Time
 }
+
+// LifetimeError refuses the lifetime of a new token: below 0 or over auth.token_max_expiry. It wraps ErrInvalid. The
+// caller names the durations in the form it shows, such as the form of the config file.
+type LifetimeError struct {
+	Name          string
+	Lifetime, Max time.Duration
+}
+
+func (e *LifetimeError) Error() string {
+	return fmt.Sprintf("token %s: the lifetime is not allowed; it must be up to auth.token_max_expiry", e.Name)
+}
+
+// Unwrap returns ErrInvalid.
+func (e *LifetimeError) Unwrap() error { return ErrInvalid }
 
 // CreateToken creates a token for by. A personal token is created by its owner, a person with a session; a
 // machine token needs tokens.write, which a logged-in admin and an operator on the host have and no token has.
@@ -61,8 +83,7 @@ func (m *Manager) CreateToken(ctx context.Context, by Actor, req TokenRequest) (
 		life = m.set.TokenExpiry
 	}
 	if life < 0 || life > m.set.TokenMaxExpiry {
-		return IssuedToken{}, fmt.Errorf("token %s: a lifetime of %s is not allowed; it must be up to %s "+
-			"(auth.token_max_expiry)", req.Name, life, m.set.TokenMaxExpiry)
+		return IssuedToken{}, &LifetimeError{Name: req.Name, Lifetime: life, Max: m.set.TokenMaxExpiry}
 	}
 	t := store.Token{Kind: string(req.Kind), Name: req.Name, OwnerID: owner.ID, Scopes: scopeNames(scopes),
 		Mirrors: mirrors, CreatedBy: by.Name()}
@@ -98,16 +119,16 @@ func ownerMayHoldToken(ctx context.Context, a *store.Agreed, ownerID int64, name
 // name of the config file.
 func tokenMirrors(req TokenRequest) ([]string, error) {
 	if len(req.Mirrors) > 0 && req.Kind != PullToken {
-		return nil, fmt.Errorf("token %s: only a pull token is limited to mirrors", req.Name)
+		return nil, invalidf("token %s: only a pull token is limited to mirrors", req.Name)
 	}
 	out := slices.Clone(req.Mirrors)
 	slices.Sort(out)
 	for i, m := range out {
 		if !validMirrorName(m) {
-			return nil, fmt.Errorf("token %s: %q is not a mirror name", req.Name, m)
+			return nil, invalidf("token %s: %q is not a mirror name", req.Name, m)
 		}
 		if i > 0 && out[i-1] == m {
-			return nil, fmt.Errorf("token %s: mirror %s is listed twice", req.Name, m)
+			return nil, invalidf("token %s: mirror %s is listed twice", req.Name, m)
 		}
 	}
 	return out, nil
@@ -151,17 +172,17 @@ func tokenScopes(req TokenRequest, owner Person) ([]Scope, error) {
 		}
 	case APIToken:
 		if len(scopes) == 0 {
-			return nil, fmt.Errorf("token %s: an API token needs at least one scope", req.Name)
+			return nil, invalidf("token %s: an API token needs at least one scope", req.Name)
 		}
 	default:
-		return nil, fmt.Errorf("token %s: unknown kind %q; want pull or api", req.Name, req.Kind)
+		return nil, invalidf("token %s: unknown kind %q; want pull or api", req.Name, req.Kind)
 	}
 	for i, s := range scopes {
 		if _, err := ParseScope(string(s)); err != nil {
-			return nil, fmt.Errorf("token %s: %w", req.Name, err)
+			return nil, invalidf("token %s: %v", req.Name, err)
 		}
 		if slices.Contains(scopes[:i], s) {
-			return nil, fmt.Errorf("token %s: scope %s is listed twice", req.Name, s)
+			return nil, invalidf("token %s: scope %s is listed twice", req.Name, s)
 		}
 		if !tokenMayHold(req.Kind, req.Machine, s) {
 			return nil, fmt.Errorf("%w: a %s token cannot hold %s", ErrForbidden, tokenLabel(req.Kind, req.Machine), s)
@@ -214,7 +235,8 @@ func (m *Manager) issue(ctx context.Context, t store.Token, life time.Duration,
 	if err != nil {
 		return IssuedToken{}, err
 	}
-	return IssuedToken{ID: id, Name: t.Name, Secret: secret, ExpiresAt: t.ExpiresAt}, nil
+	return IssuedToken{ID: id, Name: t.Name, Kind: TokenKind(t.Kind), Scopes: t.Scopes, Mirrors: t.Mirrors,
+		Secret: secret, ExpiresAt: t.ExpiresAt}, nil
 }
 
 // RevokeToken revokes token id from now on, and with it every token before it in its rotation chain that still
@@ -316,14 +338,21 @@ func (m *Manager) RotateToken(ctx context.Context, by Actor, id string) (IssuedT
 	life := min(old.ExpiresAt.Sub(old.CreatedAt), m.set.TokenMaxExpiry)
 	next := store.Token{Kind: old.Kind, Name: old.Name, OwnerID: old.OwnerID, Scopes: old.Scopes,
 		Mirrors: old.Mirrors, CreatedBy: by.Name(), RotatedFrom: old.ID}
-	return m.issue(ctx, next, life, func(a *store.Agreed, t store.Token) error {
+	var until time.Time
+	tk, err := m.issue(ctx, next, life, func(a *store.Agreed, t store.Token) error {
 		if err := m.endRotated(ctx, a, id, t.ID, t.CreatedAt); err != nil {
 			return err
 		}
-		grace := t.CreatedAt.Add(m.set.TokenRotationOverlap).UTC().Format(time.RFC3339)
+		until = t.CreatedAt.Add(m.set.TokenRotationOverlap)
+		grace := until.UTC().Format(time.RFC3339)
 		return m.record(ctx, a, by, KindTokenRotate, nil, append(tokenNotes(t),
 			Note{Name: "rotated_from", Value: id}, Note{Name: "old_works_until", Value: grace})...)
 	})
+	if err != nil {
+		return IssuedToken{}, err
+	}
+	tk.RotatedFrom, tk.OldWorksUntil = id, until
+	return tk, nil
 }
 
 // endRotated checks in the transaction of the rotation that token id still works and that its owner still has
@@ -334,7 +363,7 @@ func (m *Manager) endRotated(ctx context.Context, a *store.Agreed, id, nextID st
 		return err
 	}
 	if !t.RevokedAt.IsZero() || t.ReplacedBy != "" || !now.Before(t.ExpiresAt) {
-		return fmt.Errorf("token %s is revoked, rotated, or expired; create a new one", t.Name)
+		return invalidf("token %s is revoked, rotated, or expired; create a new one", t.Name)
 	}
 	if t.OwnerID != 0 {
 		if err := ownerKeepsScopes(ctx, a, t); err != nil {

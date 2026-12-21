@@ -38,7 +38,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 		configUsage(stdout)
 		return exitOK
 	}
-	fmt.Fprintf(stderr, "mirror: unknown command \"config %s\"\n\n", args[0])
+	fmt.Fprintf(stderr, "mirror: unknown command \"config %s\"\n\n", echoArg(args[0]))
 	configUsage(stderr)
 	return exitUsage
 }
