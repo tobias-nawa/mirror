@@ -47,6 +47,13 @@ with comments, and refuses every file that could mean something else than it say
   package names that are not ASCII.
 - Moving to a full TOML parser later breaks no existing file.
 
+## Amendment
+
+Decision: the parser also refuses empty keys, keys in single quotes, the characters U+0080 to U+009F in a string, and
+every escaped control character but `\t`, because no setting needs them, and a C1 control, `\n`, `\r`, or `\u001b`
+in a value can forge a line in a log or a sequence on a terminal. TOML 1.0.0 permits all of them, so the refusal keeps
+every accepted file valid TOML.
+
 ## Status
 
 Accepted.
