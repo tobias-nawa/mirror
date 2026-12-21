@@ -70,22 +70,21 @@ The file is --config or, without it, the environment variable MIRROR_CONFIG.
 
 // newFlags returns a flag set that reports a wrong flag on stderr; the caller returns exitUsage for it.
 func newFlags(name string, stderr io.Writer) *flag.FlagSet {
-	set := flag.NewFlagSet("mirror config "+name, flag.ContinueOnError)
-	set.SetOutput(stderr)
-	return set
+	return newFlagSet("mirror config "+name, stderr)
 }
 
 // parseFlags parses args and refuses arguments after the flags. It returns -1 to go on, or the exit code: 0 after
 // -h printed the help, exitUsage after it printed what is wrong.
 func parseFlags(set *flag.FlagSet, args []string, stderr io.Writer) int {
-	err := set.Parse(args)
+	err := parseQuiet(set, args)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
 		return exitOK
 	case err != nil:
 		return exitUsage
 	case set.NArg() > 0:
-		fmt.Fprintf(stderr, "%s: unexpected argument %q. Name the file with a flag.\n", set.Name(), set.Arg(0))
+		// The argument is not shown: it may be a secret pasted in the wrong place.
+		fmt.Fprintf(stderr, "%s: unexpected argument (not shown). Name the file with a flag.\n", set.Name())
 		return exitUsage
 	}
 	return -1
