@@ -8,7 +8,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -90,4 +92,41 @@ func TestTimeText(t *testing.T) {
 	if TimeText(at) != "2026-12-18T13:05:00Z" || TimeText(time.Time{}) != "" {
 		t.Errorf("TimeText %q", TimeText(at))
 	}
+}
+
+// TestServeStream: a stream sends its headers with the first write; an error before it is a problem, an error after
+// it aborts the connection, and an empty stream still answers.
+func TestServeStream(t *testing.T) {
+	var logBuf bytes.Buffer
+	c := testCall(slog.New(slog.NewTextHandler(&logBuf, nil)))
+	run := func(fn func(io.Writer) error) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		Serve(w, httptest.NewRequest("GET", "/x", nil), c, func(context.Context) (Answer, error) {
+			return Answer{Status: 200, ContentType: "application/octet-stream", Stream: fn,
+				Disposition: "attachment; filename=a", Length: 3}, nil
+		})
+		return w
+	}
+	w := run(func(w io.Writer) error { _, err := w.Write([]byte("abc")); return err })
+	if w.Code != 200 || w.Body.String() != "abc" || w.Header().Get("Content-Disposition") != "attachment; filename=a" ||
+		w.Header().Get("Content-Length") != "3" || w.Header().Get("Content-Type") != "application/octet-stream" {
+		t.Errorf("stream: %d %q %v", w.Code, w.Body, w.Header())
+	}
+	if w := run(func(io.Writer) error { return nil }); w.Code != 200 || w.Body.Len() != 0 {
+		t.Errorf("empty stream: %d %q", w.Code, w.Body)
+	}
+	if w := run(func(io.Writer) error { return errors.New("disk") }); w.Code != 500 ||
+		w.Header().Get("Content-Type") != "application/problem+json" {
+		t.Errorf("error first: %d %v", w.Code, w.Header())
+	}
+	defer func() {
+		if r := recover(); r != http.ErrAbortHandler || !strings.Contains(logBuf.String(), "getThing") {
+			t.Errorf("error after a write: %v, log %s", r, logBuf.String())
+		}
+	}()
+	run(func(w io.Writer) error {
+		_, _ = w.Write([]byte("a"))
+		return errors.New("disk")
+	})
+	t.Error("no abort")
 }

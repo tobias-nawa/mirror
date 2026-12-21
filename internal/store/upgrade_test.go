@@ -211,3 +211,17 @@ func TestUpgradeRefusesExemptionWithoutType(t *testing.T) {
 		t.Errorf("upgrade with an exemption: %v", err)
 	}
 }
+
+// TestUpgradeRefusesReleaseWithoutType: schema version 13 had no writer for malware releases, so a row from it has
+// no known package type, and the upgrade stops with the name of the constraint.
+func TestUpgradeRefusesReleaseWithoutType(t *testing.T) {
+	path, key := schema8(t, "INSERT INTO malware_releases (mirror, package, version, owner, reason, expires_at, "+
+		"released_by, released_at) VALUES ('m', 'evil', '1.0.0', 'o', 'r', 9, 'alice', 1)")
+	s, err := Open(path, key, testOptions)
+	if err == nil || !strings.Contains(err.Error(), "malware_release_has_package_type") {
+		if s != nil {
+			mustClose(t, s)
+		}
+		t.Errorf("upgrade with a release: %v", err)
+	}
+}

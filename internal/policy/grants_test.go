@@ -90,3 +90,52 @@ func TestNormalizeGrant(t *testing.T) {
 		t.Error("a nil policy took exemptions")
 	}
 }
+
+// TestWithReleases: a release of the database lets a version that the feed lists through until its end, only while
+// policy.allow_malware_release is on, and leaves the exemptions as they were.
+func TestWithReleases(t *testing.T) {
+	l, in := baseCase()
+	l.Global.AllowMalwareRelease = true
+	in.Feed.Status, in.Version = FeedListed, published("next", "16.5.2", "2026-12-01T00:00:00Z")
+	p, err := Merge(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Grant{Package: "next", Version: "16.5.2", Owner: "security", Reason: "false positive",
+		Expires: in.Now.Add(time.Hour)}
+	released, err := p.WithReleases([]Grant{g})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Global.AllowMalwareRelease = false
+	off, err := Merge(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off, err = off.WithReleases([]Grant{g}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		p    *Policy
+		at   time.Time
+		want Code
+	}{
+		{"without", p, in.Now, CodeMalware},
+		{"with", released, in.Now, CodeMalwareRelease},
+		{"at its end", released, g.Expires, CodeMalware},
+		{"not allowed", off, in.Now, CodeMalware},
+	} {
+		x := in
+		x.Policy, x.Now = c.p, c.at
+		if d := Decide(x); d.Code != c.want {
+			t.Errorf("%s: %+v, want %s", c.name, d, c.want)
+		}
+	}
+	if len(p.releases) != 0 || len(released.exemptions) != 0 {
+		t.Error("WithReleases changed the policy it copied or added an exemption")
+	}
+	if _, err := p.WithReleases([]Grant{{Package: "x"}}); err == nil {
+		t.Error("a bad release was added")
+	}
+}

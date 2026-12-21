@@ -46,15 +46,29 @@ func NormalizeGrant(norm Normalizer, exactKey VersionKey, g Grant) (Grant, error
 // each request, so an exemption stops at its end without a rebuild. One exemption that does not fit fails the whole
 // policy with an *EntryAtError whose Index is its position: the caller then decides with a nil policy, which blocks.
 func (p *Policy) WithExemptions(grants []Grant) (*Policy, error) {
+	return p.withGrants(grants, false)
+}
+
+// WithReleases returns a copy of p with the releases of the database added to those of the config file, as
+// WithExemptions does for exemptions. A release decides only while policy.allow_malware_release is on.
+func (p *Policy) WithReleases(grants []Grant) (*Policy, error) {
+	return p.withGrants(grants, true)
+}
+
+func (p *Policy) withGrants(grants []Grant, releases bool) (*Policy, error) {
 	if p == nil || !p.valid {
-		return nil, errors.New("no valid policy to add exemptions to")
+		return nil, errors.New("no valid policy to add exemptions or releases to")
 	}
 	q := *p
-	q.exemptions = concat(p.exemptions, nil)
+	q.exemptions, q.releases = concat(p.exemptions, nil), concat(p.releases, nil)
 	for i, g := range grants {
 		n, err := NormalizeGrant(p.normalize, p.exactKey, g)
 		if err != nil {
 			return nil, &EntryAtError{Index: i, Err: err}
+		}
+		if releases {
+			q.releases = append(q.releases, n)
+			continue
 		}
 		q.exemptions = append(q.exemptions, n)
 	}

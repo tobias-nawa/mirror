@@ -6,6 +6,7 @@ package apihttp
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -85,6 +86,15 @@ type Answer struct {
 	Location string
 	// ETag is the entity tag of the object in the answer, quoted, for the ETag header.
 	ETag string
+	// Stream writes a body of ContentType that is too large to hold, such as a quarantined file or the export of
+	// the audit log. Serve sends the status and the headers with its first write. An error before that write is
+	// answered as the problem of the error; an error after it aborts the connection, so the client sees a body
+	// cut short, never one that looks whole.
+	Stream func(w io.Writer) error
+	// Disposition is the Content-Disposition header of a body that the client stores as a file.
+	Disposition string
+	// Length is the Content-Length of a streamed body when it is known; 0 sends none.
+	Length int64
 }
 
 // Call is one call of an operation: its id for the log, its time limit, and how an error becomes a problem.
@@ -124,6 +134,10 @@ func Serve(w http.ResponseWriter, r *http.Request, c Call, fn func(ctx context.C
 		w.WriteHeader(res.Status)
 		return
 	}
+	if res.Stream != nil {
+		stream(w, r, c, res)
+		return
+	}
 	if res.Raw != nil {
 		w.Header().Set("Content-Type", res.ContentType)
 		w.WriteHeader(res.Status)
@@ -131,6 +145,51 @@ func Serve(w http.ResponseWriter, r *http.Request, c Call, fn func(ctx context.C
 		return
 	}
 	WriteJSON(w, res.Status, res.Body)
+}
+
+// stream writes the answer of res.Stream; see Answer.
+func stream(w http.ResponseWriter, r *http.Request, c Call, res Answer) {
+	lw := &lazyWriter{w: w, open: func() {
+		h := w.Header()
+		h.Set("Content-Type", res.ContentType)
+		if res.Disposition != "" {
+			h.Set("Content-Disposition", res.Disposition)
+		}
+		if res.Length > 0 {
+			h.Set("Content-Length", strconv.FormatInt(res.Length, 10))
+		}
+		w.WriteHeader(res.Status)
+	}}
+	err := res.Stream(lw)
+	switch {
+	case err == nil && !lw.opened:
+		lw.open()
+	case err != nil && lw.opened:
+		c.Log.Error("an API answer ended before its end", "operation", c.Operation)
+		// net/http closes the connection without the end of the body (https://pkg.go.dev/net/http#ErrAbortHandler).
+		panic(http.ErrAbortHandler)
+	case err != nil && r.Context().Err() == nil:
+		p := c.Problem(err)
+		if p.Status == http.StatusInternalServerError {
+			c.Log.Error("an API operation failed", "operation", c.Operation)
+		}
+		WriteProblem(w, p)
+	}
+}
+
+// lazyWriter calls open before its first write.
+type lazyWriter struct {
+	w      io.Writer
+	open   func()
+	opened bool
+}
+
+func (l *lazyWriter) Write(p []byte) (int, error) {
+	if !l.opened {
+		l.opened = true
+		l.open()
+	}
+	return l.w.Write(p)
 }
 
 // TimeText writes t in RFC 3339 in UTC with Z, or "" for the zero time, which omitempty leaves out.
