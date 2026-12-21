@@ -22,7 +22,7 @@ func TestIexKeepsTheSessionClean(t *testing.T) {
 	}
 	command := "$s = Get-Content -Raw -LiteralPath '" + path + "'; " +
 		"try { Invoke-Expression $s } catch { Write-Output $_.Exception.Message }; " +
-		"if (Get-Variable releaseSigner -ErrorAction SilentlyContinue) { 'left: variable' }; " +
+		"if (Get-Variable releaseMain -ErrorAction SilentlyContinue) { 'left: variable' }; " +
 		"if (Get-Command Stop-Install -ErrorAction SilentlyContinue) { 'left: function' }"
 	forShells(t, func(t *testing.T, sh shell) {
 		argv := append(append([]string(nil), sh.argv[:len(sh.argv)-1]...), "-Command", command)
@@ -37,9 +37,9 @@ func TestIexKeepsTheSessionClean(t *testing.T) {
 // current user, nothing inherited from the folder above.
 func TestTempFolderIsPrivate(t *testing.T) {
 	needSSHKeygen(t)
-	s, key, r := scriptForSystem(), newReleaseKey(t), newRelease(t)
-	r.publish(key, "latest/download", "v1.2.3", fakeMirror(t))
-	path := copyScript(t, s, t.TempDir(), testEdits(s, r, key))
+	s, k, r := scriptForSystem(), newKeys(t), newRelease(t)
+	latest(r, k, fakeMirror(t))
+	path := copyScript(t, s, t.TempDir(), testEdits(s, r, k))
 	forShells(t, func(t *testing.T, sh shell) {
 		res := runScript(t, sh, path, "--yes")
 		acl, err := os.ReadFile(res.log + ".acl")
@@ -72,9 +72,9 @@ func main() {
 	if err := os.WriteFile(filepath.Join(dir, "ssh-keygen.exe"), old, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	s, key, r := scriptForSystem(), newReleaseKey(t), newRelease(t)
-	r.publish(key, "latest/download", "v1.2.3", fakeMirror(t))
-	path := copyScript(t, s, t.TempDir(), testEdits(s, r, key))
+	s, k, r := scriptForSystem(), newKeys(t), newRelease(t)
+	latest(r, k, fakeMirror(t))
+	path := copyScript(t, s, t.TempDir(), testEdits(s, r, k))
 	forShells(t, func(t *testing.T, sh shell) {
 		res := start(t, sh, invocation{path: path, args: []string{"--yes"},
 			env: []string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")}})

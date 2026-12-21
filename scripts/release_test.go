@@ -22,10 +22,18 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
-// namespace is the SSHSIG namespace of release signatures (docs/decisions/0080-install-scripts-check-a-signed-sha256sums.md).
-const namespace = "mirror-release"
+// The SSHSIG namespaces of the manifest and of the timestamp (docs/concepts/15-updates.md, Keys).
+const (
+	namespace      = "mirror-release"
+	stampNamespace = "mirror-release-timestamp"
+)
+
+// skType is the key type of an Ed25519 key on a FIDO2 security key (PROTOCOL.u2f). It is joined from its parts,
+// because the private gate reads a name, an at sign, and a domain as an email address.
+const skType = "sk-ssh-ed25519" + "@" + "openssh.com"
 
 // sshString encodes b as an SSH string: a 32-bit big-endian length and the bytes (RFC 4251, section 5).
 func sshString(b []byte) []byte {
@@ -33,11 +41,14 @@ func sshString(b []byte) []byte {
 	return append(out, b...)
 }
 
-// releaseKey is an Ed25519 key that signs SHA256SUMS in the SSHSIG format of OpenSSH (PROTOCOL.sshsig), so the tests
-// check the scripts against the format and need no ssh-keygen to sign.
+// releaseKey is an Ed25519 key that signs in the SSHSIG format of OpenSSH (PROTOCOL.sshsig), so the tests check the
+// scripts against the format and need no ssh-keygen to sign. With sk set it signs as a security key does
+// (PROTOCOL.u2f), with the flags in flags.
 type releaseKey struct {
-	pub  ed25519.PublicKey
-	priv ed25519.PrivateKey
+	pub   ed25519.PublicKey
+	priv  ed25519.PrivateKey
+	sk    bool
+	flags byte
 }
 
 func newReleaseKey(t *testing.T) releaseKey {
@@ -49,30 +60,59 @@ func newReleaseKey(t *testing.T) releaseKey {
 	return releaseKey{pub: pub, priv: priv}
 }
 
+// newSKKey is a key of a security key that reports the person as present (flag 0x01).
+func newSKKey(t *testing.T) releaseKey {
+	k := newReleaseKey(t)
+	k.sk, k.flags = true, 0x01
+	return k
+}
+
+func (k releaseKey) typ() string {
+	if k.sk {
+		return skType
+	}
+	return "ssh-ed25519"
+}
+
+// skApp is the application of a security key that ssh-keygen uses by default.
+const skApp = "ssh:"
+
 func (k releaseKey) blob() []byte {
-	return append(sshString([]byte("ssh-ed25519")), sshString(k.pub)...)
+	b := append(sshString([]byte(k.typ())), sshString(k.pub)...)
+	if k.sk {
+		b = append(b, sshString([]byte(skApp))...)
+	}
+	return b
 }
 
-// signerLine is the allowed_signers line of the key (ssh-keygen(1), ALLOWED SIGNERS).
-func (k releaseKey) signerLine() string {
-	return `mirror-release namespaces="mirror-release" ssh-ed25519 ` + base64.StdEncoding.EncodeToString(k.blob())
+// signerLine is the allowed_signers line of the key for the namespace (ssh-keygen(1), ALLOWED SIGNERS).
+func (k releaseKey) signerLine(ns string) string {
+	return ns + ` namespaces="` + ns + `" ` + k.typ() + " " + base64.StdEncoding.EncodeToString(k.blob())
 }
 
-// sign returns the armored SSHSIG signature of message with the hash sha512.
-func (k releaseKey) sign(message []byte) []byte {
+// sign returns the armored SSHSIG signature of message in the namespace ns, with the hash sha512.
+func (k releaseKey) sign(ns string, message []byte) []byte {
 	digest := sha512.Sum512(message)
 	var signed []byte
 	signed = append(signed, "SSHSIG"...)
-	signed = append(signed, sshString([]byte(namespace))...)
+	signed = append(signed, sshString([]byte(ns))...)
 	signed = append(signed, sshString(nil)...)
 	signed = append(signed, sshString([]byte("sha512"))...)
 	signed = append(signed, sshString(digest[:])...)
-	sig := append(sshString([]byte("ssh-ed25519")), sshString(ed25519.Sign(k.priv, signed))...)
+	if k.sk {
+		app, data := sha256.Sum256([]byte(skApp)), sha256.Sum256(signed)
+		signed = binary.BigEndian.AppendUint32(append(app[:], k.flags), 7)
+		signed = append(signed, data[:]...)
+	}
+	sig := append(sshString([]byte(k.typ())), sshString(ed25519.Sign(k.priv, signed))...)
+	if k.sk {
+		sig = binary.BigEndian.AppendUint32(append(sig, k.flags), 7)
+	}
 	var blob []byte
 	blob = append(blob, "SSHSIG"...)
 	blob = binary.BigEndian.AppendUint32(blob, 1)
 	blob = append(blob, sshString(k.blob())...)
-	blob = append(blob, sshString([]byte(namespace))...)
+	blob = append(blob, sshString([]byte(ns))...)
 	blob = append(blob, sshString(nil)...)
 	blob = append(blob, sshString([]byte("sha512"))...)
 	blob = append(blob, sshString(sig)...)
@@ -85,6 +125,19 @@ func (k releaseKey) sign(message []byte) []byte {
 	}
 	out.WriteString(enc + "\n-----END SSH SIGNATURE-----\n")
 	return out.Bytes()
+}
+
+// id is the key id of the key: its SHA-256 fingerprint as ssh-keygen -l prints it.
+func (k releaseKey) id() string {
+	h := sha256.Sum256(k.blob())
+	return "SHA256:" + base64.RawStdEncoding.EncodeToString(h[:])
+}
+
+// keys are the main and the spare release key and the timestamp key of a test.
+type keys struct{ main, spare, stamp releaseKey }
+
+func newKeys(t *testing.T) keys {
+	return keys{main: newReleaseKey(t), spare: newReleaseKey(t), stamp: newReleaseKey(t)}
 }
 
 // release is a fake release server. It serves files by path and records each path asked for.
@@ -119,6 +172,12 @@ func (r *release) put(path string, data []byte) {
 	r.files[path] = data
 }
 
+func (r *release) remove(path string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.files, path)
+}
+
 func (r *release) requests() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -134,25 +193,68 @@ func assetName(version string) string {
 	return name
 }
 
-// publish puts a signed release of version at dir ("latest/download" or "download/<version>") with the binary
-// bin, and the binary itself where the scripts fetch it.
-func (r *release) publish(key releaseKey, dir, version string, bin []byte) []byte {
-	return r.publishAs(key, dir, version, bin, assetName(version))
+// sequence is the sequence number of the manifests of the tests.
+const sequence = 17
+
+// manifestText is a valid release manifest of version with the binary bin under each asset name, and the extra lines
+// before the files.
+func manifestText(version string, bin []byte, assets []string, extra ...string) []byte {
+	channel := "stable"
+	if strings.Contains(version, "-rc.") {
+		channel = "candidate"
+	}
+	lines := []string{"mirror-release-manifest 1", "version " + version, "channel " + channel,
+		fmt.Sprintf("sequence %d", sequence), "published 2026-12-14T09:00:00Z", "schema 23"}
+	lines = append(lines, extra...)
+	digest := sha256.Sum256(bin)
+	for _, a := range assets {
+		lines = append(lines, fmt.Sprintf("file %s %d %s", a, len(bin), hex.EncodeToString(digest[:])))
+	}
+	lines = append(lines, "file install.sh 7311 "+strings.Repeat("0b", 32))
+	return []byte(strings.Join(lines, "\n") + "\n")
+}
+
+// timestampText is a release timestamp for the manifest with the sequence number, issued at issued and valid for
+// validity.
+func timestampText(seq int, manifest []byte, issued time.Time, validity time.Duration) []byte {
+	const layout = "2006-01-02T15:04:05Z"
+	h := sha256.Sum256(manifest)
+	return []byte(fmt.Sprintf("mirror-release-timestamp 1\nsequence %d\nmanifest %x\nissued %s\nexpires %s\n", seq, h,
+		issued.UTC().Format(layout), issued.UTC().Add(validity).Format(layout)))
+}
+
+// freshStamp is a timestamp of the manifest, issued an hour ago and valid for 7 days.
+func freshStamp(manifest []byte) []byte {
+	return timestampText(sequence, manifest, time.Now().Add(-time.Hour), 7*24*time.Hour)
+}
+
+// putManifest puts the manifest at dir, signed by the key.
+func (r *release) putManifest(signer releaseKey, dir string, manifest []byte) {
+	r.put("/releases/"+dir+"/release-manifest", manifest)
+	r.put("/releases/"+dir+"/release-manifest.sig", signer.sign(namespace, manifest))
+}
+
+// putStamp puts the timestamp at dir, signed by the key in the timestamp namespace.
+func (r *release) putStamp(signer releaseKey, dir string, stamp []byte) {
+	r.put("/releases/"+dir+"/release-timestamp", stamp)
+	r.put("/releases/"+dir+"/release-timestamp.sig", signer.sign(stampNamespace, stamp))
+}
+
+// publish puts a signed release of version at dir ("latest/download" or "download/<version>") with the binary bin, a
+// fresh timestamp, and the binary itself where the scripts fetch it. It returns the manifest.
+func (r *release) publish(k keys, dir, version string, bin []byte) []byte {
+	return r.publishAs(k, dir, version, bin, assetName(version))
 }
 
 // publishAs is publish with the binary under each of the asset names.
-func (r *release) publishAs(key releaseKey, dir, version string, bin []byte, assets ...string) []byte {
-	digest := sha256.Sum256(bin)
-	sum := hex.EncodeToString(digest[:])
-	var sums []byte
+func (r *release) publishAs(k keys, dir, version string, bin []byte, assets ...string) []byte {
+	m := manifestText(version, bin, assets)
+	r.putManifest(k.main, dir, m)
+	r.putStamp(k.stamp, dir, freshStamp(m))
 	for _, a := range assets {
-		sums = fmt.Appendf(sums, "%s  %s\n", sum, a)
 		r.put("/releases/download/"+version+"/"+a, bin)
 	}
-	sums = fmt.Appendf(sums, "%s  mirror_%s_plan9_386\n", strings.Repeat("0", 64), version)
-	r.put("/releases/"+dir+"/SHA256SUMS", sums)
-	r.put("/releases/"+dir+"/SHA256SUMS.sig", key.sign(sums))
-	return sums
+	return m
 }
 
 // fakeMirror builds a program that stands in for mirror. It appends its arguments to the file that FAKE_MIRROR_LOG

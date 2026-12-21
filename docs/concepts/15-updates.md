@@ -40,8 +40,7 @@ Every release, also a release candidate, publishes these files in the folder of 
 | `install.sh`, `install.ps1` | the install scripts | through the manifest |
 
 - The manifest is the only file that vouches for other files. The install scripts and `mirror update` read the same
-  manifest and check the same signature. The install scripts move from the signed `SHA256SUMS` to the manifest in a
-  follow-up of issue #266.
+  manifest and check the same signature.
 - The timestamp says only which manifest is the newest, and until when. A stolen timestamp key can keep an
   installation on an old release for as long as it signs, and cannot make it install a file.
 - The scheduled job signs a new timestamp for the release that `latest` points to; a release candidate has no
@@ -130,8 +129,11 @@ The key type decides two details of steps 2 to 5; the files do not depend on it.
 | `ssh-ed25519` | `string "ssh-ed25519"`, `string` key of 32 bytes ([RFC 8709](https://www.rfc-editor.org/rfc/rfc8709)) | `string "ssh-ed25519"`, `string` signature of 64 bytes | the signed data of step 4 |
 | `sk-ssh-ed25519`, on a FIDO2 security key | the same with the type name of PROTOCOL.u2f, then `string` application | the same type, `string` signature, `byte` flags, `uint32` counter | SHA-256 of the application, flags, counter, SHA-256 of the signed data ([PROTOCOL.u2f](https://github.com/openssh/openssh-portable/blob/master/PROTOCOL.u2f)) |
 
-- With a security key, mirror requires the flag "user present" (0x01), and the allowed_signers line of the scripts
-  carries the option `touch-required`, so `ssh-keygen` checks the same flag.
+- With a security key, mirror requires the flag "user present" (0x01), and so do the install scripts. The released
+  `ssh-keygen`, up to OpenSSH 10.6p2, has no allowed_signers option for that flag and refuses a line with
+  `touch-required`, which only the development tree of
+  [`sshsig.c`](https://github.com/openssh/openssh-portable/blob/master/sshsig.c) knows. So the key lines of the
+  scripts carry no option, and the scripts read the flag from the signature after `ssh-keygen` accepted it.
 - The timestamp key signs in a job without a person, so it is an `ssh-ed25519` key in a secret of the release
   workflow.
 - A key type other than these two, such as ECDSA, would change step 5 to `crypto/ecdsa` and is not planned.

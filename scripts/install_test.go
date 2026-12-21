@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // Package scripts tests the install scripts against a fake release server: install.sh on Linux and macOS,
-// install.ps1 on Windows. Each test runs a copy of the script whose release key, release URL, and, where a case needs
+// install.ps1 on Windows. Each test runs a copy of the script whose key lines, release URL, and, where a case needs
 // it, architecture are replaced; the shipped scripts have no switch for any of them.
 package scripts
 
@@ -17,20 +17,27 @@ import (
 	"testing"
 )
 
-// placeholder is the release key line of the shipped scripts until the release process sets the key.
-const placeholder = `mirror-release namespaces="mirror-release" PLACEHOLDER-no-release-key-yet`
+// The key lines of the shipped scripts until the release process sets the keys.
+const (
+	mainPlaceholder  = `mirror-release namespaces="mirror-release" PLACEHOLDER-main-release-key`
+	sparePlaceholder = `mirror-release namespaces="mirror-release" PLACEHOLDER-spare-release-key`
+	stampPlaceholder = `mirror-release-timestamp namespaces="mirror-release-timestamp" PLACEHOLDER-timestamp-key`
+)
 
-// script is the install script for the system that runs the test, with the lines a test replaces. protoLine allows
-// HTTPS only; httpLine, its replacement, allows the plain HTTP of the fake release server.
+// script is the install script for the system that runs the test, with the lines a test replaces: the key lines are
+// the shipped ones with a placeholder; protoLine allows HTTPS only, and httpLine, its replacement, allows the plain
+// HTTP of the fake release server.
 type script struct {
-	path, signerLine, releasesLine, protoLine, httpLine, archLine string
+	path, mainLine, spareLine, stampLine, releasesLine, protoLine, httpLine, archLine string
 }
 
 func scriptForSystem() script {
 	if runtime.GOOS == "windows" {
 		return script{
 			path:         "install.ps1",
-			signerLine:   "    $releaseSigner = '" + placeholder + "'",
+			mainLine:     "    $releaseMain = '" + mainPlaceholder + "'",
+			spareLine:    "    $releaseSpare = '" + sparePlaceholder + "'",
+			stampLine:    "    $releaseTimestamp = '" + stampPlaceholder + "'",
 			releasesLine: "    $releases = 'https://github.com/tobias-nawa/mirror/releases'",
 			protoLine:    "    $scheme = 'https'",
 			httpLine:     "    $scheme = 'http'",
@@ -39,12 +46,19 @@ func scriptForSystem() script {
 	}
 	return script{
 		path:         "install.sh",
-		signerLine:   "release_signer='" + placeholder + "'",
+		mainLine:     "release_main='" + mainPlaceholder + "'",
+		spareLine:    "release_spare='" + sparePlaceholder + "'",
+		stampLine:    "release_timestamp='" + stampPlaceholder + "'",
 		releasesLine: "releases='https://github.com/tobias-nawa/mirror/releases'",
 		protoLine:    "proto='=https'",
 		httpLine:     "proto='=http'",
 		archLine:     "    arch=$(uname -m)",
 	}
+}
+
+// keyLine is a key line of the script with the allowed_signers line in place of the placeholder.
+func keyLine(line, placeholder, signers string) string {
+	return strings.Replace(line, placeholder, signers, 1)
 }
 
 // edit is one replacement in a copy of the script.
@@ -72,15 +86,17 @@ func copyScript(t *testing.T, s script, dir string, edits []edit) string {
 	return out
 }
 
-// testEdits point a copy at the fake release and its key, and allow its plain HTTP.
-func testEdits(s script, r *release, key releaseKey) []edit {
-	return append(httpsEdits(s, r, key), edit{s.protoLine, s.httpLine})
+// testEdits point a copy at the fake release and its keys, and allow its plain HTTP.
+func testEdits(s script, r *release, k keys) []edit {
+	return append(httpsEdits(s, r, k), edit{s.protoLine, s.httpLine})
 }
 
-// httpsEdits point a copy at the fake release and its key, and keep the HTTPS-only rule.
-func httpsEdits(s script, r *release, key releaseKey) []edit {
+// httpsEdits point a copy at the fake release and its keys, and keep the HTTPS-only rule.
+func httpsEdits(s script, r *release, k keys) []edit {
 	return []edit{
-		{s.signerLine, strings.Replace(s.signerLine, placeholder, key.signerLine(), 1)},
+		{s.mainLine, keyLine(s.mainLine, mainPlaceholder, k.main.signerLine(namespace))},
+		{s.spareLine, keyLine(s.spareLine, sparePlaceholder, k.spare.signerLine(namespace))},
+		{s.stampLine, keyLine(s.stampLine, stampPlaceholder, k.stamp.signerLine(stampNamespace))},
 		{s.releasesLine, strings.Replace(s.releasesLine, "https://github.com/tobias-nawa/mirror", r.srv.URL, 1)},
 	}
 }

@@ -18,22 +18,13 @@ import (
 func shellCopy(t *testing.T) (*release, []byte) {
 	t.Helper()
 	needSSHKeygen(t)
-	s, key, r := scriptForSystem(), newReleaseKey(t), newRelease(t)
-	r.publish(key, "latest/download", "v1.2.3", fakeMirror(t))
-	data, err := os.ReadFile(copyScript(t, s, t.TempDir(), testEdits(s, r, key)))
+	s, k, r := scriptForSystem(), newKeys(t), newRelease(t)
+	latest(r, k, fakeMirror(t))
+	data, err := os.ReadFile(copyScript(t, s, t.TempDir(), testEdits(s, r, k)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r, data
-}
-
-func installCalls(extra ...string) []string {
-	install := strings.TrimSpace("install " + strings.Join(userArgs(), " "))
-	out := []string{install}
-	for _, e := range extra {
-		out = append(out, install+" "+e)
-	}
-	return out
 }
 
 // TestPipedScriptInstalls runs the script the way the README shows, as `curl ... | sh`. The text after the last line
@@ -72,16 +63,16 @@ func TestTruncatedScriptRunsNothing(t *testing.T) {
 // uname and sysctl.proc_translated tells the truth.
 func TestRosettaShellGetsTheNativeBinary(t *testing.T) {
 	needSSHKeygen(t)
-	s, key, bin := scriptForSystem(), newReleaseKey(t), fakeMirror(t)
+	s, k, bin := scriptForSystem(), newKeys(t), fakeMirror(t)
 	for _, c := range []struct{ translated, want string }{{"1", "darwin_arm64"}, {"0", "darwin_amd64"}} {
 		t.Run("proc_translated "+c.translated, func(t *testing.T) {
 			r := newRelease(t)
-			r.publishAs(key, "latest/download", "v1.2.3", bin, "mirror_v1.2.3_darwin_amd64",
+			r.publishAs(k, "latest/download", "v1.2.3", bin, "mirror_v1.2.3_darwin_amd64",
 				"mirror_v1.2.3_darwin_arm64")
 			tools := t.TempDir()
 			writeTool(t, tools, "uname", "case $1 in -s) echo Darwin ;; -m) echo x86_64 ;; esac")
 			writeTool(t, tools, "sysctl", "echo "+c.translated)
-			path := copyScript(t, s, t.TempDir(), testEdits(s, r, key))
+			path := copyScript(t, s, t.TempDir(), testEdits(s, r, k))
 			res := start(t, shells()[0], invocation{path: path, args: []string{"--user", "--yes"},
 				env: []string{"PATH=" + tools + string(os.PathListSeparator) + os.Getenv("PATH")}})
 			got := r.requests()
