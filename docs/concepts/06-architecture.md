@@ -26,7 +26,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `ecosystem` | the adapter interface and the types of a package request | know a single package type |
 | `ecosystem/<type>` | one adapter each: `gomod`, `pypi`, `npm`, `oci`, `cargo`, `maven`, `nuget` | open a connection, write a file, decide policy |
 | `ecosystem/distro` | what the Linux distribution formats share: signed metadata passed through, the list of files and checksums | the same as an adapter |
-| `ecosystem/distro/<format>` | one adapter each: `rpm`, `apt`, `apk`, `pacman` | the same as an adapter |
+| `ecosystem/distro/<format>` | one adapter each: `rpm`; planned: `apt`, `apk`, `pacman` | the same as an adapter |
 | `audit` | the audit log: the event types and the one function that appends | change or remove an event, record a secret |
 | `alerts` | the alert state of [alerts and metrics](12-alerts-and-metrics.md): raising, folding, clearing, and deleting alerts, the acknowledgment by a person ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md)), and the reads of the status and the admin API. Each change writes its audit log entry in the transaction that changes the alert. | send an alert anywhere ([decision 0052](../decisions/0052-mirror-sends-no-alert-itself.md)); write a field of the subject to the log; take an acknowledgment from a token |
 | `command` | the changes to agreed state: one command per kind of change, with a kind, a version, and every input that could differ between nodes; the one apply function (see [Agreed state and node state](#agreed-state-and-node-state)) | read the clock, a random number, or a setting of the node; depend on the order of a map; skip a command of an unknown kind |
@@ -103,8 +103,8 @@ may import only the packages in its row. Every row names only rows above it, so 
 | `policy` | `version` | a decision that depends on anything but its input: a version gets the same decision on every path |
 | `ecosystem` | nothing | |
 | `ecosystem/<type>` | `ecosystem` | code that parses hostile input gets a path to the network, the disk, the database, or the policy |
-| `ecosystem/distro` (planned) | `ecosystem` | the same |
-| `ecosystem/distro/<format>` (planned) | `ecosystem`, `ecosystem/distro` | the same |
+| `ecosystem/distro` | `ecosystem` | the same |
+| `ecosystem/distro/<format>` | `ecosystem`, `ecosystem/distro` | the same |
 | `audit` | `store`, `safetext` | |
 | `alerts` | `store`, `audit`, `safetext` | an alert that changes without its audit log entry; an acknowledgment that a token can give |
 | `command` (planned) | `store`, `audit` | a change that is written without the applied index or without its audit log entry; an apply that leaves two nodes with different state |
