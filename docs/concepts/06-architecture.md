@@ -54,6 +54,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `adminapi` | the routes of the admin API under `/api/v1`, detailed health, the status endpoint with the active alerts | hold logic: one route calls one operation of `service/admin` |
 | `hostapi` | the server side of the local socket: one call runs one operation of `service/admin`, with the operator of the host as the caller | hold logic, check a token, listen on a port |
 | `adminweb` | the pages of the admin web UI | the same as `userweb` |
+| `installer` | `mirror install` and `mirror uninstall`: the plan of the steps for each system, the dry run, the service definitions, the accounts and folders of the service, and the report of `mirror serve` to the service manager of Windows ([decision 0078](../decisions/0078-service-setup-per-system.md)). It is the one package that runs programs, through `os/exec` | run a program through a shell, by a relative path, or with an argument from outside the binary; overwrite a config file or a key; delete data without `--purge` |
 
 ### Security headers of the web UIs
 
@@ -87,6 +88,7 @@ row. Every row names only rows above it, so the table has no cycle.
 | Package | May import | Attack or failure the row prevents |
 |---|---|---|
 | `fileperm` | nothing | two checks of file rights that disagree: the config check passes a key file that the start refuses, or the other way round |
+| `installer` | nothing | the code that runs programs with root rights reaches the database, the network, or the policy. `cmd/mirror` hands it the default config file and the functions that write the keys. |
 | `safetext` | nothing | two text checks that disagree: the config check passes a reason that the audit log refuses at the start |
 | `config` | `fileperm`, `safetext` | |
 | `store` | `fileperm` | |
@@ -407,7 +409,7 @@ All rules in this section are proposed. They apply to `cmd/` and `internal/`, no
 | Proposed rule | Rule in [AGENTS.md](../../AGENTS.md) | Attack or failure it prevents | Holds as written |
 |---|---|---|---|
 | No `import "C"`, no `unsafe` | 7; `unsafe` backs 4 | a build that needs a C compiler; a parser bug that becomes memory corruption | yes, for the code of this repository |
-| Production code uses `os/exec` only in the installer package (planned, [decision 0009](../decisions/0009-installer-subcommand.md)). A test may run a real client with `os/exec` when the test sets every setting of that client | 4, 7 | a crafted name or file that ends up in a command line | yes; the installer package gets its rows on this page when it is designed |
+| Production code uses `os/exec` only in `internal/installer` ([decision 0009](../decisions/0009-installer-subcommand.md), [decision 0078](../decisions/0078-service-setup-per-system.md)), with an absolute program path, a fixed argument list, and a fixed environment. A test may run a real client with `os/exec` when the test sets every setting of that client | 4, 7 | a crafted name or file that ends up in a command line | yes |
 | HTTP clients and dialers only in `internal/upstream`; the dialer of the cluster port only in `internal/cluster`, and the dialer of the local socket only in `internal/hostcall` | 4 | a second client that skips the address check and reaches `127.0.0.1` or `169.254.169.254` | no, see 1 |
 | `database/sql` only in `internal/store` | none directly: [decision 0032](../decisions/0032-built-in-database-only.md); backs 6 | a second SQL path that reads a secret field without its encryption | yes |
 | `archive/*` and `compress/*` readers only in `internal/archive`, and `zip.NewReader` in `internal/feed` | 4; [decision 0021](../decisions/0021-archives-read-in-memory.md), [decision 0046](../decisions/0046-malware-feed-archive-on-disk.md) | an archive entry written to disk under a name from the archive; a small file that expands until disk or memory is full | yes, in this form; see 2 |
