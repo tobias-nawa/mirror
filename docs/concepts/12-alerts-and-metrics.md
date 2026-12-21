@@ -219,7 +219,10 @@ ends with an acknowledgment.
 | `backup-old` | warning | node | planned: the newest scheduled or command backup is older than twice `database.backup_interval`; never with the interval `"0"` ([backups](11-host-operation.md#backups)) | a backup was written | no |
 | `local-socket-unavailable` | warning | node | planned: on Windows the listener of the local socket could not create a pipe instance, or a new instance failed its owner and access list check, and stopped the local socket; the ports keep serving ([Windows](11-host-operation.md#windows)) | the next start | no |
 | `capacity-short` | warning | cluster | the other nodes could not carry the peak load after the loss of one node, see [capacity](#capacity-after-the-loss-of-a-node) | see there | no |
-| `update-available` | info | node | the daily check finds a newer signed release ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | the node runs that version or a newer one | no |
+| `update-check-failed` | warning | node | planned: the daily check could not fetch the release manifest or its signature ([updates](15-updates.md#the-daily-check)) | the next check fetched both | no |
+| `release-refused` | warning | node | planned: the release manifest failed a check: size, signature, format, or sequence number ([updates](15-updates.md#verification)); the subject names the check | the next check accepted a manifest | no |
+| `release-freshness-unknown` | warning | node | planned: the release timestamp is missing, expired, or names another manifest, so the newest release is unknown ([updates](15-updates.md#verification)) | the next check found a valid timestamp | no |
+| `update-available` | info | node | the daily check finds a newer signed release whose cooldown passed ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | the node runs that version or a newer one | no |
 | `default-opened` | info | cluster; node for a port | a setting of [settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default) is in force, or a port has `tls = "off"` or `tls = "proxy"` ([decision 0019](../decisions/0019-tls-on-by-default.md)). One alert per setting and place; the subject names the setting, and the mirror or the port. | the setting is off | no |
 
 A cache at `cache.max_size` is no alert: it evicts, which is its job. The alerts are the full disk (`storage-full`)
@@ -331,7 +334,7 @@ counts every active alert, also past the 500 of the list. `off` means the check 
 | `storage` | `storage-full`, `disk-low`, `scrub-slow` |
 | `database` | `audit-unavailable`, `auth-unavailable`, `policy-unavailable`, `backup-failed`, `backup-old` |
 | `certificates` | `certificate-expiring`, `ca-expiring` |
-| `update` | `update-available` |
+| `update` | `update-available`, `update-check-failed`, `release-refused`, `release-freshness-unknown` |
 | `cluster` | the kinds of [Cluster](#cluster), `cluster-port-open`, `failover-address-conflict`, `audit-copy-broken`, `capacity-short` |
 
 ## Metrics

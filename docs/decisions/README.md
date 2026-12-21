@@ -101,6 +101,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0076](0076-feed-max-age-bound.md) | `feed.max_age` is at most 30 days, and a longer value counts as relaxing the policy | accepted |
 | [0077](0077-malware-release-max-lifetime.md) | A release of a reported version through the API lives at most 7 days | accepted |
 | [0080](0080-install-scripts-check-a-signed-sha256sums.md) | The install scripts check a signed SHA256SUMS with ssh-keygen | accepted |
+| [0083](0083-one-signed-manifest-and-an-online-timestamp.md) | One release manifest signed offline, and a timestamp signed online | accepted |
 
 ## Open decisions
 
