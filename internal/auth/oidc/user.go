@@ -66,10 +66,22 @@ func checkSubject(sub string) error {
 	return nil
 }
 
-// groups reads the groups claim: a list of strings without empty or control characters. The claim is not standard
-// (Core 5.1), so its name is a setting.
+// groups reads the groups claim: a list of strings, or one string that is one group, as some providers write a
+// claim with a single value. No entry may be empty or hold a control character. The claim is not standard (Core
+// 5.1), so its name is a setting.
 func groups(c object, name string) ([]string, bool, error) {
-	list, ok, err := c.strList(name)
+	var list []string
+	var ok bool
+	var err error
+	if raw, has := c[name]; has && first(raw) == '"' {
+		s, derr := decodeString(raw)
+		if derr != nil {
+			return nil, true, fmt.Errorf("%s %w", name, derr)
+		}
+		list, ok = []string{s}, true
+	} else {
+		list, ok, err = c.strList(name)
+	}
 	if err != nil || !ok {
 		return nil, ok, err
 	}

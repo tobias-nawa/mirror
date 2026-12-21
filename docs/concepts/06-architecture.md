@@ -33,10 +33,13 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `cluster` | planned: the connections between the nodes of a cluster, with the listener and the dialer of the cluster port ([decision 0033](../decisions/0033-cluster-with-a-quorum-and-own-consensus-code.md)). Issue #110 defines it. A single node opens neither. | write an agreed table: it hands a command to the apply function; reach an upstream; answer a client |
 | `feed` | fetching the malware feed, and the answer to "is this version reported". It reads the `all.zip` archive of the export from a private temp file with `archive/zip`, within limits ([decision 0046](../decisions/0046-malware-feed-archive-on-disk.md)) | decide: it reports, `policy` decides; write an archive entry to disk |
 | `gosumdb` | reading the Go checksum database for the Go adapter: the pinned keys, the signature checks, the inclusion and consistency proofs, and the latest verified tree head and the verified answers in the database ([decision 0042](../decisions/0042-go-checksum-database.md)). It links `sumdb`, `sumdb/note`, `sumdb/tlog`, `module`, and `semver` of `golang.org/x/mod` | return a record before every check passed; write text of the database or a module path to the log |
+| `release` | the checks of a release of mirror ([updates](15-updates.md)): the SSH signatures of the release manifest and the release timestamp against the keys inside the binary, the strict parsers of both files, the order of the checks, and the rules of which manifest counts; the keys are placeholders that refuse every release until issue #46 sets them | do I/O, read the clock, import a package of mirror |
 | `auth` | users, password hashes, roles, tokens, sessions, OIDC login: who is calling and what may they do | register a route, keep a password or a token readable |
 | `service` | the core: the package request; the steps every operation runs (who is calling, permission, input check, one command with its audit log entry); the background jobs (feed update, cache cleanup, check of stored files); applying a reloaded config. It alone calls `auth`. Only it, `alerts`, and the apply function write the audit log. | render HTML or JSON, name a concrete adapter, change agreed state without a command |
 | `service/user` | the user operations: see mirrors, packages, versions, and decisions with their reasons; the client setup; one's own tokens, password, and sessions; ask for an exemption | change policy, mirrors, users, login settings, or the tokens of another user |
 | `service/exemptions` | the operations on exemptions and the requests for them, for `service/user` and `service/admin`: ask, withdraw, approve, reject, grant, shorten, revoke, and the lists. They run in the frame of `service`: its check of the caller, its change with the audit log entry in one transaction, and its problems | approve a request of the caller while `policy.approve_own_request` is off; write an exemption of the config file |
+| `service/pins` | the operations on pins for `service/admin`: list, add, and remove, in the frame of `service` | pin on a mirror whose `cache.mode` is `off`; write a pin of the config file |
+| `service/settings` | the operations on the settings and the private namespaces for `service/admin`, in the frame of `service`; a change takes effect through the reload path of the node | change a key that the config file sets, a start setting, a path, or a secret; put settings in force that a rule of the config reference refuses |
 | `service/mirrors` | the operations on mirrors for `service/user` and `service/admin`: list, read, add, change, and remove a mirror, its keys, and the client setup; a removal takes what belongs to the mirror alone. A mirror added through the API is stored in the settings of the database and checked by the rules of the config file; it runs in the frame of `service` | change a mirror of the config file; take a path on the host or a secret reference from a request |
 | `service/admin` | the admin operations: every change of policy, mirrors, users, login settings, or the tokens of other users; approving an exemption; detailed health and the status with the active alerts ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | run a change outside the steps of the core |
 | `certs` | the CA of mirror: the CA key, the CA certificate, and the server certificate it issues and renews, with the names the operator sets in `tls.names` ([decision 0019](../decisions/0019-tls-on-by-default.md)); the CA certificate may sign only for the names of `tls.names` at its creation ([decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md)) | open a connection, hand the CA key to a caller |
@@ -53,6 +56,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `adminapi` | the routes of the admin API under `/api/v1`, detailed health, the status endpoint with the active alerts | hold logic: one route calls one operation of `service/admin` |
 | `hostapi` | the server side of the local socket: one call runs one operation of `service/admin`, with the operator of the host as the caller | hold logic, check a token, listen on a port |
 | `adminweb` | the pages of the admin web UI | the same as `userweb` |
+| `installer` | `mirror install` and `mirror uninstall`: the plan of the steps for each system, the dry run, the service definitions, the accounts and folders of the service, and the report of `mirror serve` to the service manager of Windows ([decision 0078](../decisions/0078-service-setup-per-system.md)). It is the one package that runs programs, through `os/exec` | run a program through a shell, by a relative path, or with an argument from outside the binary; overwrite a config file or a key; delete data without `--purge` |
 
 ### Security headers of the web UIs
 
@@ -86,6 +90,7 @@ row. Every row names only rows above it, so the table has no cycle.
 | Package | May import | Attack or failure the row prevents |
 |---|---|---|
 | `fileperm` | nothing | two checks of file rights that disagree: the config check passes a key file that the start refuses, or the other way round |
+| `installer` | nothing | the code that runs programs with root rights reaches the database, the network, or the policy. `cmd/mirror` hands it the default config file and the functions that write the keys. |
 | `safetext` | nothing | two text checks that disagree: the config check passes a reason that the audit log refuses at the start |
 | `config` | `fileperm`, `safetext` | |
 | `store` | `fileperm` | |
@@ -104,6 +109,7 @@ row. Every row names only rows above it, so the table has no cycle.
 | `cluster` | `store`, `command` | a message from another node that reaches an operation, the policy, an upstream, or a blob: a node hands over commands and nothing else |
 | `feed` | `fileperm`, `store`, `upstream`, `version` | a feed update that is pointed at an internal address |
 | `gosumdb` | `store`, `upstream`, `ecosystem` | a lookup that is pointed at an internal address |
+| `release` | nothing | a check of a release that reads the network or a file decides on more than the signed bytes it was given |
 | `auth` | `store`, `upstream`, `safetext` | a login that is pointed at an internal address; a user or token name that the audit log refuses after it was accepted |
 | `repoapi` | `ecosystem` | an operation of a user or an admin, a token function, or a database call linked into the repository port |
 | `metrics` | nothing | an operation of a user or an admin linked into the metrics port: a stolen metrics token reads numbers and nothing else |
@@ -117,9 +123,11 @@ row. Every row names only rows above it, so the table has no cycle.
 | `service/entries` | `config`, `store`, `version`, `policy` | |
 | `service` | `config`, `store`, `blob`, `upstream`, `archive`, `version`, `policy`, `ecosystem`, `audit`, `alerts`, `command`, `cluster`, `feed`, `auth`, `metrics`, `service/entries` | |
 | `service/exemptions` | `config`, `store`, `audit`, `alerts`, `policy`, `service`, `service/entries` | the same, for a decision on an exemption |
+| `service/pins` | `config`, `store`, `audit`, `service`, `service/entries` | a pin that keeps the blob of a mirror that stores nothing |
+| `service/settings` | `config`, `store`, `audit`, `service` | a setting of the database in force without the checks of the config file |
 | `service/mirrors` | `config`, `store`, `audit`, `service` | the same, for a change of a mirror |
 | `service/user` | `store`, `service`, `service/exemptions`, `service/mirrors` | a user operation that skips the permission check or the audit log entry of the core |
-| `service/admin` | `store`, `service`, `service/exemptions`, `service/mirrors` | the same, for an admin operation |
+| `service/admin` | `store`, `service`, `service/exemptions`, `service/mirrors`, `service/pins`, `service/settings` | the same, for an admin operation |
 | `userapi` | `service/user`, `apihttp` | an admin operation linked into the user port: a stolen admin password changes nothing there |
 | `userweb` | `web`, `i18n`, `service/user` | the same |
 | `adminapi` | `service/admin`, `apihttp` | a handler that changes something without the permission check and the audit log entry |
@@ -409,7 +417,7 @@ All rules in this section are proposed. They apply to `cmd/` and `internal/`, no
 | Proposed rule | Rule in [AGENTS.md](../../AGENTS.md) | Attack or failure it prevents | Holds as written |
 |---|---|---|---|
 | No `import "C"`, no `unsafe` | 7; `unsafe` backs 4 | a build that needs a C compiler; a parser bug that becomes memory corruption | yes, for the code of this repository |
-| Production code uses `os/exec` only in the installer package (planned, [decision 0009](../decisions/0009-installer-subcommand.md)). A test may run a real client with `os/exec` when the test sets every setting of that client | 4, 7 | a crafted name or file that ends up in a command line | yes; the installer package gets its rows on this page when it is designed |
+| Production code uses `os/exec` only in `internal/installer` ([decision 0009](../decisions/0009-installer-subcommand.md), [decision 0078](../decisions/0078-service-setup-per-system.md)), with an absolute program path, a fixed argument list, and a fixed environment. A test may run a real client with `os/exec` when the test sets every setting of that client | 4, 7 | a crafted name or file that ends up in a command line | yes |
 | HTTP clients and dialers only in `internal/upstream`; the dialer of the cluster port only in `internal/cluster`, and the dialer of the local socket only in `internal/hostcall` | 4 | a second client that skips the address check and reaches `127.0.0.1` or `169.254.169.254` | no, see 1 |
 | `database/sql` only in `internal/store` | none directly: [decision 0032](../decisions/0032-built-in-database-only.md); backs 6 | a second SQL path that reads a secret field without its encryption | yes |
 | `archive/*` and `compress/*` readers only in `internal/archive`, and `zip.NewReader` in `internal/feed` | 4; [decision 0021](../decisions/0021-archives-read-in-memory.md), [decision 0046](../decisions/0046-malware-feed-archive-on-disk.md) | an archive entry written to disk under a name from the archive; a small file that expands until disk or memory is full | yes, in this form; see 2 |

@@ -38,10 +38,13 @@ func allScopes() []auth.Scope { return append(machineScopes(), auth.ExemptionsAp
 // contractSettings are the defaults with the mirror npm-main, and with policy.approve_own_request on: the tokens of
 // the tests are all alice's, so every approval is her own.
 func contractSettings() *config.Settings {
-	s := config.Defaults()
-	s.Mirrors = map[string]*config.Mirror{"npm-main": {Type: "npm", Upstream: "https://registry.npmjs.org/"}}
-	on := true
-	s.Policy.ApproveOwnRequest = &on
+	s, err := config.Load("mirror.toml", []byte(contractFile))
+	if err != nil {
+		panic(err)
+	}
+	// The contract tests send every operation in quick succession with one token; the largest rate keeps them clear
+	// of rate-limited, which tests of their own cover.
+	s.API.RateLimit = 1000
 	return s
 }
 

@@ -88,7 +88,7 @@ func newFixture(t testing.TB) *fixture {
 	if f.settings, err = config.Load("mirror.toml", []byte(fileText)); err != nil {
 		t.Fatal(err)
 	}
-	ca, err := certs.LoadOrCreate(filepath.Join(dir, "ca"), certs.Options{})
+	ca, err := certs.LoadOrCreate(filepath.Join(dir, "ca"), []string{"localhost"}, certs.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
