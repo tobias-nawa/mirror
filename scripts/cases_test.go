@@ -10,10 +10,10 @@ import (
 	"testing"
 )
 
-// userArgs are the arguments for a service of the own account on Linux, so a test needs no root; the dry run of
-// macOS and Windows takes no such argument.
+// userArgs are the arguments for a service of the own account on Linux and macOS, so install.sh runs the second step
+// without sudo, which would drop the variables of the fake mirror. install.ps1 takes no such argument.
 func userArgs() []string {
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS != "windows" {
 		return []string{"--user"}
 	}
 	return nil

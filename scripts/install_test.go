@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -167,7 +168,7 @@ func start(t *testing.T, sh shell, inv invocation) result {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
-	r := result{output: out.String(), log: logPath}
+	r := result{output: plain(out.String()), log: logPath}
 	if ee, ok := err.(*exec.ExitError); ok {
 		r.code = ee.ExitCode()
 	} else if err != nil {
@@ -180,6 +181,13 @@ func start(t *testing.T, sh shell, inv invocation) result {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// plain removes the color codes of PowerShell 7 and joins the lines it breaks an error message into at the width of
+// the console ("text\n     | more"), so a test can look for a whole sentence.
+func plain(out string) string {
+	out = regexp.MustCompile(`\x1b\[[0-9;]*m`).ReplaceAllString(out, "")
+	return regexp.MustCompile(`\r?\n *\| *`).ReplaceAllString(out, " ")
 }
 
 // needSSHKeygen skips the test where ssh-keygen cannot check signatures; the scripts stop there with an install hint.
