@@ -43,38 +43,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "version", "--version":
 		fmt.Fprintf(stdout, "mirror %s (%s) %s %s/%s\n", version, commit, runtime.Version(), runtime.GOOS, runtime.GOARCH)
 		return exitOK
-	case "config":
-		return runConfig(args[1:], stdout, stderr)
-	case "certs":
-		return runCerts(args[1:], stdout, stderr)
-	case "serve":
-		return runServe(args[1:], stdout, stderr)
-	case "status":
-		return runStatus(args[1:], stdout, stderr)
-	case "token":
-		return runToken(args[1:], stdout, stderr)
-	case "audit":
-		return runAudit(args[1:], stdout, stderr)
-	case "session":
-		return runSession(args[1:], stdout, stderr)
-	case "install":
-		return installCommand.Install(args[1:], stdout, stderr)
-	case "uninstall":
-		return installCommand.Uninstall(args[1:], stdout, stderr)
-	case "alert":
-		return runAlert(args[1:], stdout, stderr)
-	case "cache":
-		return runCache(args[1:], stdout, stderr)
-	case "blocked":
-		return runBlocked(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return exitOK
-	default:
-		fmt.Fprintf(stderr, "mirror: unknown command \"%s\"\n\n", echoArg(args[0]))
-		usage(stderr)
-		return exitUsage
 	}
+	if cmd, ok := commands[args[0]]; ok {
+		return cmd(args[1:], stdout, stderr)
+	}
+	fmt.Fprintf(stderr, "mirror: unknown command \"%s\"\n\n", echoArg(args[0]))
+	usage(stderr)
+	return exitUsage
+}
+
+// commands are the commands that take their arguments and the two output streams.
+var commands = map[string]func(args []string, stdout, stderr io.Writer) int{
+	"config": runConfig, "certs": runCerts, "serve": runServe, "status": runStatus, "token": runToken,
+	"audit": runAudit, "session": runSession, "install": installCommand.Install, "uninstall": installCommand.Uninstall,
+	"alert": runAlert, "cache": runCache, "blocked": runBlocked,
 }
 
 // installCommand runs mirror install and mirror uninstall with the default config file and the code that writes
