@@ -1,0 +1,11 @@
+{{define "content"}}{{with .Data}}
+<h1>{{t "common.nav.mirrors"}} &gt; <a href="/mirrors/{{.Mirror}}">{{.Mirror}}</a> &gt; {{t "mirror-detail.remove"}}</h1>
+<p class="line"><span class="label">{{t "mirror-detail.package"}}</span><bdi>{{.Entry.Package}}</bdi></p>
+<p class="line"><span class="label">{{t "mirror-detail.version"}}</span>{{if .Entry.Version}}<bdi>{{.Entry.Version}}</bdi>{{else}}{{t "mirror-detail.version-every"}}{{end}}</p>
+<p class="line"><span class="label">{{t "mirror-detail.reason"}}</span><bdi>{{.Entry.Reason}}</bdi></p>
+<p class="line">{{t "mirror-detail.remove-confirm"}}</p>
+<form method="post" action="/mirrors/{{.Mirror}}/{{.List}}/{{.Entry.ID}}/remove">
+<input type="hidden" name="etag" value="{{.Entry.ETag}}">
+<p class="actions"><button class="primary" type="submit">{{t "mirror-detail.remove"}}</button> <a href="/mirrors/{{.Mirror}}">{{t "common.cancel"}}</a></p>
+</form>
+{{end}}{{end}}

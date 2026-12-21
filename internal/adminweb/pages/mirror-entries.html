@@ -1,0 +1,23 @@
+{{define "content"}}{{with .Data}}
+<h1>{{t "common.nav.mirrors"}} &gt; {{.Mirror}}</h1>
+{{template "entrylist" .Deny}}
+{{template "entrylist" .Allow}}
+{{end}}{{end}}
+{{define "entrylist"}}
+<section>
+<p class="line"><span class="label">{{if eq .List "deny"}}{{template "msg" (m "mirror-detail.deny-entries" "count" (len .Entries | print))}}{{else}}{{template "msg" (m "mirror-detail.allow-entries" "count" (len .Entries | print))}}{{end}}</span>
+<a class="button" href="/mirrors/{{.Mirror}}/{{.List}}/new">{{t "mirror-detail.add"}}</a></p>
+{{- if .Entries}}
+<table>
+<thead><tr><th>{{t "mirror-detail.package"}}</th><th>{{t "mirror-detail.version"}}</th><th>{{t "mirror-detail.level"}}</th><th>{{t "mirror-detail.reason"}}</th><th></th></tr></thead>
+<tbody>
+{{- $s := .}}
+{{- range .Entries}}
+<tr><td><bdi>{{.Package}}</bdi></td><td>{{if .Version}}<bdi>{{.Version}}</bdi>{{else}}{{t "mirror-detail.version-every"}}{{end}}</td><td>{{.Mirror}}{{.Type}}</td><td><bdi>{{.Reason}}</bdi></td>
+<td class="actions">{{if eq .Source "file"}}<span class="muted">{{t "mirror-detail.source-file"}}</span>{{else if .Type}}{{else}}<a class="button" href="/mirrors/{{$s.Mirror}}/{{$s.List}}/{{.ID}}/remove">{{t "mirror-detail.remove"}}</a>{{end}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- end}}
+</section>
+{{- end}}

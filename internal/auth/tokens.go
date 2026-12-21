@@ -240,12 +240,15 @@ func (m *Manager) issue(ctx context.Context, t store.Token, life time.Duration,
 }
 
 // RevokeToken revokes token id from now on, and with it every token before it in its rotation chain that still
-// works in the overlap of its rotation. The owner of a personal token, a logged-in admin, and an operator on
-// the host may revoke it; a token cannot.
+// works in the overlap of its rotation. The owner of a personal token, an admin logged in on the admin port, and an
+// operator on the host may revoke it; a token cannot.
 func (m *Manager) RevokeToken(ctx context.Context, by Actor, id string) error {
 	return m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
 		t, err := a.Token(ctx, id)
 		if err != nil {
+			return err
+		}
+		if err := ownOffAdminPort(by, t); err != nil {
 			return err
 		}
 		if !ownsToken(by, t) {
@@ -306,6 +309,18 @@ func noBreakGlass(by Actor) error {
 	return nil
 }
 
+// ownOffAdminPort refuses a person a change of a token that the person does not own, unless the session of the
+// person is one of the admin port: a security admin or admin who logs in on the user port gets only what the user
+// port offers (docs/concepts/05-roles-and-auth.md), and that is the own tokens. The port is the one the session
+// check wrote into the origin of by, so a person without it gets the user port.
+func ownOffAdminPort(by Actor, t store.Token) error {
+	if by.person != nil && !ownsToken(by, t) && by.origin.Port != AdminPort {
+		return fmt.Errorf("%w: the token of another owner or a machine token changes on the admin port only",
+			ErrForbidden)
+	}
+	return nil
+}
+
 // ownsToken reports whether by is the person who owns the personal token t.
 func ownsToken(by Actor, t store.Token) bool {
 	return by.person != nil && t.OwnerID != 0 && by.person.ID == t.OwnerID
@@ -313,8 +328,8 @@ func ownsToken(by Actor, t store.Token) bool {
 
 // RotateToken replaces token id with a new token of the same kind, name, scopes, mirrors, owner, and lifetime. The
 // old token works for auth.token_rotation_overlap more, unless it is revoked. The owner rotates a personal token; a
-// machine token needs tokens.write. An admin never rotates the token of another person, because the rotation shows
-// the new secret to whoever rotates.
+// machine token needs tokens.write and, for a person, a session of the admin port. An admin never rotates the token
+// of another person, because the rotation shows the new secret to whoever rotates.
 func (m *Manager) RotateToken(ctx context.Context, by Actor, id string) (IssuedToken, error) {
 	if err := noBreakGlass(by); err != nil {
 		return IssuedToken{}, err
@@ -332,6 +347,9 @@ func (m *Manager) RotateToken(ctx context.Context, by Actor, id string) (IssuedT
 			ErrForbidden)
 	case old.OwnerID == 0:
 		if err := Allow(by, TokensWrite, ""); err != nil {
+			return IssuedToken{}, err
+		}
+		if err := ownOffAdminPort(by, old); err != nil {
 			return IssuedToken{}, err
 		}
 	}

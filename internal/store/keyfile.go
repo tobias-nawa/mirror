@@ -5,6 +5,7 @@ package store
 
 import (
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -16,24 +17,39 @@ import (
 )
 
 // CreateKey writes a new key file of random bytes for a new database, which only the user mirror runs as can read.
-// It refuses a name that exists, also as a link, so it never replaces a key. Errors name the file, not its full
-// path.
+// It writes a file of a random name and links it to keyFile when it is whole, so keyFile is either missing or a
+// whole key after a crash, and the link refuses a name that exists, also as a link, so it never replaces a key.
+// Errors name the file, not its full path.
 func CreateKey(keyFile string) error {
 	name := filepath.Base(keyFile)
 	key := make([]byte, xts.KeySize)
 	defer clear(key)
 	// crypto/rand.Read never returns an error (https://pkg.go.dev/crypto/rand#Read).
 	_, _ = rand.Read(key)
-	f, err := fileperm.Create(keyFile)
+	var suffix [8]byte
+	_, _ = rand.Read(suffix[:])
+	tmp := filepath.Join(filepath.Dir(keyFile), "."+name+"."+hex.EncodeToString(suffix[:])+".tmp")
+	f, err := createKeyFile(tmp)
 	if err != nil {
 		return fmt.Errorf("create key file %s: %w", name, pathless(err))
 	}
+	defer func() { _ = os.Remove(tmp) }()
 	_, err = f.Write(key)
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return errors.Join(fmt.Errorf("write key file %s: %w", name, pathless(err)), os.Remove(keyFile))
+		return fmt.Errorf("write key file %s: %w", name, pathless(err))
+	}
+	if err := os.Link(tmp, keyFile); err != nil {
+		var le *os.LinkError
+		if errors.As(err, &le) {
+			err = le.Err
+		}
+		return fmt.Errorf("create key file %s: %w", name, err)
 	}
 	return nil
 }
+
+// createKeyFile creates a new file that only the user mirror runs as can read; tests replace it.
+var createKeyFile = fileperm.Create
 
 // readKey reads the key of the database: a regular file of exactly xts.KeySize bytes that only the user mirror runs
 // as can read. Errors name the file, not its full path.

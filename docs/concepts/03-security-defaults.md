@@ -91,7 +91,7 @@ Keys in backticks such as `cache.mode` are the keys of `docs/use/config-referenc
 | Folder of the database | only the service user can open it: mode 0700 on Linux and macOS; on Windows an access list for the service account, SYSTEM, and Administrators that files in the folder inherit. mirror creates a missing folder this way and refuses to start when an existing one is open to anyone else; the fix is in the [configuration reference](../use/config-reference.md#storage-and-database) | no | SQLite writes its journal file and mirror writes its backups in this folder. Whoever can write there can put a journal file in place that SQLite applies to the database at the next start, and on Windows a new file gets the access list of its folder. | [0025](../decisions/0025-windows-acl-with-x-sys.md), [DACL for a new object](https://learn.microsoft.com/en-us/windows/win32/secauthz/dacl-for-a-new-object), [SQLite temporary files](https://www.sqlite.org/tempfiles.html) |
 | Database migrations | run at start, forward only, after mirror wrote a backup of the database that is encrypted with the same key. A failed backup, a failed migration, or a database newer than the binary stops the start. | yes: the automatic run can be turned off (`database.migrate_at_start`). mirror then does not start while a migration is pending, and a command applies it. | An upgrade that fails leaves a way back, and mirror never runs on a schema it does not know. No migration deletes or rewrites an entry of the audit log. | [0030](../decisions/0030-migrations-at-start-after-a-backup.md) |
 | Backups of the database (`database.backup_interval`, `database.backups_kept`) | once a day, 7 kept, next to the database and encrypted with its key | yes: the interval and the count; `"0"` turns the schedule off | A broken database or a wrong change does not lose the audit log, the users, the tokens, and the hash records of more than one day. | [0048](../decisions/0048-scheduled-backups-of-the-database.md) |
-| Updates of mirror itself | mirror asks once a day for the signed release information and reports a new version on the admin dashboard, as an alert, and in the log. It never installs one: a person runs the command. | yes: the check can be turned off (`update.check`). No setting makes the running service install an update. | The service never needs the right to replace its own program, so a service that was taken over cannot put another program in its place. An installation stays on an old version until someone acts; the alert keeps that visible. | [0031](../decisions/0031-updates-are-installed-by-a-person.md) |
+| Updates of mirror itself | mirror asks once a day for the signed release information and reports a new version on the admin dashboard, as an alert, and in the log. It never installs one: a person runs the command. | yes: the check can be turned off (`update.check`). No setting makes the running service install an update. | The service never needs the right to replace its own program, so a service that was taken over cannot put another program in its place. An installation stays on an old version until someone acts; the alert keeps that visible. [0031](../decisions/0031-updates-are-installed-by-a-person.md), [updates](15-updates.md) |
 | Secrets in the database | each field encrypted again with AES-GCM; never returned by an API | no | Someone who reads the open database or calls an API still gets no upstream credential. | [0032](../decisions/0032-built-in-database-only.md), [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 6 |
 | Secrets in the config file | none: the file names a file path or an environment variable | no | A config file is copied, committed, and pasted into tickets. | [0007](../decisions/0007-config-file-equal-to-web-ui.md) |
 | Secrets in logs, API responses, and error messages | never written | no | Logs and error messages travel further than the database. | [AGENTS.md](../../AGENTS.md#rules-that-are-never-negotiable) rule 6 |
@@ -107,7 +107,7 @@ An admin can change the cooldown (`policy.cooldown`) per package type, per mirro
 |---|---|---|---|
 | npm, PyPI, Cargo, Maven, NuGet | 3 days | Counted from the publish time the upstream gives. A version without one is blocked. | [0005](../decisions/0005-default-cooldown.md) |
 | Go modules | 3 days, approximate | The Go modules reference documents `Time` in `.info` as the commit time, and the author of a commit sets it. A comment in the Go proposal for a cooldown says that the public proxy returns the time it first saw the version. Which of the two `proxy.golang.org` returns is not tested yet; the cooldown stays approximate until the Go adapter is tested against it. mirror keeps the first `.info` of a version, so a later answer cannot move the time. | [0005](../decisions/0005-default-cooldown.md), [0043](../decisions/0043-publish-time-pinned-at-first-sight.md), [Go modules reference](https://go.dev/ref/mod), [golang/go#76485](https://github.com/golang/go/issues/76485) |
-| OCI | none | The distribution specification has no field for the time a tag was pushed. A tag can be moved to other content: in CVE-2025-30066 the version tags of a GitHub Action were pointed at a malicious commit. mirror records the digest a tag points to when it first sees the tag and raises an alert when the tag points to another digest later. What the client gets then is [open decision 5](#open-decisions). | [0005](../decisions/0005-default-cooldown.md), [OCI distribution specification](https://github.com/opencontainers/distribution-spec/blob/main/spec.md), [GHSA-mrrh-fwg8-r2c3](https://github.com/advisories/GHSA-mrrh-fwg8-r2c3) |
+| OCI | 3 days, for a moved tag | The distribution specification has no field for the time a tag was pushed, so the cooldown cannot count from a publish time. A digest names its content and is checked against it, so a pull by digest is never delayed. A tag can be moved to other content: in CVE-2025-30066 the version tags of a GitHub Action were pointed at a malicious commit. mirror records the digest a tag points to when it first sees the tag and serves it. When the tag later points to another digest, mirror keeps serving the recorded one until the new digest has been seen for the cooldown, writes an audit log entry, and raises the alert `tag-moved`; an exemption on the tag accepts the move earlier. | [0081](../decisions/0081-oci-tag-moves-wait-for-the-cooldown.md), [OCI distribution specification](https://github.com/opencontainers/distribution-spec/blob/main/spec.md), [GHSA-mrrh-fwg8-r2c3](https://github.com/advisories/GHSA-mrrh-fwg8-r2c3) |
 | Linux distribution packages | none | The client verifies the repository metadata as a whole: in APT the signed `InRelease` file holds the checksums of the index files, so removing one version breaks the check. mirror passes the metadata through unchanged and checks every package file against the checksum in it. The package manager keeps verifying the signatures. Serving the metadata of an earlier day is planned as an option and is off, because it also holds back security updates. | [0005](../decisions/0005-default-cooldown.md), [Debian repository format](https://wiki.debian.org/DebianRepository/Format) |
 
 ## How a default changes
@@ -127,8 +127,8 @@ can change" says. That needs no issue and no record.
 
 ## Open decisions
 
-Decisions 1 to 4 are decided, and the rules are in the table above. Decision 5 is open. The numbers stay as they are,
-because other documents cite them.
+Decisions 1 to 5 are decided, and the rules are in the table above. The numbers stay as they are, because other
+documents cite them.
 
 ### 1. Can the login or the token be turned off?
 
@@ -150,7 +150,8 @@ Decided: [decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.
 
 ### 5. What a client gets when an OCI tag moved
 
-This is decided in the concept for OCI images (issue #36), not here.
+Decided: option d, [decision 0081](../decisions/0081-oci-tag-moves-wait-for-the-cooldown.md). The options that
+were weighed:
 
 | Option | Trade-off |
 |---|---|
@@ -159,7 +160,7 @@ This is decided in the concept for OCI images (issue #36), not here.
 | c. A block, until an admin accepts the move | Builds that use the tag stop. |
 | d. The recorded digest for the length of the cooldown, counted from the moment mirror first saw the new digest. The alert is raised at once, and an admin can accept the move earlier. | A moved tag reaches clients after the cooldown without a person, like a new version of a package. mirror has to keep both digests for that time. |
 
-Option d is the preferred direction. It is not tested against a registry yet.
+The behavior is defined in [OCI images](14-oci-images.md).
 
 ## Where the behavior is defined
 

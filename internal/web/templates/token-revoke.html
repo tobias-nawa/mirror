@@ -1,0 +1,10 @@
+{{define "content"}}{{with .Data}}
+<h1><a href="/tokens">{{t "tokens.title"}}</a> &gt; <bdi>{{.Name}}</bdi></h1>
+<p class="line"><span class="label">{{t "tokens.id"}}</span>{{.ID}}</p>
+{{- if .Owner}}<p class="line"><span class="label">{{t "tokens.owner"}}</span><bdi>{{.Owner}}</bdi></p>{{end}}
+<p class="line"><span class="label">{{t "tokens.scope"}}</span>{{.Kind}} {{if .Scope}}{{join .Scope}}{{else if eq .Kind "pull"}}{{t "tokens.all-mirrors"}}{{end}}</p>
+<p class="line">{{t "tokens.revoke-confirm"}}</p>
+<form method="post" action="/tokens/{{.ID}}/revoke">
+<p class="actions"><button class="primary" type="submit">{{t "tokens.revoke"}}</button> <a href="/tokens">{{t "common.cancel"}}</a></p>
+</form>
+{{end}}{{end}}

@@ -1,0 +1,16 @@
+{{define "content"}}{{with .Data}}
+<h1><a href="/">{{t "common.nav.dashboard"}}</a> &gt; {{t "dashboard.ack.title"}}</h1>
+{{template "refused" .Refused}}
+<form class="form" method="post" action="/alerts/acknowledge">
+{{- range .Alerts}}
+<p class="field{{if .Critical}} danger{{end}}"><label><input type="checkbox" name="id" value="{{.ID}}"{{if .Checked}} checked{{end}}> {{.Kind}} <bdi>{{.Object}}</bdi> {{utc .Raised}}</label></p>
+{{- else}}
+<p class="line muted">{{t "dashboard.ack.nothing"}}</p>
+{{- end}}
+<p class="field"><label class="label" for="note">{{t "dashboard.ack.note"}}</label>
+<input id="note" name="note" value="{{.Note}}" required maxlength="1000" class="wide">
+<span class="muted">{{t "dashboard.ack.note-hint"}}</span></p>
+<p class="actions"><button class="primary" type="submit">{{t "dashboard.acknowledge"}}</button>
+<a href="/">{{t "common.cancel"}}</a></p>
+</form>
+{{end}}{{end}}

@@ -30,8 +30,10 @@ type Credentials struct {
 	Weight int
 }
 
-// APICaller is an API token that passed Authenticate on one port, or the operator of the host on the local socket
-// (HostCaller).
+// APICaller is the caller of an operation on one port: an API token that passed Authenticate, the person of a web
+// UI session that passed the session check (Web.Caller), or the operator of the host on the local socket
+// (HostCaller). A web UI, its API, and a command on the host call the same operations
+// (docs/concepts/06-architecture.md, "One change by a user and by an admin").
 type APICaller struct {
 	actor auth.Actor
 	port  APIPort
@@ -56,27 +58,42 @@ func HostCaller(by auth.Actor, as audit.Actor, notes []audit.Note) APICaller {
 // the operator, so a new host command adds its scope here on purpose.
 var hostScopes = []string{"quarantine.read", "quarantine.write"}
 
-// AuditActor names who in the audit log and in the rows that record their author: token:<id>, or local:<name> for
-// the operator of the host.
+// key is who in the limits per caller: the token id, else the actor of the audit log, user:<id> for the person of a
+// session and local:<name> for the operator of the host.
+func (c APICaller) key() string {
+	if id := c.TokenID(); id != "" {
+		return id
+	}
+	return c.AuditActor().String()
+}
+
+// TokenID is the id of the token, and "" for the person of a session.
+func (c APICaller) TokenID() string {
+	t, _ := c.actor.Token()
+	return t.ID
+}
+
+// AuditActor names the caller in the audit log and in the rows that record their author: token:<id> for a token,
+// user:<id> for the person of a session, and local:<name> for the operator of the host.
 func (c APICaller) AuditActor() audit.Actor {
 	if c.actor.IsLocal() {
 		return c.local
 	}
+	if p, ok := c.actor.Person(); ok {
+		if _, isToken := c.actor.Token(); !isToken {
+			return audit.User(p.ID)
+		}
+	}
 	return audit.Token(c.TokenID())
 }
 
-// key is who in the limits per caller: the token id, or local:<name> for the operator of the host.
-func (c APICaller) key() string {
-	if c.actor.IsLocal() {
-		return c.local.String()
+// checked reports whether the caller passed the check of a token or of a session.
+func (c APICaller) checked() bool {
+	if _, ok := c.actor.Token(); ok {
+		return true
 	}
-	return c.TokenID()
-}
-
-// TokenID is the id of the token; the audit log names the caller as token:<id>.
-func (c APICaller) TokenID() string {
-	t, _ := c.actor.Token()
-	return t.ID
+	_, ok := c.actor.Person()
+	return ok
 }
 
 // Messages of the check of the caller. They name no token and nothing the client sent.
@@ -174,9 +191,10 @@ func (a *API) failed(ctx context.Context, msg string) error {
 }
 
 // Require returns nil when who holds one of scopes, and forbidden that names them otherwise. A personal token
-// never does more than its owner may do now; a scope that this version does not know grants nothing.
+// never does more than its owner may do now, and the person of a session does what the role allows; a scope that
+// this version does not know grants nothing.
 func (a *API) Require(who APICaller, scopes ...string) error {
-	if _, ok := who.actor.Token(); !ok && !who.actor.IsLocal() {
+	if !who.checked() && !who.actor.IsLocal() {
 		return NewProblem(ProblemForbidden, "the caller was not checked by the API")
 	}
 	if who.actor.IsLocal() {
