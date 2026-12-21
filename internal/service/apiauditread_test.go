@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/netip"
 	"strconv"
@@ -467,5 +468,30 @@ func TestExportAuditRefuses(t *testing.T) {
 		if _, err := exportAll(t, x.api, operator("root"), AuditExport{User: u}); codeOf(err) != ProblemInternal {
 			t.Errorf("user %q on a closed database: %v", u, err)
 		}
+	}
+}
+
+// TestExportAuditSeams: a failed read of the tokens, a user with more tokens than a filter takes, and an export over
+// the limit each end the export with their problem.
+func TestExportAuditSeams(t *testing.T) {
+	x := newAccountsTest(t)
+	oldTokens, oldExport, oldMax := readTokens, exportLog, maxUserActors
+	t.Cleanup(func() { readTokens, exportLog, maxUserActors = oldTokens, oldExport, oldMax })
+	readTokens = func(*store.Store, context.Context) ([]store.Token, error) { return nil, errors.New("disk") }
+	if _, err := exportAll(t, x.api, operator("root"), AuditExport{User: "alice"}); codeOf(err) != ProblemInternal {
+		t.Errorf("a failed read of the tokens: %v", err)
+	}
+	readTokens, maxUserActors = oldTokens, 1
+	_, err := exportAll(t, x.api, operator("root"), AuditExport{User: "alice"})
+	if codeOf(err) != ProblemInvalidRequest || !strings.Contains(err.Error(), "more than 0 tokens") {
+		t.Errorf("a user with too many tokens: %v", err)
+	}
+	maxUserActors = oldMax
+	exportLog = func(*audit.Log, context.Context, audit.Filter, io.Writer) (int, error) {
+		return 0, fmt.Errorf("%w: more than 3 entries match", audit.ErrExportTooLarge)
+	}
+	_, err = exportAll(t, x.api, operator("root"), AuditExport{})
+	if codeOf(err) != ProblemInvalidRequest || !strings.Contains(err.Error(), "export a shorter time range") {
+		t.Errorf("an export over the limit: %v", err)
 	}
 }

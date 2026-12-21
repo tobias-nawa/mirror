@@ -33,6 +33,14 @@ type ExportLine struct {
 	ActorName, ActorOwner string
 }
 
+// Seams of an export: tests replace them to reach a failed read, an export over audit.ExportLimit, and a user with
+// more tokens than a filter takes, which a test database cannot reach in reasonable time.
+var (
+	readTokens    = (*store.Store).Tokens
+	exportLog     = (*audit.Log).Export
+	maxUserActors = store.MaxAuditList
+)
+
 // maxNameCache bounds the names an export keeps; an export with more actors reads names again. Tests lower it.
 var maxNameCache = 10000
 
@@ -53,7 +61,7 @@ func (a *API) ExportAudit(ctx context.Context, by auth.Actor, x AuditExport, emi
 		f.Actors = actors
 	}
 	w := &exportLines{ctx: ctx, a: a, emit: emit, names: map[string][2]string{}}
-	n, err := a.log.Export(ctx, f, w)
+	n, err := exportLog(a.log, ctx, f, w)
 	switch {
 	case w.failed != nil:
 		return n, w.failed
@@ -78,7 +86,7 @@ func (a *API) userActors(ctx context.Context, name string) ([]audit.Actor, error
 	if err != nil {
 		return nil, a.readFailed("the users", err)
 	}
-	tokens, err := a.st.Tokens(ctx)
+	tokens, err := readTokens(a.st, ctx)
 	if err != nil {
 		return nil, a.readFailed("the tokens", err)
 	}
@@ -88,9 +96,9 @@ func (a *API) userActors(ctx context.Context, name string) ([]audit.Actor, error
 			out = append(out, audit.Token(t.ID))
 		}
 	}
-	if len(out) > store.MaxAuditList {
+	if len(out) > maxUserActors {
 		return nil, NewProblem(ProblemInvalidRequest, fmt.Sprintf("the user has more than %d tokens; filter by "+
-			"one token", store.MaxAuditList-1))
+			"one token", maxUserActors-1))
 	}
 	return out, nil
 }
