@@ -44,6 +44,8 @@ type schemaOp struct {
 	adminOnly        bool
 	query            []string
 	pathParams       []string
+	// headers are the header parameters, such as If-Match.
+	headers []string
 	// security is nil for "security: []", the one public operation; each entry is a list of scopes, and any entry
 	// is enough.
 	security  [][]string
@@ -136,6 +138,8 @@ func (s *schema) readOp(path, method string, raw map[string]any, shared []map[st
 			op.query = append(op.query, p["name"].(string))
 		case "path":
 			op.pathParams = append(op.pathParams, p["name"].(string))
+		case "header":
+			op.headers = append(op.headers, p["name"].(string))
 		}
 	}
 	sort.Strings(op.query)
@@ -198,6 +202,8 @@ type apiEnv struct {
 	repoHits int
 	// secrets are values that no answer may hold: token values, hashes of secrets, password hashes.
 	secrets []string
+	// verifyID is the id of a finished chain check, for the path of getAuditVerification.
+	verifyID string
 }
 
 // noCore is the core of the repository port in these tests: a request that reaches it is counted.
@@ -361,6 +367,9 @@ func (e *apiEnv) target(t *testing.T, pattern string) string {
 	t.Helper()
 	if !strings.Contains(pattern, "{") {
 		return pattern
+	}
+	if strings.HasPrefix(pattern, "/api/v1/audit/verifications/") {
+		return strings.Replace(pattern, "{id}", e.verificationID(t), 1)
 	}
 	ctx := context.Background()
 	users, err := e.st.Users(ctx)

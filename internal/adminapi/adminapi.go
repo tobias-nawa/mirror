@@ -8,6 +8,7 @@ package adminapi
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -25,6 +26,9 @@ type Core interface {
 	GetToken(ctx context.Context, who admin.Caller, id string) (admin.TokenView, error)
 	ListAudit(ctx context.Context, who admin.Caller, q admin.Query) (admin.AuditPage, error)
 	AuditEntry(ctx context.Context, who admin.Caller, node, seq string) (admin.AuditView, error)
+	VerifyAudit(ctx context.Context, who admin.Caller, body func(*admin.AuditVerifyRequest) error) (
+		admin.AuditVerification, error)
+	AuditVerification(ctx context.Context, who admin.Caller, id string) (admin.AuditVerification, error)
 }
 
 // Options configure the routes.
@@ -53,6 +57,9 @@ func Routes(core Core, opts Options) []apihttp.Route {
 		a.route(http.MethodGet, "/api/v1/tokens/{id}", "getToken", nil, a.getToken),
 		a.route(http.MethodGet, "/api/v1/audit", "listAuditEntries", admin.AuditListParams, a.listAudit),
 		a.route(http.MethodGet, "/api/v1/audit/{node}/{seq}", "getAuditEntry", nil, a.getAuditEntry),
+		a.route(http.MethodPost, "/api/v1/audit/verifications", "verifyAuditChain", nil, a.verifyAuditChain),
+		a.route(http.MethodGet, "/api/v1/audit/verifications/{id}", "getAuditVerification", nil,
+			a.getAuditVerification),
 	}
 }
 
@@ -98,8 +105,16 @@ func Handler(routes []apihttp.Route, log *slog.Logger) http.Handler {
 	return apihttp.Handler(routes, problems, log)
 }
 
-// problemOf turns an error of the core into the problem that the router writes.
+// problemOf turns an error of the core, or a body that apihttp refused, into the problem that the router writes.
 func problemOf(err error) apihttp.Problem {
+	var body *apihttp.BodyError
+	if errors.As(err, &body) {
+		out := problems(body.Code, body.Detail)
+		if body.Pointer != "" {
+			out.Errors = []apihttp.FieldError{{Pointer: body.Pointer, Message: body.Detail}}
+		}
+		return out
+	}
 	p := admin.AsProblem(err)
 	out := apihttp.Problem{Type: p.Type(), Status: p.Status(), Title: p.Title(), Detail: p.Detail, Code: p.Code,
 		Existing: p.Existing, RetryAfter: p.RetryAfter}

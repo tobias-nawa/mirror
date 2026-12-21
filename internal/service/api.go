@@ -73,6 +73,8 @@ type API struct {
 	statusGate *gate
 	lock       *lockout
 	jobs       *jobs
+	// verifyLimit is the time limit of a chain check; tests make it short.
+	verifyLimit time.Duration
 	// hasUsers is set once a user exists. A user is never removed while it is the last admin, so it stays set.
 	hasUsers atomic.Bool
 }
@@ -107,6 +109,7 @@ func NewAPI(opts APIOptions) (*API, error) {
 	a.statusGate = newGate(statusAtOnce)
 	a.lock = newLockout()
 	a.jobs = newJobs(a.now, a.logger)
+	a.verifyLimit = verifyLimit
 	return a, nil
 }
 

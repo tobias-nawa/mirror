@@ -5,6 +5,7 @@ package audit
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -36,6 +37,11 @@ type Break struct {
 // f are not used. Each of known, the heads of an earlier export, must still be in its chain with the same hash.
 // Verify changes nothing and writes no entry.
 func (l *Log) Verify(ctx context.Context, f Filter, known ...Head) (Report, error) {
+	return l.VerifyCounting(ctx, f, nil, known...)
+}
+
+// VerifyCounting is Verify, and stores the number of checked entries in progress as it goes; nil counts nothing.
+func (l *Log) VerifyCounting(ctx context.Context, f Filter, progress *atomic.Int64, known ...Head) (Report, error) {
 	sf, err := Filter{From: f.From, To: f.To}.toStore()
 	if err != nil {
 		return Report{}, err
@@ -44,7 +50,7 @@ func (l *Log) Verify(ctx context.Context, f Filter, known ...Head) (Report, erro
 	for _, h := range known {
 		heads = append(heads, store.AuditHead{Node: h.Node, Seq: h.Seq, Sum: h.Hash})
 	}
-	c, err := l.st.VerifyAudit(ctx, sf, heads)
+	c, err := l.st.VerifyAuditCounting(ctx, sf, heads, progress)
 	if err != nil {
 		return Report{}, err
 	}

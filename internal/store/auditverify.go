@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,6 +20,8 @@ type AuditCheck struct {
 	First, Last time.Time
 	// Break is the earliest entry by time that does not fit, or nil when every chain is whole.
 	Break *AuditBreak
+	// progress gets Checked after each entry, for a reader while the check runs.
+	progress *atomic.Int64
 }
 
 // AuditBreak names an entry that does not fit the chain of its node.
@@ -81,6 +84,13 @@ type auditSpan struct {
 // Each head of known, from an earlier export, must still be in the chain with the same hash. It reads in pages, so
 // that writes go on during a long check.
 func (s *Store) VerifyAudit(ctx context.Context, f AuditFilter, known []AuditHead) (AuditCheck, error) {
+	return s.VerifyAuditCounting(ctx, f, known, nil)
+}
+
+// VerifyAuditCounting is VerifyAudit, and stores the number of checked entries in progress as it goes, so the job of
+// a long check can show it. A nil progress counts nothing.
+func (s *Store) VerifyAuditCounting(ctx context.Context, f AuditFilter, known []AuditHead, progress *atomic.Int64) (
+	AuditCheck, error) {
 	if err := f.check(); err != nil {
 		return AuditCheck{}, fmt.Errorf("check the audit log: %w", err)
 	}
@@ -93,7 +103,7 @@ func (s *Store) VerifyAudit(ctx context.Context, f AuditFilter, known []AuditHea
 	if err != nil {
 		return AuditCheck{}, fmt.Errorf("check the audit log: %w", err)
 	}
-	var c AuditCheck
+	c := AuditCheck{progress: progress}
 	for _, sp := range spans {
 		b, err := s.verifySpan(ctx, sp, &c)
 		if err != nil {
@@ -108,6 +118,7 @@ func (s *Store) VerifyAudit(ctx context.Context, f AuditFilter, known []AuditHea
 		}
 		c.keepEarliest(b)
 	}
+	c.progress = nil
 	return c, nil
 }
 
@@ -243,6 +254,9 @@ func (c *AuditCheck) keepEarliest(b *AuditBreak) {
 
 func (c *AuditCheck) add(e AuditEntry) {
 	c.Checked++
+	if c.progress != nil {
+		c.progress.Store(c.Checked)
+	}
 	if c.First.IsZero() || e.Time.Before(c.First) {
 		c.First = e.Time
 	}

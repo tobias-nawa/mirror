@@ -4,11 +4,17 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -161,5 +167,210 @@ func TestActorsReadOnlyThePage(t *testing.T) {
 		if _, err := resolveActors(context.Background(), r, entries); err == nil {
 			t.Error("a failed read passed")
 		}
+	}
+}
+
+// verifyBody returns a body function that fills the request with req.
+func verifyBody(req AuditVerifyRequest) func(*AuditVerifyRequest) error {
+	return func(dst *AuditVerifyRequest) error {
+		*dst = req
+		return nil
+	}
+}
+
+// waitJob waits until the chain check id ends.
+func waitJob(t *testing.T, x *accountsTest, id string) AuditVerification {
+	t.Helper()
+	for range 500 {
+		v, err := x.api.AuditVerificationOf(context.Background(), x.who, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.State != JobRunning {
+			return v
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the chain check does not end")
+	return AuditVerification{}
+}
+
+func TestVerifyAudit(t *testing.T) {
+	x := newAccountsTest(t)
+	ctx := context.Background()
+	heads, err := x.st.AuditHeads(ctx, 0)
+	if err != nil || len(heads) != 1 {
+		t.Fatalf("%v %v", heads, err)
+	}
+	head := AuditHeadText{Record: "head", Node: heads[0].Node, Seq: heads[0].Seq,
+		SHA256: hex.EncodeToString(heads[0].Sum[:])}
+	v, err := x.api.VerifyAudit(ctx, x.who, verifyBody(AuditVerifyRequest{Heads: []AuditHeadText{head}}))
+	if err != nil || v.ID == "" || v.Node != "node-1" || v.StartedBy != "token:"+x.who.TokenID() {
+		t.Fatalf("%+v %v", v, err)
+	}
+	done := waitJob(t, x, v.ID)
+	if done.State != JobDone || done.Report == nil || done.Report.Break != nil || done.Checked < 1 ||
+		done.Checked != done.Report.Checked {
+		t.Errorf("done: %+v %+v", done, done.Report)
+	}
+}
+
+// TestVerifyAuditFindsARemovedEntry: a head past the end of the chain shows entries that were removed, and the
+// check writes no entry of the audit log.
+func TestVerifyAuditFindsARemovedEntry(t *testing.T) {
+	x := newAccountsTest(t)
+	ctx := context.Background()
+	heads, err := x.st.AuditHeads(ctx, 0)
+	if err != nil || len(heads) != 1 {
+		t.Fatalf("%v %v", heads, err)
+	}
+	head := AuditHeadText{Record: "head", Node: heads[0].Node, Seq: heads[0].Seq + 5,
+		SHA256: hex.EncodeToString(heads[0].Sum[:])}
+	v, err := x.api.VerifyAudit(ctx, x.who, verifyBody(AuditVerifyRequest{Since: "2000-01-01T00:00:00Z",
+		Heads: []AuditHeadText{head}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done := waitJob(t, x, v.ID); done.Report == nil || done.Report.Break == nil || done.Report.Break.ID != 0 {
+		t.Errorf("a removed entry: %+v", done.Report)
+	}
+	after, err := x.st.AuditHeads(ctx, 0)
+	if err != nil || after[0].Seq != heads[0].Seq {
+		t.Errorf("the check wrote to the audit log: %v %v", after, err)
+	}
+}
+
+func TestVerifyAuditRefuses(t *testing.T) {
+	x := newAccountsTest(t)
+	ctx := context.Background()
+	good := AuditHeadText{Record: "head", Node: "node-1", Seq: 1, SHA256: strings.Repeat("a", 64)}
+	for name, c := range map[string]struct {
+		req   AuditVerifyRequest
+		field string
+	}{
+		"since":          {AuditVerifyRequest{Since: "yesterday"}, "/since"},
+		"until":          {AuditVerifyRequest{Until: "2026-12-18T14:05:00+01:00"}, "/until"},
+		"since after":    {AuditVerifyRequest{Since: "2026-12-19T00:00:00Z", Until: "2026-12-18T00:00:00Z"}, ""},
+		"record":         {AuditVerifyRequest{Heads: []AuditHeadText{{Record: "entry", Node: "n", Seq: 1, SHA256: good.SHA256}}}, "/heads/0"},
+		"node":           {AuditVerifyRequest{Heads: []AuditHeadText{good, {Record: "head", Node: "N", Seq: 1, SHA256: good.SHA256}}}, "/heads/1"},
+		"seq":            {AuditVerifyRequest{Heads: []AuditHeadText{{Record: "head", Node: "n", SHA256: good.SHA256}}}, "/heads/0"},
+		"hash":           {AuditVerifyRequest{Heads: []AuditHeadText{{Record: "head", Node: "n", Seq: 1, SHA256: strings.Repeat("A", 64)}}}, "/heads/0"},
+		"too many heads": {AuditVerifyRequest{Heads: make([]AuditHeadText, maxHeads+1)}, "/heads"},
+	} {
+		_, err := x.api.VerifyAudit(ctx, x.who, verifyBody(c.req))
+		var p *Problem
+		if !errors.As(err, &p) || p.Code != ProblemInvalidRequest {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if c.field != "" && (len(p.Errors) != 1 || p.Errors[0].Pointer != c.field) {
+			t.Errorf("%s: %+v", name, p.Errors)
+		}
+	}
+	// The body is read only after the scope passed.
+	read := false
+	body := func(*AuditVerifyRequest) error { read = true; return errors.New("body") }
+	if _, err := x.api.VerifyAudit(ctx, x.wrongScope(t), body); !refusedFor(err, "audit.read") || read {
+		t.Errorf("without the scope: %v, body read %v", err, read)
+	}
+	if _, err := x.api.VerifyAudit(ctx, x.who, body); err == nil || err.Error() != "body" {
+		t.Errorf("a body that fails: %v", err)
+	}
+	if _, err := x.api.AuditVerificationOf(ctx, x.wrongScope(t), "ABC"); !refusedFor(err, "audit.read") {
+		t.Errorf("getAuditVerification without the scope: %v", err)
+	}
+	for id, want := range map[string]string{"x/y": ProblemInvalidRequest, "": ProblemInvalidRequest,
+		"NOSUCHJOB": ProblemNotFound} {
+		if _, err := x.api.AuditVerificationOf(ctx, x.who, id); codeOf(err) != want {
+			t.Errorf("%q: %v", id, err)
+		}
+	}
+}
+
+// TestVerifyAuditOneAtATime: a second check while one runs gets job-running with the path of the running one, and
+// a job of another kind is not a chain check.
+func TestVerifyAuditOneAtATime(t *testing.T) {
+	x := newAccountsTest(t)
+	ctx := context.Background()
+	release := make(chan struct{})
+	running, err := x.api.jobs.start(jobAuditVerify, "token:x", time.Hour, AuditVerificationPath,
+		func(context.Context, *atomic.Int64) (any, error) { <-release; return nil, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = x.api.VerifyAudit(ctx, x.who, verifyBody(AuditVerifyRequest{}))
+	var p *Problem
+	if !errors.As(err, &p) || p.Code != ProblemJobRunning || p.Existing != AuditVerificationPath(running.ID) {
+		t.Errorf("a second check: %v", err)
+	}
+	close(release)
+	other, err := x.api.jobs.start("export", "token:x", time.Hour, AuditVerificationPath,
+		func(context.Context, *atomic.Int64) (any, error) { return nil, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.api.AuditVerificationOf(ctx, x.who, other.ID); codeOf(err) != ProblemNotFound {
+		t.Errorf("a job of another kind: %v", err)
+	}
+}
+
+// TestVerifyAuditOnAClosedDatabase: the range check fails with internal before a job starts, and the job itself
+// fails when the database cannot be read.
+func TestVerifyAuditOnAClosedDatabase(t *testing.T) {
+	x := newAccountsTest(t)
+	if err := x.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.api.VerifyAudit(context.Background(), x.who, verifyBody(AuditVerifyRequest{})); codeOf(err) != ProblemInternal {
+		t.Errorf("%v", err)
+	}
+	var logged bytes.Buffer
+	x.api.logger = slog.New(slog.NewTextHandler(&logged, nil))
+	if _, err := x.api.runVerify(context.Background(), audit.Filter{}, nil, nil); err == nil {
+		t.Error("the job passed on a closed database")
+	}
+	if !strings.Contains(logged.String(), "cause=\"database read\"") {
+		t.Errorf("log: %s", logged.String())
+	}
+}
+
+// TestVerifyAuditEnds: a check past its time limit fails with time-limit and logs that, not a database failure; a
+// check that a stop of the node ends fails with node-stopping and logs nothing.
+func TestVerifyAuditEnds(t *testing.T) {
+	x := newAccountsTest(t)
+	var logged bytes.Buffer
+	x.api.logger = slog.New(slog.NewTextHandler(&logged, nil))
+	expired, cancel := context.WithTimeout(context.Background(), -time.Second)
+	defer cancel()
+	if _, err := x.api.runVerify(expired, audit.Filter{}, nil, nil); err == nil {
+		t.Error("an expired check passed")
+	}
+	if !strings.Contains(logged.String(), "time limit") || strings.Contains(logged.String(), "database read") {
+		t.Errorf("log after the time limit: %s", logged.String())
+	}
+	logged.Reset()
+	if err := x.api.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.api.runVerify(x.api.jobs.ctx, audit.Filter{}, nil, nil); err == nil {
+		t.Error("a check after the stop passed")
+	}
+	if logged.Len() != 0 {
+		t.Errorf("log after the stop: %s", logged.String())
+	}
+}
+
+// TestVerifyAuditTimeLimit: a chain check runs with the time limit of the API and shows its reason.
+func TestVerifyAuditTimeLimit(t *testing.T) {
+	x := newAccountsTest(t)
+	x.api.verifyLimit = time.Nanosecond
+	v, err := x.api.VerifyAudit(context.Background(), x.who, verifyBody(AuditVerifyRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.api.jobs.wg.Wait()
+	got, err := x.api.AuditVerificationOf(context.Background(), x.who, v.ID)
+	if err != nil || got.State != JobFailed || got.Reason != JobTimeLimit || got.Report != nil {
+		t.Errorf("%+v, %v", got, err)
 	}
 }
