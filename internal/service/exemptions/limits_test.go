@@ -225,3 +225,46 @@ func TestETagOfFullPrecision(t *testing.T) {
 		t.Errorf("requests: %s %s / %s %s", r.CreatedAt, r.ETag, s.CreatedAt, s.ETag)
 	}
 }
+
+// TestInForce: the exemption in force for a version comes from the config file first and then from the database,
+// compared as the policy compares; an expired one, one of another mirror or type, and the database under
+// database.ignore_settings count not.
+func TestInForce(t *testing.T) {
+	now := start
+	s := config.Defaults()
+	s.Mirrors = map[string]*config.Mirror{"npm-main": {Type: "npm"}}
+	row := func(id int64, mirror, typ, version string, expires time.Time) store.Exemption {
+		return store.Exemption{ID: id, Mirror: mirror, Type: typ, Package: "next", Version: version,
+			Expires: expires}
+	}
+	later := now.Add(time.Hour)
+	rows := []store.Exemption{row(1, "npm-main", "npm", "1.0.0", now), row(2, "other", "npm", "1.0.0", later),
+		row(3, "npm-main", "pypi", "1.0.0", later), row(4, "npm-main", "npm", "^1", later),
+		row(5, "npm-main", "npm", "1.0.0", later)}
+	line := func(s *config.Settings, mirror, version string) string {
+		id, exp, ok := InForce(s, rows, mirror, "next", version, now)
+		return id + " " + exp.Format(time.RFC3339) + " " + strconv.FormatBool(ok)
+	}
+	if got := line(s, "npm-main", "1.0.0"); got != "5 "+later.Format(time.RFC3339)+" true" {
+		t.Errorf("database: %s", got)
+	}
+	for name, c := range map[string]struct{ mirror, version string }{
+		"another version": {"npm-main", "2.0.0"}, "unknown mirror": {"gone", "1.0.0"},
+		"bad version": {"npm-main", "^1"},
+	} {
+		if _, _, ok := InForce(s, rows, c.mirror, "next", c.version, now); ok {
+			t.Errorf("%s: in force", name)
+		}
+	}
+	file := *s
+	file.Exemptions = []config.Exemption{{Mirror: "npm-main", Package: "next", Version: "1.0.0", Owner: "o",
+		Reason: "r", Expires: later.Add(time.Hour)}}
+	if id, _, ok := InForce(&file, rows, "npm-main", "next", "1.0.0", now); !ok || !strings.HasPrefix(id, "f") {
+		t.Errorf("file: %q %v", id, ok)
+	}
+	ignored := *s
+	ignored.Database.IgnoreSettings = true
+	if _, _, ok := InForce(&ignored, rows, "npm-main", "next", "1.0.0", now); ok {
+		t.Error("the database counts under database.ignore_settings")
+	}
+}

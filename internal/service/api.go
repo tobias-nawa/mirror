@@ -12,6 +12,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
@@ -51,6 +52,8 @@ type APIOptions struct {
 	// Decider decides a version for a request for an exemption; cmd/mirror passes the Core. Nil decides every
 	// version as policy-unavailable, so nothing can be asked for.
 	Decider Decider
+	// Blobs are the files of this node, for the reads of storage and quarantine; nil reads none.
+	Blobs *blob.Store
 	// Now is the clock. Nil means time.Now.
 	Now    func() time.Time
 	Logger *slog.Logger
@@ -71,14 +74,17 @@ type API struct {
 	logger   *slog.Logger
 	started  time.Time
 	decider  Decider
+	blobs    *blob.Store
 	// settings is the config in force; a reload replaces it.
 	settings atomic.Pointer[config.Settings]
 
 	rate       *rateLimiter
 	statusRate *rateLimiter
 	statusGate *gate
-	lock       *lockout
-	jobs       *jobs
+	// exportNode and exportToken count the exports of the audit log that run, on the node and per token.
+	exportNode, exportToken *gate
+	lock                    *lockout
+	jobs                    *jobs
 	// verifyLimit is the time limit of a chain check; tests make it short.
 	verifyLimit time.Duration
 	// maxEntries is the most entries of one list on one scope (store.MaxEntriesPerScope); tests make it small.
@@ -101,7 +107,7 @@ func NewAPI(opts APIOptions) (*API, error) {
 	}
 	a := &API{st: opts.Store, accounts: opts.Accounts, log: opts.Audit,
 		ready: opts.Ready, node: opts.NodeID, version: opts.Version, caCert: opts.CACertificate, now: opts.Now,
-		logger: opts.Logger, decider: opts.Decider}
+		logger: opts.Logger, decider: opts.Decider, blobs: opts.Blobs}
 	a.settings.Store(opts.Settings)
 	if a.now == nil {
 		a.now = time.Now
@@ -116,6 +122,7 @@ func NewAPI(opts APIOptions) (*API, error) {
 	a.rate = newRateLimiter(float64(rate), burstFactor*rate)
 	a.statusRate = newRateLimiter(statusPerMinute/60.0, statusPerMinute)
 	a.statusGate = newGate(statusAtOnce)
+	a.exportNode, a.exportToken = newGate(exportsPerNode), newGate(exportsPerToken)
 	a.lock = newLockout()
 	a.jobs = newJobs(a.now, a.logger)
 	a.verifyLimit = verifyLimit

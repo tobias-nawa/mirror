@@ -30,6 +30,11 @@ func (l feedLink) Lookup(ctx context.Context, typ, pkg, version string) (policy.
 	if err != nil {
 		return policy.Feed{}, err
 	}
+	return feedStatus(a), nil
+}
+
+// feedStatus is the answer of the feed as check 3 reads it.
+func feedStatus(a feed.Answer) policy.Feed {
 	out := policy.Feed{ReadAt: a.ReadAt}
 	switch a.Status {
 	case feed.Reported, feed.NotEvaluated:
@@ -37,7 +42,7 @@ func (l feedLink) Lookup(ctx context.Context, typ, pkg, version string) (policy.
 	case feed.NotReported:
 		out.Status = policy.FeedNotListed
 	}
-	return out, nil
+	return out
 }
 
 // LastRead returns the time of the last complete read of the feed data of every package type.
