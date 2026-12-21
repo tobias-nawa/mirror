@@ -112,7 +112,10 @@ func (p *parser) files() []File {
 			p.fail("file %s is listed twice", file.Name)
 		}
 		seen[file.Name] = true
-		file.Size = int64(p.parseNumber("file size", f[1], 1, maxFileSize))
+		// parseNumber already bounds the size; the check here keeps the int64 conversion visibly safe.
+		if n := p.parseNumber("file size", f[1], 1, maxFileSize); n <= maxFileSize {
+			file.Size = int64(n)
+		}
 		file.SHA256 = p.hash("file hash", f[2])
 		out = append(out, file)
 	}
