@@ -31,7 +31,7 @@ type level struct {
 
 var policyKeys = withPairs([]string{
 	"cooldown", "dry_run", "dry_run_until", "install_scripts", "reason", "allow", "deny", "serve_private_namespaces",
-	"allow_malware_release", "approve_own_request", "external_sources",
+	"allow_malware_release", "approve_own_request", "exemption_max_lifetime", "external_sources",
 }, policyOpeners)
 
 // policyLevels is the table of docs/use/config-reference.md, Policy: the levels where each key may stand, in the
@@ -48,6 +48,7 @@ var policyLevels = func() map[string][4]bool {
 		"serve_private_namespaces": {false, false, true, false},
 		"allow_malware_release":    {true, false, false, false},
 		"approve_own_request":      {true, false, false, false},
+		"exemption_max_lifetime":   {true, false, false, false},
 		"external_sources":         {false, false, true, false},
 	}
 	for _, k := range policyOpeners {
@@ -97,6 +98,8 @@ func (l *loader) loadPolicy(r tbl, lv level, dst *Policy) {
 	if ok["allow_malware_release"] {
 		r.optBool("allow_malware_release", &dst.AllowMalwareRelease)
 		r.optBool("approve_own_request", &dst.ApproveOwnRequest)
+		// Decision 0071: at least an hour, so an exemption outlives its approval; at most a year, as a token.
+		r.optDuration("exemption_max_lifetime", span{min: time.Hour, max: 365 * day}, &dst.ExemptionMaxLifetime)
 	}
 	r.policyRules(lv, dst)
 	r.policyOpeners(ok, dst)

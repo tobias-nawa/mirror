@@ -51,6 +51,9 @@ type APIOptions struct {
 	CACertificate []byte
 	// Alerts is the alert state of the node. Nil keeps none: the status and the alert list are empty.
 	Alerts *alerts.Alerts
+	// Decider decides a version for a request for an exemption; cmd/mirror passes the Core. Nil decides every
+	// version as policy-unavailable, so nothing can be asked for.
+	Decider Decider
 	// Now is the clock. Nil means time.Now.
 	Now    func() time.Time
 	Logger *slog.Logger
@@ -71,6 +74,7 @@ type API struct {
 	now      func() time.Time
 	logger   *slog.Logger
 	started  time.Time
+	decider  Decider
 	// settings is the config in force; a reload replaces it.
 	settings atomic.Pointer[config.Settings]
 
@@ -100,8 +104,8 @@ func NewAPI(opts APIOptions) (*API, error) {
 		return nil, err
 	}
 	a := &API{st: opts.Store, accounts: opts.Accounts, log: opts.Audit,
-		ready: opts.Ready, node: opts.NodeID, version: opts.Version, caCert: opts.CACertificate, alerts: opts.Alerts, now: opts.Now,
-		logger: opts.Logger}
+		ready: opts.Ready, node: opts.NodeID, version: opts.Version, caCert: opts.CACertificate, alerts: opts.Alerts,
+		now: opts.Now, logger: opts.Logger, decider: opts.Decider}
 	a.settings.Store(opts.Settings)
 	if a.now == nil {
 		a.now = time.Now

@@ -75,6 +75,8 @@ func Defaults() *Settings {
 			DryRun:              ptr(false),
 			AllowMalwareRelease: ptr(false),
 			ApproveOwnRequest:   ptr(false),
+			// Decision 0071.
+			ExemptionMaxLifetime: ptr(30 * day),
 		},
 		Types:   map[string]*TypeSettings{},
 		Mirrors: map[string]*Mirror{},

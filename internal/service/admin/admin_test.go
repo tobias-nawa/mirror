@@ -26,6 +26,12 @@ func TestHelpers(t *testing.T) {
 	if AsProblem(errors.New("x")).Status() != 500 {
 		t.Error("an unnamed error is not internal")
 	}
+	if ExemptionPath("9") != "/api/v1/exemptions/9" {
+		t.Error(ExemptionPath("9"))
+	}
+	if EntryPath(DenyList, "3") == "" || AuditVerificationPath("j1") == "" {
+		t.Error("the paths of an entry and of a chain check are empty")
+	}
 	if AdminPort == "" || CallTimeout <= 0 {
 		t.Error("the constants are not set")
 	}
@@ -55,6 +61,15 @@ func TestOpsCheckTheCaller(t *testing.T) {
 		"DeleteEntry":       func() error { return o.DeleteEntry(ctx, who, DenyList, "1", nil) },
 		"ListAlerts":        func() error { _, err := o.ListAlerts(ctx, who, Query{}); return err },
 		"GetAlert":          func() error { _, err := o.GetAlert(ctx, who, "a"); return err },
+		"ListRequests":      func() error { _, err := o.ListRequests(ctx, who, Query{}); return err },
+		"GetRequest":        func() error { _, err := o.GetRequest(ctx, who, "1"); return err },
+		"ApproveRequest":    func() error { _, err := o.ApproveRequest(ctx, who, "1", nil, nil); return err },
+		"RejectRequest":     func() error { _, err := o.RejectRequest(ctx, who, "1", nil, nil); return err },
+		"ListExemptions":    func() error { _, err := o.ListExemptions(ctx, who, Query{}); return err },
+		"GetExemption":      func() error { _, err := o.GetExemption(ctx, who, "1"); return err },
+		"GrantExemption":    func() error { _, err := o.GrantExemption(ctx, who, nil); return err },
+		"ShortenExemption":  func() error { _, err := o.ShortenExemption(ctx, who, "1", nil, nil); return err },
+		"RevokeExemption":   func() error { return o.RevokeExemption(ctx, who, "1", nil) },
 	} {
 		if p := AsProblem(call()); p.Code != service.ProblemForbidden {
 			t.Errorf("%s: %+v", name, p)

@@ -11,6 +11,7 @@ import (
 	"context"
 
 	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/service/exemptions"
 )
 
 // The types of the core that the admin API uses.
@@ -77,10 +78,11 @@ func NewProblem(code, detail string) *Problem { return service.NewProblem(code, 
 // Ops are the admin operations on the API part of the core.
 type Ops struct {
 	api *service.API
+	ex  *exemptions.Ops
 }
 
 // New returns the admin operations of api.
-func New(api *service.API) *Ops { return &Ops{api: api} }
+func New(api *service.API) *Ops { return &Ops{api: api, ex: exemptions.New(api)} }
 
 // Authenticate checks the caller of a request.
 func (o *Ops) Authenticate(ctx context.Context, cred Credentials) (Caller, error) {

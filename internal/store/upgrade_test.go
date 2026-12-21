@@ -198,3 +198,16 @@ func TestUpgradeRefusesMirrorEntryWithoutType(t *testing.T) {
 		t.Errorf("upgrade with an entry on a mirror: %v", err)
 	}
 }
+
+// TestUpgradeRefusesExemptionWithoutType: schema version 9 had no writer for exemptions, so a row from it has no
+// known package type, and the upgrade stops with the name of the constraint.
+func TestUpgradeRefusesExemptionWithoutType(t *testing.T) {
+	path, key := schema8(t, "INSERT INTO exemptions (mirror, package, version, owner, reason, expires_at, "+
+		"requested_by, approved_by, approved_at) VALUES ('m', 'axios', '1.0.0', 'o', 'r', 9, 'system', 'system', 1)")
+	if s, err := Open(path, key, testOptions); err == nil || !strings.Contains(err.Error(), "exemption_has_package_type") {
+		if s != nil {
+			mustClose(t, s)
+		}
+		t.Errorf("upgrade with an exemption: %v", err)
+	}
+}

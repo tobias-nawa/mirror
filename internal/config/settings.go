@@ -157,6 +157,8 @@ type Policy struct {
 	ApproveOwnRequest            *bool          `key:"approve_own_request"`
 	ApproveOwnRequestReason      string         `key:"approve_own_request_reason"`
 	ApproveOwnRequestOwner       string         `key:"approve_own_request_owner"`
+	// ExemptionMaxLifetime is the longest time from the approval of an exemption to its expiry (decision 0071).
+	ExemptionMaxLifetime *time.Duration `key:"exemption_max_lifetime"`
 	// ExternalSources is "block" or "allow" on a mirror of npm or Cargo (decision 0044), and empty elsewhere.
 	ExternalSources       string `key:"external_sources"`
 	ExternalSourcesReason string `key:"external_sources_reason"`

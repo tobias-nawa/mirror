@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/apihttp"
 	"github.com/tobias-nawa/mirror/internal/service/admin"
@@ -36,6 +37,19 @@ type Core interface {
 	CreateEntry(ctx context.Context, who admin.Caller, list admin.EntryList,
 		body func(*admin.EntryRequest) error) (admin.EntryView, error)
 	DeleteEntry(ctx context.Context, who admin.Caller, list admin.EntryList, id string, ifMatch []string) error
+	ListRequests(ctx context.Context, who admin.Caller, q admin.Query) (admin.RequestPage, error)
+	GetRequest(ctx context.Context, who admin.Caller, id string) (admin.RequestView, error)
+	ApproveRequest(ctx context.Context, who admin.Caller, id string, ifMatch []string,
+		body func(*time.Time) error) (admin.RequestView, error)
+	RejectRequest(ctx context.Context, who admin.Caller, id string, ifMatch []string,
+		body func(*string) error) (admin.RequestView, error)
+	ListExemptions(ctx context.Context, who admin.Caller, q admin.Query) (admin.ExemptionPage, error)
+	GetExemption(ctx context.Context, who admin.Caller, id string) (admin.ExemptionView, error)
+	GrantExemption(ctx context.Context, who admin.Caller, body func(*admin.GrantRequest) error) (
+		admin.ExemptionView, error)
+	ShortenExemption(ctx context.Context, who admin.Caller, id string, ifMatch []string,
+		body func(*time.Time) error) (admin.ExemptionView, error)
+	RevokeExemption(ctx context.Context, who admin.Caller, id string, ifMatch []string) error
 }
 
 // Options configure the routes.
@@ -71,7 +85,8 @@ func Routes(core Core, opts Options) []apihttp.Route {
 			a.getAuditVerification),
 	}
 	routes = append(routes, a.entryRoutes(admin.DenyList, "/api/v1/deny-entries", "Deny")...)
-	return append(routes, a.entryRoutes(admin.AllowList, "/api/v1/allow-entries", "Allow")...)
+	routes = append(routes, a.entryRoutes(admin.AllowList, "/api/v1/allow-entries", "Allow")...)
+	return append(routes, a.exemptionRoutes()...)
 }
 
 // call is one request after the checks of its route.

@@ -131,7 +131,7 @@ func TestRoutesMatchSchema(t *testing.T) {
 func TestAdminRoutesOnlyOnTheAdminPort(t *testing.T) {
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
-	tok := e.token(t, "all", machineScopes()...)
+	tok := e.token(t, "all", allScopes()...)
 	for _, op := range s.ops {
 		target := samplePath(op.path)
 		if op.adminOnly {
@@ -154,7 +154,7 @@ func TestAdminRoutesOnlyOnTheAdminPort(t *testing.T) {
 func TestAnswersMatchSchema(t *testing.T) {
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
-	tok := e.token(t, "all", machineScopes()...)
+	tok := e.token(t, "all", allScopes()...)
 	for _, r := range e.builtRoutes() {
 		op := s.op(r.op)
 		h := e.user
@@ -276,7 +276,7 @@ func problemCode(body []byte) string {
 func TestEveryOperationRefusesCrossOrigin(t *testing.T) {
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
-	tok := e.token(t, "all", machineScopes()...)
+	tok := e.token(t, "all", allScopes()...)
 	for _, r := range e.builtRoutes() {
 		h := e.user
 		if r.adminPort {
@@ -298,7 +298,7 @@ func TestEveryOperationRefusesCrossOrigin(t *testing.T) {
 // token values, hashes of token secrets, password hashes, and the paths of the data folder.
 func TestNoSecretInAnswers(t *testing.T) {
 	e := newAPIEnv(t, true)
-	tok := e.token(t, "all", machineScopes()...)
+	tok := e.token(t, "all", allScopes()...)
 	_ = e.pullToken(t)
 	for _, r := range e.builtRoutes() {
 		h := e.user
@@ -371,7 +371,7 @@ func TestProblemCodesAgree(t *testing.T) {
 // header without a name, are refused on every route; a path that is not clean gets 404 and no redirect.
 func TestCookiesThatAParserSkips(t *testing.T) {
 	e := newAPIEnv(t, true)
-	tok := e.token(t, "all", machineScopes()...)
+	tok := e.token(t, "all", allScopes()...)
 	flood := "mirror_admin=abc" + strings.Repeat(";", 4000)
 	for _, r := range e.builtRoutes() {
 		h := e.user

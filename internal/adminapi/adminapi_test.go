@@ -33,6 +33,7 @@ type fakeCore struct {
 	verifyReq          admin.AuditVerifyRequest
 	entries            entryFake
 	alerts             admin.AlertPage
+	ex                 exFake
 }
 
 func (f *fakeCore) Authenticate(_ context.Context, cred admin.Credentials) (admin.Caller, error) {

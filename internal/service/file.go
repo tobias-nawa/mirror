@@ -38,6 +38,7 @@ func (r *request) file(ctx context.Context) ecosystem.Answer {
 	vf := &facts[0]
 	ff := &vf.files[idx]
 	d := decision{r.decide(vf, ff), vf.subject(ff)}
+	r.recordSight(ctx, vf.v)
 	if d.Quarantine {
 		r.quarantine(ctx, ff.record)
 	}
