@@ -254,7 +254,8 @@ export MAVEN_OPTS='-Djavax.net.ssl.trustStore=<path of mirror-trust.jks>'
 - NuGet keeps `%MIRROR_TOKEN%` as it is when the variable is unset; the request then gets 401.
 - The `cert` of pip, `http.cainfo` of cargo, and `javax.net.ssl.trustStore` of Maven replace the CA list of the
   client. That is enough while the client talks to mirror only.
-- The NuGet snippet was checked against the documentation and not yet against the real client with a token.
+- The NuGet snippet is tested with the real `dotnet` and a token. A source over plain HTTP also needs
+  `allowInsecureConnections="true"` on its `add` element; without it the restore fails with `NU1302`.
 
 ## Elements
 
