@@ -143,21 +143,30 @@ func TestMetadataLists(t *testing.T) {
 			t.Errorf("referrers of %s passed", repo)
 		}
 	}
+	f.docs["v2/a/tags/list"] = `{"tags":["` + strings.Repeat("a", maxTagList) + `"]}`
+	if _, err := metadataOf(t, f, "a/tags/list"); err == nil {
+		t.Error("a tag list above the limit passed")
+	}
+}
+
+// TestTagListCheck: a tag list is one of the repository with valid tags and each key once; "tags": null is sent as
+// an empty list.
+func TestTagListCheck(t *testing.T) {
+	f := &fakeFetcher{docs: map[string]string{}}
 	for _, bad := range []string{`{"name":"a","tags":["1","-bad"]}`, `{"name":"b","tags":["1"]}`,
 		`{"name":"a","tags":["1"],"tags":["2"]}`, `{"name":"a","Tags":["1"]}`, `{"Name":"a","tags":["1"]}`,
-		`{"name":"a","tags":null}`, `{"name":"a"}`, `{"tags":["1"]}`, `null`, `["1"]`, `{"name":"a","tags":[null]}`,
+		`{"name":"a"}`, `{"tags":["1"]}`, `null`, `["1"]`, `{"name":"a","tags":[null]}`,
 		`{"name":null,"tags":["1"]}`} {
 		f.docs["v2/a/tags/list"] = bad
 		if _, err := metadataOf(t, f, "a/tags/list"); err == nil {
 			t.Errorf("the tag list %s passed", bad)
 		}
 	}
-	f.docs["v2/a/tags/list"] = `{"name":"a","tags":[]}`
-	if _, err := metadataOf(t, f, "a/tags/list"); err != nil {
-		t.Errorf("an empty tag list: %v", err)
-	}
-	f.docs["v2/a/tags/list"] = `{"tags":["` + strings.Repeat("a", maxTagList) + `"]}`
-	if _, err := metadataOf(t, f, "a/tags/list"); err == nil {
-		t.Error("a tag list above the limit passed")
+	for list, want := range map[string]string{`{"name":"a","tags":[]}`: `{"name":"a","tags":[]}`,
+		`{"name":"a", "tags" : null}`: `{"name":"a","tags":[]}`} {
+		f.docs["v2/a/tags/list"] = list
+		if md, err := metadataOf(t, f, "a/tags/list"); err != nil || string(md.Raw) != want {
+			t.Errorf("the tag list %s: %s, %v", list, md.Raw, err)
+		}
 	}
 }

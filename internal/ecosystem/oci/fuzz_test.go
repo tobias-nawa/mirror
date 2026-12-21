@@ -66,9 +66,11 @@ func FuzzPageQueries(f *testing.F) {
 				}
 			}
 		}
-		if isTagList(list, "a") {
+		if sent, ok := checkTagList(list, "a"); ok {
 			var l struct{ Tags []string }
-			_ = json.Unmarshal(list, &l)
+			if err := json.Unmarshal(sent, &l); err != nil {
+				t.Fatalf("sends %q, which is no JSON: %v", sent, err)
+			}
 			for _, tag := range l.Tags {
 				if !tagPattern.MatchString(tag) {
 					t.Fatalf("accepted the tag %q in %q", tag, list)

@@ -106,33 +106,47 @@ func tagList(ctx context.Context, f ecosystem.Fetcher, t target, query string) (
 	if err != nil {
 		return ecosystem.Metadata{}, err
 	}
-	if !isTagList(raw, t.repo) {
+	raw, ok := checkTagList(raw, t.repo)
+	if !ok {
 		return ecosystem.Metadata{}, ecosystem.Errorf(ecosystem.CodeUpstreamUnavailable, "the upstream sent a tag "+
 			"list that is not one of this repository")
 	}
 	return ecosystem.Metadata{Raw: raw, Next: nextPage(link, t)}, nil
 }
 
-// isTagList reports whether raw is the tag list of repo: one JSON object with name and tags, each once and in its
+// checkTagList checks that raw is the tag list of repo: one JSON object with name and tags, each once and in its
 // own spelling, the name of repo, and a list of tags that are all valid (OCI distribution specification, "Listing
-// Tags"). A client reads the list, so a second spelling of a key could show it other tags than mirror checked.
-func isTagList(raw []byte, repo string) bool {
+// Tags"). A client reads the list, so a second spelling of a key could show it other tags than mirror checked. A
+// registry may send "tags": null for a repository without tags; the client then gets an empty list, which every
+// client reads. It returns the list to send.
+func checkTagList(raw []byte, repo string) ([]byte, bool) {
 	if !singleKeys(raw, "name", "tags") {
-		return false
+		return nil, false
 	}
 	var list struct {
-		Name *string   `json:"name"`
-		Tags *[]string `json:"tags"`
+		Name *string         `json:"name"`
+		Tags json.RawMessage `json:"tags"`
 	}
-	if json.Unmarshal(raw, &list) != nil || list.Name == nil || *list.Name != repo || list.Tags == nil {
-		return false
+	if json.Unmarshal(raw, &list) != nil || list.Name == nil || *list.Name != repo || len(list.Tags) == 0 {
+		return nil, false
 	}
-	for _, tag := range *list.Tags {
+	if string(list.Tags) == "null" {
+		empty, err := json.Marshal(struct {
+			Name string   `json:"name"`
+			Tags []string `json:"tags"`
+		}{repo, []string{}})
+		return empty, err == nil
+	}
+	var tags []string
+	if json.Unmarshal(list.Tags, &tags) != nil {
+		return nil, false
+	}
+	for _, tag := range tags {
 		if !tagPattern.MatchString(tag) {
-			return false
+			return nil, false
 		}
 	}
-	return true
+	return raw, true
 }
 
 // referrers reads a page of the referrers of a digest. The core sends them as an OCI image index, so a body that is
