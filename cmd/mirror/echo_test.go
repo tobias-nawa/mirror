@@ -4,6 +4,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -55,5 +56,44 @@ func TestNoEcho(t *testing.T) {
 	}
 	if err := checkTokenID(secret); err == nil || strings.Contains(err.Message, secret) {
 		t.Errorf("checkTokenID of a secret: %v", err)
+	}
+}
+
+// TestNoFlagEcho gives every command an argument that starts with "-" and looks like a session secret, a pull
+// token, an API token, or the secret of a token, alone and as the value of a switch. The flag package would repeat
+// it in "flag provided but not defined: -<argument>" (issue #271); no message may hold it.
+func TestNoFlagEcho(t *testing.T) {
+	values := []string{
+		"-Zm9vYmFyLXNlc3Npb24tc2VjcmV0LWZvci10ZXN0cw", // a session secret, base64url
+		"-" + fakeToken("pull"),
+		"--" + fakeToken("api"),
+		"-" + strings.Repeat("9f", 32), // the secret of a token
+	}
+	commands := [][]string{{"serve"}, {"status"}, {"config", "init"}, {"config", "check"}, {"config", "show"},
+		{"config", "reload"}, {"token", "create"}, {"token", "list"}, {"token", "rotate"}, {"token", "revoke"},
+		{"audit", "export"}, {"session", "list"}, {"session", "end"}}
+	for _, cmd := range commands {
+		for _, v := range values {
+			for _, arg := range []string{v, "--json=" + v} {
+				code, out, errOut := cli(append(slices.Clone(cmd), arg)...)
+				if code == exitOK || strings.Contains(out+errOut, v[1:]) {
+					t.Errorf("%v with %.12q: %d, stdout %q, stderr %q", cmd, arg, code, out, errOut)
+				}
+			}
+		}
+	}
+}
+
+// TestFlagHelp: -h still prints the flags of a command, and a wrong flag says how to see them.
+func TestFlagHelp(t *testing.T) {
+	code, _, errOut := cli("config", "check", "-h")
+	if code != exitOK || !strings.Contains(errOut, "Usage of mirror config check:") ||
+		!strings.Contains(errOut, "-skip-secrets") {
+		t.Errorf("-h: %d %q", code, errOut)
+	}
+	code, _, errOut = cli("token", "list", "--colour")
+	if code != exitUsage || !strings.Contains(errOut, "run mirror token list -h for the flags") ||
+		strings.Contains(errOut, "colour") {
+		t.Errorf("a wrong flag: %d %q", code, errOut)
 	}
 }

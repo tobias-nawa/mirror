@@ -45,6 +45,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	case "config":
 		return runConfig(args[1:], stdout, stderr)
+	case "certs":
+		return runCerts(args[1:], stdout, stderr)
 	case "serve":
 		return runServe(args[1:], stdout, stderr)
 	case "status":
@@ -59,6 +61,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return installCommand.Install(args[1:], stdout, stderr)
 	case "uninstall":
 		return installCommand.Uninstall(args[1:], stdout, stderr)
+	case "alert":
+		return runAlert(args[1:], stdout, stderr)
+	case "cache":
+		return runCache(args[1:], stdout, stderr)
+	case "blocked":
+		return runBlocked(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return exitOK
@@ -82,6 +90,7 @@ Commands:
   status [--config <path>] [--json]
             the state of the running mirror; exit code 5 when it is not running
   config    write, check, and show the config file ("mirror config help")
+  certs     create a new CA for tls.names ("mirror certs help")
   token     create, list, rotate, and revoke machine tokens of the running mirror ("mirror token help")
   audit     export the audit log of the running mirror, filtered ("mirror audit help")
   session   list and end the login sessions of the running mirror ("mirror session help")
@@ -89,6 +98,9 @@ Commands:
             set mirror up as a service; without --apply it only shows the steps
   uninstall [--user] [--purge] [--apply] [--yes]
             remove the service; --purge also deletes the data; without --apply it only shows the steps
+  alert     list and acknowledge the alerts of the running mirror ("mirror alert help")
+  cache     show the use of the cache of the running mirror ("mirror cache help")
+  blocked   list the blocks that the running mirror recorded ("mirror blocked help")
   version   print the version, commit, Go version, and platform
   help      print this text
 

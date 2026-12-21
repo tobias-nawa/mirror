@@ -1,0 +1,46 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package admin
+
+import (
+	"context"
+
+	"github.com/tobias-nawa/mirror/internal/service/mirrors"
+)
+
+// The types of the keys of a mirror and their changes.
+type (
+	MirrorConfig  = mirrors.ConfigView
+	MirrorCreate  = mirrors.CreateRequest
+	MirrorPatch   = mirrors.PatchRequest
+	MirrorKeys    = mirrors.Keys
+	MirrorSetting = mirrors.EffectiveValue
+)
+
+// MirrorConfigPath is the path of the keys of a mirror.
+func MirrorConfigPath(name string) string { return mirrors.ConfigPath(name) }
+
+// MirrorConfig returns every key of a mirror with its ETag.
+func (o *Ops) MirrorConfig(ctx context.Context, who Caller, name string) (MirrorConfig, error) {
+	return o.mi.Config(ctx, who, name)
+}
+
+// CreateMirror adds a mirror; body decodes the request after the check of the scope.
+func (o *Ops) CreateMirror(ctx context.Context, who Caller, body func(*MirrorCreate) error) (MirrorConfig, error) {
+	return o.mi.Create(ctx, who, body)
+}
+
+// UpdateMirror changes the keys of a mirror with a merge patch; body decodes the patch after the check of the scope.
+func (o *Ops) UpdateMirror(ctx context.Context, who Caller, name string, ifMatch []string,
+	body func(*MirrorPatch) error) (MirrorConfig, error) {
+	return o.mi.Update(ctx, who, name, ifMatch, body)
+}
+
+// DeleteMirror removes a mirror of the database; ifMatch are the If-Match headers of the request.
+func (o *Ops) DeleteMirror(ctx context.Context, who Caller, name string, ifMatch []string) error {
+	return o.mi.Delete(ctx, who, name, ifMatch)
+}
+
+// MirrorKeysOf returns the members of a decoded body of a mirror as keys, without the members in skip.
+func MirrorKeysOf(v any, skip ...string) (MirrorKeys, error) { return mirrors.KeysOf(v, skip...) }

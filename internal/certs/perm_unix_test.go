@@ -46,7 +46,7 @@ func TestWrongModes(t *testing.T) {
 			if err := os.Chmod(filepath.Join(dir, c.file), c.mode); err != nil {
 				t.Fatal(err)
 			}
-			_, err := LoadOrCreate(dir, Options{Now: clock.now})
+			_, err := LoadOrCreate(dir, defaultNames, Options{Now: clock.now})
 			wantErr(t, err, c.want)
 		})
 	}
@@ -95,7 +95,7 @@ func TestCreateInReadOnlyFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	_, err := LoadOrCreate(dir, Options{Now: func() time.Time { return start }})
+	_, err := LoadOrCreate(dir, defaultNames, Options{Now: func() time.Time { return start }})
 	wantErr(t, err, "certs: ca.lock: permission denied")
 }
 

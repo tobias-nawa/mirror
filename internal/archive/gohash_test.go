@@ -10,14 +10,16 @@ import (
 	"hash/crc32"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
 // goModule is a real module version with the go.sum lines that sum.golang.org holds for it. The zip and the .mod
-// under testdata/gomod were fetched from proxy.golang.org with "go mod download -json", which checked both against
-// the checksum database. All three modules are under the BSD-3-Clause license of The Go Authors; each zip holds
-// its LICENSE file.
+// were fetched from proxy.golang.org with "go mod download -json", which checked both against the checksum database.
+// The repository tracks no archive (gate binary), so testdata/gomod holds the files of each zip as text, and the
+// test builds the zip again. The zip hash covers only names and contents, so the rebuilt zip has the hash of the
+// original. All three modules are under the BSD-3-Clause license of The Go Authors; each holds its LICENSE file.
 type goModule struct {
 	file, module, version, zipSum, modSum string
 }
@@ -42,6 +44,29 @@ func readGoTestdata(tb testing.TB, name string) []byte {
 	return b
 }
 
+// goModuleZip builds the zip of a module from its files in testdata/gomod/<name>.txtar. The format is the one of
+// golang.org/x/tools/txtar: a line "-- <path> --" starts a file, and the text before the first such line is a
+// comment. A file that the format would change shows up as a wrong hash in TestGoHashOfRealModules.
+func goModuleZip(tb testing.TB, name string) []byte {
+	tb.Helper()
+	var entries []zipEntry
+	for _, line := range bytes.SplitAfter(readGoTestdata(tb, name+".txtar"), []byte("\n")) {
+		text := string(line)
+		if strings.HasPrefix(text, "-- ") && strings.HasSuffix(text, " --\n") {
+			entries = append(entries, zfile(strings.TrimSuffix(strings.TrimPrefix(text, "-- "), " --\n"), ""))
+			continue
+		}
+		if len(entries) > 0 {
+			last := &entries[len(entries)-1]
+			last.body = append(last.body, line...)
+		}
+	}
+	if len(entries) == 0 {
+		tb.Fatalf("%s.txtar holds no file", name)
+	}
+	return buildZip(tb, entries...)
+}
+
 func goZipHash(data []byte, module, version string, lim Limits) (string, error) {
 	return GoZipHash(context.Background(), bytes.NewReader(data), int64(len(data)), module, version, lim)
 }
@@ -49,7 +74,7 @@ func goZipHash(data []byte, module, version string, lim Limits) (string, error) 
 func TestGoHashOfRealModules(t *testing.T) {
 	for _, m := range goModules() {
 		t.Run(m.module, func(t *testing.T) {
-			got, err := goZipHash(readGoTestdata(t, m.file+".zip"), m.module, m.version, DefaultLimits())
+			got, err := goZipHash(goModuleZip(t, m.file), m.module, m.version, DefaultLimits())
 			if err != nil || got != m.zipSum {
 				t.Errorf("GoZipHash = %q, %v; want %q", got, err, m.zipSum)
 			}
@@ -62,7 +87,7 @@ func TestGoHashOfRealModules(t *testing.T) {
 
 func TestGoZipHashOtherVersion(t *testing.T) {
 	m := goModules()[0]
-	_, err := goZipHash(readGoTestdata(t, m.file+".zip"), m.module, "v1.5.1", DefaultLimits())
+	_, err := goZipHash(goModuleZip(t, m.file), m.module, "v1.5.1", DefaultLimits())
 	if kind(err) != "rule:"+RuleGoPrefix {
 		t.Errorf("got %v, want rule %s", err, RuleGoPrefix)
 	}
