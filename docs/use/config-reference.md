@@ -35,8 +35,8 @@ A key is named by its path, such as `policy.cooldown`: in the file that is the k
 | list | strings in square brackets; a list holds nothing but strings | `["openid", "email"]` |
 
 Names: a role that does not exist, or a mirror name that the file uses and does not define, stops the start and is
-an error in `mirror config check`. A package name with a character outside ASCII is accepted and reported as a
-warning.
+an error in `mirror config check`. A package name with a character outside ASCII is reported as a warning, and is an
+error in a deny or an allow entry.
 
 ## Levels
 

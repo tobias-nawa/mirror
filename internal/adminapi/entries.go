@@ -97,6 +97,7 @@ type entryDTO struct {
 	Version   string `json:"version,omitempty"`
 	Reason    string `json:"reason"`
 	Source    string `json:"source"`
+	InForce   bool   `json:"in_force"`
 	CreatedBy string `json:"created_by,omitempty"`
 	CreatedAt string `json:"created_at,omitempty"`
 	ETag      string `json:"etag"`
@@ -109,6 +110,7 @@ type entryPageDTO struct {
 
 func entryOf(e admin.EntryView) entryDTO {
 	return entryDTO{ID: e.ID, Type: e.Type, Mirror: e.Mirror, Package: e.Package, Version: e.Version,
-		Reason: e.Reason, Source: e.Source, CreatedBy: e.CreatedBy, CreatedAt: apihttp.TimeText(e.CreatedAt),
-		ETag: e.ETag}
+		Reason: e.Reason, Source: e.Source, InForce: e.InForce, CreatedBy: e.CreatedBy,
+		CreatedAt: apihttp.TimeText(e.CreatedAt),
+		ETag:      e.ETag}
 }

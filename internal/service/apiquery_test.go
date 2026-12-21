@@ -368,3 +368,23 @@ func FuzzEntryRequestParts(f *testing.F) {
 		}
 	})
 }
+
+func TestSortKeyText(t *testing.T) {
+	long := strings.Repeat("a", maxCursorPart-1) + "\u00e9b"
+	if got := sortKeyText(long); len(got) != maxCursorPart-1 || sortKeyText("ab") != "ab" {
+		t.Errorf("%d bytes", len(got))
+	}
+}
+
+func TestEntryEdges(t *testing.T) {
+	x := newEntriesTest(t)
+	ctx := addrCtx("192.0.2.1")
+	if _, err := x.api.GetEntry(ctx, x.read, DenyList, "a/b"); codeOf(err) != ProblemInvalidRequest {
+		t.Errorf("a bad id: %v", err)
+	}
+	long := "prefix=" + strings.Repeat("a", maxPrefix+1)
+	if _, err := x.api.ListEntries(ctx, x.read, DenyList, query(t, long, EntryListParams)); codeOf(err) !=
+		ProblemInvalidRequest {
+		t.Errorf("a long prefix: %v", err)
+	}
+}

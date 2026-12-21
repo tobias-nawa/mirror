@@ -142,3 +142,22 @@ func TestHashMismatchLogsAtError(t *testing.T) {
 		t.Errorf("no alert line in %q", logs.String())
 	}
 }
+
+func TestEntriesOnABrokenDatabase(t *testing.T) {
+	x := newEntriesTest(t)
+	ctx := addrCtx("192.0.2.1")
+	if err := x.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.create(DenyList, EntryRequest{Type: "npm", Package: "a", Reason: "r"}); codeOf(err) !=
+		ProblemInternal {
+		t.Errorf("create: %v", err)
+	}
+	if _, err := x.api.ListEntries(ctx, x.read, DenyList, query(t, "", EntryListParams)); codeOf(err) !=
+		ProblemInternal {
+		t.Errorf("list: %v", err)
+	}
+	if _, err := x.api.GetEntry(ctx, x.read, DenyList, "1"); codeOf(err) != ProblemInternal {
+		t.Errorf("get: %v", err)
+	}
+}

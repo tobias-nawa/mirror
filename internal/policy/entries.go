@@ -60,10 +60,21 @@ func NormalizeEntry(norm Normalizer, denyKey, exactKey VersionKey, e Entry, deny
 	return out, nil
 }
 
+// EntryAtError is an entry that WithEntries refused: the deny list or the allow list, and its index there.
+type EntryAtError struct {
+	Deny  bool
+	Index int
+	Err   error
+}
+
+func (e *EntryAtError) Error() string { return e.Err.Error() }
+
+func (e *EntryAtError) Unwrap() error { return e.Err }
+
 // WithEntries returns a copy of p with the deny and allow entries added to those of the config file, each checked
-// and normalized as NormalizeEntry does. The entries of the file come first, so for an entry that both hold the
-// one of the file counts (docs/concepts/07-configuration.md, "Which value wins"). One entry that does not fit
-// fails the whole policy: the caller then decides with a nil policy, which blocks.
+// and normalized as NormalizeEntry does. For an entry that both hold, the one of the file counts
+// (docs/concepts/07-configuration.md, "Which value wins"): both decide the same. One entry that does not fit fails
+// the whole policy with an *EntryAtError: the caller then decides with a nil policy, which blocks.
 func (p *Policy) WithEntries(deny, allow []Entry) (*Policy, error) {
 	if p == nil || !p.valid {
 		return nil, errors.New("no valid policy to add entries to")
@@ -71,18 +82,56 @@ func (p *Policy) WithEntries(deny, allow []Entry) (*Policy, error) {
 	q := *p
 	for _, list := range []struct {
 		in   []Entry
-		out  *[]Entry
+		out  *entryIndex
 		deny bool
 	}{{deny, &q.deny, true}, {allow, &q.allow, false}} {
 		added := make([]Entry, 0, len(list.in))
-		for _, e := range list.in {
+		for i, e := range list.in {
 			n, err := NormalizeEntry(p.normalize, p.denyKey, p.exactKey, e, list.deny)
 			if err != nil {
-				return nil, err
+				return nil, &EntryAtError{Deny: list.deny, Index: i, Err: err}
 			}
 			added = append(added, n)
 		}
-		*list.out = concat(*list.out, added)
+		*list.out = list.out.with(added)
 	}
 	return &q, nil
+}
+
+// entryIndex holds deny or allow entries by their name in its normal form, so a decision looks up the entries of
+// one name instead of reading all of them; only the name prefixes are read one by one.
+type entryIndex struct {
+	byName   map[string][]Entry
+	prefixes []Entry
+}
+
+// with returns a new index with the entries of x and add. x stays as it is: a policy is shared by requests.
+func (x entryIndex) with(add []Entry) entryIndex {
+	out := entryIndex{byName: make(map[string][]Entry, len(x.byName)+len(add)), prefixes: concat(x.prefixes, nil)}
+	for name, list := range x.byName {
+		out.byName[name] = list
+	}
+	for _, e := range add {
+		if strings.HasSuffix(e.Package, "*") {
+			out.prefixes = append(out.prefixes, e)
+			continue
+		}
+		out.byName[e.Package] = concat(out.byName[e.Package], []Entry{e})
+	}
+	return out
+}
+
+// any reports whether match holds for an entry that can name pkg: one for pkg itself or a name prefix.
+func (x entryIndex) any(pkg string, match func(Entry) bool) bool {
+	for _, e := range x.byName[pkg] {
+		if match(e) {
+			return true
+		}
+	}
+	for _, e := range x.prefixes {
+		if match(e) {
+			return true
+		}
+	}
+	return false
 }

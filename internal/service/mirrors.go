@@ -12,29 +12,9 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/policy"
+	"github.com/tobias-nawa/mirror/internal/service/entries"
 	"github.com/tobias-nawa/mirror/internal/store"
-	"github.com/tobias-nawa/mirror/internal/version"
 )
-
-// typeRules are the rules of a package type that no setting changes: the kind of its policy, its name rule, and
-// its version rules (docs/concepts/04-policy-model.md, "Entries and exemptions").
-type typeRules struct {
-	kind      policy.TypeKind
-	normalize policy.Normalizer
-	denyKey   policy.VersionKey
-	exactKey  policy.VersionKey
-}
-
-// rulesByType holds the rules of every package type that has an adapter. A mirror of another type stops the start.
-// The pairs are the ones policy.VersionKey names for each type.
-var rulesByType = map[string]typeRules{
-	"go":    {policy.TypeWithCooldown, policy.NormalizeExact, version.GoKey, version.GoKey},
-	"npm":   {policy.TypeNPM, policy.NormalizeNPM, version.SemVerKey, version.SemVerKey},
-	"pypi":  {policy.TypeWithCooldown, policy.NormalizePyPI, version.PEP440Key, version.PEP440Key},
-	"cargo": {policy.TypeCargo, policy.NormalizeCargo, version.SemVerKey, version.SemVerKey},
-	"maven": {policy.TypeWithCooldown, policy.NormalizeMaven, version.MavenKey, version.MavenExact},
-	"nuget": {policy.TypeWithCooldown, policy.NormalizeNuGet, version.NuGetKey, version.NuGetKey},
-}
 
 // mirror is one configured mirror with its merged policy.
 type mirror struct {
@@ -43,6 +23,8 @@ type mirror struct {
 	upstream *url.URL
 	doer     Doer
 	policy   *policy.Policy
+	// entries adds the deny and allow entries of the database to policy.
+	entries *entries.Mirror
 	// anonymous is mirrors.<name>.pull_without_token.
 	anonymous bool
 	// credentials is true for an upstream that needs credentials: decision 0042 trusts the first download of a
@@ -81,7 +63,7 @@ func buildMirrors(s *config.Settings, doers map[string]Doer) (map[string]*mirror
 }
 
 func buildMirror(s *config.Settings, name string, mc *config.Mirror, doer Doer) (*mirror, error) {
-	rules, ok := rulesByType[mc.Type]
+	rules, ok := entries.RulesOf(mc.Type)
 	if !ok {
 		return nil, fmt.Errorf("mirror has no adapter for package type %q", mc.Type)
 	}
@@ -103,10 +85,10 @@ func buildMirror(s *config.Settings, name string, mc *config.Mirror, doer Doer) 
 		return nil, fmt.Errorf("the policy does not merge: %w", err)
 	}
 	return &mirror{
-		name: name, typ: mc.Type, upstream: u, doer: doer, policy: p,
+		name: name, typ: mc.Type, upstream: u, doer: doer, policy: p, entries: entries.NewMirror(name, mc.Type, p),
 		anonymous:   mc.PullWithoutToken,
 		credentials: mc.UpstreamAuth != "" && mc.UpstreamAuth != "none",
-		private:     normalizeNamespaces(ts.PrivateNamespaces, rules.normalize),
+		private:     normalizeNamespaces(ts.PrivateNamespaces, rules.Normalize),
 		fileHosts:   mc.UpstreamFileHosts,
 		maxArtifact: int64(maxArtifactSize(s, mc, ts)),
 	}, nil
@@ -126,7 +108,7 @@ func maxArtifactSize(s *config.Settings, mc *config.Mirror, ts *config.TypeSetti
 
 // layers maps the config file to the levels of the policy model.
 func layers(s *config.Settings, name string, mc *config.Mirror, ts *config.TypeSettings,
-	rules typeRules) policy.Layers {
+	rules entries.Rules) policy.Layers {
 	g := s.Policy
 	global := policy.Global{Cooldown: g.Cooldown, DryRun: dryRun(g), FeedMaxAge: s.Feed.MaxAge}
 	global.AllowMalwareRelease = g.AllowMalwareRelease != nil && *g.AllowMalwareRelease
@@ -134,13 +116,13 @@ func layers(s *config.Settings, name string, mc *config.Mirror, ts *config.TypeS
 	l := policy.Layers{
 		Global: global,
 		Type: policy.TypeLayer{
-			Kind: rules.kind, Normalize: rules.normalize, DenyKey: rules.denyKey, ExactKey: rules.exactKey,
+			Kind: rules.Kind, Normalize: rules.Normalize, DenyKey: rules.DenyKey, ExactKey: rules.ExactKey,
 			Cooldown: tp.Cooldown, DryRun: dryRun(tp), InstallScripts: scripts(tp.InstallScripts),
-			Deny: entries(tp.Deny), Allow: entries(tp.Allow), PrivateNamespaces: ts.PrivateNamespaces,
+			Deny: fileRules(tp.Deny), Allow: fileRules(tp.Allow), PrivateNamespaces: ts.PrivateNamespaces,
 		},
 		Mirror: policy.MirrorLayer{
 			Cooldown: mc.Policy.Cooldown, DryRun: dryRun(mc.Policy), InstallScripts: scripts(mc.Policy.InstallScripts),
-			Deny: entries(mc.Policy.Deny), Allow: entries(mc.Policy.Allow),
+			Deny: fileRules(mc.Policy.Deny), Allow: fileRules(mc.Policy.Allow),
 			Exemptions:             grants(s.Exemptions, name),
 			MalwareReleases:        grants(s.MalwareReleases, name),
 			ServePrivateNamespaces: mc.Policy.ServePrivateNamespaces,
@@ -180,7 +162,7 @@ func scripts(v string) policy.InstallScripts {
 	return policy.ScriptsUnset
 }
 
-func entries(rules []config.Rule) []policy.Entry {
+func fileRules(rules []config.Rule) []policy.Entry {
 	out := make([]policy.Entry, 0, len(rules))
 	for _, r := range rules {
 		out = append(out, policy.Entry{Package: r.Package, Version: r.Version, Reason: r.Reason})
@@ -237,32 +219,37 @@ func (m *mirror) inPrivateNamespace(pkg string) bool {
 	return false
 }
 
-// policyOf returns the policy of m with the deny and allow entries of the database added, read for this request,
-// so an entry is in force from the request after its commit, also for a version in the cache. With
-// database.ignore_settings the file is the whole truth and the database is not read. An entry that does not fit the
-// rules of its package type gives a nil policy, which blocks every version with policy-unavailable: a request is
-// never decided on a part of the policy. An error means the entries cannot be read.
+// policyOf returns the policy of m with the deny and allow entries of the database added. It reads the entries
+// only after a change (see entries.Mirror.Policy), so an entry is in force from the request after its commit, also
+// for a version in the cache. With database.ignore_settings the file is the whole truth and the database is not
+// read. An entry that the policy cannot take gives a nil policy, which blocks every version with
+// policy-unavailable: a request is never decided on a part of the policy. An error means the entries cannot be read.
 func (c *Core) policyOf(ctx context.Context, m *mirror) (*policy.Policy, error) {
 	if c.fileOnly {
 		return m.policy, nil
 	}
-	var lists [2][]policy.Entry
-	for i, list := range []store.EntryList{store.DenyEntries, store.AllowEntries} {
-		rows, err := c.st.PolicyEntries(ctx, list, m.typ, m.name)
-		if err != nil {
-			return nil, err
+	p, _, err := m.entries.Policy(ctx, c.st, func(bad *entries.BadEntry) {
+		c.logger.Error("an entry of the database blocks every version of the mirror until it is removed",
+			"mirror", m.name, "entry", bad.Error())
+	})
+	return p, err
+}
+
+// CheckEntryTypes refuses settings in which a mirror has another package type than the entries of the database
+// that were added on it (see entries.CheckTypes). New runs it at the start; a reload runs it before it builds the
+// new mirrors.
+func CheckEntryTypes(ctx context.Context, st *store.Store, s *config.Settings) error {
+	if s.Database.IgnoreSettings {
+		return nil
+	}
+	mirrors := make(map[string]string, len(s.Mirrors))
+	for name, mc := range s.Mirrors {
+		if mc != nil {
+			mirrors[name] = mc.Type
 		}
-		for _, e := range rows {
-			lists[i] = append(lists[i], policy.Entry{Package: e.Package, Version: e.Version, Reason: e.Reason})
-		}
 	}
-	if len(lists[0])+len(lists[1]) == 0 {
-		return m.policy, nil
+	if err := entries.CheckTypes(ctx, st, mirrors); err != nil {
+		return fmt.Errorf("service: %w", err)
 	}
-	p, err := m.policy.WithEntries(lists[0], lists[1])
-	if err != nil {
-		c.logger.Error("an entry of the database does not fit the rules of its package type", "mirror", m.name)
-		return nil, nil
-	}
-	return p, nil
+	return nil
 }

@@ -27,15 +27,24 @@ var ErrNotFound = errors.New("not found")
 type Agreed struct {
 	tx   *sql.Tx
 	seal cipher.AEAD
+	// entryChanges is the count of entry changes after the last entry this transaction added or removed; 0 when it
+	// changed none.
+	entryChanges int64
 }
 
 // WriteAgreed runs fn in one transaction and commits it when fn returns nil. When fn returns an error, nothing fn
 // wrote stays, and WriteAgreed returns that error. The transaction waits for the other writes of this process (see
 // takeWriteTurn), so fn must not call another write method of s.
 func (s *Store) WriteAgreed(ctx context.Context, fn func(*Agreed) error) error {
-	return s.inTx(ctx, "a change of agreed state", func(tx *sql.Tx) error {
-		return fn(&Agreed{tx: tx, seal: s.seal})
+	var a *Agreed
+	err := s.inTx(ctx, "a change of agreed state", func(tx *sql.Tx) error {
+		a = &Agreed{tx: tx, seal: s.seal}
+		return fn(a)
 	})
+	if err == nil && a != nil {
+		s.noteEntryChanges(a.entryChanges)
+	}
+	return err
 }
 
 // AuditLog appends to the audit log in the transaction of a, so a change of agreed state and its audit log entry

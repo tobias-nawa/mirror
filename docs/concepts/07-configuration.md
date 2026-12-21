@@ -143,8 +143,10 @@ mirror.toml:33:17: oidc.client_secret must be a reference (file: or env:). Move 
 
 The last message does not repeat the value: a pasted password must not reach the terminal or the log.
 
-A package name with a character outside ASCII is accepted and reported as a warning, by `mirror config check`, at
-the start, and at a reload: a look-alike letter in a deny entry would block nothing.
+A package name with a character outside ASCII is reported as a warning, by `mirror config check`, at the start, and
+at a reload: a look-alike letter would match no real package. In a deny or an allow entry it is an error, and so is a
+name that the rules of the package type refuse (`docs/concepts/04-policy-model.md`, "Entries and exemptions"): an
+entry that names no package fails instead of blocking nothing.
 
 Every port uses TLS without any setting, with a certificate from the CA of mirror
 ([decision 0019](../decisions/0019-tls-on-by-default.md)). Plain HTTP is never a fallback: a port with `tls = "off"`

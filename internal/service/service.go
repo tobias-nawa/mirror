@@ -37,6 +37,8 @@ const (
 	// DefaultDownloadGrace is how long a download runs on after its last waiting request went away: a client that
 	// retries a broken transfer finds it still running.
 	DefaultDownloadGrace = 30 * time.Second
+	// startReadTimeout bounds the reads of the database that New makes: the entries of every mirror.
+	startReadTimeout = 30 * time.Second
 )
 
 // Starting values of the request limits. No source sets them.
@@ -130,6 +132,11 @@ func New(opts Options) (*Core, error) {
 	}
 	mirrors, err := buildMirrors(opts.Settings, opts.Upstreams)
 	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), startReadTimeout)
+	defer cancel()
+	if err := CheckEntryTypes(ctx, opts.Store, opts.Settings); err != nil {
 		return nil, err
 	}
 	c.mirrors = mirrors

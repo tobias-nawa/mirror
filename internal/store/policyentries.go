@@ -42,9 +42,10 @@ func (l EntryList) table() (string, error) {
 // caller checks the name and the version by the rules of the package type.
 type PolicyEntry struct {
 	ID int64
-	// Level is LevelType or LevelMirror; Scope is the package type or the name of the mirror.
-	Level, Scope string
-	Package      string
+	// Level is LevelType or LevelMirror; Scope is the package type or the name of the mirror. Type is the package
+	// type: Scope on a package type, the type of the mirror when the entry was added on a mirror.
+	Level, Scope, Type string
+	Package            string
 	// Version is one exact version, or empty for every version.
 	Version string
 	Reason  string
@@ -57,15 +58,23 @@ func (e PolicyEntry) check() error {
 	switch {
 	case e.Level != LevelType && e.Level != LevelMirror:
 		return errors.New("a policy entry is on a package type or on a mirror")
-	case e.Scope == "" || e.Package == "" || e.Reason == "" || e.CreatedBy == "":
-		return errors.New("a policy entry needs a scope, a package, a reason, and the actor that added it")
+	case e.Scope == "" || e.Type == "" || e.Package == "" || e.Reason == "" || e.CreatedBy == "":
+		return errors.New("a policy entry needs a scope, a package type, a package, a reason, and the actor that " +
+			"added it")
+	case e.Level == LevelType && e.Type != e.Scope:
+		return errors.New("a policy entry on a package type has that type")
 	case e.CreatedAt.IsZero():
 		return errors.New("a policy entry needs the time it was added")
 	}
 	return checkTime("the time of the policy entry", e.CreatedAt)
 }
 
-const entryColumns = "id, level, scope, package, ifnull(version, ''), reason, created_by, created_at"
+const entryColumns = "id, level, scope, type, package, ifnull(version, ''), reason, created_by, created_at"
+
+// MaxEntriesPerScope is the most entries one list holds on one package type or on one mirror. The core keeps the
+// entries of a mirror in memory and builds its policy from them after every change, so the number is bounded; the
+// schema refuses more as well. Starting value.
+const MaxEntriesPerScope = 10000
 
 // AddPolicyEntry adds e to list and returns it with its id. The schema refuses an entry whose level, scope,
 // package, and version another entry of the list has.
@@ -82,16 +91,40 @@ func (a *Agreed) AddPolicyEntry(ctx context.Context, list EntryList, e PolicyEnt
 		version = e.Version
 	}
 	res, err := a.tx.ExecContext(ctx, "INSERT INTO "+table+
-		" (level, scope, package, version, reason, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		e.Level, e.Scope, e.Package, version, e.Reason, e.CreatedBy, micros(e.CreatedAt))
-	if err != nil {
-		return PolicyEntry{}, fmt.Errorf("add an entry to %s: %w", table, err)
+		" (level, scope, type, package, version, reason, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		e.Level, e.Scope, e.Type, e.Package, version, e.Reason, e.CreatedBy, micros(e.CreatedAt))
+	if err == nil {
+		e.ID, err = res.LastInsertId()
 	}
-	if e.ID, err = res.LastInsertId(); err != nil {
+	if err == nil {
+		err = a.countEntryChange(ctx)
+	}
+	if err != nil {
 		return PolicyEntry{}, fmt.Errorf("add an entry to %s: %w", table, err)
 	}
 	e.CreatedAt = fromMicros(micros(e.CreatedAt))
 	return e, nil
+}
+
+// countEntryChange reads the count of entry changes that the triggers of the insert or delete just raised, so
+// WriteAgreed hands it to the store after the commit.
+func (a *Agreed) countEntryChange(ctx context.Context) error {
+	return a.tx.QueryRowContext(ctx, "SELECT n FROM policy_entry_changes").Scan(&a.entryChanges)
+}
+
+// CountPolicyEntries returns the number of entries of list on the level and scope, in the transaction of a.
+func (a *Agreed) CountPolicyEntries(ctx context.Context, list EntryList, level, scope string) (int, error) {
+	table, err := list.table()
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	err = a.tx.QueryRowContext(ctx, "SELECT count(*) FROM "+table+" WHERE level = ? AND scope = ?", level, scope).
+		Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count %s: %w", table, err)
+	}
+	return n, nil
 }
 
 // RemovePolicyEntry removes the entry id from list. It returns an error that wraps ErrNotFound when the list has no
@@ -112,6 +145,9 @@ func (a *Agreed) RemovePolicyEntry(ctx context.Context, list EntryList, id int64
 	if n == 0 {
 		return fmt.Errorf("entry %d of %s: %w", id, table, ErrNotFound)
 	}
+	if err := a.countEntryChange(ctx); err != nil {
+		return fmt.Errorf("remove entry %d from %s: %w", id, table, err)
+	}
 	return nil
 }
 
@@ -130,9 +166,9 @@ func (s *Store) PolicyEntry(ctx context.Context, list EntryList, id int64) (Poli
 	return readEntry(ctx, s.db, list, id)
 }
 
-// PolicyEntries returns the entries of list on the package type ofType and on the mirror, ordered by id. Empty
-// ofType and mirror return every entry of the list. The core reads them on every package request, so an entry is in
-// force from the request after its commit.
+// PolicyEntries returns the entries of list on the package type ofType and on the mirror, ordered by id, whatever
+// the type of an entry on the mirror is. Empty ofType and mirror return every entry of the list. The core reads them
+// after every change that EntryChanges counts.
 func (s *Store) PolicyEntries(ctx context.Context, list EntryList, ofType, mirror string) ([]PolicyEntry, error) {
 	return readEntries(ctx, s.db, list, ofType, mirror)
 }
@@ -184,9 +220,36 @@ func readEntries(ctx context.Context, q queryer, list EntryList, ofType, mirror 
 func scanEntry(row interface{ Scan(...any) error }) (PolicyEntry, error) {
 	var e PolicyEntry
 	var at int64
-	if err := row.Scan(&e.ID, &e.Level, &e.Scope, &e.Package, &e.Version, &e.Reason, &e.CreatedBy, &at); err != nil {
+	if err := row.Scan(&e.ID, &e.Level, &e.Scope, &e.Type, &e.Package, &e.Version, &e.Reason, &e.CreatedBy,
+		&at); err != nil {
 		return PolicyEntry{}, err
 	}
 	e.CreatedAt = fromMicros(at)
 	return e, nil
+}
+
+// EntryChanges returns the count of changes of the deny and allow entries as this store last saw it: at Open, and
+// after every commit of WriteAgreed that added or removed an entry. It reads nothing, so the core asks it on every
+// package request and reads the entries only when the count moved.
+func (s *Store) EntryChanges() int64 { return s.entryChanges.Load() }
+
+// noteEntryChanges keeps n when it is newer than the count the store holds. Writes of this process take turns, but
+// a commit and the note after it are two steps, so an older count never replaces a newer one.
+func (s *Store) noteEntryChanges(n int64) {
+	for {
+		old := s.entryChanges.Load()
+		if n <= old || s.entryChanges.CompareAndSwap(old, n) {
+			return
+		}
+	}
+}
+
+// loadEntryChanges reads the count of entry changes of the database, at Open.
+func (s *Store) loadEntryChanges(ctx context.Context) error {
+	var n int64
+	if err := s.db.QueryRowContext(ctx, "SELECT n FROM policy_entry_changes").Scan(&n); err != nil {
+		return fmt.Errorf("database file %s: read the count of entry changes: %w", s.name, err)
+	}
+	s.noteEntryChanges(n)
+	return nil
 }

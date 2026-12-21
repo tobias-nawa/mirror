@@ -138,8 +138,8 @@ upstream_plain_http = true
 upstream_plain_http_reason = "no TLS"
 upstream_plain_http_owner = "bob"
 [[mirrors.p.policy.deny]]
-package = "`+cyrillic+`"
-reason = "look-alike"
+package = "left-pad"
+reason = "an entry in ASCII has no warning"
 [[exemptions]]
 mirror = "m"
 package = "a"
@@ -157,7 +157,6 @@ expires = "2026-12-07T00:00:00Z"
 		"m.toml:18:22: warning: the package name has a character outside ASCII.",
 		"m.toml:22:22: warning: the mirror m serves pulls without a token on an address that is not loopback.",
 		"m.toml:31:23: warning: the mirror p reaches its upstream over plain HTTP.",
-		"m.toml:34:1: warning: the package name has a character outside ASCII.",
 		"m.toml:37:1: warning: the exemption expired at 2026-12-07T00:00:00Z and has no effect.",
 	} {
 		if !strings.Contains(got, want) {

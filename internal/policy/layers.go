@@ -141,8 +141,8 @@ type Policy struct {
 	packageCooldown     map[string]time.Duration
 	dryRun              DryRun
 	installScripts      InstallScripts
-	deny                []Entry
-	allow               []Entry
+	deny                entryIndex
+	allow               entryIndex
 	exemptions          []Grant
 	privateNamespaces   []string
 	servedNamespaces    []string
@@ -189,8 +189,8 @@ func Merge(l Layers) (*Policy, error) {
 		valid:               true,
 		kind:                l.Type.Kind,
 		packageCooldown:     map[string]time.Duration{},
-		deny:                concat(l.Type.Deny, l.Mirror.Deny),
-		allow:               concat(l.Type.Allow, l.Mirror.Allow),
+		deny:                entryIndex{}.with(concat(l.Type.Deny, l.Mirror.Deny)),
+		allow:               entryIndex{}.with(concat(l.Type.Allow, l.Mirror.Allow)),
 		exemptions:          l.Mirror.Exemptions,
 		privateNamespaces:   l.Type.PrivateNamespaces,
 		servedNamespaces:    l.Mirror.ServePrivateNamespaces,

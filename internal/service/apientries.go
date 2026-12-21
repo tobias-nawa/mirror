@@ -5,17 +5,13 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
-	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/policy"
+	"github.com/tobias-nawa/mirror/internal/service/entries"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -35,23 +31,15 @@ const (
 
 // The sources of an entry.
 const (
-	SourceFile     = "file"
-	SourceDatabase = "database"
+	SourceFile     = entries.SourceFile
+	SourceDatabase = entries.SourceDatabase
 )
 
 // EntryListParams are the query parameters of listDenyEntries and listAllowEntries.
 var EntryListParams = []string{"type", "mirror", "prefix", "source", "sort", "limit", "cursor"}
 
-// EntryView is a deny or an allow entry as the admin API shows it (DenyEntry of api/openapi.yaml). Exactly one of
-// Type and Mirror is set. An entry of the config file has no CreatedBy and no CreatedAt.
-type EntryView struct {
-	ID, Type, Mirror         string
-	Package, Version, Reason string
-	Source, CreatedBy        string
-	CreatedAt                time.Time
-	// ETag is the strong entity tag of the entry, quoted, for If-Match.
-	ETag string
-}
+// EntryView is a deny or an allow entry as the admin API shows it (see entries.View).
+type EntryView = entries.View
 
 // EntryRequest is the body of createDenyEntry and createAllowEntry as the client sent it; CreateEntry checks it.
 type EntryRequest struct {
@@ -80,109 +68,29 @@ func specOf(list EntryList) entrySpec {
 // EntryPath is the path of the entry id of list.
 func EntryPath(list EntryList, id string) string { return specOf(list).path + id }
 
-// entryCanon is the answer of the GET of one entry without its etag, member by member as the admin API writes it,
-// so the ETag is the first 32 hex digits of the sha256 of that answer (docs/concepts/08-api.md, "Changes").
-type entryCanon struct {
-	ID        string `json:"id"`
-	Type      string `json:"type,omitempty"`
-	Mirror    string `json:"mirror,omitempty"`
-	Package   string `json:"package"`
-	Version   string `json:"version,omitempty"`
-	Reason    string `json:"reason"`
-	Source    string `json:"source"`
-	CreatedBy string `json:"created_by,omitempty"`
-	CreatedAt string `json:"created_at,omitempty"`
-}
+// dbView is an entry of the database as the API shows it, with whether it decides now.
+func (a *API) dbView(e store.PolicyEntry) EntryView { return entries.DBView(e, a.settings) }
 
-// seal sets the ETag of v from its other fields.
-func (v *EntryView) seal() {
-	c := entryCanon{ID: v.ID, Type: v.Type, Mirror: v.Mirror, Package: v.Package, Version: v.Version,
-		Reason: v.Reason, Source: v.Source, CreatedBy: v.CreatedBy}
-	if !v.CreatedAt.IsZero() {
-		c.CreatedAt = v.CreatedAt.UTC().Format(time.RFC3339)
-	}
-	// A struct of strings always marshals.
-	b, _ := json.Marshal(c)
-	sum := sha256.Sum256(b)
-	v.ETag = `"` + hex.EncodeToString(sum[:16]) + `"`
-}
-
-// place sets Type or Mirror by the level of an entry.
-func (v *EntryView) place(level, scope string) {
-	if level == store.LevelMirror {
-		v.Mirror = scope
-		return
-	}
-	v.Type = scope
-}
-
-func dbView(e store.PolicyEntry) EntryView {
-	v := EntryView{ID: strconv.FormatInt(e.ID, 10), Package: e.Package, Version: e.Version, Reason: e.Reason,
-		Source: SourceDatabase, CreatedBy: e.CreatedBy, CreatedAt: e.CreatedAt}
-	v.place(e.Level, e.Scope)
-	v.seal()
-	return v
-}
-
-// fileEntry is an entry of the config file with its key (see entryKey); the key is empty when the rules of the
-// package type refuse the entry, which then stopped the start already.
-type fileEntry struct {
-	view EntryView
-	key  string
-}
-
-// fileEntries returns the entries of list in the config file. The id of each is "f" and the first 32 hex digits of
-// the sha256 of its list, level, scope, package, and version, so it is the same on every read and every node.
-func (a *API) fileEntries(list EntryList) []fileEntry {
-	var out []fileEntry
-	add := func(level, scope, typ string, p config.Policy) {
-		rules := p.Deny
-		if list == AllowList {
-			rules = p.Allow
-		}
-		for _, r := range rules {
-			sum := sha256.Sum256([]byte(strings.Join([]string{specOf(list).name, level, scope, r.Package, r.Version},
-				"\x00")))
-			v := EntryView{ID: "f" + hex.EncodeToString(sum[:16]), Package: r.Package, Version: r.Version,
-				Reason: r.Reason, Source: SourceFile}
-			v.place(level, scope)
-			v.seal()
-			key, _, _ := entryKey(list, level, scope, typ, policy.Entry{Package: r.Package, Version: r.Version,
-				Reason: r.Reason})
-			out = append(out, fileEntry{view: v, key: key})
-		}
-	}
-	for name, ts := range a.settings.Types {
-		if ts != nil {
-			add(store.LevelType, name, name, ts.Policy)
-		}
-	}
-	for name, mc := range a.settings.Mirrors {
-		if mc != nil {
-			add(store.LevelMirror, name, mc.Type, mc.Policy)
-		}
-	}
-	return out
+// fileEntries returns the entries of list in the config file.
+func (a *API) fileEntries(list EntryList) []entries.FileEntry {
+	return entries.FromFile(a.settings, list)
 }
 
 // entryKey is what two entries of one list share when they decide the same: the level, the scope, the name in its
 // normal form, and the version as its key (docs/concepts/04-policy-model.md). An error is an entry that the rules
 // of the package type typ refuse. The entry comes back in the form the policy compares.
 func entryKey(list EntryList, level, scope, typ string, e policy.Entry) (string, policy.Entry, error) {
-	rules, ok := rulesByType[typ]
+	rules, ok := entries.RulesOf(typ)
 	if !ok {
 		return "", policy.Entry{}, invalid("/type", "mirror has no adapter for this package type, so an entry for it decides "+
 			"nothing; use go, npm, pypi, cargo, maven, or nuget")
 	}
-	n, err := policy.NormalizeEntry(rules.normalize, rules.denyKey, rules.exactKey, e, list == DenyList)
+	key, n, err := entries.Key(rules, list, level, scope, e)
 	var ee *policy.EntryError
 	if errors.As(err, &ee) {
 		return "", policy.Entry{}, invalid("/"+ee.Field, ee.Message)
 	}
-	if err != nil {
-		return "", policy.Entry{}, err
-	}
-	return strings.Join([]string{level, scope, n.Package, n.Version}, "\x00"), n, nil
+	return key, n, err
 }
 
 // newEntry is a checked request: the row to store, the package type of its scope, and its key.
@@ -218,7 +126,7 @@ func (a *API) checkEntry(list EntryList, req EntryRequest) (newEntry, error) {
 	if err != nil {
 		return newEntry{}, err
 	}
-	in.key, in.row.Package = key, n.Package
+	in.key, in.row.Package, in.row.Type = key, n.Package, in.typ
 	return in, nil
 }
 
@@ -248,8 +156,8 @@ func (a *API) findEntry(ctx context.Context, list EntryList, rawID string) (Entr
 	}
 	if file {
 		for _, f := range a.fileEntries(list) {
-			if f.view.ID == rawID {
-				return f.view, nil
+			if f.View.ID == rawID {
+				return f.View, nil
 			}
 		}
 		return EntryView{}, errNoEntry
@@ -258,7 +166,7 @@ func (a *API) findEntry(ctx context.Context, list EntryList, rawID string) (Entr
 	if err != nil {
 		return EntryView{}, a.readFailed("the entry", err)
 	}
-	return dbView(e), nil
+	return a.dbView(e), nil
 }
 
 // GetEntry returns one deny or allow entry (getDenyEntry, getAllowEntry).
@@ -293,7 +201,7 @@ func (a *API) CreateEntry(ctx context.Context, who APICaller, list EntryList, bo
 		return EntryView{}, errIgnored
 	}
 	for _, f := range a.fileEntries(list) {
-		if f.key == in.key {
+		if f.Key == in.key {
 			return EntryView{}, NewProblem(ProblemSetInFile, "the config file holds this entry already, and "+
 				"the entry of the file counts; change the file and reload it")
 		}
@@ -304,6 +212,14 @@ func (a *API) CreateEntry(ctx context.Context, who APICaller, list EntryList, bo
 		if err := sameEntry(ctx, tx, list, in); err != nil {
 			return err
 		}
+		n, err := tx.CountPolicyEntries(ctx, list, in.row.Level, in.row.Scope)
+		if err != nil {
+			return err
+		}
+		if n >= a.maxEntries {
+			return NewProblem(ProblemTooManyEntries, "the list holds "+strconv.Itoa(a.maxEntries)+
+				" entries on this package type or mirror; remove one first, or name a prefix for several packages")
+		}
 		if out, err = tx.AddPolicyEntry(ctx, list, in.row); err != nil {
 			return err
 		}
@@ -312,7 +228,7 @@ func (a *API) CreateEntry(ctx context.Context, who APICaller, list EntryList, bo
 	if err != nil {
 		return EntryView{}, err
 	}
-	return dbView(out), nil
+	return a.dbView(out), nil
 }
 
 // sameEntry returns already-exists with the path of an entry of the database that has the key of in.
@@ -367,7 +283,7 @@ func (a *API) DeleteEntry(ctx context.Context, who APICaller, list EntryList, ra
 		if err != nil {
 			return a.readFailed("the entry", err)
 		}
-		if dbView(e).ETag != tag {
+		if a.dbView(e).ETag != tag {
 			return NewProblem(ProblemPreconditionFailed, "the entry changed since it was read; read it again "+
 				"and decide again")
 		}
@@ -452,10 +368,10 @@ func (a *API) ListEntries(ctx context.Context, who APICaller, list EntryList, q 
 	}
 	views := make([]EntryView, 0, len(rows))
 	for _, fe := range a.fileEntries(list) {
-		views = append(views, fe.view)
+		views = append(views, fe.View)
 	}
 	for _, e := range rows {
-		views = append(views, dbView(e))
+		views = append(views, a.dbView(e))
 	}
 	field, desc := sortOf(f.sort)
 	var all []sortable[EntryView]

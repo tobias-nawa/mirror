@@ -55,7 +55,7 @@ func (f *fakeCore) DeleteEntry(_ context.Context, _ admin.Caller, list admin.Ent
 
 func entryCore() *fakeCore {
 	e := admin.EntryView{ID: "7", Type: "npm", Package: "axios", Version: "1.14.1", Reason: "incident 7",
-		Source: "database", CreatedBy: "token:1111222233334444",
+		Source: "database", InForce: true, CreatedBy: "token:1111222233334444",
 		CreatedAt: time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC), ETag: `"0123456789abcdef0123456789abcdef"`}
 	file := admin.EntryView{ID: "fabc", Mirror: "npm-main", Package: "evil-*", Reason: "typosquats", Source: "file",
 		ETag: `"00000000000000000000000000000000"`}
@@ -64,7 +64,7 @@ func entryCore() *fakeCore {
 }
 
 const entryJSON = `{"id":"7","type":"npm","package":"axios","version":"1.14.1","reason":"incident 7",` +
-	`"source":"database","created_by":"token:1111222233334444","created_at":"2026-12-21T09:00:00Z",` +
+	`"source":"database","in_force":true,"created_by":"token:1111222233334444","created_at":"2026-12-21T09:00:00Z",` +
 	`"etag":"\"0123456789abcdef0123456789abcdef\""}`
 
 // answerOf sums up an answer: status, Location, ETag, and body.
@@ -82,7 +82,7 @@ func TestEntryRoutes(t *testing.T) {
 		f := entryCore()
 		h := Handler(Routes(f, Options{}), nil)
 		list := `{"items":[{"id":"fabc","mirror":"npm-main","package":"evil-*","reason":"typosquats",` +
-			`"source":"file","etag":"\"00000000000000000000000000000000\""},` + entryJSON + `],"next_cursor":"next"}`
+			`"source":"file","in_force":false,"etag":"\"00000000000000000000000000000000\""},` + entryJSON + `],"next_cursor":"next"}`
 		for _, step := range []struct {
 			w    *httptest.ResponseRecorder
 			want string

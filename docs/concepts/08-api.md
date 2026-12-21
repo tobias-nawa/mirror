@@ -195,6 +195,7 @@ Every error is a problem details object, `application/problem+json`
 | `release-not-allowed` | 409 | `policy.allow_malware_release` is off, or the feed does not list the version |
 | `pinned` | 409 | the blob is pinned, or `cache.mode` would become `off` while the mirror has pins |
 | `job-running` | 409 | a chain check already runs on this node; `existing` is its path |
+| `too-many-entries` | 409 | the list holds 10000 entries on this package type or mirror; remove one first |
 | `precondition-failed` | 412 | `If-Match` does not match the current `ETag` |
 | `request-too-large` | 413 | the body is over the limit |
 | `unsupported-media-type` | 415 | the body is not JSON, or a `PATCH` is not a merge patch |
@@ -333,7 +334,10 @@ reach it answers 503 `node-unreachable`. On a single node nothing is forwarded.
   and its class (`live`, `reload`, or `restart`, as `docs/use/config-reference.md` lists them).
 - The lists that are merged by entry (`docs/concepts/07-configuration.md`) are routes of their own: deny entries,
   allow entries, private namespaces, exemptions, releases of reported versions, and pins. An entry is added and
-  removed, never edited, except the expiry of an exemption, which can only move earlier.
+  removed, never edited, except the expiry of an exemption, which can only move earlier. An entry of the database
+  never gets the id of a removed one. A deny or an allow entry shows the name in the form the policy compares, for
+  an entry of the file as well, and `in_force`: `false` for an entry of the database that decides nothing now, with
+  `database.ignore_settings`, on a mirror the config does not hold, or on a mirror of another package type.
 - A new mirror takes its `policy` and `cache` tables in the same request, so it starts with them. Later changes to
   them go through the settings.
 
@@ -408,6 +412,7 @@ The four new kinds come with the migration that adds them to the table `audit_ki
 | Versions in one `checkVersions` call | 500; the call counts as one request per 100 versions, rounded up | fixed |
 | Jobs | one chain check per node, for at most one hour; 2 exports per node and 1 per token | fixed ([jobs](#jobs)) |
 | Page size | 1 to 500, 100 by default; the store reads at most 1000 audit entries at once | fixed; `internal/store` |
+| Deny or allow entries of the database | 10000 per list on one package type, and 10000 per list on one mirror; one more gets 409 `too-many-entries` | `MaxEntriesPerScope` in `internal/store` |
 | Export of the audit log | 1,000,000 entries; more get 400 and nothing is written | `ExportLimit` in `internal/audit` |
 | Text a person writes | 4096 bytes | `MaxReason` in `internal/safetext` |
 | Requests per API token | 20 per second, bursts of 100, per node; more get 429 with `Retry-After` ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3), section 10.2.3; [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585#section-4), section 4) | `api.rate_limit` ([config reference](../use/config-reference.md#api)) |

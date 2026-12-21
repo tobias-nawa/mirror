@@ -16,7 +16,6 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
-	"github.com/tobias-nawa/mirror/internal/policy"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -119,23 +118,6 @@ func TestCreateEntry(t *testing.T) {
 	if _, err := x.create(AllowList, EntryRequest{Type: "pypi", Package: "requests", Version: "2.0",
 		Reason: "r"}); err != nil {
 		t.Errorf("an allow entry with the key of a deny entry: %v", err)
-	}
-}
-
-// TestEntryETag: the ETag is stable, quoted, 32 hex digits, and differs between entries.
-func TestEntryETag(t *testing.T) {
-	x := newEntriesTest(t)
-	a, err := x.create(DenyList, EntryRequest{Type: "npm", Package: "a", Reason: "r"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := x.create(DenyList, EntryRequest{Type: "npm", Package: "b", Reason: "r"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	again, err := x.api.GetEntry(addrCtx("192.0.2.1"), x.read, DenyList, a.ID)
-	if err != nil || again.ETag != a.ETag || a.ETag == b.ETag || !etagPattern.MatchString(a.ETag) || len(a.ETag) != 34 {
-		t.Errorf("%s %s %s, %v", a.ETag, again.ETag, b.ETag, err)
 	}
 }
 
@@ -278,6 +260,27 @@ func TestEntriesIgnored(t *testing.T) {
 		ProblemSettingsIgnored {
 		t.Errorf("delete: %v", err)
 	}
+	// The list still shows the entry, marked as not in force, and the entries of the file as in force.
+	p, err := x.api.ListEntries(addrCtx("192.0.2.1"), x.read, AllowList, query(t, "", EntryListParams))
+	if err != nil || len(p.Items) != 2 || !p.Items[0].InForce || p.Items[1].InForce {
+		t.Errorf("list with ignore_settings: %+v, %v", p.Items, err)
+	}
+}
+
+// TestEntryCap: a list takes no more entries on one scope than the cap; another scope still takes one.
+func TestEntryCap(t *testing.T) {
+	x := newEntriesTest(t)
+	x.api.maxEntries = 1
+	for _, c := range []struct {
+		req  EntryRequest
+		code string
+	}{{EntryRequest{Type: "npm", Package: "a", Reason: "r"}, ""},
+		{EntryRequest{Type: "npm", Package: "b", Reason: "r"}, ProblemTooManyEntries},
+		{EntryRequest{Mirror: "npm-main", Package: "b", Reason: "r"}, ""}} {
+		if _, err := x.create(DenyList, c.req); codeOf(err) != c.code || c.code == "" && err != nil {
+			t.Errorf("%+v: %v, want %q", c.req, err, c.code)
+		}
+	}
 }
 
 func TestListAndGetEntries(t *testing.T) {
@@ -302,12 +305,12 @@ func TestListAndGetEntries(t *testing.T) {
 		return strings.Join(out, ",") + "|" + p.Next
 	}
 	for raw, want := range map[string]string{
-		"":                 "Evil_Pkg,a-pkg,b-pkg,c-*|",
+		"":                 "a-pkg,b-pkg,c-*,evil-pkg|",
 		"type=npm":         "b-pkg,c-*|",
 		"mirror=npm-main":  "a-pkg|",
-		"source=file":      "Evil_Pkg|",
+		"source=file":      "evil-pkg|",
 		"prefix=c":         "c-*|",
-		"sort=-created_at": "c-*,a-pkg,b-pkg,Evil_Pkg|",
+		"sort=-created_at": "c-*,a-pkg,b-pkg,evil-pkg|",
 		"type=go":          "|",
 	} {
 		if got := names(raw); got != want {
@@ -318,7 +321,7 @@ func TestListAndGetEntries(t *testing.T) {
 	if err != nil || len(first.Items) != 3 || first.Next == "" {
 		t.Fatalf("%+v, %v", first, err)
 	}
-	if got := names("limit=3&cursor=" + first.Next); got != "c-*|" {
+	if got := names("limit=3&cursor=" + first.Next); got != "evil-pkg|" {
 		t.Errorf("the second page: %s", got)
 	}
 	for _, e := range first.Items {
@@ -348,47 +351,19 @@ func TestListAndGetEntriesRefuse(t *testing.T) {
 	}
 }
 
-func TestEntriesOnABrokenDatabase(t *testing.T) {
-	x := newEntriesTest(t)
-	ctx := addrCtx("192.0.2.1")
-	if err := x.st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := x.create(DenyList, EntryRequest{Type: "npm", Package: "a", Reason: "r"}); codeOf(err) !=
-		ProblemInternal {
-		t.Errorf("create: %v", err)
-	}
-	if _, err := x.api.ListEntries(ctx, x.read, DenyList, query(t, "", EntryListParams)); codeOf(err) !=
-		ProblemInternal {
-		t.Errorf("list: %v", err)
-	}
-	if _, err := x.api.GetEntry(ctx, x.read, DenyList, "1"); codeOf(err) != ProblemInternal {
-		t.Errorf("get: %v", err)
-	}
+// requestTest is a mirror of PyPI with the versions demo 1.0, old enough, and demo 2.0, in its cooldown, and an
+// API on the same database whose caller may change both lists.
+type requestTest struct {
+	*env
+	api *API
+	who APICaller
 }
 
-func TestSortKeyText(t *testing.T) {
-	long := strings.Repeat("a", maxCursorPart-1) + "\u00e9b"
-	if got := sortKeyText(long); len(got) != maxCursorPart-1 || sortKeyText("ab") != "ab" {
-		t.Errorf("%d bytes", len(got))
-	}
-}
-
-// TestEntryBlocksFromTheNextRequest: a deny entry of the admin API blocks a version from the next request, also
-// when its file is in the cache; removing it serves the cached file again. An allow entry lets a version in its
-// cooldown through. An entry that does not fit the rules blocks with policy-unavailable, and with
-// database.ignore_settings the core reads no entry.
-func TestEntryBlocksFromTheNextRequest(t *testing.T) {
+func newRequestTest(t *testing.T) *requestTest {
+	t.Helper()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "demo.tar.gz", content: "a"}}},
 		ver{v: "2.0", published: testNow.Add(-days(1)), files: []upFile{{name: "demo2.tar.gz", content: "b"}}})
-	file := func(path, code string, status int) {
-		t.Helper()
-		got, body := e.get(path, goodToken)
-		wantStatus(t, got, body, status, code)
-	}
-	file("file/demo@1.0/demo.tar.gz", "", http.StatusOK)
-	fetched := e.up.count("/files/demo/demo.tar.gz")
 	m, _ := accounts(t, e.st)
 	if _, err := m.CreateUser(context.Background(), operator("root"), auth.NewUser{Name: "alice", Role: auth.Admin,
 		Password: "correct horse battery staple"}); err != nil {
@@ -399,86 +374,118 @@ func TestEntryBlocksFromTheNextRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := addrCtx("192.0.2.1")
-	who, err := api.Authenticate(ctx, bearer(AdminAPIPort, issue(t, m, auth.TokenRequest{Kind: auth.APIToken,
-		Name: "admin", Port: auth.AdminPort, Scopes: []auth.Scope{auth.PackagesBlock, auth.PolicyWrite}})))
+	who, err := api.Authenticate(addrCtx("192.0.2.1"), bearer(AdminAPIPort, issue(t, m, auth.TokenRequest{
+		Kind: auth.APIToken, Name: "admin", Port: auth.AdminPort, Scopes: []auth.Scope{auth.PackagesBlock,
+			auth.PolicyWrite}})))
 	if err != nil {
 		t.Fatal(err)
 	}
-	add := func(list EntryList, req EntryRequest) EntryView {
-		t.Helper()
-		v, err := api.CreateEntry(ctx, who, list, entryBody(req))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return v
+	return &requestTest{env: e, api: api, who: who}
+}
+
+// file gets the version of demo and checks the answer.
+func (x *requestTest) file(v, code string, status int) {
+	x.t.Helper()
+	name := map[string]string{"1.0": "demo.tar.gz", "2.0": "demo2.tar.gz"}[v]
+	got, body := x.get("file/demo@"+v+"/"+name, goodToken)
+	wantStatus(x.t, got, body, status, code)
+}
+
+func (x *requestTest) add(list EntryList, req EntryRequest) EntryView {
+	x.t.Helper()
+	v, err := x.api.CreateEntry(addrCtx("192.0.2.1"), x.who, list, entryBody(req))
+	if err != nil {
+		x.t.Fatal(err)
 	}
-	deny := add(DenyList, EntryRequest{Mirror: "main", Package: "Demo", Version: "1.0.0", Reason: "incident"})
-	file("file/demo@1.0/demo.tar.gz", "deny-list", http.StatusForbidden)
-	if err := api.DeleteEntry(ctx, who, DenyList, deny.ID, []string{deny.ETag}); err != nil {
-		t.Fatal(err)
+	return v
+}
+
+func (x *requestTest) remove(list EntryList, id string) {
+	x.t.Helper()
+	v, err := x.api.GetEntry(addrCtx("192.0.2.1"), x.who, list, id)
+	if err == nil {
+		err = x.api.DeleteEntry(addrCtx("192.0.2.1"), x.who, list, v.ID, []string{v.ETag})
 	}
-	file("file/demo@1.0/demo.tar.gz", "", http.StatusOK)
-	if got := e.up.count("/files/demo/demo.tar.gz"); got != fetched || fetched != 1 {
+	if err != nil {
+		x.t.Fatalf("remove entry %s: %v", id, err)
+	}
+}
+
+// TestEntryBlocksFromTheNextRequest: a deny entry of the admin API blocks a version from the next request, also
+// when its file is in the cache; removing it serves the cached file again. An allow entry lets a version in its
+// cooldown through. With database.ignore_settings the core reads no entry.
+func TestEntryBlocksFromTheNextRequest(t *testing.T) {
+	x := newRequestTest(t)
+	x.file("1.0", "", http.StatusOK)
+	fetched := x.up.count("/files/demo/demo.tar.gz")
+	deny := x.add(DenyList, EntryRequest{Mirror: "main", Package: "Demo", Version: "1.0.0", Reason: "incident"})
+	x.file("1.0", "deny-list", http.StatusForbidden)
+	x.remove(DenyList, deny.ID)
+	x.file("1.0", "", http.StatusOK)
+	if got := x.up.count("/files/demo/demo.tar.gz"); got != fetched || fetched != 1 {
 		t.Errorf("the file was fetched %d times, %d before the entry", got, fetched)
 	}
-	file("file/demo@2.0/demo2.tar.gz", "cooldown-active", http.StatusForbidden)
-	add(AllowList, EntryRequest{Type: "pypi", Package: "demo", Version: "2.0", Reason: "urgent fix"})
-	file("file/demo@2.0/demo2.tar.gz", "", http.StatusOK)
+	x.file("2.0", "cooldown-active", http.StatusForbidden)
+	x.add(AllowList, EntryRequest{Type: "pypi", Package: "demo", Version: "2.0", Reason: "urgent fix"})
+	x.file("2.0", "", http.StatusOK)
+	x.core.fileOnly = true
+	x.add(DenyList, EntryRequest{Type: "pypi", Package: "demo", Reason: "every version"})
+	x.file("1.0", "", http.StatusOK)
+	x.core.fileOnly = false
+	x.file("1.0", "deny-list", http.StatusForbidden)
+}
 
-	e.core.fileOnly = true
-	add(DenyList, EntryRequest{Type: "pypi", Package: "demo", Reason: "every version"})
-	file("file/demo@1.0/demo.tar.gz", "", http.StatusOK)
-	e.core.fileOnly = false
-	file("file/demo@1.0/demo.tar.gz", "deny-list", http.StatusForbidden)
+// TestBadEntryBlocksTheMirror: an entry that the rules refuse, or that was added on the mirror for another package
+// type, blocks every version of the mirror with policy-unavailable; the log names it once per change, and it can
+// still be removed. A start with an entry of another type is refused.
+func TestBadEntryBlocksTheMirror(t *testing.T) {
+	x := newRequestTest(t)
+	logs := &logBuffer{}
+	x.core.logger = slog.New(slog.NewTextHandler(logs, nil))
+	bad := addRow(t, x.st, store.AllowEntries, store.PolicyEntry{Level: store.LevelType, Scope: "pypi", Type: "pypi",
+		Package: "other", Version: "1.*", Reason: "r", CreatedBy: "system", CreatedAt: testNow})
+	x.file("1.0", codePolicyUnavailable, http.StatusForbidden)
+	x.file("1.0", codePolicyUnavailable, http.StatusForbidden)
+	want := "allow entry " + strconv.FormatInt(bad.ID, 10) + " does not fit the rules of its package type"
+	if got := logs.String(); strings.Count(got, want) != 1 {
+		t.Errorf("the log names the entry once per change:\n%s", got)
+	}
+	x.remove(AllowList, strconv.FormatInt(bad.ID, 10))
+	x.file("1.0", "", http.StatusOK)
+	wrong := addRow(t, x.st, store.DenyEntries, store.PolicyEntry{Level: store.LevelMirror, Scope: "main",
+		Type: "npm", Package: "x", Reason: "r", CreatedBy: "system", CreatedAt: testNow})
+	x.file("1.0", codePolicyUnavailable, http.StatusForbidden)
+	if !strings.Contains(logs.String(), "deny entry "+strconv.FormatInt(wrong.ID, 10)+" was added for another") {
+		t.Errorf("log: %s", logs.String())
+	}
+	_, err := New(Options{Settings: x.settings, Store: x.st, Blobs: x.blobs, Audit: x.core.log, Auth: x.auth,
+		Upstreams: map[string]Doer{"main": x.up.anyHost()}})
+	if err == nil || !strings.Contains(err.Error(), "deny entry "+strconv.FormatInt(wrong.ID, 10)+" on mirror main "+
+		"(type npm, the mirror is pypi)") {
+		t.Errorf("a start with an entry of another type: %v", err)
+	}
+	x.settings.Mirrors["main"].Type = "npm"
+	if err := CheckEntryTypes(context.Background(), x.st, x.settings); err != nil {
+		t.Errorf("the type the entry was added for: %v", err)
+	}
+	x.settings.Database.IgnoreSettings = true
+	x.settings.Mirrors["main"].Type = "go"
+	if err := CheckEntryTypes(context.Background(), x.st, x.settings); err != nil {
+		t.Errorf("with ignore_settings: %v", err)
+	}
+}
 
-	err = e.st.WriteAgreed(context.Background(), func(a *store.Agreed) error {
-		_, err := a.AddPolicyEntry(context.Background(), store.AllowEntries, store.PolicyEntry{Level: store.LevelType,
-			Scope: "pypi", Package: "other", Version: "1.*", Reason: "r", CreatedBy: "system", CreatedAt: testNow})
+// addRow adds an entry to the database as another node or an older build could have, without the checks of the
+// API.
+func addRow(t *testing.T, st *store.Store, list store.EntryList, e store.PolicyEntry) store.PolicyEntry {
+	t.Helper()
+	err := st.WriteAgreed(context.Background(), func(a *store.Agreed) error {
+		var err error
+		e, err = a.AddPolicyEntry(context.Background(), list, e)
 		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	file("file/demo@2.0/demo2.tar.gz", codePolicyUnavailable, http.StatusForbidden)
-}
-
-func TestEntryEdges(t *testing.T) {
-	x := newEntriesTest(t)
-	ctx := addrCtx("192.0.2.1")
-	if _, err := x.api.GetEntry(ctx, x.read, DenyList, "a/b"); codeOf(err) != ProblemInvalidRequest {
-		t.Errorf("a bad id: %v", err)
-	}
-	long := "prefix=" + strings.Repeat("a", maxPrefix+1)
-	if _, err := x.api.ListEntries(ctx, x.read, DenyList, query(t, long, EntryListParams)); codeOf(err) !=
-		ProblemInvalidRequest {
-		t.Errorf("a long prefix: %v", err)
-	}
-	// A type whose rules are missing is a fault of the code, not of the request: no 400 for it.
-	rulesByType["test"] = typeRules{}
-	defer delete(rulesByType, "test")
-	if _, _, err := entryKey(DenyList, store.LevelType, "test", "test", entryOf("a")); err == nil ||
-		codeOf(err) == ProblemInvalidRequest {
-		t.Errorf("no rules: %v", err)
-	}
-}
-
-func entryOf(name string) policy.Entry { return policy.Entry{Package: name, Reason: "r"} }
-
-// TestEntryFromTheUserPort: a change through the user port is recorded with that port.
-func TestEntryFromTheUserPort(t *testing.T) {
-	x := newEntriesTest(t)
-	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "user", Port: auth.UserPort,
-		Scopes: []auth.Scope{auth.PackagesBlock}})
-	who, err := x.api.Authenticate(addrCtx("192.0.2.1"), bearer(UserAPIPort, tok))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := x.api.CreateEntry(addrCtx("192.0.2.1"), who, DenyList, entryBody(EntryRequest{Type: "npm",
-		Package: "a", Reason: "r"})); err != nil {
-		t.Fatal(err)
-	}
-	if e := x.lastKind(t); e.Port != "user" {
-		t.Errorf("port %s", e.Port)
-	}
+	return e
 }

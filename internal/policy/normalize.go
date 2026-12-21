@@ -18,10 +18,12 @@ type Normalizer func(name string) (string, error)
 var (
 	errNoNormalizer = errors.New("the package type has no name normalizer")
 	errSpace        = errors.New("a name cannot hold a space or a control character")
-	errNPMName      = errors.New("not an npm package name")
-	errPrefixEnd    = errors.New("the normalizer changed the end of a name prefix")
-	errPyPIChar     = errors.New("a PyPI name holds only ASCII letters, digits, and the characters . _ -")
-	errCargoName    = errors.New("a crate name has 1 to 64 ASCII letters, digits, - and _, with a letter first")
+	errNPMName      = errors.New("not an npm package name: ASCII letters, digits, and - _ . ! ~ * ' ( ), " +
+		"with an optional @scope/")
+	errPrefixEnd = errors.New("the normalizer changed the end of a name prefix")
+	errPyPIChar  = errors.New("a PyPI name holds only ASCII letters, digits, and the characters . _ -, " +
+		"with a letter or a digit first and last")
+	errCargoName = errors.New("a crate name has 1 to 64 ASCII letters, digits, - and _, with a letter first")
 )
 
 // NormalizeExact keeps the name as it is. Go module paths are case-sensitive: the module proxy protocol encodes an
@@ -31,32 +33,60 @@ func NormalizeExact(name string) (string, error) {
 	return name, nil
 }
 
-// NormalizeNPM keeps the name as it is, case included, and refuses only what can never be an npm package name. The
+// NormalizeNPM keeps the name as it is, case included, and refuses what can never be an npm package name. The
 // rule "no uppercase letters" holds for new names only: older packages such as JSONStream keep their uppercase
 // letters, and the registry holds them apart from the lowercase spelling, so folding the case would let a deny entry
-// for one block the other. The limits are those of https://docs.npmjs.com/cli/configuring-npm/package-json#name:
-// at most 214 characters with the scope, no leading "." or "_", and a scope needs a name after it.
+// for one block the other. The rules are those that the adapter of internal/ecosystem/npm applies to a request,
+// after validate-npm-package-name 7.0.2 for old packages (lib/index.js, validForOldPackages): at most 214
+// characters with the scope (https://docs.npmjs.com/cli/configuring-npm/package-json#name), no leading ".", "-", or
+// "_", not "node_modules" or "favicon.ico", only the characters that encodeURIComponent leaves as they are, and a
+// scope and a name after it that do not start with ".".
 func NormalizeNPM(name string) (string, error) {
 	const maxLen = 214
 	switch {
-	case name == "" || len(name) > maxLen || hasSpaceOrControl(name):
+	case name == "" || len(name) > maxLen || strings.IndexByte(".-_", name[0]) >= 0:
 		return "", errNPMName
-	case name[0] == '.' || name[0] == '_':
+	case strings.EqualFold(name, "node_modules") || strings.EqualFold(name, "favicon.ico"):
 		return "", errNPMName
 	}
+	parts := []string{name}
 	if scoped, ok := strings.CutPrefix(name, "@"); ok {
 		scope, pkg, found := strings.Cut(scoped, "/")
-		if !found || scope == "" || pkg == "" {
+		if !found {
+			return "", errNPMName
+		}
+		parts = []string{scope, pkg}
+	}
+	for _, p := range parts {
+		if p == "" || p[0] == '.' || !uriSafe(p) {
 			return "", errNPMName
 		}
 	}
 	return name, nil
 }
 
+// uriSafe reports whether encodeURIComponent leaves s unchanged: ASCII letters, digits, and - _ . ! ~ * ' ( )
+// (ECMA-262, section 19.2.6.5).
+func uriSafe(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-_.!~*'()",
+			c) >= 0) {
+			return false
+		}
+	}
+	return true
+}
+
 // NormalizePyPI applies the normalized name of PEP 503: every run of ".", "_", and "-" becomes one "-", and the name
-// is lowercased (https://peps.python.org/pep-0503/#normalized-names). It refuses a character that a project name
-// cannot hold (https://packaging.python.org/en/latest/specifications/name-normalization/).
+// is lowercased (https://peps.python.org/pep-0503/#normalized-names). It refuses a name outside the name syntax of
+// PEP 508, ^([A-Z0-9]|[A-Z0-9][A-Z0-9._-]*[A-Z0-9])$ without regard to case
+// (https://packaging.python.org/en/latest/specifications/name-normalization/): a project name starts and ends
+// with a letter or a digit.
 func NormalizePyPI(name string) (string, error) {
+	if name == "" || !pypiEnd(name[0]) || !pypiEnd(name[len(name)-1]) {
+		return "", errPyPIChar
+	}
 	var b strings.Builder
 	inRun := false
 	for _, r := range name {
@@ -108,6 +138,8 @@ func NormalizeCargo(name string) (string, error) {
 	}
 	return string(b), nil
 }
+
+func pypiEnd(c byte) bool { return isASCIILetter(c) || '0' <= c && c <= '9' }
 
 func isASCIILetter(c byte) bool { return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' }
 

@@ -76,6 +76,8 @@ type API struct {
 	jobs       *jobs
 	// verifyLimit is the time limit of a chain check; tests make it short.
 	verifyLimit time.Duration
+	// maxEntries is the most entries of one list on one scope (store.MaxEntriesPerScope); tests make it small.
+	maxEntries int
 	// hasUsers is set once a user exists. A user is never removed while it is the last admin, so it stays set.
 	hasUsers atomic.Bool
 }
@@ -111,6 +113,7 @@ func NewAPI(opts APIOptions) (*API, error) {
 	a.lock = newLockout()
 	a.jobs = newJobs(a.now, a.logger)
 	a.verifyLimit = verifyLimit
+	a.maxEntries = store.MaxEntriesPerScope
 	return a, nil
 }
 

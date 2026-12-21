@@ -103,10 +103,10 @@ var fixture = []string{
 	"INSERT INTO quarantine_files VALUES ('" + hexB + "', 'malware', NULL, 1)",
 	"INSERT INTO quarantine_files VALUES ('" + strings.Repeat("c", 64) + "', 'blob-damaged', '" + hexA + "', 1)",
 	"INSERT INTO settings VALUES ('policy.cooldown', '\"5d\"', 'slow team', 'platform', 'alice', 1)",
-	"INSERT INTO deny_entries (level, scope, package, version, reason, created_by, created_at) " +
-		"VALUES ('type', 'npm', 'evil-*', NULL, 'typosquats', 'alice', 1)",
-	"INSERT INTO allow_entries (level, scope, package, version, reason, created_by, created_at) " +
-		"VALUES ('mirror', 'npm-main', 'left-pad', '1.3.0', 'fix', 'alice', 1)",
+	"INSERT INTO deny_entries (level, scope, type, package, version, reason, created_by, created_at) " +
+		"VALUES ('type', 'npm', 'npm', 'evil-*', NULL, 'typosquats', 'alice', 1)",
+	"INSERT INTO allow_entries (level, scope, type, package, version, reason, created_by, created_at) " +
+		"VALUES ('mirror', 'npm-main', 'npm', 'left-pad', '1.3.0', 'fix', 'alice', 1)",
 	"INSERT INTO exemptions (mirror, package, version, owner, reason, expires_at, requested_by, approved_by, " +
 		"approved_at) VALUES ('npm-main', 'left-pad', '1.3.1', 'platform', 'fix', 100, 'bob', 'alice', 1)",
 	"INSERT INTO malware_releases (mirror, package, version, owner, reason, expires_at, released_by, released_at) " +
@@ -195,40 +195,57 @@ func recordConstraintCases() []struct{ name, stmt, want string } {
 			"never replaced"},
 		{"changed deny entry", "UPDATE deny_entries SET reason = 'other'", "never changed"},
 		{"changed allow entry", "UPDATE allow_entries SET version = '1.3.1'", "never changed"},
-		{"replaced deny entry", "INSERT OR REPLACE INTO deny_entries (id, level, scope, package, reason, created_by, " +
-			"created_at) SELECT id, 'type', 'go', 'x', 'r', 'bob', 2 FROM deny_entries", "never replaced"},
-		{"replaced allow entry", "INSERT OR REPLACE INTO allow_entries (level, scope, package, version, reason, " +
-			"created_by, created_at) VALUES ('mirror', 'npm-main', 'left-pad', '1.3.0', 'other', 'bob', 2)",
+		{"replaced deny entry", "INSERT OR REPLACE INTO deny_entries (id, level, scope, type, package, reason, " +
+			"created_by, created_at) SELECT id, 'type', 'go', 'go', 'x', 'r', 'bob', 2 FROM deny_entries",
 			"never replaced"},
-		{"long deny entry", "INSERT INTO deny_entries (level, scope, package, reason, created_by, created_at) " +
-			"VALUES ('type', 'go', '" + strings.Repeat("p", 1025) + "', 'r', 'bob', 2)", "longer than"},
-		{"long allow reason", "INSERT INTO allow_entries (level, scope, package, reason, created_by, created_at) " +
-			"VALUES ('type', 'go', 'p', '" + strings.Repeat("r", 4097) + "', 'bob', 2)", "longer than"},
-		{"long allow version", "INSERT INTO allow_entries (level, scope, package, version, reason, created_by, " +
-			"created_at) VALUES ('type', 'go', 'p', '" + strings.Repeat("1", 257) + "', 'r', 'bob', 2)", "longer than"},
+		{"replaced allow entry", "INSERT OR REPLACE INTO allow_entries (level, scope, type, package, version, reason, " +
+			"created_by, created_at) VALUES ('mirror', 'npm-main', 'npm', 'left-pad', '1.3.0', 'other', 'bob', 2)",
+			"never replaced"},
+		{"long deny entry", "INSERT INTO deny_entries (level, scope, type, package, reason, created_by, created_at) " +
+			"VALUES ('type', 'go', 'go', '" + strings.Repeat("p", 1025) + "', 'r', 'bob', 2)", "longer than"},
+		{"long allow reason", "INSERT INTO allow_entries (level, scope, type, package, reason, created_by, " +
+			"created_at) VALUES ('type', 'go', 'go', 'p', '" + strings.Repeat("r", 4097) + "', 'bob', 2)",
+			"longer than"},
+		{"long allow version", "INSERT INTO allow_entries (level, scope, type, package, version, reason, created_by, " +
+			"created_at) VALUES ('type', 'go', 'go', 'p', '" + strings.Repeat("1", 257) + "', 'r', 'bob', 2)",
+			"longer than"},
+		{"count of entry changes goes back", "UPDATE policy_entry_changes SET n = 0", "only grows"},
+		{"count of entry changes removed", "DELETE FROM policy_entry_changes", "never deleted"},
+		{"second count of entry changes", "INSERT INTO policy_entry_changes VALUES (2, 9)", "one row"},
+	}
+}
+
+// entryConstraintCases are the checks of the deny and allow entries.
+func entryConstraintCases() []struct{ name, stmt, want string } {
+	return []struct{ name, stmt, want string }{
+		{"prefix with a version", "INSERT INTO deny_entries (level, scope, type, package, version, reason, " +
+			"created_by, created_at) VALUES ('mirror', 'npm-main', 'npm', 'evil-*', '1.0.0', 'r', 'alice', 1)", "CHECK"},
+		{"star inside a name", "INSERT INTO deny_entries (level, scope, type, package, reason, created_by, " +
+			"created_at) VALUES ('mirror', 'npm-main', 'npm', 'ev*il', 'r', 'alice', 1)", "CHECK"},
+		{"deny entry of an unknown type", "INSERT INTO deny_entries (level, scope, type, package, reason, " +
+			"created_by, created_at) VALUES ('type', 'gem', 'gem', 'evil', 'r', 'alice', 1)", "CHECK"},
+		{"mirror entry without a package type", "INSERT INTO deny_entries (level, scope, type, package, reason, " +
+			"created_by, created_at) VALUES ('mirror', 'npm-main', '', 'evil', 'r', 'alice', 1)",
+			"entry_has_package_type"},
+		{"type entry of another package type", "INSERT INTO allow_entries (level, scope, type, package, reason, " +
+			"created_by, created_at) VALUES ('type', 'npm', 'pypi', 'evil', 'r', 'alice', 1)", "CHECK"},
+		{"second deny entry", "INSERT INTO deny_entries (level, scope, type, package, reason, created_by, " +
+			"created_at) VALUES ('type', 'npm', 'npm', 'evil-*', 'again', 'bob', 2)", "never replaced"},
+		{"deny entry without reason", "INSERT INTO deny_entries (level, scope, type, package, reason, created_by, " +
+			"created_at) VALUES ('type', 'npm', 'npm', 'bad', '', 'alice', 1)", "CHECK"},
+		{"allow entry for a prefix", "INSERT INTO allow_entries (level, scope, type, package, reason, created_by, " +
+			"created_at) VALUES ('type', 'npm', 'npm', 'left-*', 'r', 'alice', 1)", "CHECK"},
 	}
 }
 
 func constraintCases() []struct{ name, stmt, want string } {
-	return append(recordConstraintCases(), []struct{ name, stmt, want string }{
+	return append(append(recordConstraintCases(), entryConstraintCases()...), []struct{ name, stmt, want string }{
 		{"use of an unknown blob", "INSERT INTO blob_uses VALUES ('npm-main', '" + hexB + "', 1, 1)", "FOREIGN KEY"},
 		{"blob in use", "DELETE FROM blobs", "FOREIGN KEY"},
 		{"second pin of a package", "INSERT INTO pins (mirror, package, pinned_by, pinned_at) " +
 			"VALUES ('npm-main', 'left-pad', 'bob', 2)", "UNIQUE"},
 		{"damaged file without its blob", "INSERT INTO quarantine_files VALUES ('" + hexA +
 			"', 'blob-damaged', NULL, 1)", "CHECK"},
-		{"prefix with a version", "INSERT INTO deny_entries (level, scope, package, version, reason, created_by, " +
-			"created_at) VALUES ('mirror', 'npm-main', 'evil-*', '1.0.0', 'r', 'alice', 1)", "CHECK"},
-		{"star inside a name", "INSERT INTO deny_entries (level, scope, package, reason, created_by, created_at) " +
-			"VALUES ('mirror', 'npm-main', 'ev*il', 'r', 'alice', 1)", "CHECK"},
-		{"deny entry of an unknown type", "INSERT INTO deny_entries (level, scope, package, reason, created_by, " +
-			"created_at) VALUES ('type', 'gem', 'evil', 'r', 'alice', 1)", "CHECK"},
-		{"second deny entry", "INSERT INTO deny_entries (level, scope, package, reason, created_by, created_at) " +
-			"VALUES ('type', 'npm', 'evil-*', 'again', 'bob', 2)", "never replaced"},
-		{"deny entry without reason", "INSERT INTO deny_entries (level, scope, package, reason, created_by, " +
-			"created_at) VALUES ('type', 'npm', 'bad', '', 'alice', 1)", "CHECK"},
-		{"allow entry for a prefix", "INSERT INTO allow_entries (level, scope, package, reason, created_by, " +
-			"created_at) VALUES ('type', 'npm', 'left-*', 'r', 'alice', 1)", "CHECK"},
 		{"exemption that ends before its approval", "INSERT INTO exemptions (mirror, package, version, owner, " +
 			"reason, expires_at, requested_by, approved_by, approved_at) " +
 			"VALUES ('npm-main', 'a', '1', 'o', 'r', 1, 'bob', 'alice', 1)", "CHECK"},

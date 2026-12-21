@@ -220,6 +220,10 @@ func (r tbl) rules(key string, deny bool) []Rule {
 		prefix := strings.HasSuffix(rule.Package, "*")
 		switch {
 		case rule.Package == "":
+		case !isASCII(rule.Package):
+			e.fail("package", "has a character outside ASCII. No package type takes one, and a look-alike letter "+
+				"matches no real package: an entry that names no package fails instead of blocking nothing. Write "+
+				"the name as the client sends it.")
 		case !validName(rule.Package, deny):
 			e.fail("package", "must be a package name without spaces; only a deny entry may end in * for a prefix.")
 		case prefix && e.t.Has("version"):
@@ -228,7 +232,6 @@ func (r tbl) rules(key string, deny bool) []Rule {
 		if e.t.Has("version") && !validVersion(rule.Version) {
 			e.fail("version", "must be one exact version, without a range or a pattern.")
 		}
-		r.l.warnName(t.Pos(), rule.Package)
 		out = append(out, rule)
 	}
 	return out

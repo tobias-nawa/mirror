@@ -172,7 +172,7 @@ func TestMergeVersionKeys(t *testing.T) {
 	pypiLayers(&l)
 	l.Mirror.Deny = []Entry{{Package: "Requests", Version: "1.0.0", Reason: "r"}}
 	p, err := Merge(l)
-	if err != nil || p.deny[0].Package != "requests" || p.deny[0].Version != "1" {
+	if err != nil || len(p.deny.byName["requests"]) != 1 || p.deny.byName["requests"][0].Version != "1" {
 		t.Fatalf("Merge = %+v, %v, want the entry requests 1", p.deny, err)
 	}
 }

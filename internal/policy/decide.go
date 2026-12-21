@@ -210,21 +210,13 @@ func matchEntry(e Entry, pkg, version string) bool {
 // denied reports whether a deny entry names the version, with the variants of matchDenyVersion. An empty version
 // matches only the entries for every version.
 func (p *Policy) denied(pkg, version string) bool {
-	for _, e := range p.deny {
-		if matchName(e.Package, pkg) && (e.Version == "" || version != "" && matchDenyVersion(e.Version, version)) {
-			return true
-		}
-	}
-	return false
+	return p.deny.any(pkg, func(e Entry) bool {
+		return matchName(e.Package, pkg) && (e.Version == "" || version != "" && matchDenyVersion(e.Version, version))
+	})
 }
 
 func (p *Policy) allowed(pkg, version string) bool {
-	for _, e := range p.allow {
-		if matchEntry(e, pkg, version) {
-			return true
-		}
-	}
-	return false
+	return p.allow.any(pkg, func(e Entry) bool { return matchEntry(e, pkg, version) })
 }
 
 // activeGrant reports whether a grant names the exact version and has not expired. At the expiry time it has.

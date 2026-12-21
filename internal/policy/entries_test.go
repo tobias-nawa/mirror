@@ -81,10 +81,41 @@ func TestWithEntries(t *testing.T) {
 	if d := Decide(in); d.Code != CodeDenyList {
 		t.Errorf("a deny entry and an allow entry: %+v", d)
 	}
-	if _, err := p.WithEntries(nil, []Entry{{Package: "next*", Reason: "r"}}); err == nil {
-		t.Error("an allow entry for a prefix was added")
+	_, err = p.WithEntries([]Entry{{Package: "a", Reason: "r"}}, []Entry{{Package: "b", Reason: "r"},
+		{Package: "next*", Reason: "r"}})
+	var at *EntryAtError
+	var ee *EntryError
+	if !errors.As(err, &at) || at.Deny || at.Index != 1 || !errors.As(err, &ee) || at.Error() != ee.Error() {
+		t.Errorf("an allow entry for a prefix: %v", err)
 	}
 	if _, err := (*Policy)(nil).WithEntries(nil, nil); err == nil {
 		t.Error("a nil policy took entries")
+	}
+}
+
+// TestEntryIndex: a prefix and a name both find their entries, a copy with more entries leaves the index it came
+// from as it was, and a name without entries finds none.
+func TestEntryIndex(t *testing.T) {
+	base := entryIndex{}.with([]Entry{{Package: "a"}, {Package: "evil-*"}})
+	more := base.with([]Entry{{Package: "a", Version: "1"}, {Package: "b"}, {Package: "x*"}})
+	count := func(x entryIndex, pkg string) int {
+		n := 0
+		x.any(pkg, func(e Entry) bool {
+			if matchName(e.Package, pkg) {
+				n++
+			}
+			return false
+		})
+		return n
+	}
+	for _, c := range []struct {
+		x    entryIndex
+		pkg  string
+		want int
+	}{{base, "a", 1}, {more, "a", 2}, {base, "b", 0}, {more, "b", 1}, {base, "evil-pkg", 1}, {base, "xy", 0},
+		{more, "xy", 1}, {more, "c", 0}} {
+		if got := count(c.x, c.pkg); got != c.want {
+			t.Errorf("%s: %d entries, want %d", c.pkg, got, c.want)
+		}
 	}
 }

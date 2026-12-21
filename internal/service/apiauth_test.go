@@ -94,8 +94,8 @@ func TestHasSessionCookie(t *testing.T) {
 
 func TestProblems(t *testing.T) {
 	codes := ProblemCodes()
-	if len(codes) != 32 {
-		t.Errorf("%d codes, want the 32 of docs/concepts/08-api.md", len(codes))
+	if len(codes) != 33 {
+		t.Errorf("%d codes, want the 33 of docs/concepts/08-api.md", len(codes))
 	}
 	for _, c := range codes {
 		p := NewProblem(c, "d")

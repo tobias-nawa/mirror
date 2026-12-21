@@ -118,41 +118,83 @@ func upgradeAddsTheReadScopes(t *testing.T, from int) {
 	}
 }
 
-// TestUpgradeGuardsPolicyEntries opens a database of schema version 8, whose deny and allow entries have no guard
-// triggers, with one entry in each list. The upgrade keeps both, and from then on an entry is never changed.
-func TestUpgradeGuardsPolicyEntries(t *testing.T) {
+// schema8 returns a database of schema version 8 with the statements run, closed, and the paths to open it.
+func schema8(t *testing.T, stmts ...string) (path, key string) {
+	t.Helper()
 	s, dir := rawStore(t)
-	ctx := context.Background()
 	ms, err := loadMigrations(migrationFiles, "migrations")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.migrate(ctx, ms[:8], testOptions); err != nil {
+	if err := s.migrate(context.Background(), ms[:8], testOptions); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"deny_entries", "allow_entries"} {
-		if _, err := s.db.writable.Exec("INSERT INTO " + table + " (level, scope, package, version, reason, " +
-			"created_by, created_at) VALUES ('type', 'npm', 'axios', '1.14.1', 'r', 'system', 1)"); err != nil {
-			t.Fatalf("an entry in schema version 8: %v", err)
+	for _, q := range stmts {
+		if _, err := s.db.writable.Exec(q); err != nil {
+			t.Fatalf("%s in schema version 8: %v", q, err)
 		}
 	}
-	path := s.path
+	path = s.path
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	up, err := Open(path, filepath.Join(dir, "database.key"), testOptions)
+	return path, filepath.Join(dir, "database.key")
+}
+
+const v8Entry = " (id, level, scope, package, version, reason, created_by, created_at) VALUES "
+
+// TestUpgradeRebuildsPolicyEntries opens a database of schema version 8, whose deny and allow entries have no guard
+// triggers, no package type, and ids that a later entry could take again, with entries on package types. The
+// upgrade keeps them with their ids and their type; from then on an entry is never changed, a new one gets an id
+// above every id so far, and the count of entry changes starts at 0.
+func TestUpgradeRebuildsPolicyEntries(t *testing.T) {
+	ctx := context.Background()
+	path, key := schema8(t,
+		"INSERT INTO deny_entries"+v8Entry+"(7, 'type', 'npm', 'axios', '1.14.1', 'r', 'system', 1)",
+		"INSERT INTO allow_entries"+v8Entry+"(7, 'type', 'pypi', 'requests', NULL, 'r', 'system', 1)")
+	up, err := Open(path, key, testOptions)
 	if err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
 	defer mustClose(t, up)
-	for _, list := range []EntryList{DenyEntries, AllowEntries} {
-		if got, err := up.PolicyEntries(ctx, list, "", ""); err != nil || len(got) != 1 || got[0].Package != "axios" {
-			t.Errorf("list %d after the upgrade: %+v, %v", list, got, err)
+	if up.EntryChanges() != 0 {
+		t.Errorf("count of entry changes %d after the upgrade", up.EntryChanges())
+	}
+	for _, c := range []struct {
+		list EntryList
+		typ  string
+	}{{DenyEntries, "npm"}, {AllowEntries, "pypi"}} {
+		got, err := up.PolicyEntries(ctx, c.list, "", "")
+		if err != nil || len(got) != 1 || got[0].ID != 7 || got[0].Type != c.typ {
+			t.Errorf("list %d after the upgrade: %+v, %v", c.list, got, err)
 		}
-		table, _ := list.table()
+		table, _ := c.list.table()
 		if _, err := up.db.writable.Exec("UPDATE " + table + " SET reason = 'x'"); err == nil ||
 			!strings.Contains(err.Error(), "never changed") {
-			t.Errorf("a change of list %d after the upgrade: %v", list, err)
+			t.Errorf("a change of list %d after the upgrade: %v", c.list, err)
 		}
+		e := sampleEntry(LevelType, c.typ, "next", "")
+		e.Type = c.typ
+		if err := write(up, func(ctx context.Context, a *Agreed) error {
+			if err := a.RemovePolicyEntry(ctx, c.list, 7); err != nil {
+				return err
+			}
+			e, err = a.AddPolicyEntry(ctx, c.list, e)
+			return err
+		}); err != nil || e.ID != 8 {
+			t.Errorf("list %d: the next entry has id %d, %v", c.list, e.ID, err)
+		}
+	}
+}
+
+// TestUpgradeRefusesMirrorEntryWithoutType: an entry on a mirror from schema version 8 has no package type, and no
+// build wrote one. The upgrade stops and names the constraint instead of reading it by the rules of a guessed type.
+func TestUpgradeRefusesMirrorEntryWithoutType(t *testing.T) {
+	path, key := schema8(t, "INSERT INTO deny_entries"+v8Entry+"(1, 'mirror', 'm', 'axios', NULL, 'r', 'system', 1)")
+	if s, err := Open(path, key, testOptions); err == nil || !strings.Contains(err.Error(), "entry_has_package_type") {
+		if s != nil {
+			mustClose(t, s)
+		}
+		t.Errorf("upgrade with an entry on a mirror: %v", err)
 	}
 }

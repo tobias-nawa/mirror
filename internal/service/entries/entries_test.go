@@ -1,0 +1,200 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package entries
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tobias-nawa/mirror/internal/policy"
+	"github.com/tobias-nawa/mirror/internal/store"
+)
+
+// fakeSource holds entries in memory and counts the reads of them.
+type fakeSource struct {
+	changes int64
+	lists   map[store.EntryList][]store.PolicyEntry
+	reads   int
+	err     error
+}
+
+func (f *fakeSource) EntryChanges() int64 { return f.changes }
+
+func (f *fakeSource) PolicyEntries(_ context.Context, list store.EntryList, ofType, mirror string) (
+	[]store.PolicyEntry, error) {
+	f.reads++
+	if f.err != nil {
+		return nil, f.err
+	}
+	var out []store.PolicyEntry
+	for _, e := range f.lists[list] {
+		if ofType == "" && mirror == "" || e.Level == store.LevelType && e.Scope == ofType ||
+			e.Level == store.LevelMirror && e.Scope == mirror {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// add adds an entry to the source and counts a change, as the triggers of the database do.
+func (f *fakeSource) add(list store.EntryList, e store.PolicyEntry) {
+	if f.lists == nil {
+		f.lists = map[store.EntryList][]store.PolicyEntry{}
+	}
+	e.ID = int64(len(f.lists[store.DenyEntries]) + len(f.lists[store.AllowEntries]) + 1)
+	f.lists[list] = append(f.lists[list], e)
+	f.changes++
+}
+
+func row(level, scope, typ, pkg, version string) store.PolicyEntry {
+	return store.PolicyEntry{Level: level, Scope: scope, Type: typ, Package: pkg, Version: version, Reason: "r",
+		CreatedBy: "token:1111222233334444", CreatedAt: time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)}
+}
+
+func npmPolicy(t *testing.T) *policy.Policy {
+	t.Helper()
+	r, _ := RulesOf("npm")
+	week := 7 * 24 * time.Hour
+	p, err := policy.Merge(policy.Layers{Global: policy.Global{Cooldown: &week},
+		Type: policy.TypeLayer{Kind: r.Kind, Normalize: r.Normalize, DenyKey: r.DenyKey, ExactKey: r.ExactKey}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestPolicyReadsOnlyAfterAChange: the first request reads the entries, later requests read nothing while the count
+// of changes stays, and a change is read by the next request.
+func TestPolicyReadsOnlyAfterAChange(t *testing.T) {
+	file := npmPolicy(t)
+	m := NewMirror("npm-main", "npm", file)
+	src := &fakeSource{}
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		if p, bad, err := m.Policy(ctx, src, nil); p != file || bad != nil || err != nil {
+			t.Fatalf("no entries: %p %v %v", p, bad, err)
+		}
+	}
+	if src.reads != 2 {
+		t.Errorf("%d reads for three requests without a change, want the 2 lists once", src.reads)
+	}
+	src.add(store.DenyEntries, row(store.LevelMirror, "npm-main", "npm", "axios", "1.14.1"))
+	src.add(store.AllowEntries, row(store.LevelType, "npm", "npm", "next", ""))
+	src.add(store.DenyEntries, row(store.LevelMirror, "other", "npm", "left-pad", ""))
+	first, _, err := m.Policy(ctx, src, nil)
+	if err != nil || first == nil || first == file {
+		t.Fatalf("with entries: %p, %v", first, err)
+	}
+	again, _, _ := m.Policy(ctx, src, nil)
+	if again != first || src.reads != 4 {
+		t.Errorf("a request without a change built the policy again: %d reads", src.reads)
+	}
+	if m.File() != file {
+		t.Error("File is not the policy of the config file")
+	}
+}
+
+// TestPolicyBadEntry: an entry that the rules refuse, or that was added for another package type, gives a nil
+// policy and names the entry; report is called once per change. A read that fails is not kept.
+func TestPolicyBadEntry(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name string
+		list store.EntryList
+		e    store.PolicyEntry
+		want string
+	}{
+		{"name npm refuses", store.DenyEntries, row(store.LevelType, "npm", "npm", "caf\u00e9", ""),
+			"deny entry 2 does not fit the rules of its package type"},
+		{"allow entry for a prefix", store.AllowEntries, row(store.LevelMirror, "npm-main", "npm", "a*", ""),
+			"allow entry 2 does not fit"},
+		{"another package type", store.AllowEntries, row(store.LevelMirror, "npm-main", "pypi", "a", ""),
+			"allow entry 2 was added for another package type"},
+	} {
+		src := &fakeSource{}
+		src.add(store.DenyEntries, row(store.LevelType, "npm", "npm", "fine", ""))
+		src.add(c.list, c.e)
+		m := NewMirror("npm-main", "npm", npmPolicy(t))
+		var reports []string
+		report := func(b *BadEntry) { reports = append(reports, b.Error()) }
+		for i := 0; i < 2; i++ {
+			p, bad, err := m.Policy(ctx, src, report)
+			if p != nil || err != nil || bad == nil || !strings.Contains(bad.Error(), c.want) {
+				t.Errorf("%s: %p %v %v", c.name, p, bad, err)
+			}
+		}
+		if len(reports) != 1 {
+			t.Errorf("%s: reported %d times: %v", c.name, len(reports), reports)
+		}
+	}
+	src := &fakeSource{err: errors.New("disk")}
+	m := NewMirror("npm-main", "npm", npmPolicy(t))
+	for i := 0; i < 2; i++ {
+		if _, _, err := m.Policy(ctx, src, nil); err == nil {
+			t.Error("a failed read gave a policy")
+		}
+	}
+	if src.reads != 2 {
+		t.Errorf("a failed read was kept: %d reads", src.reads)
+	}
+	src = &fakeSource{}
+	src.add(store.DenyEntries, row(store.LevelType, "npm", "npm", "a", ""))
+	if _, _, err := NewMirror("m", "npm", nil).Policy(ctx, src, nil); err == nil {
+		t.Error("entries added to a policy that did not merge")
+	}
+}
+
+func TestCheckTypes(t *testing.T) {
+	ctx := context.Background()
+	src := &fakeSource{}
+	src.add(store.DenyEntries, row(store.LevelMirror, "main", "npm", "a", ""))
+	src.add(store.AllowEntries, row(store.LevelMirror, "main", "npm", "b", ""))
+	src.add(store.DenyEntries, row(store.LevelMirror, "gone", "go", "example.com/x", ""))
+	src.add(store.DenyEntries, row(store.LevelType, "npm", "npm", "c", ""))
+	for _, c := range []struct {
+		mirrors map[string]string
+		want    string
+	}{
+		{map[string]string{"main": "npm"}, ""},
+		{map[string]string{"main": "npm", "gone": "go"}, ""},
+		{map[string]string{"main": "pypi"}, "allow entry 2 on mirror main (type npm, the mirror is pypi); " +
+			"deny entry 1 on mirror main (type npm, the mirror is pypi). Remove them first"},
+		{map[string]string{"gone": "npm"}, "deny entry 3 on mirror gone (type go, the mirror is npm)"},
+	} {
+		err := CheckTypes(ctx, src, c.mirrors)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%v: %v, want %q", c.mirrors, err, c.want)
+		}
+	}
+	if err := CheckTypes(ctx, &fakeSource{err: errors.New("disk")}, nil); err == nil {
+		t.Error("a failed read passed")
+	}
+}
+
+func TestKey(t *testing.T) {
+	r, ok := RulesOf("pypi")
+	if !ok {
+		t.Fatal("no rules for pypi")
+	}
+	a, n, err := Key(r, store.DenyEntries, store.LevelType, "pypi", policy.Entry{Package: "Event_Stream",
+		Version: "v1.0", Reason: "r"})
+	b, _, _ := Key(r, store.DenyEntries, store.LevelType, "pypi", policy.Entry{Package: "event-stream",
+		Version: "1.0.0", Reason: "r"})
+	if err != nil || a != b || n.Package != "event-stream" {
+		t.Errorf("%q %q %+v, %v", a, b, n, err)
+	}
+	if _, _, err := Key(r, store.DenyEntries, store.LevelType, "pypi", policy.Entry{Package: "-x", Reason: "r"}); err == nil {
+		t.Error("a name PyPI refuses has a key")
+	}
+	if _, ok := RulesOf("oci"); ok {
+		t.Error("oci has rules but no adapter")
+	}
+}
+
+func entryOf(pkg, version string) policy.Entry {
+	return policy.Entry{Package: pkg, Version: version, Reason: "r"}
+}
