@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/fileperm"
@@ -295,5 +296,33 @@ func TestPing(t *testing.T) {
 	mustClose(t, s)
 	if err := s.Ping(context.Background()); err == nil {
 		t.Error("Ping of a closed database passes")
+	}
+}
+
+// TestStoresOpenAndCloseAtOnce opens and closes stores from several goroutines at once. xts.Register copies the VFS
+// of the system while the registration or the removal of another VFS changes it, so with -race the race detector
+// reports them unless vfsMu orders them.
+func TestStoresOpenAndCloseAtOnce(t *testing.T) {
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 4 {
+		dir := tempDir(t)
+		key := writeKey(t, dir, "database.key")
+		wg.Go(func() {
+			for range 2 {
+				s, err := Open(filepath.Join(dir, "mirror.db"), key, testOptions)
+				if err == nil {
+					err = s.Close()
+				}
+				errs <- err
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Error(err)
+		}
 	}
 }
