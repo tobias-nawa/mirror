@@ -9,6 +9,7 @@ import (
 	"io"
 
 	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/eventlog"
 )
 
 // stopWaitHint tells the service manager how long a stop may take: mirror serve stops within 10 seconds, and a
@@ -19,12 +20,18 @@ const stopWaitHint = 40_000
 // false otherwise. The manager ends a service that does not report itself running within 30 seconds
 // (https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-startservicectrldispatchera), and it stops a
 // service with a control, not with a signal.
-func RunAsService(run func(context.Context) int, stderr io.Writer) (int, bool) {
+func RunAsService(run func(context.Context, io.Writer) int, stderr io.Writer) (int, bool) {
 	isService, err := svc.IsWindowsService()
 	if err != nil || !isService {
 		return 0, false
 	}
-	h := &serviceHandler{run: run}
+	el, err := eventlog.Open(serviceName)
+	if err != nil {
+		fmt.Fprintf(stderr, "mirror serve: the event log: %v\n", err)
+		return exitFail, true
+	}
+	defer el.Close()
+	h := &serviceHandler{run: logged(run, eventLog{el})}
 	// The name is ignored for a service in its own process (svc.Run).
 	if err := svc.Run("mirror", h); err != nil {
 		fmt.Fprintf(stderr, "mirror serve: the service manager: %v\n", err)
@@ -32,6 +39,9 @@ func RunAsService(run func(context.Context) int, stderr io.Writer) (int, bool) {
 	}
 	return h.code, true
 }
+
+// eventLog adapts *eventlog.Log to entries.
+type eventLog struct{ *eventlog.Log }
 
 // serviceHandler reports the states of mirror serve to the service manager and turns its stop into the end of the
 // context of serve.
@@ -51,7 +61,7 @@ func (h *serviceHandler) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<
 	for {
 		select {
 		case h.code = <-done:
-			return false, exitCode(h.code)
+			return serviceExit(h.code)
 		case c := <-r:
 			switch c.Cmd {
 			case svc.Interrogate:
@@ -60,17 +70,8 @@ func (h *serviceHandler) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<
 				s <- svc.Status{State: svc.StopPending, WaitHint: stopWaitHint}
 				cancel()
 				h.code = <-done
-				return false, exitCode(h.code)
+				return serviceExit(h.code)
 			}
 		}
 	}
-}
-
-// exitCode turns an exit code of mirror, 0 to 5, into the code the service manager records. A code outside the
-// range of a process exit code is reported as a failure.
-func exitCode(code int) uint32 {
-	if code < 0 || code > 255 {
-		return exitFail
-	}
-	return uint32(code)
 }

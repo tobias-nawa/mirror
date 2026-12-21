@@ -58,12 +58,14 @@ func TestInstallFreshMachine(t *testing.T) {
 		{Windows, []string{`run C:\Windows\system32\net.exe localgroup mirror-operators /add`,
 			`create service mirror, account NT SERVICE\mirror, start automatic: "C:\Program Files\mirror\mirror.exe"` +
 				` serve --config C:\ProgramData\mirror\mirror.toml`,
-			`create folder  C:\ProgramData\mirror, owner Administrators, full control SYSTEM, Administrators, ` +
-				`NT SERVICE\mirror, read mirror-operators, inherited below`,
+			`create folder  C:\ProgramData\mirror, owner Administrators, full control SYSTEM, Administrators ` +
+				`(also below), read NT SERVICE\mirror, mirror-operators, nothing inherited`,
+			`create folder  C:\ProgramData\mirror\data, owner Administrators, full control SYSTEM, ` +
+				`Administrators, NT SERVICE\mirror (also below), nothing inherited`,
 			`create key     C:\ProgramData\mirror\database.key, owner Administrators`,
 			`write file     C:\ProgramData\mirror\mirror.toml, owner Administrators, full control SYSTEM, ` +
 				`Administrators, read NT SERVICE\mirror, mirror-operators, nothing inherited`,
-			"start service  mirror"}, 0},
+			"start service  mirror"}, 1},
 	} {
 		t.Run(tc.mode.String(), func(t *testing.T) {
 			p, err := Install(mustLayout(tc.mode), newFake(), testOptions)
@@ -104,7 +106,9 @@ func installed(t *testing.T, m Mode) *fakeHost {
 		h.users[n], h.groups[n] = true, true
 		h.members[n+" "+operators] = true
 	}
-	h.services[serviceName] = true
+	l := mustLayout(Windows)
+	h.services[serviceName] = &ServiceConfig{Command: windowsCommandLine([]string{l.Binary, "serve", "--config",
+		l.Config}), Account: windowsUser, UnrestrictedSID: true}
 	h.same = true
 	h.calls = nil
 	return h
@@ -224,17 +228,17 @@ func TestInstallDarwinAccounts(t *testing.T) {
 	if !hasChange(p, "/Groups/mirror-operators PrimaryGroupID 400") || !hasChange(p, "dseditgroup") {
 		t.Errorf("steps:\n%s", strings.Join(stepsOf(p), "\n"))
 	}
-	// A loaded daemon is restarted, not loaded again.
+	// A second run, also after a bootstrap that failed, removes the daemon from launchd and loads it again.
 	h = installed(t, Darwin)
-	h.same = true
-	if p, err = Install(l, h, testOptions); err != nil || !hasChange(p, "kickstart -k system/mirror") {
+	if p, err = Install(l, h, testOptions); err != nil || !hasChange(p, "bootout system/mirror") ||
+		!hasChange(p, "bootstrap system "+l.Unit) || hasChange(p, "kickstart") {
 		t.Errorf("second run: %v\n%s", err, strings.Join(stepsOf(p), "\n"))
 	}
 }
 
 func TestInstallWindowsServiceLookupFails(t *testing.T) {
 	h := newFake()
-	h.fail["ServiceExists"] = errFake
+	h.fail["ServiceConfig"] = errFake
 	if _, err := Install(mustLayout(Windows), h, testOptions); !errors.Is(err, errFake) {
 		t.Errorf("error %v", err)
 	}
@@ -401,19 +405,23 @@ func TestApplyStopsAtFirstError(t *testing.T) {
 func TestApplyAllowedExit(t *testing.T) {
 	l := mustLayout(Darwin)
 	h := installed(t, Darwin)
-	p, err := Uninstall(l, h, false, "")
+	p, err := Install(l, h, testOptions)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.fail["Run "+launchctl] = &ExitError{Program: "launchctl", Code: launchdNotLoaded}
+	// launchctl(1) names no code for a daemon that is not loaded; the bootstrap after the bootout decides.
+	h.fail["Run "+launchctl+" bootout"] = &ExitError{Program: "launchctl", Code: 113}
 	if err := p.Apply(h, &strings.Builder{}); err != nil {
-		t.Errorf("a daemon that is not loaded stops the removal: %v", err)
+		t.Errorf("a daemon that is not loaded stops the installation: %v", err)
 	}
-	h.fail["Run "+launchctl] = &ExitError{Program: "launchctl", Code: 5, Output: "Input/output error"}
-	h.files[l.Unit] = nil
+	h.fail["Run "+launchctl+" bootstrap"] = &ExitError{Program: "launchctl", Code: 5, Output: "Input/output error"}
 	err = p.Apply(h, &strings.Builder{})
 	if err == nil || !strings.Contains(err.Error(), "launchctl ended with exit code 5: Input/output error") {
 		t.Errorf("error %v", err)
+	}
+	h.fail["Run "+launchctl+" bootout"] = errFake
+	if err := p.Apply(h, &strings.Builder{}); !errors.Is(err, errFake) {
+		t.Errorf("a launchctl that does not start: %v", err)
 	}
 }
 

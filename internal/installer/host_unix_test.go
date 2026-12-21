@@ -24,7 +24,12 @@ import (
 func tempHost(t *testing.T) *OSHost {
 	t.Helper()
 	uid, gid := strconv.Itoa(os.Getuid()), strconv.Itoa(os.Getgid())
-	me := &user.User{Uid: uid, Gid: gid}
+	current, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The name lets GroupIds read the groups of the account without cgo.
+	me := &user.User{Uid: uid, Gid: gid, Username: current.Username}
 	group := &user.Group{Gid: gid}
 	newKey := func(p string) error { return os.WriteFile(p, bytes.Repeat([]byte{7}, 32), 0o600) }
 	h := &OSHost{Root: t.TempDir(), RootUID: os.Getuid(), NewKey: newKey, NewBlobKey: newKey}
@@ -159,11 +164,11 @@ func TestOSHostKeyAndCopyErrors(t *testing.T) {
 	if err := h.CopyBinary(Step{Path: "/x/y", Src: src, Mode: 0o755}); err == nil {
 		t.Error("CopyBinary over a folder")
 	}
-	if ok, _ := h.Exists("/x/y.new"); ok {
-		t.Error("a failed copy left its file")
+	if entries, _ := os.ReadDir(h.real("/x")); len(entries) != 1 {
+		t.Errorf("a failed copy left its file: %d entries", len(entries))
 	}
-	if ok, err := h.ServiceExists("mirror"); ok || err != nil {
-		t.Error("ServiceExists")
+	if cfg, err := h.ServiceConfig("mirror"); cfg != nil || err != nil {
+		t.Error("ServiceConfig")
 	}
 	if err := h.Service(Step{}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Errorf("Service: %v", err)
@@ -269,6 +274,7 @@ func TestInstallOnDisk(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			writeTemp(t, h.real("/etc"), "passwd", "mirror:x:990:990::/var/lib/mirror:/usr/sbin/nologin\n")
 			o := Options{Executable: exe, DefaultConfig: testDefaults}
 			p, err := Install(l, h, o)
 			if err != nil {
@@ -328,5 +334,81 @@ func removeOnDisk(t *testing.T, h *recordHost, l Layout) {
 		if ok, _ := h.Exists(gone); ok {
 			t.Errorf("%s left after --purge", gone)
 		}
+	}
+}
+
+// TestCopyBinaryAfterStoppedRun checks that a file left by a copy that stopped does not block the next one.
+func TestCopyBinaryAfterStoppedRun(t *testing.T) {
+	h := tempHost(t)
+	writeTemp(t, h.Root, "m.new", "left")
+	src := writeTemp(t, t.TempDir(), "m", "program")
+	if err := h.CopyBinary(Step{Path: "/m", Src: src, Mode: 0o755}); err != nil {
+		t.Fatalf("CopyBinary after a stopped run: %v", err)
+	}
+	if data, _ := os.ReadFile(h.real("/m")); string(data) != "program" {
+		t.Errorf("program %q", data)
+	}
+}
+
+// TestCheckExistingKey checks that a key in place must be whole, belong to the account of its step, and have its
+// mode.
+func TestCheckExistingKey(t *testing.T) {
+	h := tempHost(t)
+	other := &user.User{Uid: strconv.Itoa(os.Getuid() + 1)}
+	users := map[string]*user.User{"root": {Uid: strconv.Itoa(os.Getuid())}, linuxUser: other}
+	fakeAccounts(h, users, map[string]*user.Group{})
+	key := func(name string, size int, mode fs.FileMode) string {
+		p := filepath.Join(h.Root, name)
+		if err := os.WriteFile(p, bytes.Repeat([]byte{7}, size), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		return "/" + name
+	}
+	mine := Step{Kind: CreateKey, Mode: 0o600}
+	for _, c := range []struct {
+		step Step
+		want string
+	}{
+		{Step{Path: key("whole", 32, 0o600)}, ""},
+		{Step{Path: key("short", 31, 0o600)}, "has 31 bytes"},
+		{Step{Path: key("shared", 32, 0o640)}, "mode 0640"},
+		{Step{Path: key("theirs", 32, 0o600), Owner: linuxUser}, "belongs to user"},
+	} {
+		s := mine
+		s.Path, s.Owner = c.step.Path, c.step.Owner
+		err := h.CheckExisting(s)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v, want %q", s.Path, err, c.want)
+		}
+	}
+	if err := os.Mkdir(h.real("/folder"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.CheckExisting(Step{Kind: CreateKey, Path: "/folder", Mode: 0o700}); err == nil {
+		t.Error("CheckExisting kept a folder as a key")
+	}
+}
+
+func TestUserInfo(t *testing.T) {
+	h := tempHost(t)
+	if _, err := h.UserInfo(linuxUser); err == nil {
+		t.Error("UserInfo without /etc/passwd")
+	}
+	if err := os.MkdirAll(h.real("/etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTemp(t, h.real("/etc"), "passwd", "root:x:0:0:root:/root:/bin/bash\n"+
+		"mirror:x:990:990:mirror service:/var/lib/mirror:/usr/sbin/nologin\nbroken:x:id:1::/:/bin/sh\n")
+	if u, err := h.UserInfo(linuxUser); err != nil || u.UID != 990 || u.Shell != "/usr/sbin/nologin" {
+		t.Errorf("UserInfo: %+v %v", u, err)
+	}
+	if _, err := h.UserInfo("broken"); err == nil {
+		t.Error("UserInfo of an id that is not a number")
+	}
+	if _, err := h.UserInfo("alice"); err == nil {
+		t.Error("UserInfo of a missing account")
 	}
 }

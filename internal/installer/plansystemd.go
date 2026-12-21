@@ -3,6 +3,11 @@
 
 package installer
 
+import (
+	"fmt"
+	"slices"
+)
+
 // Candidate paths of the programs on Linux. Distributions that merged /usr have both; older ones only one
 // (https://www.freedesktop.org/wiki/Software/systemd/TheCaseForTheUsrMerge/).
 var (
@@ -41,10 +46,13 @@ func (b *builder) systemdSystem(o Options) {
 		b.run("the account of the service", b.tool(toolUseradd...), "--system", "--user-group", "--no-create-home",
 			"--home-dir", l.Data, "--shell", b.tool(toolNologin...), "--groups", operators, "--comment",
 			"mirror service", linuxUser)
-	} else if !b.inGroup(linuxUser, operators) {
-		// --append keeps the other groups; without it usermod removes them (usermod(8)).
-		b.run("so mirror can give the socket folder this group", b.tool(toolUsermod...), "--append", "--groups",
-			operators, linuxUser)
+	} else {
+		b.checkSystemUser()
+		if !b.inGroup(linuxUser, operators) {
+			// --append keeps the other groups; without it usermod removes them (usermod(8)).
+			b.run("so mirror can give the socket folder this group", b.tool(toolUsermod...), "--append",
+				"--groups", operators, linuxUser)
+		}
 	}
 	b.files(o, rootFiles{owner: "root", group: "root"})
 	b.file(Step{Path: l.Unit, Data: []byte(systemUnit(l)), Mode: modePublic, Owner: "root", Group: "root",
@@ -54,6 +62,32 @@ func (b *builder) systemdSystem(o Options) {
 	b.notes = append(b.notes, "Log: journalctl -u "+unitName+". Status: mirror status --config "+l.Config+".",
 		"Add operators to the group "+operators+"; a new group counts from their next login.")
 }
+
+// systemUIDMin is the first id of the accounts of people, UID_MIN of login.defs(5): useradd --system takes ids
+// below it.
+const systemUIDMin = 1000
+
+// checkSystemUser refuses an existing user mirror that is not a system account without login: the service would
+// run as an account that a person may use.
+func (b *builder) checkSystemUser() {
+	if b.err != nil {
+		return
+	}
+	u, err := b.h.UserInfo(linuxUser)
+	switch {
+	case err != nil:
+		b.fail(fmt.Errorf("cannot read the user %s: %w", linuxUser, err))
+	case u.UID <= 0 || u.UID >= systemUIDMin:
+		b.fail(fmt.Errorf("the user %s exists with the id %d, which is not the id of a system account. Remove "+
+			"it with userdel, then install again", linuxUser, u.UID))
+	case !slices.Contains(noLoginShells, u.Shell):
+		b.fail(fmt.Errorf("the user %s exists with a login shell. Remove it with userdel, or set its shell to "+
+			"nologin, then install again", linuxUser))
+	}
+}
+
+// noLoginShells are the shells that refuse a login (nologin(8), false(1)).
+var noLoginShells = append(append([]string{}, toolNologin...), "/bin/false", "/usr/bin/false")
 
 // rootFiles names the owner of the files that the service may read but not change.
 type rootFiles struct{ owner, group string }
@@ -141,9 +175,9 @@ func (b *builder) systemdRemove(purge bool) {
 	}
 	// userdel also removes the group of the same name (userdel(8), USERGROUPS_ENAB).
 	if b.userExists(linuxUser) {
-		b.run("the account of the service", b.tool(toolUserdel...), linuxUser)
+		b.deleteAccount("the account of the service", b.tool(toolUserdel...), linuxUser)
 	}
 	if b.groupExists(operators) {
-		b.run("the group of the operators", b.tool(toolGroupdel...), operators)
+		b.deleteAccount("the group of the operators", b.tool(toolGroupdel...), operators)
 	}
 }

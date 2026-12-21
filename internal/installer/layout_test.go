@@ -24,7 +24,7 @@ func TestNewLayout(t *testing.T) {
 			"/Library/Application Support/mirror/database.key", "/Library/Application Support/mirror/data",
 			"/Library/Application Support/mirror/run", "/Library/LaunchDaemons/mirror.plist"},
 		{Windows, `C:\Program Files\mirror\mirror.exe`, `C:\ProgramData\mirror\mirror.toml`,
-			`C:\ProgramData\mirror\database.key`, `C:\ProgramData\mirror\data`, `C:\ProgramData\mirror\run`, ""},
+			`C:\ProgramData\mirror\database.key`, `C:\ProgramData\mirror\data`, `C:\ProgramData\mirror\data\run`, ""},
 	} {
 		l, err := NewLayout(tc.mode, testSystem)
 		if err != nil {
@@ -92,7 +92,7 @@ func TestConfigFile(t *testing.T) {
 			"group = 'mirror-operators'"}, ""},
 		{LinuxUser, []string{"socket_dir = '/run/user/1000/mirror'"}, "group ="},
 		{Windows, []string{`key_file = 'C:\ProgramData\mirror\database.key'`,
-			`dir = 'C:\ProgramData\mirror\data\storage'`, `socket_dir = 'C:\ProgramData\mirror\run'`}, ""},
+			`dir = 'C:\ProgramData\mirror\data\storage'`, `socket_dir = 'C:\ProgramData\mirror\data\run'`}, ""},
 	} {
 		got, err := ConfigFile(testDefaults, mustLayout(tc.mode))
 		if err != nil {

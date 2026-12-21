@@ -28,11 +28,14 @@ type Host interface {
 	FreeID(lo, hi int) (int, error)
 	// FindTool returns the first of the absolute paths that is a program owned by root that only root can change.
 	FindTool(candidates ...string) (string, error)
-	// ServiceExists reports whether the Windows service is registered.
-	ServiceExists(name string) (bool, error)
+	// UserInfo reads the id and the login shell of a local account of Linux.
+	UserInfo(name string) (UserInfo, error)
+	// ServiceConfig reads the definition of a registered Windows service; nil means that no service has the name.
+	ServiceConfig(name string) (*ServiceConfig, error)
 	// CheckExisting refuses a file or a folder that is in place and that another account than root, the service
-	// account, or on Windows SYSTEM and Administrators owns or may change: the installer keeps it, and the service
-	// would trust it.
+	// account, or on Windows SYSTEM, Administrators, and TrustedInstaller owns or may change: the installer keeps
+	// it, and the service would trust it. It refuses a link, and on Windows a junction or another reparse point at
+	// the path or a parent. A key must be a file of keySize bytes that only the service account owns.
 	CheckExisting(s Step) error
 
 	// MakeDir, WriteFile, CreateKey, and CopyBinary create what their step names, with its owner and rights.
@@ -77,7 +80,7 @@ func apply(h Host, s Step) error {
 	case Run:
 		err := h.Run(s.Argv)
 		var exit *ExitError
-		if errors.As(err, &exit) && slices.Contains(s.AllowExit, exit.Code) {
+		if errors.As(err, &exit) && (s.AnyExit || slices.Contains(s.AllowExit, exit.Code)) {
 			return nil
 		}
 		return err
@@ -89,6 +92,21 @@ func apply(h Host, s Step) error {
 		return h.RemoveAll(s.Path)
 	}
 	return fmt.Errorf("unknown step %d", s.Kind)
+}
+
+// ServiceConfig is the definition of a registered Windows service, as the service manager reports it.
+type ServiceConfig struct {
+	// Command is the program and its arguments, quoted as the service manager stores them.
+	Command string
+	Account string
+	// UnrestrictedSID reports a service SID of the type SERVICE_SID_TYPE_UNRESTRICTED.
+	UnrestrictedSID bool
+}
+
+// UserInfo is the part of a local account of Linux that the installer checks before the service runs as it.
+type UserInfo struct {
+	UID   int
+	Shell string
 }
 
 // ExitError is a program that ended with an exit code other than 0.

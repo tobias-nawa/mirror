@@ -5,6 +5,7 @@ package installer
 
 import (
 	"context"
+	"io"
 	"testing"
 
 	"golang.org/x/sys/windows/svc"
@@ -19,9 +20,9 @@ func TestServiceHandlerStop(t *testing.T) {
 	s := make(chan svc.Status, 8)
 	r <- svc.ChangeRequest{Cmd: svc.Interrogate, CurrentStatus: svc.Status{State: svc.Running}}
 	r <- svc.ChangeRequest{Cmd: svc.Stop}
-	_, code := h.Execute(nil, r, s)
-	if code != 0 {
-		t.Errorf("exit code %d", code)
+	specific, code := h.Execute(nil, r, s)
+	if specific || code != 0 {
+		t.Errorf("exit code %v %d", specific, code)
 	}
 	close(s)
 	var states []svc.State
@@ -41,9 +42,10 @@ func TestServiceHandlerStop(t *testing.T) {
 
 func TestServiceHandlerFailure(t *testing.T) {
 	h := &serviceHandler{run: func(context.Context) int { return exitFail }}
-	_, code := h.Execute(nil, make(chan svc.ChangeRequest), make(chan svc.Status, 4))
-	if code != exitFail {
-		t.Errorf("exit code %d", code)
+	// A failure is a service specific exit code, which the restarts of the service count.
+	specific, code := h.Execute(nil, make(chan svc.ChangeRequest), make(chan svc.Status, 4))
+	if !specific || code != exitFail {
+		t.Errorf("exit code %v %d", specific, code)
 	}
 	if exitCode(-1) != exitFail || exitCode(256) != exitFail || exitCode(4) != 4 {
 		t.Error("exitCode")
@@ -51,7 +53,7 @@ func TestServiceHandlerFailure(t *testing.T) {
 }
 
 func TestRunAsServiceInATest(t *testing.T) {
-	if _, ok := RunAsService(func(context.Context) int { return 0 }, nil); ok {
+	if _, ok := RunAsService(func(context.Context, io.Writer) int { return 0 }, nil); ok {
 		t.Error("a test runs as a service")
 	}
 }

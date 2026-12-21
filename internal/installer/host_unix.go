@@ -127,7 +127,8 @@ func (h *OSHost) FindTool(candidates ...string) (string, error) {
 }
 
 // CheckExisting implements Host: a folder or a file in place must not be a link, must belong to root, the account
-// of the installer, or the service account, and no group or other account may write it.
+// of the installer, or the service account, and no group or other account may write it. A key must belong to the
+// account of its step and have its mode, so no other account read it.
 func (h *OSHost) CheckExisting(s Step) error {
 	info, err := os.Lstat(h.real(s.Path))
 	if err != nil {
@@ -147,15 +148,60 @@ func (h *OSHost) CheckExisting(s Step) error {
 	if err != nil {
 		return err
 	}
+	if uid == -1 {
+		uid = os.Getuid()
+	}
 	owner := int64(st.Uid)
+	if s.Kind == CreateKey {
+		return checkKey(info, owner, int64(uid), s.Mode)
+	}
 	if owner != int64(h.RootUID) && owner != int64(os.Getuid()) && owner != int64(uid) {
 		return fmt.Errorf("it belongs to user %d", st.Uid)
 	}
 	return nil
 }
 
-// ServiceExists implements Host: only Windows registers a service.
-func (h *OSHost) ServiceExists(string) (bool, error) { return false, nil }
+// checkKey refuses a key that is not whole, that another account than the one of its step owns, or whose mode
+// differs from the mode of its step.
+func checkKey(info fs.FileInfo, owner, want int64, mode fs.FileMode) error {
+	if err := checkKeyFile(info.Mode(), info.Size()); err != nil {
+		return err
+	}
+	if owner != want {
+		return fmt.Errorf("it belongs to user %d, not to user %d", owner, want)
+	}
+	if info.Mode().Perm() != mode {
+		return fmt.Errorf("it has mode %04o, not %04o", uint32(info.Mode().Perm()), uint32(mode))
+	}
+	return nil
+}
+
+// maxPasswd bounds the read of /etc/passwd.
+const maxPasswd = 4 << 20
+
+// UserInfo implements Host from /etc/passwd (passwd(5)). An account that only a network directory knows is not a
+// local system account, so it is not found.
+func (h *OSHost) UserInfo(name string) (UserInfo, error) {
+	data, err := h.ReadFile("/etc/passwd", maxPasswd)
+	if err != nil {
+		return UserInfo{}, err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Split(line, ":")
+		if len(f) != 7 || f[0] != name {
+			continue
+		}
+		uid, err := strconv.Atoi(f[2])
+		if err != nil {
+			return UserInfo{}, fmt.Errorf("the id of %s in /etc/passwd is not a number", name)
+		}
+		return UserInfo{UID: uid, Shell: f[6]}, nil
+	}
+	return UserInfo{}, fmt.Errorf("%s is not in /etc/passwd", name)
+}
+
+// ServiceConfig implements Host: only Windows registers a service.
+func (h *OSHost) ServiceConfig(string) (*ServiceConfig, error) { return nil, nil }
 
 // Service implements Host: only Windows has a service manager the installer calls itself.
 func (h *OSHost) Service(Step) error { return errors.ErrUnsupported }

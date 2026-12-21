@@ -15,7 +15,8 @@ type fakeHost struct {
 	users    map[string]bool
 	groups   map[string]bool
 	members  map[string]bool // "user group"
-	services map[string]bool
+	services map[string]*ServiceConfig
+	accounts map[string]UserInfo
 	same     bool
 	freeIDs  []int
 	tools    map[string]bool // a candidate that is missing; every other one is found
@@ -26,7 +27,8 @@ type fakeHost struct {
 
 func newFake() *fakeHost {
 	return &fakeHost{files: map[string][]byte{}, users: map[string]bool{}, groups: map[string]bool{},
-		members: map[string]bool{}, services: map[string]bool{}, tools: map[string]bool{}, fail: map[string]error{},
+		members: map[string]bool{}, services: map[string]*ServiceConfig{},
+		accounts: map[string]UserInfo{linuxUser: {UID: 990, Shell: "/usr/sbin/nologin"}}, tools: map[string]bool{}, fail: map[string]error{},
 		unsafe: map[string]bool{}, freeIDs: []int{400, 399}}
 }
 
@@ -73,9 +75,11 @@ func (f *fakeHost) FindTool(c ...string) (string, error) {
 	return "", errFake
 }
 
-func (f *fakeHost) ServiceExists(n string) (bool, error) {
-	return f.services[n], f.err("ServiceExists")
+func (f *fakeHost) ServiceConfig(n string) (*ServiceConfig, error) {
+	return f.services[n], f.err("ServiceConfig")
 }
+
+func (f *fakeHost) UserInfo(n string) (UserInfo, error) { return f.accounts[n], f.err("UserInfo") }
 
 func (f *fakeHost) CheckExisting(s Step) error {
 	if f.unsafe[s.Path] {
@@ -113,6 +117,11 @@ func (f *fakeHost) CopyBinary(s Step) error {
 }
 
 func (f *fakeHost) Run(argv []string) error {
+	if len(argv) > 1 {
+		if e, ok := f.fail["Run "+argv[0]+" "+argv[1]]; ok {
+			return e
+		}
+	}
 	if e, ok := f.fail["Run "+argv[0]]; ok {
 		return e
 	}

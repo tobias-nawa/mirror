@@ -22,9 +22,6 @@ const (
 	darwinIDHigh = 400
 )
 
-// launchdNotLoaded is the exit code of launchctl bootout for a service that is not loaded (ESRCH).
-const launchdNotLoaded = 3
-
 // launchd plans the daemon: the hidden user and group _mirror, the group mirror-operators, the files below
 // /Library/Application Support/mirror, and the property list in /Library/LaunchDaemons.
 func (b *builder) launchd(o Options) {
@@ -62,17 +59,23 @@ func (b *builder) launchd(o Options) {
 	b.dir(Step{Path: l.SocketDir, Mode: modeDirOps, Owner: darwinUser, Group: operators,
 		Note: "the socket folder"})
 	b.dir(Step{Path: l.LogDir, Mode: modeDirOps, Owner: darwinUser, Group: darwinUser, Note: "the log"})
-	loaded := b.exists(l.Unit)
 	b.file(Step{Path: l.Unit, Data: []byte(launchdPlist(l)), Mode: modePublic, Owner: "root", Group: "wheel",
 		Show: true, Note: "the daemon"}, false)
 	b.run("start mirror at every boot", launchctl, "enable", "system/"+darwinLabel)
-	if loaded {
-		b.run("restart mirror", launchctl, "kickstart", "-k", "system/"+darwinLabel)
-	} else {
-		b.run("start mirror now", launchctl, "bootstrap", "system", l.Unit)
-	}
+	b.bootout()
+	b.run("start mirror now", launchctl, "bootstrap", "system", l.Unit)
 	b.notes = append(b.notes, "Log: "+l.LogDir+"/mirror.log.",
 		"Add operators to the group "+operators+": dseditgroup -o edit -a <name> -t user "+operators)
+}
+
+// bootout stops the daemon and removes it from launchd, so the bootstrap that follows loads the property list on
+// disk: bootstrap fails for a service that is loaded, also one that a failed run of the installer left. launchctl(1)
+// names no exit code for a service that is not loaded ("EXIT STATUS"), so every code counts as done: on an
+// installation the bootstrap after it fails if the service is still loaded, and after a removal the next boot no
+// longer loads the daemon.
+func (b *builder) bootout() {
+	b.add(Step{Kind: Run, Argv: []string{launchctl, "bootout", "system/" + darwinLabel}, AnyExit: true,
+		Note: "stop mirror if it runs"}, "")
 }
 
 func (b *builder) freeID(lo, hi int) int {
@@ -110,8 +113,7 @@ func (b *builder) darwinUser(id int) {
 func (b *builder) launchdRemove(purge bool) {
 	l := b.l
 	if b.exists(l.Unit) {
-		b.add(Step{Kind: Run, Argv: []string{launchctl, "bootout", "system/" + darwinLabel},
-			Note: "stop mirror", AllowExit: []int{launchdNotLoaded}}, "")
+		b.bootout()
 	}
 	b.remove(l.Unit)
 	b.remove(l.Binary)
@@ -121,11 +123,11 @@ func (b *builder) launchdRemove(purge bool) {
 	b.removeAll(l.ConfigDir)
 	b.removeAll(l.LogDir)
 	if b.userExists(darwinUser) {
-		b.run("the account of the service", dscl, ".", "-delete", "/Users/"+darwinUser)
+		b.deleteAccount("the account of the service", dscl, ".", "-delete", "/Users/"+darwinUser)
 	}
 	for _, g := range []string{darwinUser, operators} {
 		if b.groupExists(g) {
-			b.run("", dscl, ".", "-delete", "/Groups/"+g)
+			b.deleteAccount("", dscl, ".", "-delete", "/Groups/"+g)
 		}
 	}
 }

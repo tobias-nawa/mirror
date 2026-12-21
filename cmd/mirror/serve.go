@@ -57,8 +57,9 @@ func runServe(args []string, _, stderr io.Writer) int {
 	if code := parseFlags(flags, args, stderr); code >= 0 {
 		return code
 	}
-	if code, ok := installer.RunAsService(func(ctx context.Context) int {
-		return serve(ctx, configPath(*file), stderr, startOptions{})
+	// Under the service manager of Windows the error output goes to the event log.
+	if code, ok := installer.RunAsService(func(ctx context.Context, log io.Writer) int {
+		return serve(ctx, configPath(*file), log, startOptions{})
 	}, stderr); ok {
 		return code
 	}

@@ -6,7 +6,9 @@ package installer
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -249,14 +251,18 @@ func (t *tailBuffer) String() string {
 }
 
 // copyFile copies src to a new file next to dst, fixes its rights with secure, and renames it to dst, so dst is
-// either missing or whole.
+// either missing or whole. The new file has a random name, so a file that a stopped run left does not block the
+// next one, and O_EXCL refuses a name that exists, also as a link.
 func (h *OSHost) copyFile(src, dst string, secure func(*os.File) error) (err error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	tmp := h.real(dst) + ".new"
+	var suffix [8]byte
+	// crypto/rand.Read never returns an error (https://pkg.go.dev/crypto/rand#Read).
+	_, _ = rand.Read(suffix[:])
+	tmp := h.real(dst) + "." + hex.EncodeToString(suffix[:]) + ".new"
 	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
 	if err != nil {
 		return err

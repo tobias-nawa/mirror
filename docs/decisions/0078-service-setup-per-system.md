@@ -29,7 +29,7 @@ because each system enforces its own limits and needs no further program or depe
 | Linux server | `mirror`, created with `useradd --system --user-group --no-create-home --shell <nologin>`; member of `mirror-operators` | `/usr/local/bin/mirror` | `/etc/mirror`: `mirror.toml` root:mirror-operators 0640, `database.key` and `blob.key` mirror 0600 | `/var/lib/mirror` 0700 | `/run/mirror` |
 | Linux single user (`--user`) | the account that runs the installer; no root | `~/.local/bin/mirror` | `~/.config/mirror`, all 0600 | `~/.local/share/mirror` 0700 | `/run/user/<uid>/mirror` |
 | macOS | the hidden user and group `_mirror`, id 200 to 400, created with `dscl`; member of `mirror-operators` | `/usr/local/bin/mirror` | `/Library/Application Support/mirror`, the same modes as Linux | `/Library/Application Support/mirror/data` 0700 | `/Library/Application Support/mirror/run` |
-| Windows | `NT SERVICE\mirror`, the virtual account of the service, with an unrestricted service SID | `C:\Program Files\mirror\mirror.exe` | `C:\ProgramData\mirror`, owner Administrators; the service and `mirror-operators` read the config file, and only Administrators change it; the keys belong to SYSTEM, Administrators, and the service | `C:\ProgramData\mirror\data` | `C:\ProgramData\mirror\run`, created by `mirror serve` |
+| Windows | `NT SERVICE\mirror`, the virtual account of the service, with an unrestricted service SID | `C:\Program Files\mirror\mirror.exe` | `C:\ProgramData\mirror`, owner Administrators; the service and `mirror-operators` read the folder and the config file, and only Administrators change them; the keys belong to SYSTEM, Administrators, and the service | `C:\ProgramData\mirror\data` | `C:\ProgramData\mirror\data\run`, created by `mirror serve` |
 
 - Linux system unit. `Type=exec`, `User=mirror`, `StateDirectory=mirror` (0700), `RuntimeDirectory=mirror`
   (0750), `ReadWritePaths=/var/lib/mirror`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`,
@@ -53,12 +53,16 @@ because each system enforces its own limits and needs no further program or depe
 - Linux account. `useradd` exists on every distribution, also without systemd
   ([useradd(8)](https://man7.org/linux/man-pages/man8/useradd.8.html)); `usermod --append --groups` adds the group
   ([usermod(8)](https://man7.org/linux/man-pages/man8/usermod.8.html)). The installer asks before it creates an
-  account, and needs `--yes` without a terminal.
+  account, and needs `--yes` without a terminal. A user `mirror` in place must be a system account, with an id
+  below 1000 (`UID_MIN`, [login.defs(5)](https://man7.org/linux/man-pages/man5/login.defs.5.html)) and a shell that
+  refuses a login; the installer refuses any other.
 - macOS. The property list sets `UserName`, `GroupName`, `InitGroups`, `RunAtLoad`, `KeepAlive` with
   `SuccessfulExit` false, and `Umask` 63, the decimal form of 077
   ([launchd.plist(5)](https://keith.github.io/xcode-man-pages/launchd.plist.5.html)). The installer loads it with
   `launchctl enable` and `launchctl bootstrap system`
-  ([launchctl(1)](https://keith.github.io/xcode-man-pages/launchctl.1.html)). The account is created with `dscl`
+  ([launchctl(1)](https://keith.github.io/xcode-man-pages/launchctl.1.html)). Every run first removes the daemon with
+  `launchctl bootout`, so a daemon that an earlier run left loaded is loaded again from the file on disk; launchctl(1)
+  names no exit code for a daemon that is not loaded, so the bootout may fail, and the bootstrap after it decides. The account is created with `dscl`
   ([dscl(1)](https://keith.github.io/xcode-man-pages/dscl.1.html)), hidden, without a password, shell, or home
   folder. macOS has no sandbox for a daemon that a configuration file could set; the account and the file modes are
   the limit.
@@ -66,25 +70,32 @@ because each system enforces its own limits and needs no further program or depe
   the access lists give it ([CreateService](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-createservicew),
   [service accounts](https://learn.microsoft.com/en-us/windows/security/identity-protection/access-control/service-accounts)).
   The folders get their access list from the call that creates them, with inheritance from `C:\ProgramData` off, so
-  no other account can place a file in them first. Their owner is Administrators: the start of mirror accepts it
+  no other account can place a file in them first; a key gets its list through the handle of the new file, never by
+  name. Any account may create a folder in `C:\ProgramData`, also a junction, so the installer refuses a path in
+  place that is a junction or a link or lies below one. Their owner is Administrators: the start of mirror accepts it
   ([decision 0025](0025-windows-acl-with-x-sys.md)), and an elevated administrator may set it without
   `SeRestorePrivilege` ([SetNamedSecurityInfo](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-setnamedsecurityinfow)).
   `mirror serve` reports to the service manager through `golang.org/x/sys/windows/svc`, which mirror already
-  requires. The service restarts 5 seconds after a failure.
+  requires. It reports an exit code other than 0 as service specific, and the service restarts 5 seconds after a
+  crash or such an end, three times a day
+  ([SERVICE_FAILURE_ACTIONS_FLAG](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_failure_actions_flag)).
+  Its error output goes to the event log Application, source `mirror`, which the installer registers with the
+  messages of `EventCreate.exe` (`golang.org/x/sys/windows/svc/eventlog`). A service named `mirror` in place is
+  kept only with the program, the arguments, the account, and the SID type of the installer.
 - Every system. A dry run is the default. The installer copies the running program, writes the default config
   file with the paths of the table set, and creates both keys. It never overwrites a config file or a key, refuses a
   program or a service definition that differs from its own, and refuses a file or a folder in place that another
-  account owns or may write. Programs run through `os/exec` with an absolute path, a fixed argument list, and a
+  account owns or may write, also a service definition with its own content. A key in place must have 32 bytes and
+  belong to the service account alone. Programs run through `os/exec` with an absolute path, a fixed argument list, and a
   fixed environment, never through a shell.
 - Removal. `mirror uninstall` stops the service and removes the service definition and the program. The config
-  file, the keys, the data, and the accounts stay unless `--purge` is given and confirmed.
+  file, the keys, the data, and the accounts stay unless `--purge` is given and confirmed; the confirmation is asked
+  for whenever a folder or an account is deleted. On Windows the installer also asks before it creates the group
+  `mirror-operators`.
 
 ## Consequences
 
 - The ports stay above 1024: the Linux unit has no capability, so a port below 1024 needs a reverse proxy.
-- A second mirror on the same machine under another service name is not installed by the installer yet.
-- On Windows, the log of `mirror serve` goes nowhere while it runs as a service; a log file or the event log is
-  follow-up work.
 - The installer is tested with a fake host for every step and every system, and below a temporary root on Linux and
   macOS. The steps that need root or an administrator are tested by hand on each system before a release.
 

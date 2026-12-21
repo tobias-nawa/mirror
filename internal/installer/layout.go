@@ -170,7 +170,7 @@ func windowsLayout(sys SystemPaths) (Layout, error) {
 		Key:       winJoin(conf, keyName),
 		BlobKey:   winJoin(conf, blobKeyName),
 		Data:      winJoin(conf, "data"),
-		SocketDir: winJoin(conf, "run"),
+		SocketDir: winJoin(winJoin(conf, "data"), "run"),
 		Tools:     map[string]string{"net": winJoin(sys.SystemDir, "net.exe")},
 		sep:       `\`,
 	}, nil

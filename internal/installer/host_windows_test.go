@@ -5,9 +5,11 @@ package installer
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -80,11 +82,17 @@ func TestWindowsHostChecks(t *testing.T) {
 	if err := h.CheckExisting(Step{Path: t.TempDir(), ACL: privateACL}); err == nil {
 		t.Error("CheckExisting kept a folder of the test account")
 	}
-	if err := h.CheckExisting(Step{Path: t.TempDir()}); err != nil {
-		t.Errorf("CheckExisting of a step without a list: %v", err)
+	// A step without a list, such as the folder of the program, is checked as well.
+	if err := h.CheckExisting(Step{Path: t.TempDir()}); err == nil {
+		t.Error("CheckExisting kept a folder of the test account for a step without a list")
 	}
-	if ok, err := h.ServiceExists("mirror-test-missing"); ok || err != nil {
-		t.Errorf("ServiceExists: %v %v", ok, err)
+	short := filepath.Join(t.TempDir(), "short.key")
+	if err := os.WriteFile(short, []byte("short"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.CheckExisting(Step{Kind: CreateKey, Path: short}); err == nil ||
+		!strings.Contains(err.Error(), "a key has 32") {
+		t.Errorf("CheckExisting of a short key: %v", err)
 	}
 	sys, err := windows.GetSystemDirectory()
 	if err != nil {
@@ -99,5 +107,26 @@ func TestWindowsHostChecks(t *testing.T) {
 	}
 	if _, _, err := attributes(&ACL{Owner: "mirror-test-no-such-account"}); err == nil {
 		t.Error("attributes of an unknown account")
+	}
+}
+
+func TestWindowsHostService(t *testing.T) {
+	h := &OSHost{}
+	if cfg, err := h.ServiceConfig("mirror-test-missing"); cfg != nil || err != nil {
+		t.Errorf("ServiceConfig: %v %v", cfg, err)
+	}
+	if _, err := h.UserInfo("mirror"); !errors.Is(err, errors.ErrUnsupported) {
+		t.Errorf("UserInfo: %v", err)
+	}
+	// The command line of a service is the one of mgr.CreateService.
+	for _, args := range [][]string{{`C:\Program Files\mirror\mirror.exe`, "serve", "--config",
+		`C:\ProgramData\mirror\mirror.toml`}, {`a"b`, `c d\`, "", `e\"f`}} {
+		want := syscall.EscapeArg(args[0])
+		for _, a := range args[1:] {
+			want += " " + syscall.EscapeArg(a)
+		}
+		if got := windowsCommandLine(args); got != want {
+			t.Errorf("windowsCommandLine(%q) = %q, want %q", args, got, want)
+		}
 	}
 }

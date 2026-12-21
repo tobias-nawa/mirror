@@ -28,8 +28,11 @@ func (h *OSHost) FindTool(...string) (string, error) { return "", errSystem }
 // CheckExisting implements Host.
 func (h *OSHost) CheckExisting(Step) error { return errSystem }
 
-// ServiceExists implements Host.
-func (h *OSHost) ServiceExists(string) (bool, error) { return false, errSystem }
+// ServiceConfig implements Host.
+func (h *OSHost) ServiceConfig(string) (*ServiceConfig, error) { return nil, errSystem }
+
+// UserInfo implements Host.
+func (h *OSHost) UserInfo(string) (UserInfo, error) { return UserInfo{}, errSystem }
 
 // Service implements Host.
 func (h *OSHost) Service(Step) error { return errSystem }

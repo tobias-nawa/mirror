@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"strings"
+	"time"
 )
 
 // Kind is what a step does.
@@ -54,8 +55,10 @@ type Step struct {
 	// Argv is the program and its arguments for Run. The program is an absolute path, and no element is passed
 	// to a shell.
 	Argv []string
-	// AllowExit are exit codes of Run that count as done, such as "not loaded" for a stop.
+	// AllowExit are exit codes of Run that count as done. AnyExit counts every exit code as done: a stop before a
+	// start, whose own failure the start reports.
 	AllowExit []int
+	AnyExit   bool
 	// Blob makes CreateKey write the key of encrypted blobs instead of the database key.
 	Blob bool
 	// Service describes the Windows service of CreateService.
@@ -70,7 +73,19 @@ type Step struct {
 type Service struct {
 	Name, Display, Description, Account string
 	// Args are the arguments after the program, such as serve and --config.
-	Args []string
+	Args     []string
+	Recovery Recovery
+}
+
+// Recovery is what the service manager does when the service fails: Restarts restarts, each Delay after the
+// failure; the count starts again after Reset without one.
+type Recovery struct {
+	Restarts     int
+	Delay, Reset time.Duration
+	// OnExitCode counts an end with an exit code other than 0 as a failure. Without it the service manager of
+	// Windows restarts a service only when its process ends without reporting the state stopped
+	// (https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_failure_actions_flag).
+	OnExitCode bool
 }
 
 // ACL is the owner and the access list of a file or a folder on Windows. The accounts are names that the host
@@ -175,11 +190,11 @@ func (s Step) String() string {
 func (s Step) rights() string {
 	if s.ACL != nil {
 		r := ", owner " + s.ACL.Owner + ", full control " + strings.Join(s.ACL.Full, ", ")
+		if s.ACL.Inherit {
+			r += " (also below)"
+		}
 		if len(s.ACL.Read) > 0 {
 			r += ", read " + strings.Join(s.ACL.Read, ", ")
-		}
-		if s.ACL.Inherit {
-			r += ", inherited below"
 		}
 		return r + ", nothing inherited from the parent"
 	}

@@ -60,9 +60,13 @@ func Uninstall(l Layout, h Host, purge bool, running string) (Plan, error) {
 	if b.err != nil {
 		return Plan{}, b.err
 	}
-	if purge && b.purges() {
-		b.questions = append(b.questions, "delete the database, its key, the config file, and the cache of "+
-			l.ConfigDir+" and "+l.Data+"; this cannot be undone")
+	if purge && b.purging {
+		what := "delete " + l.ConfigDir + " and " + l.Data + " with the database, its key, the config file, and " +
+			"the cache"
+		if l.Mode != LinuxUser {
+			what += ", and the accounts and groups of mirror"
+		}
+		b.questions = append(b.questions, what+"; this cannot be undone")
 	} else if !purge {
 		accounts := ", and the accounts"
 		if l.Mode == LinuxUser {
@@ -74,16 +78,6 @@ func Uninstall(l Layout, h Host, purge bool, running string) (Plan, error) {
 	return Plan{Mode: l.Mode, Title: "mirror uninstall", Steps: b.steps, Questions: b.questions, Notes: b.notes}, nil
 }
 
-// purges reports whether a step of the plan deletes a folder.
-func (b *builder) purges() bool {
-	for _, s := range b.steps {
-		if s.Kind == RemoveAll && s.Keep == "" {
-			return true
-		}
-	}
-	return false
-}
-
 // builder collects the steps of a plan. The first error stops it; later calls do nothing.
 type builder struct {
 	h         Host
@@ -92,6 +86,8 @@ type builder struct {
 	questions []string
 	notes     []string
 	err       error
+	// purging is set by a step that deletes data or an account: the removal asks first.
+	purging bool
 }
 
 func (b *builder) fail(err error) {
@@ -163,11 +159,13 @@ func (b *builder) file(s Step, keepChanged bool) {
 		b.fail(fmt.Errorf("%s exists and differs from the file this installer writes. Run mirror uninstall "+
 			"with the program that installed it, then install again", s.Path))
 	default:
+		b.checkExisting(s)
 		b.add(s, "exists with this content")
 	}
 }
 
-// key creates the database key unless it exists: a new key could not read the database of the old one.
+// key creates the database key unless it exists: a new key could not read the database of the old one. A key in
+// place must be whole and belong to the service account, which CheckExisting checks.
 func (b *builder) key(s Step) {
 	s.Kind = CreateKey
 	keep := ""
@@ -216,8 +214,16 @@ func (b *builder) removeAll(path string) {
 	keep := ""
 	if !b.exists(path) {
 		keep = "not there"
+	} else {
+		b.purging = true
 	}
 	b.add(Step{Kind: RemoveAll, Path: path}, keep)
+}
+
+// deleteAccount runs a program that deletes an account or a group, which the removal asks for first.
+func (b *builder) deleteAccount(note string, argv ...string) {
+	b.purging = true
+	b.run(note, argv...)
 }
 
 // tool finds a program of the system among absolute paths; the result goes into the argument lists.
