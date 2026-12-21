@@ -395,15 +395,16 @@ func TestServeFailsClosed(t *testing.T) {
 	}
 }
 
+// TestFillFailureDiskFull checks that a full disk while a file is filled is storage-full. blob.DiskFull reads ENOSPC
+// on Unix; Windows reports a full disk with its own error codes.
 func TestFillFailureDiskFull(t *testing.T) {
-	full := &fs.PathError{Op: "write", Err: syscall.ENOSPC}
-	if !blob.DiskFull(full) {
-		// Windows reports a full disk with its own codes, which blob reads (blob.DiskFull).
-		t.Skip("ENOSPC is not the error of a full disk on this system")
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports a full disk with its own error codes")
 	}
 	e := newEnv(t, "pypi", nil)
 	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter}
-	if got := r.fillFailure(context.Background(), full); got.fail == nil || got.fail.code != codeStorageFull {
+	if got := r.fillFailure(context.Background(), &fs.PathError{Op: "write", Err: syscall.ENOSPC}); got.fail == nil ||
+		got.fail.code != codeStorageFull {
 		t.Errorf("fillFailure = %+v", got.fail)
 	}
 }

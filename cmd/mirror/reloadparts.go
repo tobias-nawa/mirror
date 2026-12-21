@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 
 	"github.com/tobias-nawa/mirror/internal/auth"
@@ -27,6 +28,8 @@ type reload struct {
 	issuer  *certs.Server
 	logs    slog.Handler
 	commits []func()
+	// userUI and adminUI are the web UIs of next; nil where web_ui is off.
+	userUI, adminUI http.Handler
 	// contents are the contents of the files that next names; opened are the settings that next opens anew.
 	contents map[string]config.Content
 	opened   []config.Opened
@@ -62,8 +65,11 @@ func (n *node) prepareReload(ctx context.Context, next *config.Settings) (*reloa
 	if err := r.prepareCore(ctx, cur); err != nil {
 		return nil, err
 	}
+	var err error
+	if r.userUI, r.adminUI, err = n.webUIs(next); err != nil {
+		return nil, err
+	}
 	if !slices.Equal(cur.TLS.Names, next.TLS.Names) {
-		var err error
 		if r.issuer, err = n.ca.NewServer(next.TLS.Names); err != nil {
 			return nil, fmt.Errorf("tls.names: %w", err)
 		}
@@ -206,8 +212,8 @@ func (r *reload) commit(ctx context.Context) {
 		n.log.Error("the sessions of local accounts did not end; the next sweep ends them", "error", err)
 	}
 	n.certs = r.issuer
-	n.user.set(portHandler(r.next.User.API, n.userAPI))
-	n.admin.set(portHandler(r.next.Admin.API, n.adminAPI))
+	n.user.set(portHandler(r.next.User.API, n.userAPI, r.userUI))
+	n.admin.set(portHandler(r.next.Admin.API, n.adminAPI, r.adminUI))
 	servers := make([]*port, 0, len(r.pending))
 	for _, pp := range r.pending {
 		if err := pp.pending.Commit(); err != nil {

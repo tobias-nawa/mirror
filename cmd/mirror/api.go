@@ -10,19 +10,25 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/adminapi"
+	"github.com/tobias-nawa/mirror/internal/adminweb"
 	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
+	"github.com/tobias-nawa/mirror/internal/i18n"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/service/admin"
 	"github.com/tobias-nawa/mirror/internal/service/mirrors"
 	"github.com/tobias-nawa/mirror/internal/service/user"
 	"github.com/tobias-nawa/mirror/internal/userapi"
+	"github.com/tobias-nawa/mirror/internal/userweb"
+	"github.com/tobias-nawa/mirror/internal/web"
 )
 
 // openAPI builds the API part of the core and the handlers of the user port and the admin port.
@@ -41,8 +47,15 @@ func (n *node) openAPI(log *audit.Log) error {
 	n.api = api
 	s := n.settings()
 	n.userAPI, n.adminAPI = userAPI(api, n.log), adminAPI(api, n.log)
-	n.user = newSwapHandler(portHandler(s.User.API, n.userAPI))
-	n.admin = newSwapHandler(portHandler(s.Admin.API, n.adminAPI))
+	if err := n.openText(); err != nil {
+		return err
+	}
+	userUI, adminUI, err := n.webUIs(s)
+	if err != nil {
+		return err
+	}
+	n.user = newSwapHandler(portHandler(s.User.API, n.userAPI, userUI))
+	n.admin = newSwapHandler(portHandler(s.Admin.API, n.adminAPI, adminUI))
 	return nil
 }
 
@@ -61,20 +74,22 @@ func adminAPI(api *service.API, log *slog.Logger) http.Handler {
 }
 
 // portHandler is the handler of the user port or the admin port: /api/ goes to the API when the API of the port is
-// on, and every other path to the web UI. Without the API, /api/ answers 404 like every path of the web UI, which is
-// not built yet. State-changing cross-origin requests to the web UI are refused already, as it will need
-// (docs/concepts/05-roles-and-auth.md, "Sessions").
-//
-// TODO(#30): the routes of userweb and adminweb.
-func portHandler(apiOn bool, api http.Handler) http.Handler {
-	// The API has its own cross-origin check, which answers with problem details.
-	web := http.NewCrossOriginProtection().Handler(http.NotFoundHandler())
+// on, and every other path to the web UI when web_ui is on. A part that is off answers 404 for each of its paths. The
+// web UI runs behind the protection against requests from another origin of docs/concepts/05-roles-and-auth.md,
+// "Sessions"; with web_ui off, a state-changing cross-origin request is refused all the same. The security headers
+// of internal/web wrap the protection, so its refusal carries them too.
+func portHandler(apiOn bool, api, ui http.Handler) http.Handler {
+	page := http.NewCrossOriginProtection().Handler(http.NotFoundHandler())
+	if ui != nil {
+		page = web.Secure(service.Protect(ui, nil))
+	}
 	return withClientAddress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The API has its own cross-origin check, which answers with problem details.
 		if apiOn && strings.HasPrefix(r.URL.Path, "/api/") {
 			api.ServeHTTP(w, r)
 			return
 		}
-		web.ServeHTTP(w, r)
+		page.ServeHTTP(w, r)
 	}))
 }
 
@@ -306,4 +321,71 @@ func jsonWith(key string) func(*http.Response) error {
 		}
 		return nil
 	}
+}
+
+// openText reads the translated text of the web UIs from the binary. A file that the reader refuses stops the start
+// (decision 0028). A lookup error is a mistake in the code: it is logged, and the page shows the key.
+func (n *node) openText() error {
+	text, err := i18n.LoadEmbedded(func(err error) {
+		n.log.Error("a text of the web UI is missing", "error", err.Error())
+	})
+	if err != nil {
+		return err
+	}
+	n.text = text
+	return nil
+}
+
+// webUIs builds the web UI of the user port and of the admin port for s. A port with web_ui off gets nil, and then
+// no route of its web UI exists (decision 0002).
+func (n *node) webUIs(s *config.Settings) (userUI, adminUI http.Handler, err error) {
+	if s.User.WebUI {
+		sessions, err := n.sessions(auth.UserPort, s.User)
+		if err != nil {
+			return nil, nil, err
+		}
+		userUI, err = userweb.Handler(userweb.Options{Sessions: sessions, Text: n.text,
+			PlainHTTP: n.plainHTTP("user", s.User.Listener), IdleTimeout: s.Auth.IdleTimeout,
+			MaxSessionAge: s.Auth.MaxSessionAge, Logger: n.log})
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if s.Admin.WebUI {
+		sessions, err := n.sessions(auth.AdminPort, s.Admin)
+		if err != nil {
+			return nil, nil, err
+		}
+		adminUI, err = adminweb.Handler(adminweb.Options{Sessions: sessions, Text: n.text, Version: version,
+			UserWebURL: s.User.PublicURL, PlainHTTP: n.plainHTTP("admin", s.Admin.Listener),
+			IdleTimeout: s.Auth.IdleTimeout, MaxSessionAge: s.Auth.MaxSessionAge, Logger: n.log})
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return userUI, adminUI, nil
+}
+
+// sessions returns the login, the logout, and the session check of one port.
+func (n *node) sessions(p auth.Port, w config.WebListener) (*service.Web, error) {
+	return service.NewWeb(n.accounts, service.WebOptions{Port: p, PlainHTTP: w.TLS == config.TLSOff, API: n.api,
+		Logger: n.log})
+}
+
+// plainHTTP returns the danger line of the login page for a port in plain HTTP mode on an address that is not
+// loopback (docs/screens/login.md), or nil.
+func (n *node) plainHTTP(name string, l config.Listener) *web.PlainHTTP {
+	if l.TLS != config.TLSOff {
+		return nil
+	}
+	for _, a := range l.Addresses {
+		if !a.IsLoopback() {
+			p := &web.PlainHTTP{Key: name + ".tls"}
+			if n.path != "" {
+				p.File = filepath.Base(n.path)
+			}
+			return p
+		}
+	}
+	return nil
 }
