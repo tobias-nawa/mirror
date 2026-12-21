@@ -18,9 +18,10 @@ func grant(pkg, version string, expires time.Time) GrantRequest {
 }
 
 // TestGrant: a grant without a request is an own approval: refused while policy.approve_own_request is off, and
-// with it on marked as one and alerted.
+// with it on marked as one and alerted. Without an alert state its entry is the last one; TestOwnApprovalAlert
+// checks the stored alert.
 func TestGrant(t *testing.T) {
-	f := newFixture(t)
+	f := newPlainFixture(t)
 	ends := f.now.Add(time.Hour)
 	_, err := f.ops.Grant(f.ctx, f.alice, body(grant("a", "1.0.0", ends)))
 	f.want("off", code(err), service.ProblemOwnRequest)

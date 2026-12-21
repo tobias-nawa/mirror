@@ -18,6 +18,12 @@ SPDX-FileCopyrightText = "2018 Daniel Miessler"
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
+path = "internal/web/static/htmx.min.js"
+precedence = "override"
+SPDX-FileCopyrightText = "the htmx authors, https://github.com/bigskysoftware/htmx"
+SPDX-License-Identifier = "0BSD"
+
+[[annotations]]
 path = "internal/config/testdata/toml-test/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2018 TOML authors"

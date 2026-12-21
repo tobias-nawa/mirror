@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // The paths of the login page and of the logout of both web UIs (docs/screens/login.md).
@@ -223,18 +225,50 @@ func refuseToken(rw http.ResponseWriter, r *http.Request) bool {
 	if r.Header.Get("Authorization") == "" {
 		return false
 	}
-	plain(rw, http.StatusUnauthorized, "the web UI takes no API token; send it to the API under /api/v1")
+	plain(rw, http.StatusUnauthorized, msgWebToken)
 	return true
 }
 
-// toLogin sends the browser to the login page with 303 See Other, so the next request is a GET.
+// toLogin sends the browser to the login page with 303 See Other, so the next request is a GET. The path of a GET
+// or HEAD goes along as next, so that the browser comes back to it after the login (docs/screens/login.md).
 func toLogin(rw http.ResponseWriter, r *http.Request, ended string) {
-	target := LoginPath
+	q := url.Values{}
 	if ended != "" {
-		target += "?ended=" + ended
+		q.Set("ended", ended)
+	}
+	if p, ok := LocalPath(r.URL.Path); ok && p != "/" && p != LoginPath &&
+		(r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		q.Set("next", p)
+	}
+	target := LoginPath
+	if len(q) > 0 {
+		target += "?" + q.Encode()
 	}
 	rw.Header().Set("Cache-Control", "no-store")
 	http.Redirect(rw, r, target, http.StatusSeeOther)
+}
+
+// maxLocalPath bounds a path that a web UI sends the browser back to (docs/concepts/13-languages.md, "A user's
+// choice").
+const maxLocalPath = 512
+
+// LocalPath reports whether p is a path on the same host and port that a web UI may send the browser to after a
+// login or a change of the language: its first byte is "/", its second byte, if any, is neither "/" nor "\", it
+// has no "\", no byte below 0x20 and no 0x7F, and at most 512 bytes. A browser reads "//host" and "/\host" as
+// another host, so neither passes, and a path that passes can never name another origin.
+func LocalPath(p string) (string, bool) {
+	if p == "" || len(p) > maxLocalPath || p[0] != '/' {
+		return "", false
+	}
+	if len(p) > 1 && (p[1] == '/' || p[1] == '\\') {
+		return "", false
+	}
+	for i := 0; i < len(p); i++ {
+		if c := p[i]; c < 0x20 || c == 0x7F || c == '\\' {
+			return "", false
+		}
+	}
+	return p, true
 }
 
 // plain answers status with a fixed text. The text names nothing that came with the request.
@@ -251,4 +285,90 @@ func plain(rw http.ResponseWriter, status int, text string) {
 func retryAfter(rw http.ResponseWriter, d time.Duration) {
 	s := int64((d + time.Second - 1) / time.Second)
 	rw.Header().Set("Retry-After", strconv.FormatInt(max(s, 1), 10))
+}
+
+// LoginState is what the login page of a port shows besides the form (docs/screens/login.md).
+type LoginState struct {
+	// SetupDone is false while no user exists.
+	SetupDone bool
+	// LocalAccounts is auth.local_accounts in force.
+	LocalAccounts bool
+	// BreakGlass is set on the admin port when the break-glass admin exists; the user port never offers its form.
+	BreakGlass bool
+}
+
+// SetupDone reports whether a user exists; until then mirror is in setup mode. Once true it stays true without a
+// read of the database: a user is never removed while it is the last admin. An error means the database could not
+// be read.
+func (w *Web) SetupDone(ctx context.Context) (bool, error) {
+	if w.api.hasUsers.Load() {
+		return true, nil
+	}
+	users, err := w.api.st.Users(ctx)
+	if err != nil {
+		return false, fmt.Errorf("service: the login state: %w", err)
+	}
+	if len(users) == 0 {
+		return false, nil
+	}
+	w.api.hasUsers.Store(true)
+	return true, nil
+}
+
+// LoginState reads the login state of the port. It needs no session: the login page shows it to everyone, and it
+// names no account but the break-glass admin, whose name is fixed. An error means the database could not be read.
+func (w *Web) LoginState(ctx context.Context) (LoginState, error) {
+	st := LoginState{LocalAccounts: w.api.settings.Load().Auth.LocalAccounts}
+	done, err := w.SetupDone(ctx)
+	if err != nil || !done {
+		return st, err
+	}
+	st.SetupDone = true
+	if w.port != auth.AdminPort {
+		return st, nil
+	}
+	u, err := w.api.st.UserByName(ctx, auth.BreakGlassName)
+	switch {
+	case err == nil:
+		st.BreakGlass = u.Kind == store.UserBreakGlass
+	case !errors.Is(err, store.ErrNotFound):
+		return LoginState{}, fmt.Errorf("service: the login state: %w", err)
+	}
+	return st, nil
+}
+
+// Viewer is the person of a web UI session, as the header of a page shows it. Language is the choice of the user
+// record: a language tag, or "" for browser.
+type Viewer struct {
+	Name, Role, Language string
+}
+
+// SessionViewer returns the person that RequireSession checked for the request of ctx.
+func SessionViewer(ctx context.Context) (Viewer, bool) {
+	a, ok := SessionActor(ctx)
+	if !ok {
+		return Viewer{}, false
+	}
+	p, ok := a.Person()
+	if !ok {
+		return Viewer{}, false
+	}
+	return Viewer{Name: p.Name, Role: string(p.Role), Language: p.Language}, true
+}
+
+// LanguageBrowser is the language choice that lets the header Accept-Language decide.
+const LanguageBrowser = auth.LanguageBrowser
+
+// SetLanguage stores the language choice of the person of the session of ctx, with the audit log entry
+// user.language (decision 0067). The caller checks the choice against the languages of the UI first.
+func (w *Web) SetLanguage(ctx context.Context, choice string) error {
+	a, ok := SessionActor(ctx)
+	if !ok {
+		return fmt.Errorf("service: %w: no session", auth.ErrUnauthenticated)
+	}
+	if err := w.m.SetLanguage(ctx, a, choice); err != nil {
+		w.log.Error("the language choice was not stored", "port", string(w.port), "cause", authFailure(err))
+		return err
+	}
+	return nil
 }

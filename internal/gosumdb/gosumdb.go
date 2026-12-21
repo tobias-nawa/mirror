@@ -96,6 +96,9 @@ type Options struct {
 	// Keys replace the pinned Keys. Only tests set them: their database signs with keys of their own.
 	Keys   []string
 	Logger *slog.Logger
+	// Alert keeps the alerts of the database: raised is true for a raise and false for a clear of the alert kind.
+	// The caller writes their log lines. Nil means each alert is a log line of this package.
+	Alert func(kind string, raised bool)
 }
 
 // DB reads the checksum database. It is safe for concurrent use.
@@ -110,6 +113,7 @@ type DB struct {
 	verifiers note.Verifiers
 	cosigners []note.Verifiers
 	logger    *slog.Logger
+	alert     func(kind string, raised bool)
 	now       func() time.Time
 	reach     reach
 	// misbehaved is set by the first ErrMisbehavior and stays set until mirror restarts.
@@ -122,7 +126,7 @@ func New(opts Options) (*DB, error) {
 		return nil, errors.New("gosumdb: the database and the HTTP client are required")
 	}
 	d := &DB{state: opts.State, client: opts.Client, url: strings.TrimSuffix(opts.URL, "/"), keys: opts.Keys,
-		logger: opts.Logger, now: time.Now}
+		logger: opts.Logger, alert: opts.Alert, now: time.Now}
 	if d.url == "" {
 		d.url = DefaultURL
 	}
@@ -212,9 +216,11 @@ func (d *DB) failed(ctx context.Context, o *ops) error {
 	switch {
 	case o.misbehavior.Load():
 		if !d.misbehaved.Swap(true) {
-			d.logger.Error("alert: the Go checksum database signed a tree head that conflicts with the one mirror "+
-				"stored, or a record for another module version; mirror uses no record of it until it restarts",
-				"alert", AlertMisbehavior)
+			d.raise(AlertMisbehavior, true, func() {
+				d.logger.Error("alert: the Go checksum database signed a tree head that conflicts with the one "+
+					"mirror stored, or a record for another module version; mirror uses no record of it until it "+
+					"restarts", "alert", AlertMisbehavior)
+			})
 		}
 		return noRecord(ErrMisbehavior)
 	case ctx.Err() != nil:
@@ -228,6 +234,15 @@ func (d *DB) failed(ctx context.Context, o *ops) error {
 	d.logger.Warn("the Go checksum database sent an answer that fails a signature check or a proof, or its " +
 		"state in the database cannot be read or written; the module version is blocked")
 	return noRecord(ErrUnverifiable)
+}
+
+// raise hands a raise or clear of kind to Options.Alert, or writes its log line with line without one.
+func (d *DB) raise(kind string, raised bool, line func()) {
+	if d.alert != nil {
+		d.alert(kind, raised)
+		return
+	}
+	line()
 }
 
 func noRecord(why error) error {

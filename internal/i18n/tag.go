@@ -17,6 +17,18 @@ const (
 
 var tagNames = [numTags]string{English: "en", German: "de"}
 
+// ownNames are the names of the languages in themselves, for the language menu: a reader who cannot read the
+// current language still finds their own (docs/concepts/13-languages.md, "A user's choice").
+var ownNames = [numTags]string{English: "English", German: "Deutsch"}
+
+// Name returns the name of the language in that language. A value outside the known languages names English.
+func (t Tag) Name() string {
+	if t >= numTags {
+		return ownNames[English]
+	}
+	return ownNames[t]
+}
+
 // String returns the BCP 47 tag of the language: "en" or "de". A value outside the known languages prints as "en",
 // because every lookup falls back to English for it.
 func (t Tag) String() string {
