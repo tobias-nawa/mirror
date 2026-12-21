@@ -21,27 +21,60 @@ func (l *loader) startWarnings() {
 				"network in clear text.")
 		}
 	}
-	public := slices.ContainsFunc(l.s.Repository.Addresses, func(a netip.Addr) bool {
-		return !a.IsLoopback()
-	})
 	for _, name := range sortedKeys(l.s.Mirrors) {
-		m := l.s.Mirrors[name]
-		p := "mirrors." + name + "."
-		if m.UpstreamPlainHTTP {
-			l.warn(l.s.origin[p+"upstream_plain_http"], "the mirror "+name+" reaches its upstream over plain HTTP. "+
-				"Someone in that network can change the metadata that carries the hashes.")
-		}
-		if m.PullWithoutToken && public {
-			l.warn(l.s.origin[p+"pull_without_token"], "the mirror "+name+" serves pulls without a token on an "+
-				"address that is not loopback. The audit log names the address and no person or machine.")
+		for _, w := range l.s.mirrorWarnings(name) {
+			l.warn(l.s.origin["mirrors."+name+"."+w.key], w.msg)
 		}
 	}
 }
 
-// Warnings returns what `mirror config check` and the start report without stopping: a port in plain HTTP, an upstream over plain HTTP, pulls without a token on the network,
-// and, at the time now, an exemption or a release that expired and a dry run whose end has passed. They are sorted
-// by line.
+// mirrorWarning is a warning of one key of a mirror.
+type mirrorWarning struct{ key, msg string }
+
+// mirrorWarnings returns the warnings of the mirror name that open a strict default: an upstream over plain HTTP,
+// and pulls without a token on an address of the repository port that is not loopback.
+func (s *Settings) mirrorWarnings(name string) []mirrorWarning {
+	m := s.Mirrors[name]
+	public := slices.ContainsFunc(s.Repository.Addresses, func(a netip.Addr) bool {
+		return !a.IsLoopback()
+	})
+	var out []mirrorWarning
+	if m.UpstreamPlainHTTP {
+		out = append(out, mirrorWarning{"upstream_plain_http", "the mirror " + name + " reaches its upstream over " +
+			"plain HTTP. Someone in that network can change the metadata that carries the hashes."})
+	}
+	if m.PullWithoutToken && public {
+		out = append(out, mirrorWarning{"pull_without_token", "the mirror " + name + " serves pulls without a token " +
+			"on an address that is not loopback. The audit log names the address and no person or machine."})
+	}
+	return out
+}
+
+// DatabaseWarnings returns the warnings of the mirrors that the admin API added, which the start and each reload
+// report as they report those of the file (docs/concepts/03-security-defaults.md). Such a finding has no line.
+func (s *Settings) DatabaseWarnings() ErrorList {
+	var out ErrorList
+	for _, name := range sortedKeys(s.Mirrors) {
+		if !s.Mirrors[name].Database {
+			continue
+		}
+		for _, w := range s.mirrorWarnings(name) {
+			out = append(out, &Error{File: "database", Msg: "warning: " + w.msg})
+		}
+	}
+	return out
+}
+
+// Warnings returns what a reload reports without stopping: FileWarnings, then DatabaseWarnings. Each warning is in
+// one of the two, never in both, so the start logs the first before it reads the database and the second after.
 func (s *Settings) Warnings(now time.Time) ErrorList {
+	return append(s.FileWarnings(now), s.DatabaseWarnings()...)
+}
+
+// FileWarnings returns what `mirror config check` and the start report for the config file without stopping: a port
+// in plain HTTP, an upstream over plain HTTP, pulls without a token on the network, and, at the time now, an
+// exemption or a release that expired and a dry run whose end has passed. They are sorted by line.
+func (s *Settings) FileWarnings(now time.Time) ErrorList {
 	out := slices.Clone(s.warnings)
 	for _, list := range []struct {
 		name    string
