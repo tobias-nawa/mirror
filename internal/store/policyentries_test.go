@@ -234,6 +234,18 @@ func TestEntryChanges(t *testing.T) {
 	}
 }
 
+// TestEntryChangesOfAClosedDatabase: a failed read of the count keeps the count the store holds.
+func TestEntryChangesOfAClosedDatabase(t *testing.T) {
+	s := newStore(t)
+	s.noteEntryChanges(3)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.loadEntryChanges(context.Background()); err == nil || s.EntryChanges() != 3 {
+		t.Errorf("a read of a closed database: %v, count %d", err, s.EntryChanges())
+	}
+}
+
 // TestPolicyEntryCap: a list holds at most MaxEntriesPerScope entries on one scope; another scope still takes one.
 func TestPolicyEntryCap(t *testing.T) {
 	s := newStore(t)

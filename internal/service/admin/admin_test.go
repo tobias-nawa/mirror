@@ -4,8 +4,11 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"testing"
+
+	"github.com/tobias-nawa/mirror/internal/service"
 )
 
 // The operations of Ops reach the API of internal/service, whose tests cover them; the contract test in internal/
@@ -25,5 +28,31 @@ func TestHelpers(t *testing.T) {
 	}
 	if AdminPort == "" || CallTimeout <= 0 {
 		t.Error("the constants are not set")
+	}
+}
+
+// TestOpsCheckTheCaller: every operation of Ops reaches the API, which refuses a caller that it did not check before
+// it reads anything.
+func TestOpsCheckTheCaller(t *testing.T) {
+	o, ctx, who := New(&service.API{}), context.Background(), Caller{}
+	body := func(*EntryRequest) error { return nil }
+	for name, call := range map[string]func() error{
+		"Status":            func() error { _, err := o.Status(ctx, who); return err },
+		"ListUsers":         func() error { _, err := o.ListUsers(ctx, who, Query{}); return err },
+		"GetUser":           func() error { _, err := o.GetUser(ctx, who, "u"); return err },
+		"ListTokens":        func() error { _, err := o.ListTokens(ctx, who, Query{}); return err },
+		"GetToken":          func() error { _, err := o.GetToken(ctx, who, "t"); return err },
+		"ListAudit":         func() error { _, err := o.ListAudit(ctx, who, Query{}); return err },
+		"AuditEntry":        func() error { _, err := o.AuditEntry(ctx, who, "n", "1"); return err },
+		"VerifyAudit":       func() error { _, err := o.VerifyAudit(ctx, who, nil); return err },
+		"AuditVerification": func() error { _, err := o.AuditVerification(ctx, who, "j"); return err },
+		"ListEntries":       func() error { _, err := o.ListEntries(ctx, who, DenyList, Query{}); return err },
+		"GetEntry":          func() error { _, err := o.GetEntry(ctx, who, AllowList, "1"); return err },
+		"CreateEntry":       func() error { _, err := o.CreateEntry(ctx, who, DenyList, body); return err },
+		"DeleteEntry":       func() error { return o.DeleteEntry(ctx, who, DenyList, "1", nil) },
+	} {
+		if p := AsProblem(call()); p.Code != service.ProblemForbidden {
+			t.Errorf("%s: %+v", name, p)
+		}
 	}
 }
