@@ -20,7 +20,7 @@ import (
 )
 
 func TestUpstreamClient(t *testing.T) {
-	ca, err := certs.LoadOrCreate(filepath.Join(t.TempDir(), "ca"), certs.Options{})
+	ca, err := certs.LoadOrCreate(filepath.Join(t.TempDir(), "ca"), []string{"localhost"}, certs.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestPortConfig(t *testing.T) {
 func TestOperatorCertificate(t *testing.T) {
 	newCA := func() string {
 		dir := filepath.Join(t.TempDir(), "ca")
-		if _, err := certs.LoadOrCreate(dir, certs.Options{}); err != nil {
+		if _, err := certs.LoadOrCreate(dir, []string{"localhost", "127.0.0.1", "::1"}, certs.Options{}); err != nil {
 			t.Fatal(err)
 		}
 		return dir

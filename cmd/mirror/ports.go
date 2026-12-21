@@ -23,7 +23,7 @@ import (
 // tls.names. The start shows the path and the fingerprint of the CA certificate, so the first connection can be
 // checked (docs/concepts/07-configuration.md, "The CA of mirror").
 func (n *node) openCA() error {
-	ca, err := certs.LoadOrCreate(n.paths.caDir, certs.Options{})
+	ca, err := certs.LoadOrCreate(n.paths.caDir, n.settings().TLS.Names, certs.Options{})
 	if err != nil {
 		return err
 	}

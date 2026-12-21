@@ -86,7 +86,8 @@ func parseKey(data []byte) (*ecdsa.PrivateKey, error) {
 	return key, nil
 }
 
-// checkCA checks that cert is a self-signed CA certificate for key that is valid at now.
+// checkCA checks that cert is a self-signed CA certificate for key that is valid at now and limits the names it
+// may sign for.
 func checkCA(cert *x509.Certificate, key *ecdsa.PrivateKey, now time.Time) error {
 	if !cert.BasicConstraintsValid || !cert.IsCA || cert.KeyUsage&x509.KeyUsageCertSign == 0 {
 		return fmt.Errorf("certs: %s: not a CA certificate that may sign certificates; "+
@@ -99,6 +100,9 @@ func checkCA(cert *x509.Certificate, key *ecdsa.PrivateKey, now time.Time) error
 	}
 	if err := cert.CheckSignatureFrom(cert); err != nil {
 		return fmt.Errorf("certs: %s: not signed by its own key: %w; restore the file from a backup", certFileName, err)
+	}
+	if err := checkConstrained(cert); err != nil {
+		return err
 	}
 	if now.Before(cert.NotBefore) {
 		return fmt.Errorf("certs: %s: valid only from %s; check the clock of this host",

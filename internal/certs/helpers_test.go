@@ -35,12 +35,18 @@ func (c *fakeClock) add(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
-// newTestCA creates a CA in a new folder and returns the CA, the folder, and the clock.
+// newTestCA creates a CA for defaultNames in a new folder and returns the CA, the folder, and the clock.
 func newTestCA(t *testing.T) (*CA, string, *fakeClock) {
+	t.Helper()
+	return newTestCAFor(t, defaultNames)
+}
+
+// newTestCAFor creates a CA that may sign for names.
+func newTestCAFor(t *testing.T, names []string) (*CA, string, *fakeClock) {
 	t.Helper()
 	clock := newClock()
 	dir := filepath.Join(t.TempDir(), "ca")
-	ca, err := LoadOrCreate(dir, Options{Now: clock.now})
+	ca, err := LoadOrCreate(dir, names, Options{Now: clock.now})
 	if err != nil {
 		t.Fatalf("LoadOrCreate: %v", err)
 	}

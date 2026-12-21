@@ -14,7 +14,7 @@ import (
 // accepts must be a key that belongs to its certificate.
 func FuzzParseCA(f *testing.F) {
 	dir := filepath.Join(f.TempDir(), "ca")
-	if _, err := LoadOrCreate(dir, Options{Now: newClock().now}); err != nil {
+	if _, err := LoadOrCreate(dir, defaultNames, Options{Now: newClock().now}); err != nil {
 		f.Fatal(err)
 	}
 	certPEM, err := os.ReadFile(filepath.Join(dir, certFileName))

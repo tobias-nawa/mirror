@@ -149,7 +149,7 @@ func TestConfigReloadFileContents(t *testing.T) {
 func installPair(t *testing.T, crt, key string) [sha256.Size]byte {
 	t.Helper()
 	ca := filepath.Join(t.TempDir(), "ca")
-	if _, err := certs.LoadOrCreate(ca, certs.Options{}); err != nil {
+	if _, err := certs.LoadOrCreate(ca, []string{"localhost", "127.0.0.1", "::1"}, certs.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	var sum [sha256.Size]byte

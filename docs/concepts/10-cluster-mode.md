@@ -134,6 +134,10 @@ when no standby has caught up, or when the node answered within the last electio
   the names; `mirror cluster names <node> <name>...` on the host, or an admin in the admin web UI, changes them. The
   leader never signs another name. A `tls.names` in the file of a member that differs from its agreed names raises
   `config-differs`.
+- The CA certificate may sign only for the `tls.names` of the first node at its first start and the names below them
+  ([decision 0072](../decisions/0072-ca-limited-to-the-names-it-serves.md)). The operator lists `cluster.name` there
+  and names the nodes below it. The leader refuses to agree a name outside these constraints, at a join and with
+  `mirror cluster names`.
 - A port with the operator's certificate (`<port>.tls = "certificate"`) needs `cluster.name` in it;
   `mirror cluster status` checks that.
 - The CA key lives on the voting nodes, and on every full node while fewer than three nodes vote. The leader always
@@ -146,8 +150,9 @@ when no standby has caught up, or when the node answered within the last electio
   only in memory, so the node asks again at every start and before each renewal (`internal/certs`: 30 days, renewed
   after two thirds). The leader signs only for a member, only agreed names, and writes every certificate it signs to
   the audit log.
-- `mirror cluster rotate-ca` creates a new CA key and CA certificate on the leader and hands the key to the nodes that
-  hold one. `mirror config ca` then shows both CA certificates, and the operator gives clients the new one.
+- `mirror cluster rotate-ca [<name>...]` creates a new CA key and CA certificate on the leader and hands the key to
+  the nodes that hold one. The new CA may sign for `cluster.name`, the agreed names of every node, and the names given
+  to the command, so a name outside the old constraints is agreed after `--finish`. `mirror config ca` then shows both CA certificates, and the operator gives clients the new one.
   `mirror cluster rotate-ca --finish` makes every node use server certificates from the new CA, ends the trust of the
   nodes in the old CA, and deletes the old key on every node. The removal of a node that held the CA key, and a
   recovery, raise `ca-rotation-needed` until the rotation is finished.
@@ -628,8 +633,8 @@ action of the terminal UI is also a command ([decision 0035](../decisions/0035-t
 | `mirror cluster add [--serve-only] [--output <file>]` | Writes a join code, once, to a new file with mode 0600 or to stdout. | the cluster port is closed, the file exists, or the node has no fresh confirmation |
 | `mirror cluster join <address> --code-file <file>` | Joins the cluster at the address: prints the fingerprint of its node key and waits for the approval. | the node holds agreed state of its own, the file can be read by others, or the code is used or expired |
 | `mirror cluster approve <fingerprint>` | Approves the waiting join whose node key has the typed fingerprint, read off the new machine, and shows the names the node asked for. Takes only the whole fingerprint. | no join waits with that fingerprint, or it waits longer than 15 minutes |
-| `mirror cluster names <node> <name>...` | Sets the agreed names of a node, for its server certificate. | a name is not a host name or an IP address |
-| `mirror cluster rotate-ca [--finish]` | Creates a new CA; `--finish` moves every node to it, ends the nodes' trust in the old CA, and deletes the old key, after the operator types `clients updated`. | `--finish` before the new CA exists |
+| `mirror cluster names <node> <name>...` | Sets the agreed names of a node, for its server certificate. | a name is not a host name or an IP address, or the CA may not sign for it |
+| `mirror cluster rotate-ca [--finish] [<name>...]` | Creates a new CA for `cluster.name`, the agreed names, and the names given; `--finish` moves every node to it, ends the nodes' trust in the old CA, and deletes the old key, after the operator types `clients updated`. | `--finish` before the new CA exists |
 | `mirror cluster replace <node>` | Gives the vote of a failed voting node to a standby, after a typed confirmation. | see [replacing a failed voting node](#replacing-a-failed-voting-node) |
 | `mirror cluster remove <node>` | Removes a node for good, after a typed confirmation. | the voting nodes left and reachable would be no majority |
 | `mirror cluster finish-upgrade` | Raises the cluster version, after confirmation. | a node runs a release that cannot run with the new version |

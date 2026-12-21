@@ -41,7 +41,8 @@ type issued struct {
 }
 
 // NewServer checks names and issues the first server certificate for them. A name is a host name or an IP
-// address; an empty list, an empty name, a wildcard, a duplicate, and anything else are errors.
+// address; an empty list, an empty name, a wildcard, a duplicate, a name outside the name constraints of the CA,
+// and anything else are errors.
 func (c *CA) NewServer(names []string) (*Server, error) {
 	s := &Server{ca: c}
 	if err := s.SetNames(names); err != nil {
@@ -110,6 +111,9 @@ func (c *CA) issue(names nameSet) (*issued, error) {
 			"move ca.crt and ca.key away, restart mirror to create a new CA, and give every client the new ca.crt",
 			c.cert.NotAfter.UTC().Format(time.RFC3339))
 	}
+	if err := c.checkPermits(names); err != nil {
+		return nil, err
+	}
 	// P-256 for the reason given in create.
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -143,11 +147,28 @@ func (c *CA) issue(names nameSet) (*issued, error) {
 	if err != nil {
 		return nil, fmt.Errorf("certs: read the new server certificate: %w", err)
 	}
+	// crypto/x509 checks the chain and the name constraints by its own rules, so a mistake in checkPermits stops
+	// the certificate here and never reaches a client.
+	if err := c.verify(leaf, now); err != nil {
+		return nil, err
+	}
 	return &issued{
 		cert:    &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf},
 		names:   names,
 		renewAt: now.Add(notAfter.Sub(now) * 2 / 3),
 	}, nil
+}
+
+func (c *CA) verify(leaf *x509.Certificate, now time.Time) error {
+	roots := x509.NewCertPool()
+	roots.AddCert(c.cert)
+	_, err := leaf.Verify(x509.VerifyOptions{
+		Roots: roots, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	})
+	if err != nil {
+		return fmt.Errorf("certs: the new server certificate does not verify against the CA: %w", err)
+	}
+	return nil
 }
 
 func maxTime(a, b time.Time) time.Time {

@@ -166,6 +166,7 @@ the audit log. Tokens, passwords, and session cookies then cross the network in 
 | What do clients get | one file, the CA certificate. `mirror config ca` prints its path and fingerprint. The CA key never leaves the host, except to a voting node of the same cluster ([decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md)). |
 | What does the start print | at every start the path and the SHA-256 fingerprint of the CA certificate, so the first connection can be checked; at the first start also that the CA was created |
 | Which names does the server certificate carry | those of `tls.names`; in a cluster, `cluster.name` and the names agreed for the node ([decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md)). A client that uses another name gets a certificate error. |
+| Which names may the CA sign for | those of `tls.names` at the first start, and the names below each host name; the CA certificate carries them as name constraints ([decision 0072](../decisions/0072-ca-limited-to-the-names-it-serves.md)). A start or a reload with a name outside them fails and names it. For such a name, move `ca.crt` and `ca.key` away and restart: mirror creates a CA for the new `tls.names`, and every client needs the new CA certificate. |
 | Which address do clients use | `repository.public_url`, which the client setup page shows. Without it, the first name of `tls.names` with `repository.port`. |
 | How is the server certificate renewed | mirror issues it from the CA and renews it by itself. Clients keep the same CA certificate. |
 
@@ -346,14 +347,11 @@ operating system user of the caller where the system reports it.
 
 The file format ([decision 0020](../decisions/0020-config-file-format.md)), the port numbers
 ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)), the settings that open a strict default
-([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), and the way a command reaches the running
-mirror ([decision 0034](../decisions/0034-local-socket-for-commands.md)) are decided and written as rules above and in
-the reference. The commands for work that is no setting are in
-[operation on the host](11-host-operation.md#the-command-list). One point is open:
-
-| Decision | Options | Trade-off | Recommendation |
-|---|---|---|---|
-| Name constraints on the CA certificate | none, or limit the CA to the names of `tls.names` | without them a stolen CA key signs a certificate for any name that a client of this mirror then trusts; whether the package clients and browsers enforce them is not tested | issue #101 decides, after a test with the real clients |
+([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), the way a command reaches the running
+mirror ([decision 0034](../decisions/0034-local-socket-for-commands.md)), and the names the CA may sign for
+([decision 0072](../decisions/0072-ca-limited-to-the-names-it-serves.md)) are decided and written as rules above and
+in the reference. The commands for work that is no setting are in
+[operation on the host](11-host-operation.md#the-command-list). No point is open.
 
 ## Web UI actions and their equivalents
 

@@ -51,7 +51,8 @@ func TestFirstStart(t *testing.T) {
 		{"is a CA", cert.IsCA && cert.BasicConstraintsValid},
 		{"signs no other CA", cert.MaxPathLen == 0 && cert.MaxPathLenZero},
 		{"only signs certificates", cert.KeyUsage == x509.KeyUsageCertSign},
-		{"has no name constraints", len(cert.PermittedDNSDomains) == 0 && len(cert.PermittedIPRanges) == 0},
+		// TestConstraintsOfANewCA checks the constraints themselves.
+		{"limited to its names", checkConstrained(cert) == nil},
 		{"ECDSA P-256", cert.PublicKeyAlgorithm == x509.ECDSA && ca.key.Curve == elliptic.P256()},
 		{"valid for 10 years", cert.NotAfter.Equal(start.AddDate(10, 0, 0).Truncate(time.Second))},
 		{"backdated one hour", cert.NotBefore.Equal(start.Add(-time.Hour))},
@@ -73,7 +74,8 @@ func TestFirstStart(t *testing.T) {
 func TestSecondStartLoadsTheSameCA(t *testing.T) {
 	first, dir, clock := newTestCA(t)
 	clock.add(365 * 24 * time.Hour)
-	for name, load := range map[string]func(string, Options) (*CA, error){"LoadOrCreate": LoadOrCreate, "Load": Load} {
+	loadOrCreate := func(dir string, opts Options) (*CA, error) { return LoadOrCreate(dir, defaultNames, opts) }
+	for name, load := range map[string]func(string, Options) (*CA, error){"LoadOrCreate": loadOrCreate, "Load": Load} {
 		second, err := load(dir, Options{Now: clock.now})
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -105,7 +107,7 @@ func TestLoadWithoutCA(t *testing.T) {
 
 func TestDefaultClock(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ca")
-	ca, err := LoadOrCreate(dir, Options{})
+	ca, err := LoadOrCreate(dir, defaultNames, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +215,7 @@ func TestLoadFailures(t *testing.T) {
 			e := env{ca: ca, certPath: filepath.Join(dir, certFileName), keyPath: filepath.Join(dir, keyFileName), clock: clock}
 			c.setup(t, e)
 			before := snapshot(t, dir)
-			_, err := LoadOrCreate(dir, Options{Now: clock.now})
+			_, err := LoadOrCreate(dir, defaultNames, Options{Now: clock.now})
 			wantErr(t, err, c.want)
 			if after := snapshot(t, dir); after != before {
 				t.Errorf("a failed start changed the CA folder:\nbefore %s\nafter  %s", before, after)
@@ -227,9 +229,9 @@ func TestFolderIsAFile(t *testing.T) {
 	write(t, path, nil)
 	_, err := Load(path, Options{})
 	wantErr(t, err, "the CA folder is not a folder")
-	_, err = LoadOrCreate(path, Options{})
+	_, err = LoadOrCreate(path, defaultNames, Options{})
 	wantErr(t, err, "certs: CA folder: ")
-	_, err = LoadOrCreate(filepath.Join(path, "ca"), Options{})
+	_, err = LoadOrCreate(filepath.Join(path, "ca"), defaultNames, Options{})
 	wantErr(t, err, "certs: CA folder: ")
 }
 
@@ -280,7 +282,7 @@ func TestCreateNeverReplacesACA(t *testing.T) {
 	running, dir, clock := newTestCA(t)
 	before := snapshot(t, dir)
 	// A start that saw the empty folder before the CA existed goes on to create one.
-	wantErr(t, create(dir, clock.now()), "ca.key exists already")
+	wantErr(t, create(dir, nameSet{dns: []string{"localhost"}}, clock.now()), "ca.key exists already")
 	if after := snapshot(t, dir); after != before {
 		t.Errorf("create changed the CA folder:\nbefore %s\nafter  %s", before, after)
 	}
@@ -299,7 +301,7 @@ func TestConcurrentFirstStarts(t *testing.T) {
 		var wg sync.WaitGroup
 		for i := range fingerprints {
 			wg.Go(func() {
-				ca, err := LoadOrCreate(dir, Options{})
+				ca, err := LoadOrCreate(dir, defaultNames, Options{})
 				errs[i] = err
 				if err == nil {
 					fingerprints[i] = ca.Fingerprint()

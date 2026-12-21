@@ -21,9 +21,16 @@ import (
 
 var defaultNames = []string{"localhost", "127.0.0.1", "::1"}
 
+// newTestServer creates a CA that may sign for names and a server certificate for them.
 func newTestServer(t *testing.T, names []string) (*CA, *Server, *fakeClock) {
 	t.Helper()
-	ca, _, clock := newTestCA(t)
+	return newTestServerUnder(t, names, names)
+}
+
+// newTestServerUnder creates a CA that may sign for caNames and a server certificate for names.
+func newTestServerUnder(t *testing.T, caNames, names []string) (*CA, *Server, *fakeClock) {
+	t.Helper()
+	ca, _, clock := newTestCAFor(t, caNames)
 	srv, err := ca.NewServer(names)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -129,7 +136,8 @@ func TestRenewalEndsWithTheCA(t *testing.T) {
 }
 
 func TestSetNames(t *testing.T) {
-	ca, srv, clock := newTestServer(t, defaultNames)
+	ca, srv, clock := newTestServerUnder(t, append(slices.Clone(defaultNames), "mirror.example", "192.0.2.10"),
+		defaultNames)
 	old := current(t, srv)
 	if err := srv.SetNames([]string{"mirror.example", "192.0.2.10"}); err != nil {
 		t.Fatal(err)
@@ -157,7 +165,7 @@ func TestNewServerRefusesBadNames(t *testing.T) {
 }
 
 func TestConcurrentGetCertificate(t *testing.T) {
-	ca, srv, clock := newTestServer(t, defaultNames)
+	ca, srv, clock := newTestServerUnder(t, append(slices.Clone(defaultNames), "example"), defaultNames)
 	var wg sync.WaitGroup
 	errs := make(chan error, 64)
 	for range 16 {
@@ -246,7 +254,7 @@ func handshake(srv *Server, cfg *tls.Config) error {
 }
 
 func TestTLSHandshake(t *testing.T) {
-	ca, srv, clock := newTestServer(t, defaultNames)
+	ca, srv, clock := newTestServerUnder(t, append(slices.Clone(defaultNames), "mirror.example"), defaultNames)
 	cases := []struct {
 		name       string
 		serverName string
@@ -329,7 +337,7 @@ func TestRenewalWithMonotonicClock(t *testing.T) {
 		defer mu.Unlock()
 		return base.Add(offset)
 	}
-	ca, err := LoadOrCreate(filepath.Join(t.TempDir(), "ca"), Options{Now: now})
+	ca, err := LoadOrCreate(filepath.Join(t.TempDir(), "ca"), defaultNames, Options{Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}

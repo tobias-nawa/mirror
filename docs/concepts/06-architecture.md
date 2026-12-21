@@ -37,7 +37,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `service/user` | the user operations: see mirrors, packages, versions, and decisions with their reasons; the client setup; one's own tokens, password, and sessions; ask for an exemption | change policy, mirrors, users, login settings, or the tokens of another user |
 | `service/exemptions` | the operations on exemptions and the requests for them, for `service/user` and `service/admin`: ask, withdraw, approve, reject, grant, shorten, revoke, and the lists. They run in the frame of `service`: its check of the caller, its change with the audit log entry in one transaction, and its problems | approve a request of the caller while `policy.approve_own_request` is off; write an exemption of the config file |
 | `service/admin` | the admin operations: every change of policy, mirrors, users, login settings, or the tokens of other users; approving an exemption; detailed health and the status with the active alerts ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | run a change outside the steps of the core |
-| `certs` | the CA of mirror: the CA key, the CA certificate, and the server certificate it issues and renews, with the names the operator sets in `tls.names` ([decision 0019](../decisions/0019-tls-on-by-default.md)) | open a connection, hand the CA key to a caller |
+| `certs` | the CA of mirror: the CA key, the CA certificate, and the server certificate it issues and renews, with the names the operator sets in `tls.names` ([decision 0019](../decisions/0019-tls-on-by-default.md)); the CA certificate may sign only for the names of `tls.names` at its creation ([decision 0072](../decisions/0072-ca-limited-to-the-names-it-serves.md)) | open a connection, hand the CA key to a caller |
 | `metrics` | the numbers mirror counts, their output in the OpenMetrics text format, the one route of the metrics port, and the interface with the one function through which that route has a token checked ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | use a label value outside the sets the code fixes, such as a package, a user, a token, a client address, or a mirror name ([decision 0053](../decisions/0053-metric-labels-from-fixed-sets.md)); import a package of mirror |
 | `server` | one HTTP server per port, the metrics port included: listener, address, the TLS mode of the port (`<port>.tls`), the client address from a trusted reverse proxy (`<port>.trusted_proxies`), limits and timeouts, the bare routes `/livez` and `/readyz`. The local socket: its listener, the check of the rights on its folder, and the operating system user of the caller ([decision 0034](../decisions/0034-local-socket-for-commands.md)). | know a route other than the two bare routes, read the CA key, open a connection |
 | `repoapi` | the routes of the repository port, and the interface with the one function through which it reaches the core | change a setting, import any package but `ecosystem` |
@@ -461,9 +461,8 @@ can print a secret by mistake.
 ## Open decisions
 
 The package request runs in `service`, and the audit log is a table in the database
-([decision 0027](../decisions/0027-audit-log-in-the-database.md)). Two points stay open:
+([decision 0027](../decisions/0027-audit-log-in-the-database.md)). One point stays open:
 
 | Decision | Options | Decided by |
 |---|---|---|
-| Name constraints on the CA certificate | (a) limit the CA to the names of this mirror; (b) no limit | issue #101, after a test with the real clients: a client that rejects the constraint cannot connect |
 | Decoders for xz and zstd, for APT and RPM indexes | (a) a dependency for each; (b) own decoders; (c) only upstreams that also offer gzip | the concepts of the RPM and APT adapters. (c) needs no new code, but the Debian format tells servers to offer only xz. |
