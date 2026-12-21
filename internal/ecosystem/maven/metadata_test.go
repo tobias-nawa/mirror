@@ -79,6 +79,8 @@ func TestMetadataErrors(t *testing.T) {
 		{"too large", strings.Repeat(" ", maxMetadataBytes+1), nil, ecosystem.CodeSizeLimit},
 		{"too many versions", head + strings.Repeat("<version>1</version>", maxVersions+1) +
 			`</versions></versioning></metadata>`, nil, ecosystem.CodeSizeLimit},
+		{"too many plugins", `<metadata><plugins>` + strings.Repeat("<plugin></plugin>", maxVersions+1) +
+			`</plugins></metadata>`, nil, ecosystem.CodeSizeLimit},
 		{"fetch fails", "", errBroken, ""},
 	}
 	for _, tt := range tests {

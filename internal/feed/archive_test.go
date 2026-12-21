@@ -84,6 +84,21 @@ func TestArchiveRefused(t *testing.T) {
 			_ = zw.Close()
 			e.bucket.answer("/npm/all.zip", http.StatusOK, buf.String())
 		}, "algorithm"},
+		{"wrong checksum", func(e *env) {
+			var buf bytes.Buffer
+			zw := zip.NewWriter(&buf)
+			w, _ := zw.CreateRaw(&zip.FileHeader{Name: "MAL-2025-1.json", Method: zip.Store, CRC32: 1,
+				CompressedSize64: uint64(len(good)), UncompressedSize64: uint64(len(good))})
+			_, _ = w.Write([]byte(good))
+			_ = zw.Close()
+			e.bucket.answer("/npm/all.zip", http.StatusOK, buf.String())
+		}, "checksum"},
+		{"broken directory header", func(e *env) {
+			// The end record is intact, so only archive/zip finds the header that is not one.
+			z := []byte(zipOf(t, [2]string{"MAL-2025-1.json", good}))
+			z[binary.LittleEndian.Uint32(z[len(z)-6:])] = 'X'
+			e.bucket.answer("/npm/all.zip", http.StatusOK, string(z))
+		}, "is not a zip file"},
 		{"no temp folder", func(e *env) { _ = os.Remove(e.tmp) }, "temp file"},
 		{"time limit", func(e *env) { e.feed.opts.UpdateTimeout = time.Nanosecond }, "deadline"},
 	}

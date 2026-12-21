@@ -8,9 +8,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -156,6 +159,44 @@ func TestMetadataListCanceled(t *testing.T) {
 	cancel()
 	if _, err := a.Metadata(ctx, f, req); !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+}
+
+// cancelingFetcher serves @v/list, ends the request at the first .info, and answers every .info with not found
+// once the request ended, as a cache that does not watch the context would.
+type cancelingFetcher struct {
+	list   string
+	cancel context.CancelFunc
+	once   sync.Once
+}
+
+func (f *cancelingFetcher) Get(ctx context.Context, source, _ string) (io.ReadCloser, error) {
+	if strings.HasSuffix(source, "/@v/list") {
+		return io.NopCloser(strings.NewReader(f.list)), nil
+	}
+	f.once.Do(f.cancel)
+	<-ctx.Done()
+	return nil, fmt.Errorf("fake upstream: 404 for %s: %w", source, ecosystem.ErrNotFound)
+}
+
+// A request that ends while the .info documents are read fails, even when no single read failed: the versions it
+// did not read would otherwise come back with no time, as if the upstream had none.
+func TestMetadataListCanceledWithoutAFailedRead(t *testing.T) {
+	var list strings.Builder
+	for i := range 4 * infoWorkers {
+		list.WriteString("v1.0." + strconv.Itoa(i) + "\n")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f := &cancelingFetcher{list: list.String(), cancel: cancel}
+	a := New(Options{})
+	req, err := a.Parse("GET", "example.com/m/@v/list", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	md, err := a.Metadata(ctx, f, req)
+	if !errors.Is(err, context.Canceled) || md.Versions != nil {
+		t.Fatalf("Metadata = %+v, %v; want context.Canceled and no versions", md.Versions, err)
 	}
 }
 

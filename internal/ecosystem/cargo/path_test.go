@@ -58,6 +58,7 @@ func TestParseRefuses(t *testing.T) {
 		"crates//1.0.0/download", "crates/it.oa/1.0.0/download", "crates/../1.0.0/download",
 		"crates/" + long + "/1.0.0/download", "crates/itoa/1.0.0-" + strings.Repeat("a", maxVersionLen) + "/download",
 		"crates/itoa/1.0.0 /download", "crates/1x/1.0.0/download",
+		strings.Repeat("a", maxPathLen+1),
 	}
 	a := newAdapter(t)
 	for _, p := range paths {

@@ -40,7 +40,7 @@ func (l *loader) add(err error) {
 		}
 		if len(l.errs) == maxErrors {
 			l.errs = append(l.errs, &Error{File: l.file, Pos: e.Pos,
-				Msg: fmt.Sprintf("stopped after %d errors. Fix these and check the file again.", maxErrors)})
+				Msg: fmt.Sprintf(msgStopped+"%d errors. Fix these and check the file again.", maxErrors)})
 			l.stopped = true
 			return
 		}
