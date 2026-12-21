@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xliff xmlns="urn:oasis:names:tc:xliff:document:2.0" version="2.0" srcLang="en">
+  <file id="ui">
+    <unit id="common.back">
+      <segment>
+        <source>back</source>
+      </segment>
+    </unit>
+    <unit id="common.brand">
+      <segment>
+        <source>mirror</source>
+      </segment>
+    </unit>
+    <unit id="common.brand-admin">
+      <segment>
+        <source>mirror admin</source>
+      </segment>
+    </unit>
+    <unit id="common.language-unknown">
+      <segment>
+        <source>not saved: unknown language. Choose one from the menu.</source>
+      </segment>
+    </unit>
+    <unit id="common.menu.language">
+      <segment>
+        <source>Language</source>
+      </segment>
+    </unit>
+    <unit id="common.menu.language-browser">
+      <segment>
+        <source>browser</source>
+      </segment>
+    </unit>
+    <unit id="common.menu.log-out">
+      <segment>
+        <source>Log out</source>
+      </segment>
+    </unit>
+    <unit id="common.nav.audit-log">
+      <segment>
+        <source>Audit log</source>
+      </segment>
+    </unit>
+    <unit id="common.nav.client-setup">
+      <segment>
+        <source>Client setup</source>
+      </segment>
+    </unit>
+    <unit id="common.nav.dashboard">
+      <segment>
+        <source>Dashboard</source>
+      </segment>
+    </unit>
+    <unit id="common.nav.exemptions">
+      <segment>
+        <source>Exemptions</source>
+      </segment>
+    </unit>
+    <unit id="common.nav.mirrors">
+      <segment>
+        <source>Mirrors</source>
+      </segment>
+    </unit>
+    <unit id="common.nav.quarantine">
+      <segment>
+        <source>Quarantine</source>
+      </segment>
+    </unit>
+    <unit id="common.nav.security">
+      <segment>
+        <source>Security</source>
+      </segment>
+    </unit>
+    <unit id="common.nav.storage">
+      <segment>
+        <source>Storage</source>
+      </segment>
+    </unit>
+    <unit id="common.nav.tokens">
+      <segment>
+        <source>Tokens</source>
+      </segment>
+    </unit>
+    <unit id="common.nav.users">
+      <segment>
+        <source>Users</source>
+      </segment>
+    </unit>
+    <unit id="common.not-saved">
+      <segment>
+        <source>not saved: <ph id="code"/></source>
+      </segment>
+    </unit>
+    <unit id="common.save">
+      <segment>
+        <source>Save</source>
+      </segment>
+    </unit>
+    <unit id="common.time-utc">
+      <segment>
+        <source><ph id="date"/> <ph id="time"/> UTC</source>
+      </segment>
+    </unit>
+    <unit id="dashboard.version">
+      <segment>
+        <source>mirror</source>
+      </segment>
+    </unit>
+    <unit id="login.address-locked">
+      <segment>
+        <source>too many failed logins from this address; retry later</source>
+      </segment>
+    </unit>
+    <unit id="login.back">
+      <segment>
+        <source>Log in</source>
+      </segment>
+    </unit>
+    <unit id="login.break-glass">
+      <segment>
+        <source>Break-glass</source>
+      </segment>
+    </unit>
+    <unit id="login.break-glass-alert">
+      <segment>
+        <source>each attempt: alert</source>
+      </segment>
+    </unit>
+    <unit id="login.break-glass-secret">
+      <segment>
+        <source>Secret</source>
+      </segment>
+    </unit>
+    <unit id="login.clear-text">
+      <segment>
+        <source>password and session in clear text</source>
+      </segment>
+    </unit>
+    <unit id="login.disabled-for">
+      <segment>
+        <source>disabled for <ph id="seconds"/> s</source>
+      </segment>
+    </unit>
+    <unit id="login.failed">
+      <segment>
+        <source>Login failed</source>
+      </segment>
+    </unit>
+    <unit id="login.form-unreadable">
+      <segment>
+        <source>the login form cannot be read</source>
+      </segment>
+    </unit>
+    <unit id="login.no-account">
+      <segment>
+        <source>no account exists yet</source>
+      </segment>
+    </unit>
+    <unit id="login.no-admin-role">
+      <segment>
+        <source>this account has no admin role; use the user web UI</source>
+      </segment>
+    </unit>
+    <unit id="login.password">
+      <segment>
+        <source>Password</source>
+      </segment>
+    </unit>
+    <unit id="login.plain-http">
+      <segment>
+        <source>Plain HTTP</source>
+      </segment>
+    </unit>
+    <unit id="login.session-age">
+      <segment>
+        <source><ph id="hours"/> h after the login</source>
+      </segment>
+    </unit>
+    <unit id="login.session-ended">
+      <segment>
+        <source>Session ended</source>
+      </segment>
+    </unit>
+    <unit id="login.session-idle">
+      <segment>
+        <source><ph id="minutes"/> min without a request</source>
+      </segment>
+    </unit>
+    <unit id="login.setup-not-done">
+      <segment>
+        <source>Setup not done</source>
+      </segment>
+    </unit>
+    <unit id="login.submit">
+      <segment>
+        <source>Log in</source>
+      </segment>
+    </unit>
+    <unit id="login.title">
+      <segment>
+        <source>Log in</source>
+      </segment>
+    </unit>
+    <unit id="login.unavailable">
+      <segment>
+        <source>mirror cannot check the login now; retry later</source>
+      </segment>
+    </unit>
+    <unit id="login.unknown-role">
+      <segment>
+        <source>the role of this account is unknown to this version of mirror; ask an admin</source>
+      </segment>
+    </unit>
+    <unit id="login.user-name">
+      <segment>
+        <source>User name</source>
+      </segment>
+    </unit>
+    <unit id="login.user-web-ui">
+      <segment>
+        <source>User web UI</source>
+      </segment>
+    </unit>
+    <unit id="login.wait">
+      <segment>
+        <source><ph id="count"/> failures; next try in <ph id="seconds"/> s</source>
+      </segment>
+    </unit>
+    <unit id="login.wrong">
+      <segment>
+        <source>wrong user name or password</source>
+      </segment>
+    </unit>
+    <unit id="unit.age">
+      <segment>
+        <source><ph id="days"/> d <ph id="hours"/> h</source>
+      </segment>
+    </unit>
+    <unit id="unit.age-d">
+      <segment>
+        <source><ph id="days"/> d</source>
+      </segment>
+    </unit>
+    <unit id="unit.age-h">
+      <segment>
+        <source><ph id="hours"/> h</source>
+      </segment>
+    </unit>
+    <unit id="unit.age-h-min">
+      <segment>
+        <source><ph id="hours"/> h <ph id="minutes"/> min</source>
+      </segment>
+    </unit>
+    <unit id="unit.age-min">
+      <segment>
+        <source><ph id="minutes"/> min</source>
+      </segment>
+    </unit>
+  </file>
+</xliff>

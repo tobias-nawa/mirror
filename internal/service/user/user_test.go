@@ -56,3 +56,10 @@ func TestRequestOpsCheckTheCaller(t *testing.T) {
 		t.Error(MyRequestPath("4"))
 	}
 }
+
+// TestSessionViewer: a context that passed no session check has no person.
+func TestSessionViewer(t *testing.T) {
+	if v, ok := SessionViewer(context.Background()); ok {
+		t.Errorf("SessionViewer = %+v", v)
+	}
+}
