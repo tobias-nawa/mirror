@@ -424,8 +424,8 @@ func (n *node) closeLocal(ctx context.Context) error {
 	return err
 }
 
-// close closes what a start opened, in the reverse order: the ports of a start that failed, the database, and the
-// storage folder.
+// close closes what a start opened, in the reverse order: the ports of a start that failed, the lock on the CA
+// folder, the database, and the storage folder.
 func (n *node) close() error {
 	n.reloadMu.Lock()
 	serving := len(n.servers) > 0
@@ -441,6 +441,9 @@ func (n *node) close() error {
 	}
 	if err := n.stopSweeps(context.Background()); err != nil {
 		errs = append(errs, err)
+	}
+	if n.ca != nil {
+		errs = append(errs, n.ca.Close())
 	}
 	if n.st != nil {
 		errs = append(errs, n.st.Close())

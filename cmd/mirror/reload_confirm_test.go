@@ -144,16 +144,16 @@ func TestConfigReloadFileContents(t *testing.T) {
 	}
 }
 
-// installPair writes the certificate and the key of a new CA to crt and key, and returns the hash of the
+// installPair writes the intermediate certificate of a new CA and its key to crt and key, and returns the hash of the
 // certificate.
 func installPair(t *testing.T, crt, key string) [sha256.Size]byte {
 	t.Helper()
 	ca := filepath.Join(t.TempDir(), "ca")
-	if _, err := certs.LoadOrCreate(ca, certs.Options{}); err != nil {
+	if _, err := certs.LoadOrCreate(ca, []string{"localhost", "127.0.0.1", "::1"}, certs.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	var sum [sha256.Size]byte
-	for _, f := range [][2]string{{"ca.crt", crt}, {"ca.key", key}} {
+	for _, f := range [][2]string{{"ca-issuer.crt", crt}, {"ca.key", key}} {
 		data, err := os.ReadFile(filepath.Join(ca, f[0]))
 		if err != nil {
 			t.Fatal(err)

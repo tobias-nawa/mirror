@@ -16,6 +16,7 @@ mirror config init --output "$MIRROR_CONFIG"   # write the commented default fil
 mirror config check                            # check the file, start nothing
 mirror serve                                   # start, as a service or in a second terminal
 mirror config ca                               # print the path and the fingerprint of the CA certificate
+mirror certs new-ca                            # with mirror stopped: a new CA for changed tls.names
 mirror user add alice --role admin             # create the first user, in the running mirror
 mirror token create --kind pull --name ci-runner-1   # print a pull token for a pipeline, once
 mirror config reload --check                   # ask whether the running mirror can reload the file
@@ -163,10 +164,12 @@ the audit log. Tokens, passwords, and session cookies then cross the network in 
 
 | Question | Answer |
 |---|---|
-| When is it created | `mirror serve` creates the CA certificate and the CA key at the first start, when the folder of `tls.ca_dir` holds neither. One file without the other stops the start. |
+| When is it created | `mirror serve` creates the CA at the first start, when the folder of `tls.ca_dir` holds none of its files: the CA certificate `ca.crt`, the intermediate certificate `ca-issuer.crt`, and the CA key `ca.key`, the key of the intermediate. A part of them stops the start. The key of `ca.crt` is never stored ([decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md)). |
 | What do clients get | one file, the CA certificate. `mirror config ca` prints its path and fingerprint. The CA key never leaves the host, except to a voting node of the same cluster ([decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md)). |
 | What does the start print | at every start the path and the SHA-256 fingerprint of the CA certificate, so the first connection can be checked; at the first start also that the CA was created |
 | Which names does the server certificate carry | those of `tls.names`; in a cluster, `cluster.name` and the names agreed for the node ([decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md)). A client that uses another name gets a certificate error. |
+| Which names may the CA sign for | those of `tls.names` at the first start, and the names below each host name; the CA certificate carries them as name constraints ([decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md)). Both certificates carry them. A start or a reload with a name outside them fails and names it. For such a name, stop mirror and run `mirror certs new-ca`: it creates a CA for the new `tls.names`, and every client needs the new CA certificate. |
+| How is a CA replaced | `mirror certs new-ca`, with mirror stopped and after a confirmation, creates a new CA for the `tls.names` of the config file. It deletes the old key and moves the old certificates to a folder `old-<time>` in `tls.ca_dir`. Give every client the new `ca.crt`; once a client trusts it, remove the old `ca.crt` from that client. A running mirror holds the lock `ca.lock` in `tls.ca_dir`, and the command refuses while any mirror holds it. In a cluster, `mirror cluster rotate-ca` ([cluster mode](10-cluster-mode.md#certificates-and-keys)). |
 | Which address do clients use | `repository.public_url`, which the client setup page shows. Without it, the first name of `tls.names` with `repository.port`. |
 | How is the server certificate renewed | mirror issues it from the CA and renews it by itself. Clients keep the same CA certificate. |
 
@@ -326,6 +329,7 @@ the same socket ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)
 | `mirror config reload [--yes]` | Applies a changed file to the running mirror, as [Reload](#reload) says. Asks first when the reload stops serving something; `--yes` skips the question. | `reloaded <path>: <n> keys changed`, then one line per key, then `stopped serving:` and one line per stop | a secret, also not as an old or new value |
 | `mirror config reload --check` | Asks the running mirror whether it can reload the file, and changes nothing. Exit 0: a reload would work. Exit 1: a finding. Exit 3: the file is valid, and a restart is needed. Exit 5: mirror is not running. | `can reload <path>: <n> keys would change`, then one line per key; or `restart needed`, then one line per key that needs it | a secret, also not as an old or new value |
 | `mirror config ca` | Prints where the CA certificate is. Exit 1 if no CA exists yet. | the path of the CA certificate and its SHA-256 fingerprint | the CA key or its content |
+| `mirror certs new-ca [--yes]` | Creates a new CA for the `tls.names` of the file, deletes the old CA key, and moves the old CA certificates to a folder `old-<time>` in `tls.ca_dir`. Refuses while a mirror holds `tls.ca_dir`, before the question and after it. Asks first, because every client must then trust the new CA certificate; `--yes` skips the question. | the names, the path and the SHA-256 fingerprint of the new CA certificate, the folder of the old certificates, and the step to remove the old `ca.crt` from each client once it trusts the new one | the CA key or its content |
 | `mirror config show` | Prints the effective value of every setting from the file, the database, and the defaults. | one line per key: its path, its value, and `default`, `file`, or `database`; the output is a list, not a config file | a secret: it prints the reference, or `(set in the database)`; no user, token, or key file content |
 | `mirror database status` | Shows which migrations of the database are applied and which are pending ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)). Defined in issue #103. | defined in issue #103 | a secret |
 | `mirror database migrate` | Applies the pending migrations after a backup, for an installation with `migrate_at_start = false` under `[database]`. Defined in issue #103. | defined in issue #103 | a secret |
@@ -350,14 +354,11 @@ operating system user of the caller where the system reports it.
 
 The file format ([decision 0020](../decisions/0020-config-file-format.md)), the port numbers
 ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)), the settings that open a strict default
-([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), and the way a command reaches the running
-mirror ([decision 0034](../decisions/0034-local-socket-for-commands.md)) are decided and written as rules above and in
-the reference. The commands for work that is no setting are in
-[operation on the host](11-host-operation.md#the-command-list). One point is open:
-
-| Decision | Options | Trade-off | Recommendation |
-|---|---|---|---|
-| Name constraints on the CA certificate | none, or limit the CA to the names of `tls.names` | without them a stolen CA key signs a certificate for any name that a client of this mirror then trusts; whether the package clients and browsers enforce them is not tested | issue #101 decides, after a test with the real clients |
+([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), the way a command reaches the running
+mirror ([decision 0034](../decisions/0034-local-socket-for-commands.md)), and the names the CA may sign for
+([decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md)) are decided and written as rules above and
+in the reference. The commands for work that is no setting are in
+[operation on the host](11-host-operation.md#the-command-list). No point is open.
 
 ## Web UI actions and their equivalents
 
