@@ -19,9 +19,14 @@ type HostOps interface {
 	ListSessions(ctx context.Context, by hostcall.Caller, args hostcall.SessionListArgs) ([]hostcall.SessionInfo,
 		*hostcall.Error)
 	EndSession(ctx context.Context, by hostcall.Caller, ref string) (hostcall.SessionEnded, *hostcall.Error)
+	// ListAlerts sends each active alert to emit, the newest first.
+	ListAlerts(ctx context.Context, by hostcall.Caller, emit func(hostcall.AlertInfo) error) *hostcall.Error
+	// AckAlerts acknowledges the alerts of args with the operator as the person, and returns one outcome per id.
+	AckAlerts(ctx context.Context, by hostcall.Caller, args hostcall.AlertAckArgs) ([]hostcall.AlertAcked,
+		*hostcall.Error)
 }
 
-// HostCalls returns the calls audit.export, session.list, and session.end on ops.
+// HostCalls returns the calls audit.export, session.list, session.end, alert.list, and alert.acknowledge on ops.
 func HostCalls(ops HostOps) map[string]Call {
 	return map[string]Call{
 		hostcall.CallAuditExport: {Run: func(ctx context.Context, req Request, out *Out) (int, *hostcall.Error) {
@@ -47,6 +52,35 @@ func HostCalls(ops HostOps) map[string]Call {
 			}
 			for _, s := range list {
 				if err := out.Item(s); err != nil {
+					return 0, internal()
+				}
+			}
+			return hostcall.ExitOK, nil
+		}},
+		hostcall.CallAlertList: {Run: func(ctx context.Context, req Request, out *Out) (int, *hostcall.Error) {
+			if err := hostcall.DecodeArgs(req.Args, &struct{}{}); err != nil {
+				return 0, err
+			}
+			if cerr := ops.ListAlerts(ctx, req.Caller, func(a hostcall.AlertInfo) error {
+				return out.Item(a)
+			}); cerr != nil {
+				return 0, cerr
+			}
+			return hostcall.ExitOK, nil
+		}},
+		// An acknowledgment ends alerts but destroys nothing and stops nothing, so it needs no confirmation; the
+		// note says what the operator checked.
+		hostcall.CallAlertAck: {Run: func(ctx context.Context, req Request, out *Out) (int, *hostcall.Error) {
+			var args hostcall.AlertAckArgs
+			if err := hostcall.DecodeArgs(req.Args, &args); err != nil {
+				return 0, err
+			}
+			list, cerr := ops.AckAlerts(ctx, req.Caller, args)
+			if cerr != nil {
+				return 0, cerr
+			}
+			for _, a := range list {
+				if err := out.Item(a); err != nil {
 					return 0, internal()
 				}
 			}

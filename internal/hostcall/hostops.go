@@ -64,3 +64,64 @@ type SessionEndArgs struct {
 type SessionEnded struct {
 	Ref string `json:"ref"`
 }
+
+// The calls of `mirror alert` (docs/concepts/11-host-operation.md, The command list).
+const (
+	CallAlertList = "alert.list"
+	CallAlertAck  = "alert.acknowledge"
+)
+
+// AlertInfo is one item of CallAlertList: an active alert as the status endpoint shows it
+// (docs/concepts/12-alerts-and-metrics.md, "The alert model"). It never holds who acknowledged or a note.
+type AlertInfo struct {
+	ID         string       `json:"id"`
+	Kind       string       `json:"kind"`
+	Severity   string       `json:"severity"`
+	Scope      string       `json:"scope"`
+	Node       string       `json:"node"`
+	NeedsAck   bool         `json:"needs_ack"`
+	Count      int64        `json:"count"`
+	RaisedAt   time.Time    `json:"raised_at"`
+	LastSeenAt time.Time    `json:"last_seen_at"`
+	Subject    AlertSubject `json:"subject"`
+	Message    string       `json:"message"`
+}
+
+// AlertSubject is what an alert is about; an empty field does not apply. Refused names the fields that were left
+// out because they failed a check.
+type AlertSubject struct {
+	Mirror      string   `json:"mirror,omitempty"`
+	Type        string   `json:"type,omitempty"`
+	Package     string   `json:"package,omitempty"`
+	Version     string   `json:"version,omitempty"`
+	File        string   `json:"file,omitempty"`
+	Port        string   `json:"port,omitempty"`
+	Certificate string   `json:"certificate,omitempty"`
+	Setting     string   `json:"setting,omitempty"`
+	Token       string   `json:"token,omitempty"`
+	Node        string   `json:"node,omitempty"`
+	Value       string   `json:"value,omitempty"`
+	Limit       string   `json:"limit,omitempty"`
+	Refused     []string `json:"refused,omitempty"`
+}
+
+// AlertAckArgs are the arguments of CallAlertAck: the ids of the alerts and the note, what the operator checked.
+type AlertAckArgs struct {
+	IDs  []string `json:"ids"`
+	Note string   `json:"note"`
+}
+
+// AlertAcked is one item of CallAlertAck: the outcome for one id. Reason is empty when the alert was acknowledged,
+// else one of the Ack reasons.
+type AlertAcked struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// The reasons of AlertAcked for an alert that was not acknowledged.
+const (
+	AckNotFound  = "not-found"
+	AckEnded     = "ended"
+	AckMeasured  = "measured"
+	AckOwnAction = "own-action"
+)

@@ -11,6 +11,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/hostapi"
@@ -26,13 +27,14 @@ type hostOps struct {
 	api      *service.API
 	accounts *auth.Manager
 	st       *store.Store
+	alerts   *alerts.Alerts
 	log      *slog.Logger
 }
 
 var _ hostapi.HostOps = hostOps{}
 
 func (n *node) hostOps() hostOps {
-	return hostOps{api: n.api, accounts: n.accounts, st: n.st, log: n.log}
+	return hostOps{api: n.api, accounts: n.accounts, st: n.st, alerts: n.alerts, log: n.log}
 }
 
 // The longest values of the filters of an export, as the audit log stores them (api/openapi.yaml: MirrorName,
@@ -229,4 +231,91 @@ func checkSessionRef(ref string) *hostcall.Error {
 			"shows")
 	}
 	return nil
+}
+
+// alertPage is the number of alerts that ListAlerts reads at a time.
+const alertPage = 100
+
+func (o hostOps) ListAlerts(ctx context.Context, by hostcall.Caller, emit func(hostcall.AlertInfo) error) *hostcall.Error {
+	if _, _, cerr := localAuditActor(by); cerr != nil {
+		return cerr
+	}
+	var c alerts.Cursor
+	for {
+		page, more, err := o.alerts.List(ctx, alerts.Filter{State: store.AlertActive}, c, alertPage)
+		if err != nil {
+			return o.failed(hostcall.CallAlertList, err)
+		}
+		for _, v := range page {
+			if err := emit(alertInfo(v)); err != nil {
+				// The connection is gone, so nobody reads an answer.
+				o.log.Info("the client left during a call", "category", "local-socket", "call", hostcall.CallAlertList)
+				return &hostcall.Error{Code: hostcall.CodeInternal, Message: "the client left"}
+			}
+		}
+		if !more {
+			return nil
+		}
+		c = alerts.CursorOf(page[len(page)-1])
+	}
+}
+
+// alertInfo is the item of an alert. It has no field for who acknowledged or the note.
+func alertInfo(v alerts.View) hostcall.AlertInfo {
+	s := v.Subject
+	return hostcall.AlertInfo{ID: v.ID, Kind: v.Kind, Severity: string(v.Severity), Scope: string(v.Scope),
+		Node: v.Node, NeedsAck: v.NeedsAck, Count: v.Count, RaisedAt: v.RaisedAt.UTC(), LastSeenAt: v.LastSeenAt.UTC(),
+		Message: v.Message, Subject: hostcall.AlertSubject{Mirror: s.Mirror, Type: s.Type, Package: s.Package,
+			Version: s.Version, File: s.File, Port: s.Port, Certificate: s.Certificate, Setting: s.Setting,
+			Token: s.Token, Node: s.Node, Value: s.Value, Limit: s.Limit, Refused: s.Refused}}
+}
+
+// AckAlerts acknowledges alerts with the operator of the host as the person (decision 0051): the note is
+// required, and an alert that the operator's own action caused is refused, as for a person in the admin web UI.
+func (o hostOps) AckAlerts(ctx context.Context, by hostcall.Caller, args hostcall.AlertAckArgs) ([]hostcall.AlertAcked,
+	*hostcall.Error) {
+	_, notes, cerr := localAuditActor(by)
+	if cerr != nil {
+		return nil, cerr
+	}
+	if len(args.IDs) == 0 || len(args.IDs) > alerts.MaxAcknowledge {
+		return nil, invalid(fmt.Sprintf("give 1 to %d alert ids, as mirror alert list shows", alerts.MaxAcknowledge))
+	}
+	for _, id := range args.IDs {
+		if !alerts.ValidID(id) {
+			// The value is not repeated: it may be a token pasted by mistake.
+			return nil, invalid("an alert id is not valid: it has 24 digits 0-9 and a-f, as mirror alert list shows")
+		}
+	}
+	who, err := alerts.Operator(by.Name, by.ID, notes)
+	if err != nil {
+		return nil, invalid("mirror cannot name the account of the caller")
+	}
+	out, err := o.alerts.Acknowledge(ctx, who, args.IDs, args.Note)
+	if errors.Is(err, alerts.ErrNote) {
+		return nil, invalid("--note: " + alerts.ErrNote.Error())
+	}
+	if err != nil {
+		return nil, o.failed(hostcall.CallAlertAck, err)
+	}
+	list := make([]hostcall.AlertAcked, len(out))
+	for i, r := range out {
+		list[i] = hostcall.AlertAcked{ID: r.ID, Reason: ackReason(r.Err)}
+	}
+	return list, nil
+}
+
+// ackReason is the reason of an outcome of an acknowledgment, empty for an alert that was acknowledged.
+func ackReason(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, alerts.ErrOwnAction):
+		return hostcall.AckOwnAction
+	case errors.Is(err, alerts.ErrEnded):
+		return hostcall.AckEnded
+	case errors.Is(err, alerts.ErrMeasured):
+		return hostcall.AckMeasured
+	}
+	return hostcall.AckNotFound
 }
