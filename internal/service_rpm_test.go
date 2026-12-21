@@ -83,35 +83,7 @@ func TestServiceWithRPM(t *testing.T) {
 			content: []byte("evil"), listed: []byte("good")}}, rpmRepoOptions{})
 		e.want(w.file("demo", "1.0.0"), http.StatusBadGateway, "download-mismatch")
 	})
-	t.Run("unlisted files blocked", func(t *testing.T) {
-		e := newE2E(t, "rpm", w, nil)
-		rpmRepo(e.up, "", []rpmPackage{{name: "demo", version: "1.0.0", release: "1", content: []byte("a")},
-			{name: "far", version: "1", release: "1", content: []byte("b"), base: "https://elsewhere.example/"}},
-			rpmRepoOptions{})
-		e.want(w.file("demo", "1.0.0"), http.StatusOK, "a")
-		e.up.set("/Packages/other-1.0-1.noarch.rpm", []byte("x"), old)
-		e.up.set("/repodata/extra.xml.gz", []byte("x"), old)
-		e.want("Packages/other-1.0-1.noarch.rpm", http.StatusForbidden, "hash-missing")
-		e.want("Packages/far-1-1.noarch.rpm", http.StatusForbidden, "hash-missing")
-		e.want("repodata/extra.xml.gz", http.StatusForbidden, "hash-missing")
-		for _, p := range []string{"/Packages/other-1.0-1.noarch.rpm", "/Packages/far-1-1.noarch.rpm",
-			"/repodata/extra.xml.gz"} {
-			if n := e.up.count(p); n != 0 {
-				t.Errorf("the unlisted file %s was fetched %d times", p, n)
-			}
-		}
-		// No name or version of the client's path reaches the audit log or the sights.
-		if !e.auditHas(audit.PackageBlock, "hash-missing", "repodata") || e.auditHas(audit.PackageBlock,
-			"hash-missing", "other") {
-			t.Error("the block of the unlisted package is not logged under the fixed name")
-		}
-		for _, s := range [][2]string{{"other", "0:1.0-1"}, {"repodata", "0:0"}, {"demo", "0:1.0.0-1"}} {
-			seen, err := e.st.VersionSighted(context.Background(), "rpm", s[1], s[0])
-			if err != nil || seen != (s[0] == "demo") {
-				t.Errorf("sight of %s %s = %v, %v", s[0], s[1], seen, err)
-			}
-		}
-	})
+	t.Run("unlisted files blocked", func(t *testing.T) { rpmUnlisted(t, newE2E(t, "rpm", w, nil)) })
 	t.Run("private namespace", func(t *testing.T) {
 		e := newE2E(t, "rpm", w, func(s *config.Settings) {
 			s.Types["rpm"] = &config.TypeSettings{PrivateNamespaces: []string{"corp-*"}}
@@ -180,4 +152,35 @@ func rpmRefused(t *testing.T, e *e2e) {
 	e.want("c/"+w.file("demo", "1.0.0"), http.StatusBadGateway, "format-unsupported")
 	e.want("d/"+w.file("demo", "1.0.0"), http.StatusBadGateway, "format-unsupported")
 	e.want("e/"+w.file("demo", "1.0.0"), http.StatusOK, "a")
+}
+
+// rpmUnlisted: a file that no verified list names is blocked unfetched, under a fixed name, and leaves no sight.
+func rpmUnlisted(t *testing.T, e *e2e) {
+	w := e.w
+	rpmRepo(e.up, "", []rpmPackage{{name: "demo", version: "1.0.0", release: "1", content: []byte("a")},
+		{name: "far", version: "1", release: "1", content: []byte("b"), base: "https://elsewhere.example/"}},
+		rpmRepoOptions{})
+	e.want(w.file("demo", "1.0.0"), http.StatusOK, "a")
+	e.up.set("/Packages/other-1.0-1.noarch.rpm", []byte("x"), old)
+	e.up.set("/repodata/extra.xml.gz", []byte("x"), old)
+	e.want("Packages/other-1.0-1.noarch.rpm", http.StatusForbidden, "hash-missing")
+	e.want("Packages/far-1-1.noarch.rpm", http.StatusForbidden, "hash-missing")
+	e.want("repodata/extra.xml.gz", http.StatusForbidden, "hash-missing")
+	for _, p := range []string{"/Packages/other-1.0-1.noarch.rpm", "/Packages/far-1-1.noarch.rpm",
+		"/repodata/extra.xml.gz"} {
+		if n := e.up.count(p); n != 0 {
+			t.Errorf("the unlisted file %s was fetched %d times", p, n)
+		}
+	}
+	// No name or version of the client's path reaches the audit log or the sights.
+	if !e.auditHas(audit.PackageBlock, "hash-missing", "repodata") || e.auditHas(audit.PackageBlock,
+		"hash-missing", "other") {
+		t.Error("the block of the unlisted package is not logged under the fixed name")
+	}
+	for _, s := range [][2]string{{"other", "0:1.0-1"}, {"repodata", "0:0"}, {"demo", "0:1.0.0-1"}} {
+		seen, err := e.st.VersionSighted(context.Background(), "rpm", s[1], s[0])
+		if err != nil || seen != (s[0] == "demo") {
+			t.Errorf("sight of %s %s = %v, %v", s[0], s[1], seen, err)
+		}
+	}
 }
