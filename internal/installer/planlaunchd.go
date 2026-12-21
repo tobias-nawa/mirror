@@ -71,8 +71,8 @@ func (b *builder) launchd(o Options) {
 // bootout stops the daemon and removes it from launchd, so the bootstrap that follows loads the property list on
 // disk: bootstrap fails for a service that is loaded, also one that a failed run of the installer left. launchctl(1)
 // names no exit code for a service that is not loaded ("EXIT STATUS"), so every code counts as done: on an
-// installation the bootstrap after it fails if the service is still loaded, and after a removal the next boot no
-// longer loads the daemon.
+// installation the bootstrap after it fails if the service is still loaded, and a removal checks with launchctl
+// print that the daemon is gone.
 func (b *builder) bootout() {
 	b.add(Step{Kind: Run, Argv: []string{launchctl, "bootout", "system/" + darwinLabel}, AnyExit: true,
 		Note: "stop mirror if it runs"}, "")
@@ -114,6 +114,11 @@ func (b *builder) launchdRemove(purge bool) {
 	l := b.l
 	if b.exists(l.Unit) {
 		b.bootout()
+		// launchctl print fails for a service that launchd does not know (launchctl(1), "EXIT STATUS": an exit
+		// code other than 0 when the subcommand fails). A daemon still loaded stops the removal before the
+		// property list, the program, or the data are deleted.
+		b.add(Step{Kind: Run, Argv: []string{launchctl, "print", "system/" + darwinLabel}, WantFail: true,
+			Note: "check that mirror is no longer loaded"}, "")
 	}
 	b.remove(l.Unit)
 	b.remove(l.Binary)

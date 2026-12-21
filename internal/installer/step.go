@@ -59,6 +59,9 @@ type Step struct {
 	// start, whose own failure the start reports.
 	AllowExit []int
 	AnyExit   bool
+	// WantFail makes Run a check that passes only when the program ends with an exit code other than 0, such as a
+	// query for a daemon that must be gone; an exit code of 0 stops the plan.
+	WantFail bool
 	// Blob makes CreateKey write the key of encrypted blobs instead of the database key.
 	Blob bool
 	// Service describes the Windows service of CreateService.

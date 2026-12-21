@@ -249,3 +249,56 @@ func TestLogged(t *testing.T) {
 		t.Errorf("a clean end: %d %q", code, el.errs)
 	}
 }
+
+// TestServiceMayWrite checks that the check of a Windows folder in place trusts a write right of the service only
+// where the installer gives it one.
+func TestServiceMayWrite(t *testing.T) {
+	l := mustLayout(Windows)
+	p, err := Install(l, newFake(), testOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{l.ConfigDir: false, l.Config: false, l.Key: true, l.Data: true,
+		l.BinaryDir: false} {
+		for _, s := range p.Steps {
+			if s.Path == path && s.Kind != Remove && serviceMayWrite(s) != want {
+				t.Errorf("%s: serviceMayWrite %v, want %v", path, !want, want)
+			}
+		}
+	}
+}
+
+// TestUninstallDarwinStopsWhileLoaded checks that a removal deletes nothing while launchd still has the daemon.
+func TestUninstallDarwinStopsWhileLoaded(t *testing.T) {
+	l := mustLayout(Darwin)
+	h := installed(t, Darwin)
+	p, err := Uninstall(l, h, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.fail["Run "+launchctl+" bootout"] = &ExitError{Program: "launchctl", Code: 5}
+	h.loaded = true
+	if err := p.Apply(h, &strings.Builder{}); !errors.Is(err, errStillThere) {
+		t.Fatalf("error %v", err)
+	}
+	if _, ok := h.files[l.Unit]; !ok {
+		t.Error("the property list was removed while the daemon is loaded")
+	}
+	for _, c := range h.calls {
+		if strings.HasPrefix(c, "remove") || strings.Contains(c, "-delete") {
+			t.Errorf("change %q while the daemon is loaded", c)
+		}
+	}
+	// launchctl print fails for a daemon that is gone: the removal goes on.
+	h.loaded = false
+	if err := p.Apply(h, &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.files[l.Unit]; ok {
+		t.Error("the property list stayed")
+	}
+	h.fail["Run "+launchctl+" print"] = errFake
+	if err := p.Apply(h, &strings.Builder{}); !errors.Is(err, errFake) {
+		t.Errorf("a launchctl that does not start: %v", err)
+	}
+}

@@ -160,7 +160,7 @@ const trustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-22
 
 // CheckExisting implements Host with checkNoReparse and CheckSDDL: no part of the path is a junction or a link, and
 // the owner and every account that may change the object are SYSTEM, Administrators, TrustedInstaller, or the
-// service account. CREATOR OWNER counts as trusted: its entry gives rights only to the account that creates an
+// service account where its step gives that account full control (serviceMayWrite). CREATOR OWNER counts as trusted: its entry gives rights only to the account that creates an
 // object below, which needs a right to change the folder that this check already limits to the others.
 func (h *OSHost) CheckExisting(s Step) error {
 	p := h.real(s.Path)
@@ -183,7 +183,7 @@ func (h *OSHost) CheckExisting(s Step) error {
 	}
 	trusted := map[string]bool{"SY": true, "BA": true, "S-1-5-18": true, "S-1-5-32-544": true,
 		trustedInstaller: true, "CO": true, "S-1-3-0": true}
-	if sid, err := sidOf(windowsUser); err == nil {
+	if sid, err := sidOf(windowsUser); err == nil && serviceMayWrite(s) {
 		trusted[sid] = true
 	}
 	return CheckSDDL(sd.String(), func(sid string) bool { return trusted[sid] })

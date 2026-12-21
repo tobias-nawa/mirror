@@ -256,6 +256,10 @@ type recordHost struct {
 
 func (r *recordHost) Run(argv []string) error {
 	r.ran = append(r.ran, strings.Join(argv, " "))
+	if len(argv) > 1 && argv[1] == "print" {
+		// launchd knows no daemon here.
+		return &ExitError{Program: "launchctl", Code: 113}
+	}
 	return nil
 }
 

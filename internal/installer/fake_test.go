@@ -22,6 +22,7 @@ type fakeHost struct {
 	tools    map[string]bool // a candidate that is missing; every other one is found
 	fail     map[string]error
 	unsafe   map[string]bool // paths that CheckExisting refuses
+	loaded   bool            // launchctl print finds the daemon
 	calls    []string
 }
 
@@ -124,6 +125,9 @@ func (f *fakeHost) Run(argv []string) error {
 	}
 	if e, ok := f.fail["Run "+argv[0]]; ok {
 		return e
+	}
+	if len(argv) > 1 && argv[1] == "print" && !f.loaded {
+		return &ExitError{Program: "launchctl", Code: 113}
 	}
 	return f.record("run "+strings.Join(argv, " "), "Run")
 }

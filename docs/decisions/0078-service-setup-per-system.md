@@ -62,7 +62,8 @@ because each system enforces its own limits and needs no further program or depe
   `launchctl enable` and `launchctl bootstrap system`
   ([launchctl(1)](https://keith.github.io/xcode-man-pages/launchctl.1.html)). Every run first removes the daemon with
   `launchctl bootout`, so a daemon that an earlier run left loaded is loaded again from the file on disk; launchctl(1)
-  names no exit code for a daemon that is not loaded, so the bootout may fail, and the bootstrap after it decides. The account is created with `dscl`
+  names no exit code for a daemon that is not loaded, so the bootout may fail, and the bootstrap after it decides.
+  A removal checks with `launchctl print` that the daemon is gone, and deletes nothing while it is loaded. The account is created with `dscl`
   ([dscl(1)](https://keith.github.io/xcode-man-pages/dscl.1.html)), hidden, without a password, shell, or home
   folder. macOS has no sandbox for a daemon that a configuration file could set; the account and the file modes are
   the limit.
@@ -85,7 +86,8 @@ because each system enforces its own limits and needs no further program or depe
 - Every system. A dry run is the default. The installer copies the running program, writes the default config
   file with the paths of the table set, and creates both keys. It never overwrites a config file or a key, refuses a
   program or a service definition that differs from its own, and refuses a file or a folder in place that another
-  account owns or may write, also a service definition with its own content. A key in place must have 32 bytes and
+  account owns or may write, also a service definition with its own content; on Windows the service account may
+  hold a right to change only the data folder and the keys. A key in place must have 32 bytes and
   belong to the service account alone. Programs run through `os/exec` with an absolute path, a fixed argument list, and a
   fixed environment, never through a shell.
 - Removal. `mirror uninstall` stops the service and removes the service definition and the program. The config

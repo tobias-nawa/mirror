@@ -6,6 +6,7 @@ package installer
 import (
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 )
 
@@ -92,4 +93,11 @@ func escapeArg(s string) string {
 		b.WriteString(strings.Repeat(`\`, slashes) + `"`)
 	}
 	return b.String()
+}
+
+// serviceMayWrite reports whether the service account may hold a right to change the object of a step that is in
+// place: only where the step gives it full control, such as the data folder and the keys. A folder of the config file
+// that the service could change would let it replace that file.
+func serviceMayWrite(s Step) bool {
+	return s.ACL != nil && slices.Contains(s.ACL.Full, windowsUser)
 }

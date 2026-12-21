@@ -80,8 +80,11 @@ func apply(h Host, s Step) error {
 	case Run:
 		err := h.Run(s.Argv)
 		var exit *ExitError
-		if errors.As(err, &exit) && (s.AnyExit || slices.Contains(s.AllowExit, exit.Code)) {
+		switch {
+		case errors.As(err, &exit) && (s.WantFail || s.AnyExit || slices.Contains(s.AllowExit, exit.Code)):
 			return nil
+		case err == nil && s.WantFail:
+			return errStillThere
 		}
 		return err
 	case CreateService, StartService, StopService, DeleteService:
@@ -108,6 +111,9 @@ type UserInfo struct {
 	UID   int
 	Shell string
 }
+
+// errStillThere is a check of WantFail that found what must be gone.
+var errStillThere = errors.New("it is still in place; nothing after this step was changed")
 
 // ExitError is a program that ended with an exit code other than 0.
 type ExitError struct {
