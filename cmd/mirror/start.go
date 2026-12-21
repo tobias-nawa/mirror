@@ -22,6 +22,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/feed"
+	"github.com/tobias-nawa/mirror/internal/i18n"
 	"github.com/tobias-nawa/mirror/internal/server"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -66,6 +67,8 @@ type node struct {
 	admin      *swapHandler
 	userAPI    http.Handler
 	adminAPI   http.Handler
+	// text is the translated text of the web UIs.
+	text *i18n.Catalog
 	// reloadMu lets one reload at a time change the node, and keeps a stop from taking the servers while a reload
 	// changes them. running is set when the start is complete and cleared when the stop takes the servers: a reload
 	// changes the node only while it is set.
