@@ -91,8 +91,7 @@ func auditExport(args []string, now time.Time, stdout, stderr io.Writer) int {
 
 // hostFlags returns the flags of a command of the running mirror, with --config.
 func hostFlags(name string, stderr io.Writer) (*flag.FlagSet, *string) {
-	set := flag.NewFlagSet(name, flag.ContinueOnError)
-	set.SetOutput(stderr)
+	set := newFlagSet(name, stderr)
 	return set, set.String("config", "", "the config file `path`; default: $"+configEnv)
 }
 

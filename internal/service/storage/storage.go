@@ -73,7 +73,7 @@ type VolumeView struct {
 	MinFreeDisk string `json:"min_free_disk"`
 }
 
-// CacheView is the use of the whole cache (CacheUse).
+// CacheView is the use of the whole cache (CacheSize).
 type CacheView struct {
 	UsedBytes   int64  `json:"used_bytes"`
 	Blobs       int64  `json:"blobs"`
@@ -81,7 +81,7 @@ type CacheView struct {
 	PinnedBytes int64  `json:"pinned_bytes"`
 }
 
-// MirrorUseView is the use of the cache by one mirror (MirrorCacheUse).
+// MirrorUseView is the use of the cache by one mirror (CacheSize).
 type MirrorUseView struct {
 	Mirror      string `json:"mirror"`
 	Mode        string `json:"mode"`
@@ -123,7 +123,7 @@ func (o *Ops) GetStorage(ctx context.Context, who service.APICaller) (StorageVie
 	}
 	out.Volume = VolumeView{SizeBytes: max(vol.Size, 0), FreeBytes: max(vol.Free, 0),
 		MinFreeDisk: percentText(s.Cache.MinFreeDisk, 10)}
-	all, per, q, err := o.api.Store().CacheUses(ctx)
+	all, per, q, err := o.api.Store().CacheSizes(ctx)
 	if err != nil {
 		return StorageView{}, o.api.ReadFailed("the use of the cache", err)
 	}
@@ -144,8 +144,8 @@ func (o *Ops) internal(what string) error {
 
 // mirrorUses returns the use of every mirror of the config, most bytes first, at most maxMirrors. A mirror that the
 // config no longer holds has no mode and is left out.
-func mirrorUses(s *config.Settings, per []store.CacheUse) ([]MirrorUseView, bool) {
-	used := make(map[string]store.CacheUse, len(per))
+func mirrorUses(s *config.Settings, per []store.CacheSize) ([]MirrorUseView, bool) {
+	used := make(map[string]store.CacheSize, len(per))
 	for _, u := range per {
 		used[u.Mirror] = u
 	}

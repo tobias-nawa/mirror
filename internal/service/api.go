@@ -9,6 +9,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/policy"
 	"github.com/tobias-nawa/mirror/internal/service/entries"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -59,6 +60,14 @@ type APIOptions struct {
 	Decider Decider
 	// Blobs are the files of this node, for the reads of storage and quarantine; nil reads none.
 	Blobs *blob.Store
+	// ApplyMirrors puts a change of the mirrors of the database in force on this node (see ApplyMirrors). Nil
+	// changes only the settings of the API, which is what a test without a core needs.
+	ApplyMirrors ApplyMirrors
+	// CheckUpstream sends the test request of a mirror to its upstream. Nil refuses every new upstream with
+	// upstream-unavailable: no mirror is stored without its test request.
+	CheckUpstream CheckUpstream
+	// UpstreamHealth reports the last fetch from the upstream of each mirror on this node. Nil reports none.
+	UpstreamHealth UpstreamHealth
 	// Now is the clock. Nil means time.Now.
 	Now    func() time.Time
 	Logger *slog.Logger
@@ -81,6 +90,12 @@ type API struct {
 	started  time.Time
 	decider  Decider
 	blobs    *blob.Store
+	// applyMirrors and checkUpstream are the hooks of APIOptions; mirrorsMu runs one change of the mirrors at a
+	// time when applyMirrors is nil.
+	applyMirrors  ApplyMirrors
+	checkUpstream CheckUpstream
+	health        UpstreamHealth
+	mirrorsMu     sync.Mutex
 	// settings is the config in force; a reload replaces it.
 	settings atomic.Pointer[config.Settings]
 
@@ -115,7 +130,8 @@ func NewAPI(opts APIOptions) (*API, error) {
 	}
 	a := &API{st: opts.Store, accounts: opts.Accounts, log: opts.Audit,
 		ready: opts.Ready, node: opts.NodeID, version: opts.Version, caCert: opts.CACertificate, alerts: opts.Alerts,
-		now: opts.Now, logger: opts.Logger, decider: opts.Decider, blobs: opts.Blobs}
+		now: opts.Now, logger: opts.Logger, decider: opts.Decider, blobs: opts.Blobs, applyMirrors: opts.ApplyMirrors,
+		checkUpstream: opts.CheckUpstream, health: opts.UpstreamHealth}
 	a.settings.Store(opts.Settings)
 	if a.now == nil {
 		a.now = time.Now

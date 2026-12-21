@@ -349,3 +349,42 @@ func (a *Agreed) RemoveQuarantined(ctx context.Context, sum string) error {
 	}
 	return nil
 }
+
+// CacheUse is the use of the cache of this node: the blobs that are present, and the bytes of each mirror's uses
+// (docs/concepts/09-storage-and-cache.md, "Terms"). A blob that two mirrors use counts once in Bytes and once for
+// each mirror.
+type CacheUse struct {
+	Blobs, Bytes int64
+	Mirrors      map[string]MirrorCacheUse
+}
+
+// MirrorCacheUse is the use of the cache by one mirror.
+type MirrorCacheUse struct {
+	Blobs, Bytes int64
+}
+
+// CacheUse reads the use of the cache from the tables blobs and blob_uses.
+func (s *Store) CacheUse(ctx context.Context) (CacheUse, error) {
+	var out CacheUse
+	err := s.db.QueryRowContext(ctx, "SELECT count(*), coalesce(sum(size), 0) FROM blobs WHERE state = 'present'").
+		Scan(&out.Blobs, &out.Bytes)
+	if err != nil {
+		return CacheUse{}, fmt.Errorf("read the use of the cache: %w", err)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT u.mirror, count(*), coalesce(sum(b.size), 0) FROM blob_uses u
+		JOIN blobs b ON b.sha256 = u.sha256 WHERE b.state = 'present' GROUP BY u.mirror ORDER BY u.mirror`)
+	if err != nil {
+		return CacheUse{}, fmt.Errorf("read the use of the cache: %w", err)
+	}
+	defer rows.Close()
+	out.Mirrors = map[string]MirrorCacheUse{}
+	for rows.Next() {
+		var name string
+		var m MirrorCacheUse
+		if err := rows.Scan(&name, &m.Blobs, &m.Bytes); err != nil {
+			return CacheUse{}, fmt.Errorf("read the use of the cache: %w", err)
+		}
+		out.Mirrors[name] = m
+	}
+	return out, rows.Err()
+}

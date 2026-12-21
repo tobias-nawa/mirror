@@ -28,6 +28,8 @@ type fakeCore struct {
 	cancel                           context.CancelFunc
 	ex                               exFake
 	pk                               pkFake
+	mirrorErr                        error
+	mirrorName                       string
 }
 
 func (f *fakeCore) Public(_ context.Context, cred user.Credentials) error {

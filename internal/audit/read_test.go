@@ -84,6 +84,23 @@ func TestQueryFilters(t *testing.T) {
 	}
 }
 
+// TestLatest reads the newest entry of each version: 2 to 5 are one version of axios.
+func TestLatest(t *testing.T) {
+	l := newLog(t)
+	incident(t, l)
+	ctx := context.Background()
+	got, err := l.Latest(ctx, Filter{Package: "axios"}, 10)
+	if err != nil || len(got) != 1 || got[0].ID != 5 {
+		t.Errorf("Latest: %+v, %v", got, err)
+	}
+	if _, err := l.Latest(ctx, Filter{UserAndTokens: -1}, 10); err == nil {
+		t.Error("Latest with a bad filter passed")
+	}
+	if _, err := l.Latest(ctx, Filter{}, 0); err == nil {
+		t.Error("Latest of no entries passed")
+	}
+}
+
 func TestQueryRefuses(t *testing.T) {
 	l := newLog(t)
 	cases := []struct {

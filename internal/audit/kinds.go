@@ -56,6 +56,7 @@ const (
 	UserCreate           Kind = "user.create"
 	UserDisable          Kind = "user.disable"
 	UserEnable           Kind = "user.enable"
+	UserLanguage         Kind = "user.language"
 	UserPassword         Kind = "user.password"
 	// MalwareReleaseRemove is the removal of a release through the admin API (migration 14).
 	MalwareReleaseRemove Kind = "malware.release-remove"
@@ -69,7 +70,7 @@ var kinds = []Kind{
 	Login, LoginFail, Logout, MalwareMark, MalwareRelease, MalwareReleaseRemove, MirrorAdd, MirrorChange, MirrorRemove,
 	PackageBlock, PackageFirstDownload, PackageServe, PolicyAllow, PolicyAllowRemove, PolicyDeny, PolicyDenyRemove,
 	PublishTimeChange, QuarantineDelete, QuarantineDownload, SessionEnd, SettingChange, TokenCreate, TokenRevoke,
-	TokenRotate, UserChange, UserCreate, UserDisable, UserEnable, UserPassword,
+	TokenRotate, UserChange, UserCreate, UserDisable, UserEnable, UserLanguage, UserPassword,
 }
 
 // Kinds returns every kind, in order.

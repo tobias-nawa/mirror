@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 
 	"github.com/tobias-nawa/mirror/internal/auth"
@@ -27,6 +28,8 @@ type reload struct {
 	issuer  *certs.Server
 	logs    slog.Handler
 	commits []func()
+	// userUI and adminUI are the web UIs of next; nil where web_ui is off.
+	userUI, adminUI http.Handler
 	// contents are the contents of the files that next names; opened are the settings that next opens anew.
 	contents map[string]config.Content
 	opened   []config.Opened
@@ -59,24 +62,12 @@ func (n *node) prepareReload(ctx context.Context, next *config.Settings) (*reloa
 	if err := r.auth.Check(); err != nil {
 		return nil, err
 	}
-	commitAPI, err := n.api.PrepareReload(next)
-	if err != nil {
+	if err := r.prepareCore(ctx, cur); err != nil {
 		return nil, err
 	}
-	if r.doers, err = n.upstreams(next); err != nil {
+	var err error
+	if r.userUI, r.adminUI, err = n.webUIs(next); err != nil {
 		return nil, err
-	}
-	commitCore, err := n.core.PrepareReload(next, r.doers)
-	if err != nil {
-		return nil, err
-	}
-	r.commits = append(r.commits, commitAPI, commitCore)
-	if n.feed != nil {
-		commitFeed, err := n.prepareFeed(ctx, cur, next)
-		if err != nil {
-			return nil, err
-		}
-		r.commits = append(r.commits, commitFeed)
 	}
 	if !slices.Equal(cur.TLS.Names, next.TLS.Names) {
 		if r.issuer, err = n.ca.NewServer(next.TLS.Names); err != nil {
@@ -94,6 +85,32 @@ func (n *node) prepareReload(ctx context.Context, next *config.Settings) (*reloa
 		r.ports = append(r.ports, reloadPort{spec: spec, cfg: cfg})
 	}
 	return r, nil
+}
+
+// prepareCore prepares the parts of r.next that read the mirrors: the API, the upstream clients and the mirrors of
+// the core, and the feed. A change of a mirror through the admin API prepares only these.
+func (r *reload) prepareCore(ctx context.Context, cur *config.Settings) error {
+	n, next := r.n, r.next
+	commitAPI, err := n.api.PrepareReload(next)
+	if err != nil {
+		return err
+	}
+	if r.doers, err = n.upstreams(next); err != nil {
+		return err
+	}
+	commitCore, err := n.core.PrepareReload(next, r.doers)
+	if err != nil {
+		return err
+	}
+	r.commits = append(r.commits, commitAPI, commitCore)
+	if n.feed != nil {
+		commitFeed, err := n.prepareFeed(ctx, cur, next)
+		if err != nil {
+			return err
+		}
+		r.commits = append(r.commits, commitFeed)
+	}
+	return nil
 }
 
 // prepareFeed prepares the feed settings of next: the package types of its mirrors and the feed limits. A new
@@ -195,8 +212,8 @@ func (r *reload) commit(ctx context.Context) {
 		n.log.Error("the sessions of local accounts did not end; the next sweep ends them", "error", err)
 	}
 	n.certs = r.issuer
-	n.user.set(portHandler(r.next.User.API, n.userAPI))
-	n.admin.set(portHandler(r.next.Admin.API, n.adminAPI))
+	n.user.set(portHandler(r.next.User.API, n.userAPI, r.userUI))
+	n.admin.set(portHandler(r.next.Admin.API, n.adminAPI, r.adminUI))
 	servers := make([]*port, 0, len(r.pending))
 	for _, pp := range r.pending {
 		if err := pp.pending.Commit(); err != nil {

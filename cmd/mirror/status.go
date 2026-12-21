@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -22,8 +21,7 @@ import (
 // runStatus runs `mirror status`: the state of this node from the running mirror (docs/concepts/11-host-operation.md,
 // Status). It exits with 5 when mirror is not running.
 func runStatus(args []string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("mirror status", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags := newFlagSet("mirror status", stderr)
 	file := flags.String("config", "", "the config file `path`; default: $"+configEnv)
 	asJSON := flags.Bool("json", false, "print one JSON object")
 	if code := parseFlags(flags, args, stderr); code >= 0 {

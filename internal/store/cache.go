@@ -391,9 +391,9 @@ func (s *Store) BlobUses(ctx context.Context, q BlobUseQuery) ([]BlobUse, error)
 	return out, nil
 }
 
-// CacheUse is what the present blobs of this node take: all of them, or those that one mirror uses. A blob that
+// CacheSize is what the present blobs of this node take: all of them, or those that one mirror uses. A blob that
 // several mirrors use counts in full for each of them and once for the whole (docs/concepts/09-storage-and-cache.md).
-type CacheUse struct {
+type CacheSize struct {
 	// Mirror is "" for the whole cache.
 	Mirror       string
 	Bytes, Blobs int64
@@ -406,10 +406,10 @@ type QuarantineUse struct {
 	Files, Bytes int64
 }
 
-// CacheUses returns the use of the whole cache, one entry per mirror that uses a present blob, ordered by name, and
+// CacheSizes returns the use of the whole cache, one entry per mirror that uses a present blob, ordered by name, and
 // the use of quarantine/.
-func (s *Store) CacheUses(ctx context.Context) (CacheUse, []CacheUse, QuarantineUse, error) {
-	var all CacheUse
+func (s *Store) CacheSizes(ctx context.Context) (CacheSize, []CacheSize, QuarantineUse, error) {
+	var all CacheSize
 	var q QuarantineUse
 	err := s.db.QueryRowContext(ctx, `SELECT ifnull(sum(b.size), 0), count(*),
 		ifnull(sum(CASE WHEN `+blobPinned+` THEN b.size ELSE 0 END), 0),
@@ -418,16 +418,16 @@ func (s *Store) CacheUses(ctx context.Context) (CacheUse, []CacheUse, Quarantine
 			JOIN blobs x ON x.sha256 = coalesce(f.expected_sha256, f.sha256))
 		FROM blobs b WHERE b.state = 'present'`).Scan(&all.Bytes, &all.Blobs, &all.PinnedBytes, &q.Files, &q.Bytes)
 	if err != nil {
-		return CacheUse{}, nil, QuarantineUse{}, fmt.Errorf("read the use of the cache: %w", err)
+		return CacheSize{}, nil, QuarantineUse{}, fmt.Errorf("read the use of the cache: %w", err)
 	}
 	per, err := s.mirrorUses(ctx)
 	if err != nil {
-		return CacheUse{}, nil, QuarantineUse{}, err
+		return CacheSize{}, nil, QuarantineUse{}, err
 	}
 	return all, per, q, nil
 }
 
-func (s *Store) mirrorUses(ctx context.Context) ([]CacheUse, error) {
+func (s *Store) mirrorUses(ctx context.Context) ([]CacheSize, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT u.mirror, sum(b.size), count(*), ifnull(sum(CASE WHEN EXISTS
 		(SELECT 1 FROM hash_records h JOIN pins p ON p.package = h.package
 			AND (p.version IS NULL OR p.version = h.version)
@@ -438,9 +438,9 @@ func (s *Store) mirrorUses(ctx context.Context) ([]CacheUse, error) {
 		return nil, fmt.Errorf("read the use of the cache: %w", err)
 	}
 	defer rows.Close()
-	var out []CacheUse
+	var out []CacheSize
 	for rows.Next() {
-		var m CacheUse
+		var m CacheSize
 		if err := rows.Scan(&m.Mirror, &m.Bytes, &m.Blobs, &m.PinnedBytes); err != nil {
 			return nil, fmt.Errorf("read the use of the cache: %w", err)
 		}

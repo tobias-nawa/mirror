@@ -13,6 +13,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/service/exemptions"
 	"github.com/tobias-nawa/mirror/internal/service/malware"
+	"github.com/tobias-nawa/mirror/internal/service/mirrors"
 	"github.com/tobias-nawa/mirror/internal/service/storage"
 )
 
@@ -82,13 +83,14 @@ func NewProblem(code, detail string) *Problem { return service.NewProblem(code, 
 type Ops struct {
 	api *service.API
 	ex  *exemptions.Ops
+	mi  *mirrors.Ops
 	st  *storage.Ops
 	mw  *malware.Ops
 }
 
 // New returns the admin operations of api.
 func New(api *service.API) *Ops {
-	return &Ops{api: api, ex: exemptions.New(api), st: storage.New(api), mw: malware.New(api)}
+	return &Ops{api: api, ex: exemptions.New(api), mi: mirrors.New(api), st: storage.New(api), mw: malware.New(api)}
 }
 
 // Authenticate checks the caller of a request.
