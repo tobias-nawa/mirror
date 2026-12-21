@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -150,4 +152,28 @@ func alertLines(logs string) []string {
 		}
 	}
 	return out
+}
+
+// TestAlertHook checks that with Options.Alert the raise and the clear go to the hook and write no line here.
+func TestAlertHook(t *testing.T) {
+	s := newSetup(t)
+	d := s.reader(t, newStore(t), s.f)
+	var got []string
+	d.alert = func(kind string, raised bool) { got = append(got, kind+" "+strconv.FormatBool(raised)) }
+	now := t0
+	d.now = func() time.Time { return now }
+	s.f.set(func(f *fakeDB) { f.status = 503 })
+	for _, m := range []float64{1, 3, 6} {
+		now = at(m)
+		_, _ = d.Lookup(t.Context(), "example.com/other", ver)
+	}
+	s.f.set(func(f *fakeDB) { f.status = 0 })
+	for _, m := range []float64{7, 12} {
+		now = at(m)
+		_, _ = d.Lookup(t.Context(), "example.com/other", ver)
+	}
+	want := []string{AlertUnavailable + " true", AlertUnavailable + " false"}
+	if !slices.Equal(got, want) || len(alertLines(s.logs.String())) != 0 {
+		t.Errorf("hook calls %q, want %q; log:\n%s", got, want, s.logs)
+	}
 }

@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/archive"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/blob"
@@ -81,6 +82,8 @@ type Options struct {
 	//
 	// TODO(#30): the server builds them from the mirror settings.
 	Upstreams map[string]Doer
+	// Alerts is the alert state of the node. Nil keeps no alert state: an alert is then only a log line.
+	Alerts *alerts.Alerts
 	// Now is the clock. Nil means time.Now.
 	Now    func() time.Time
 	Logger *slog.Logger
@@ -94,6 +97,7 @@ type Core struct {
 	log    *audit.Log
 	auth   Authenticator
 	feed   Feed
+	alerts *alerts.Alerts
 	now    func() time.Time
 	logger *slog.Logger
 	lim    Limits
@@ -123,7 +127,7 @@ func New(opts Options) (*Core, error) {
 		return nil, errors.New("service: a token check is required")
 	}
 	c := &Core{st: opts.Store, blobs: opts.Blobs, log: opts.Audit, auth: opts.Auth, feed: opts.Feed,
-		now: opts.Now, logger: opts.Logger, lim: withDefaults(opts.Limits)}
+		alerts: opts.Alerts, now: opts.Now, logger: opts.Logger, lim: withDefaults(opts.Limits)}
 	if c.feed == nil {
 		c.feed = noFeed{}
 	}

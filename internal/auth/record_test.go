@@ -403,7 +403,7 @@ func TestOriginIsCopied(t *testing.T) {
 	if a.Origin().Notes[0].Value != "1" {
 		t.Errorf("origin notes %v, want pid 1", a.Origin().Notes)
 	}
-	if len(RecordKinds()) != 12 {
+	if len(RecordKinds()) != 13 {
 		t.Errorf("RecordKinds() = %v", RecordKinds())
 	}
 }

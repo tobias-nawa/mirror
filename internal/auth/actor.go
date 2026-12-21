@@ -67,6 +67,8 @@ type Person struct {
 	// MustChangePassword is set after a login with a password that an admin set: the login page asks for a new
 	// password before anything else.
 	MustChangePassword bool
+	// Language is the user's choice of language for the web UIs, or "" for "browser" (decision 0067).
+	Language string
 }
 
 // Credential is a valid token as a check sees it.

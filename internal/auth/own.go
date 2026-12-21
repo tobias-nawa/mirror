@@ -83,3 +83,61 @@ func (m *Manager) checkCurrent(ctx context.Context, t loginTry, current string) 
 	m.waits.succeed(t.key)
 	return nil
 }
+
+// LanguageBrowser is the language choice that lets the header Accept-Language decide (decision 0067).
+const LanguageBrowser = "browser"
+
+// SetLanguage stores the language choice of the person of a session: LanguageBrowser, or the tag of a language of
+// the table user_languages, lower case with no region subtag. It needs no permission, like the own password, and no
+// user sets it for another. A token cannot set it. A change writes user.language with the old and the new value in
+// its transaction; the same value again writes nothing. A tag that the table does not hold is refused by the
+// database, so the caller checks the tag against the languages of the UI first.
+func (m *Manager) SetLanguage(ctx context.Context, by Actor, choice string) error {
+	p, err := SessionPerson(by)
+	if err != nil {
+		return err
+	}
+	tag, ok := languageTag(choice)
+	if !ok {
+		return fmt.Errorf("%w: the language is browser or a lower-case tag without a region", ErrInvalid)
+	}
+	return m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
+		u, err := a.User(ctx, p.ID)
+		if err != nil {
+			return err
+		}
+		if u.Language == tag {
+			return nil
+		}
+		if err := a.SetUserLanguage(ctx, u.ID, tag); err != nil {
+			return err
+		}
+		return m.record(ctx, a, by, KindUserLanguage,
+			[]Change{{Key: "language", Old: languageChoice(u.Language), New: choice}}, userNotes(u.ID, u.Name)...)
+	})
+}
+
+// languageTag returns the stored value of a language choice: "" for LanguageBrowser, else the tag itself when it
+// has 2 to 8 lower-case ASCII letters, the form of the table user_languages.
+func languageTag(choice string) (string, bool) {
+	if choice == LanguageBrowser {
+		return "", true
+	}
+	if len(choice) < 2 || len(choice) > 8 {
+		return "", false
+	}
+	for _, c := range []byte(choice) {
+		if c < 'a' || c > 'z' {
+			return "", false
+		}
+	}
+	return choice, true
+}
+
+// languageChoice returns the choice of a stored value: LanguageBrowser for "".
+func languageChoice(tag string) string {
+	if tag == "" {
+		return LanguageBrowser
+	}
+	return tag
+}

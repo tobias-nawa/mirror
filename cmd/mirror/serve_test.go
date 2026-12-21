@@ -284,8 +284,11 @@ func TestServeInstallsThroughTheRepositoryPort(t *testing.T) {
 	r.want(r.url("repository", "/livez"), "", http.StatusOK, "ok")
 	r.want(r.url("repository", "/readyz"), "", http.StatusOK, "ok")
 	r.want(r.url("user", "/readyz"), "", http.StatusOK, "ok")
-	r.want(r.url("user", "/"), "", http.StatusNotFound, "")
-	r.want(r.url("admin", "/livez"), "", http.StatusNotFound, "")
+	// The start page without a session leads to the login page, which says that no account exists yet.
+	r.want(r.url("user", "/"), "", http.StatusOK, "no account exists yet")
+	r.want(r.url("user", "/nothing"), "", http.StatusNotFound, "")
+	// In setup mode every path of the admin web UI shows "Setup not done" until the setup wizard exists.
+	r.want(r.url("admin", "/livez"), "", http.StatusServiceUnavailable, "no account exists yet")
 	// Without a user, every API route answers setup-mode; the admin API is only on the admin port.
 	r.want(r.url("user", "/api/v1/ca-certificate"), "", http.StatusServiceUnavailable, "setup-mode")
 	r.want(r.url("admin", "/api/v1/status"), "", http.StatusServiceUnavailable, "setup-mode")

@@ -7,6 +7,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -334,5 +335,122 @@ func TestLoginReplacesCookie(t *testing.T) {
 	all := allEntries(t, e.log)
 	if end := all[len(all)-1]; end.Kind != audit.SessionEnd || !strings.Contains(string(end.Details), "replaced") {
 		t.Errorf("last entry %+v", end)
+	}
+}
+
+// TestLocalPath checks the rule of a path that a web UI sends the browser back to.
+func TestLocalPath(t *testing.T) {
+	for p, ok := range map[string]bool{
+		"/": true, "/mirrors": true, "/packages/npm-main/next": true, "/a?b=c": true,
+		"/" + strings.Repeat("a", maxLocalPath-1): true,
+		"": false, "mirrors": false, "//evil.example": false, "/\\evil.example": false, "/a\\b": false,
+		"https://evil.example/": false, "/a\nb": false, "/a\x7fb": false, "/a\tb": false,
+		"/" + strings.Repeat("a", maxLocalPath): false,
+	} {
+		got, gotOK := LocalPath(p)
+		if gotOK != ok || (ok && got != p) {
+			t.Errorf("LocalPath(%q) = %q, %v; want %v", p, got, gotOK, ok)
+		}
+	}
+}
+
+// TestLoginReturnPath checks that a page without a session sends its path to the login page, and that the login
+// goes back to a local path only.
+func TestLoginReturnPath(t *testing.T) {
+	e := newWebEnv(t, false)
+	page := e.user.RequireSession(http.NotFoundHandler())
+	for target, want := range map[string]string{
+		"/mirrors":        LoginPath + "?next=%2Fmirrors",
+		"/":               LoginPath,
+		LoginPath:         LoginPath,
+		"/a%5Cb":          LoginPath,
+		"/mirrors?x=1#y":  LoginPath + "?next=%2Fmirrors",
+		"/packages/a/b/c": LoginPath + "?next=%2Fpackages%2Fa%2Fb%2Fc",
+	} {
+		rec := serve(page, webRequest(http.MethodGet, target, "192.0.2.1", nil))
+		if got := rec.Header().Get("Location"); got != want {
+			t.Errorf("GET %s: Location %q, want %q", target, got, want)
+		}
+	}
+	for next, want := range map[string]string{"/mirrors": "/mirrors", "//evil.example": "/", "": "/",
+		"https://evil.example/": "/", "/\\evil.example": "/"} {
+		form := url.Values{"name": {"dev"}, "password": {testPassword}, "next": {next}}
+		rec := serve(e.user.Login(), webRequest(http.MethodPost, LoginPath, "192.0.2.1", form))
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
+			t.Errorf("next %q: %d %q, want 303 %q", next, rec.Code, rec.Header().Get("Location"), want)
+		}
+	}
+}
+
+// TestTryLoginCodes checks the code of each way a login ends.
+func TestTryLoginCodes(t *testing.T) {
+	e := newWebEnv(t, false)
+	try := func(w *Web, addr string, form url.Values) LoginResult {
+		return w.TryLogin(httptest.NewRecorder(), webRequest(http.MethodPost, LoginPath, addr, form))
+	}
+	pw := func(name, p string) url.Values { return url.Values{"name": {name}, "password": {p}} }
+	if r := try(e.user, "192.0.2.1", pw("dev", testPassword)); r.Code != LoginOK || r.Next != "/" {
+		t.Errorf("a login: %+v", r)
+	}
+	if r := try(e.user, "192.0.2.1", pw("dev", wrongPassword)); r.Code != LoginWrong || r.Status != 401 {
+		t.Errorf("a wrong password: %+v", r)
+	}
+	if r := try(e.admin, "192.0.2.2", pw("dev", testPassword)); r.Code != LoginNoAdminRole {
+		t.Errorf("a developer on the admin port: %+v", r)
+	}
+	if r := try(e.user, "", pw("dev", testPassword)); r.Code != LoginUnavailable {
+		t.Errorf("no client address: %+v", r)
+	}
+	big := pw("dev", strings.Repeat("x", maxLoginForm))
+	if r := try(e.user, "192.0.2.1", big); r.Code != LoginFormUnreadable {
+		t.Errorf("a form over the limit: %+v", r)
+	}
+	req := webRequest(http.MethodPost, LoginPath, "192.0.2.1", pw("dev", testPassword))
+	req.Header.Set("Authorization", "Basic eDp5")
+	if r := e.user.TryLogin(httptest.NewRecorder(), req); r.Code != LoginToken {
+		t.Errorf("an API token: %+v", r)
+	}
+	var last LoginResult
+	for range 5 {
+		last = try(e.user, "192.0.2.3", pw("admin", wrongPassword))
+	}
+	if last.Code != LoginWait || last.Failures != 5 || last.Wait <= 0 {
+		t.Errorf("the 5th failure: %+v", last)
+	}
+	if len(LoginCodes()) != len(loginTexts)+2 {
+		t.Errorf("%d codes, %d texts; every code but ok and wait has a text", len(LoginCodes()), len(loginTexts))
+	}
+}
+
+// TestWebSetLanguage checks the language choice of a session and the person it gives the next request.
+func TestWebSetLanguage(t *testing.T) {
+	e := newWebEnv(t, false)
+	ctx := context.Background()
+	if err := e.user.SetLanguage(ctx, "de"); err == nil {
+		t.Error("a choice without a session passed")
+	}
+	ck := cookieOf(t, e.login(e.user, "192.0.2.1", "dev", testPassword))
+	var seen Viewer
+	set := e.user.RequireSession(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if err := e.user.SetLanguage(r.Context(), r.URL.Query().Get("to")); err != nil {
+			rw.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		seen, _ = SessionViewer(r.Context())
+	}))
+	for _, to := range []string{"de", "de", LanguageBrowser} {
+		if rec := serve(set, withCookie(webRequest(http.MethodGet, "/?to="+to, "192.0.2.1", nil), ck)); rec.Code != 200 {
+			t.Fatalf("set %s: %d", to, rec.Code)
+		}
+	}
+	if seen.Language != "de" {
+		t.Errorf("the viewer after de: %+v", seen)
+	}
+	wantKinds(t, e.log, audit.Login, audit.UserLanguage, audit.UserLanguage)
+	if rec := serve(set, withCookie(webRequest(http.MethodGet, "/?to=fr", "192.0.2.1", nil), ck)); rec.Code != 503 {
+		t.Errorf("a tag the table does not hold: %d", rec.Code)
+	}
+	if done, err := e.user.SetupDone(ctx); !done || err != nil {
+		t.Errorf("SetupDone = %v, %v", done, err)
 	}
 }

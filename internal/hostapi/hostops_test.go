@@ -1,0 +1,122 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package hostapi
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/tobias-nawa/mirror/internal/hostcall"
+)
+
+// fakeHost records the arguments and the caller of each operation; big makes each item larger than a frame.
+type fakeHost struct {
+	caller hostcall.Caller
+	export hostcall.AuditExportArgs
+	user   string
+	ref    string
+	big    bool
+	err    *hostcall.Error
+}
+
+func (f *fakeHost) text() string {
+	if f.big {
+		return strings.Repeat("x", hostcall.MaxAnswer)
+	}
+	return "admin"
+}
+
+func (f *fakeHost) ExportAudit(_ context.Context, by hostcall.Caller, args hostcall.AuditExportArgs,
+	emit func(hostcall.AuditLine) error) *hostcall.Error {
+	f.caller, f.export = by, args
+	if f.err != nil {
+		return f.err
+	}
+	for _, l := range []string{`{"record":"entry"}`, `{"record":"head"}`} {
+		if err := emit(hostcall.AuditLine{Line: json.RawMessage(l), ActorName: f.text()}); err != nil {
+			return &hostcall.Error{Code: hostcall.CodeInternal, Message: "the client left"}
+		}
+	}
+	return nil
+}
+
+func (f *fakeHost) ListSessions(_ context.Context, by hostcall.Caller,
+	args hostcall.SessionListArgs) ([]hostcall.SessionInfo, *hostcall.Error) {
+	f.caller, f.user = by, args.User
+	return []hostcall.SessionInfo{{Ref: "1", Port: f.text()}, {Ref: "2"}}, f.err
+}
+
+func (f *fakeHost) EndSession(_ context.Context, by hostcall.Caller, ref string) (hostcall.SessionEnded,
+	*hostcall.Error) {
+	f.caller, f.ref = by, ref
+	if f.big {
+		ref = f.text()
+	}
+	return hostcall.SessionEnded{Ref: ref}, f.err
+}
+
+func TestHostCalls(t *testing.T) {
+	refused := &hostcall.Error{Code: hostcall.CodeInvalid, Message: "no user has this name"}
+	for _, c := range []struct {
+		name, call, args string
+		err              *hostcall.Error
+		big              bool
+		items            int
+		code             string
+	}{
+		{"export", hostcall.CallAuditExport, `{"package":"vite","kind":"pull"}`, nil, false, 2, ""},
+		{"export refused", hostcall.CallAuditExport, `{"user":"x"}`, refused, false, 0, hostcall.CodeInvalid},
+		{"export with an unknown field", hostcall.CallAuditExport, `{"all":true}`, nil, false, 0,
+			hostcall.CodeBadRequest},
+		{"export too large", hostcall.CallAuditExport, ``, nil, true, 0, "broken"},
+		{"sessions", hostcall.CallSessionList, `{"user":"bob"}`, nil, false, 2, ""},
+		{"sessions refused", hostcall.CallSessionList, ``, refused, false, 0, hostcall.CodeInvalid},
+		{"sessions with a number", hostcall.CallSessionList, `{"user":7}`, nil, false, 0, hostcall.CodeBadRequest},
+		{"sessions too large", hostcall.CallSessionList, ``, nil, true, 0, "broken"},
+		{"end", hostcall.CallSessionEnd, `{"ref":"0a0a0a0a0a0a0a0a"}`, nil, false, 1, ""},
+		{"end unconfirmed", hostcall.CallSessionEnd, `{"ref":"0a0a0a0a0a0a0a0a"}`, nil, false, 0,
+			hostcall.CodeBadRequest},
+		{"end too large", hostcall.CallSessionEnd, `{"ref":"0a0a0a0a0a0a0a0a"}`, nil, true, 0, "broken"},
+		{"end refused", hostcall.CallSessionEnd, `{"ref":"0a"}`, refused, false, 0, hostcall.CodeInvalid},
+		{"end with an unknown field", hostcall.CallSessionEnd, `{"ref":"0a","all":1}`, nil, false, 0,
+			hostcall.CodeBadRequest},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ops := &fakeHost{err: c.err, big: c.big}
+			h := &Handler{Version: version, Calls: HostCalls(ops)}
+			r := hostcall.Request{Protocol: hostcall.Protocol, Version: version, Call: c.call,
+				Confirmed: !strings.HasSuffix(c.name, "unconfirmed")}
+			if c.args != "" {
+				r.Args = json.RawMessage(c.args)
+			}
+			frames, log := exchange(t, h, request(t, r), nil)
+			// An item that cannot be sent breaks the connection, so no end frame follows.
+			if c.big {
+				if len(frames) != 0 {
+					t.Errorf("frames after a failed item: %+v", frames)
+				}
+				return
+			}
+			checkEnd(t, frames, c.items, c.code)
+			if c.code == "" && ops.caller != operator {
+				t.Errorf("caller %+v, want the operator", ops.caller)
+			}
+			// The log names the call; never an argument or an item.
+			if !strings.Contains(log, "call="+c.call) || strings.Contains(log, "vite") || strings.Contains(log, "bob") {
+				t.Errorf("log %q", log)
+			}
+		})
+	}
+	ops := &fakeHost{}
+	h := &Handler{Version: version, Calls: HostCalls(ops)}
+	frames, _ := exchange(t, h, request(t, hostcall.Request{Protocol: hostcall.Protocol, Version: version,
+		Call: hostcall.CallAuditExport, Args: json.RawMessage(`{"since":"2026-12-01T00:00:00Z","token":"0a"}`)}), nil)
+	var got hostcall.AuditLine
+	if err := hostcall.Strict(frames[0].Item, &got); err != nil || string(got.Line) != `{"record":"entry"}` ||
+		got.ActorName != "admin" || ops.export.Token != "0a" || ops.export.Since.Year() != 2026 {
+		t.Errorf("item %s, %v; args %+v", frames[0].Item, err, ops.export)
+	}
+}

@@ -19,3 +19,6 @@ func links(_ *os.File) (uint64, error) {
 func syncDir(_ *os.Root, _ string) error {
 	return nil
 }
+
+// keyOpenFlags is empty on the other systems.
+const keyOpenFlags = 0

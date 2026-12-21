@@ -69,6 +69,7 @@ func TestQueryFilters(t *testing.T) {
 		{"address", Filter{Address: netip.MustParseAddr("::ffff:203.0.113.41")}, []int64{3, 2}},
 		{"time", Filter{From: start.Add(time.Minute), To: start.Add(3 * time.Minute)}, []int64{3, 2}},
 		{"nothing", Filter{Package: "left-pad"}, []int64{}},
+		{"pulls", Filter{Kinds: PullKinds()}, []int64{6, 1}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -96,6 +97,10 @@ func TestQueryRefuses(t *testing.T) {
 		{"version range", Filter{Version: "^1.14.0"}, Cursor{}, 0, "not one exact version"},
 		{"From after To", Filter{From: start, To: start.Add(-time.Second)}, Cursor{}, 0, "filter: From is after To"},
 		{"unknown kind", Filter{Kind: "package.steal"}, Cursor{}, 0, "not a kind"},
+		{"unknown kind in a list", Filter{Kinds: []Kind{PackageServe, "package.steal"}}, Cursor{}, 0, "not a kind"},
+		{"negative user", Filter{UserAndTokens: -1}, Cursor{}, 0, "an id starts at 1"},
+		{"year 10000", Filter{To: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}, Cursor{}, 0, "years 1 to 9999"},
+		{"year 0", Filter{From: time.Date(0, 12, 31, 0, 0, 0, 0, time.UTC)}, Cursor{}, 0, "years 1 to 9999"},
 		{"zone", Filter{Address: netip.MustParseAddr("fe80::1%eth0")}, Cursor{}, 0, "zone"},
 		{"package with a new line", Filter{Package: "a\nb"}, Cursor{}, 0, "control character"},
 		{"two cursors", Filter{}, Cursor{Before: 5, After: 1}, 0, "either Before or After"},
