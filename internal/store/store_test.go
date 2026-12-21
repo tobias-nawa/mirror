@@ -80,6 +80,7 @@ func mustClose(t *testing.T, s *Store) {
 }
 
 func TestCreateAndReopen(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	key := writeKey(t, dir, "database.key")
 	path := filepath.Join(dir, "mirror.db")
@@ -116,6 +117,7 @@ func TestCreateAndReopen(t *testing.T) {
 }
 
 func TestSettings(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	defer mustClose(t, s)
@@ -139,6 +141,7 @@ func TestSettings(t *testing.T) {
 }
 
 func TestWrongKey(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	path := filepath.Join(dir, "mirror.db")
 	s := mustOpen(t, path, writeKey(t, dir, "database.key"))
@@ -171,6 +174,7 @@ func TestWrongKey(t *testing.T) {
 }
 
 func TestForeignDatabase(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	keyFile := writeKey(t, dir, "database.key")
 	path := filepath.Join(dir, "other.db")
@@ -178,7 +182,7 @@ func TestForeignDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name, vfs, err := xts.Register("", key)
+	name, vfs, err := registerVFS(key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,6 +207,7 @@ func TestForeignDatabase(t *testing.T) {
 }
 
 func TestRefusedKeyFile(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	short := filepath.Join(dir, "short.key")
 	long := filepath.Join(dir, "long.key")
@@ -244,6 +249,7 @@ func TestRefusedKeyFile(t *testing.T) {
 }
 
 func TestPathWithQuestionMark(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	_, err := Open(filepath.Join(dir, "a?vfs=unix"), writeKey(t, dir, "database.key"), testOptions)
 	if err == nil || !strings.Contains(err.Error(), "'?'") {
@@ -254,6 +260,7 @@ func TestPathWithQuestionMark(t *testing.T) {
 // TestDatabaseFileIsPrivate checks the database file that Open creates as Open checks an existing one: on Windows it
 // has an access list for the user, SYSTEM, and Administrators only, whatever the temp folder gives.
 func TestDatabaseFileIsPrivate(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	path := filepath.Join(dir, "mirror.db")
 	mustClose(t, mustOpen(t, path, writeKey(t, dir, "database.key")))
@@ -268,6 +275,7 @@ func TestDatabaseFileIsPrivate(t *testing.T) {
 }
 
 func TestCreateFileError(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	key := writeKey(t, dir, "database.key")
 	// A NUL byte is refused by the call that creates the file, after the folder exists.
@@ -278,6 +286,7 @@ func TestCreateFileError(t *testing.T) {
 }
 
 func TestPing(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	if err := s.Ping(context.Background()); err != nil {
