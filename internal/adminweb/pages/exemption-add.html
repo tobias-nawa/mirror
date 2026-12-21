@@ -1,0 +1,26 @@
+{{define "content"}}{{with .Data}}
+<h1><a href="/exemptions">{{t "exemptions.title"}}</a> &gt; {{t "exemptions.add-title"}}</h1>
+{{template "refused" .Refused}}
+<form class="form" method="post" action="/exemptions">
+<p class="field"><label class="label" for="mirror">{{t "exemptions.mirror"}}</label>
+<select id="mirror" name="mirror" required>
+{{- $in := .In}}
+{{- range .Mirrors}}
+<option value="{{.}}"{{if eq . $in.Mirror}} selected{{end}}>{{.}}</option>
+{{- end}}
+</select></p>
+<p class="field"><label class="label" for="package">{{t "exemptions.package"}}</label>
+<input id="package" name="package" value="{{.In.Package}}" required maxlength="1024"></p>
+<p class="field"><label class="label" for="version">{{t "exemptions.version"}}</label>
+<input id="version" name="version" value="{{.In.Version}}" required maxlength="256"></p>
+<p class="field"><label class="label" for="owner">{{t "exemptions.owner"}}</label>
+<input id="owner" name="owner" value="{{.In.Owner}}" required maxlength="64"></p>
+<p class="field"><label class="label" for="reason">{{t "exemptions.reason"}}</label>
+<input id="reason" name="reason" value="{{.In.Reason}}" required maxlength="1000" class="wide"></p>
+<p class="field"><label class="label" for="expires">{{t "exemptions.expires"}}</label>
+<input id="expires" name="expires" value="{{.Expires}}" required placeholder="2026-12-31 00:00" size="16"> UTC</p>
+<p class="line"><span class="label">{{t "exemptions.alert"}}</span>own-approval</p>
+<p class="actions"><button class="primary" type="submit">{{t "exemptions.add-submit"}}</button>
+<a href="/exemptions">{{t "common.cancel"}}</a></p>
+</form>
+{{end}}{{end}}

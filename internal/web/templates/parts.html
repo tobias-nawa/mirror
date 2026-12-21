@@ -1,0 +1,25 @@
+{{define "refused"}}{{range .}}
+<p class="line danger" role="alert">! {{template "msg" (msg .)}}</p>
+{{- end}}{{end}}
+{{define "tokenrows"}}{{if .}}
+<table>
+<thead><tr><th>{{t "tokens.name"}}</th><th>{{t "tokens.owner"}}</th><th>{{t "tokens.kind"}}</th><th>{{t "tokens.scope"}}</th><th>{{t "tokens.created"}}</th><th>{{t "tokens.expires"}}</th><th>{{t "tokens.state"}}</th><th></th></tr></thead>
+<tbody>
+{{- range .}}
+<tr><td><bdi>{{.Name}}</bdi></td><td><bdi>{{.Owner}}</bdi></td><td>{{.Kind}}</td>
+<td>{{if .Scope}}{{join .Scope}}{{else}}{{t "tokens.all-mirrors"}}{{end}}</td>
+<td>{{date .Created}}</td><td>{{date .Expires}}</td><td>{{.State}}</td>
+<td class="actions">
+{{- if .Rotate}}<form method="post" action="/tokens/{{.ID}}/rotate"><button type="submit">{{t "tokens.rotate"}}</button></form>{{end}}
+{{- if .Revoke}}<a class="button" href="/tokens/{{.ID}}/revoke">{{t "tokens.revoke"}}</a>{{end}}
+</td></tr>
+{{- if .ExpiresIn}}
+<tr><td></td><td class="danger" colspan="7">! {{template "msg" (m "tokens.expires-in" "age" (age .ExpiresIn))}}</td></tr>
+{{- end}}
+{{- if not .GraceUntil.IsZero}}
+<tr><td></td><td class="muted" colspan="7">{{template "msg" (m "tokens.works-until" "time" (utc .GraceUntil))}}</td></tr>
+{{- end}}
+{{- end}}
+</tbody>
+</table>
+{{- end}}{{end}}

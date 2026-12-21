@@ -1,0 +1,14 @@
+{{define "content"}}{{with .Data}}
+<h1>{{t "common.nav.mirrors"}} &gt; <a href="/mirrors/{{.Mirror}}">{{.Mirror}}</a> &gt; {{if eq .List "deny"}}{{t "mirror-detail.add-deny"}}{{else}}{{t "mirror-detail.add-allow"}}{{end}}</h1>
+{{template "refused" .Refused}}
+<form class="form" method="post" action="/mirrors/{{.Mirror}}/{{.List}}">
+<p class="field"><label class="label" for="package">{{t "mirror-detail.package"}}</label>
+<input id="package" name="package" value="{{.In.Package}}" required maxlength="1024"></p>
+<p class="field"><label class="label" for="version">{{t "mirror-detail.version"}}</label>
+<input id="version" name="version" value="{{.In.Version}}" maxlength="256"> <span class="muted">{{t "mirror-detail.version-hint"}}</span></p>
+<p class="field"><label class="label" for="reason">{{t "mirror-detail.reason"}}</label>
+<input id="reason" name="reason" value="{{.In.Reason}}" required maxlength="1000" class="wide"></p>
+<p class="actions"><button class="primary" type="submit">{{t "mirror-detail.add"}}</button>
+<a href="/mirrors/{{.Mirror}}">{{t "common.cancel"}}</a></p>
+</form>
+{{end}}{{end}}

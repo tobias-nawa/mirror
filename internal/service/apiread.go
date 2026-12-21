@@ -140,14 +140,18 @@ func (a *API) Status(ctx context.Context, who APICaller) (Status, error) {
 	if err := a.Require(who, "status.read"); err != nil {
 		return Status{}, err
 	}
+	// A token counts by its id, the person of a web UI session by the user.
 	key := who.TokenID()
+	if key == "" {
+		key = who.AuditActor().String()
+	}
 	if wait := a.statusRate.take(key, 1, a.now()); wait > 0 {
 		return Status{}, &Problem{Code: ProblemRateLimited, RetryAfter: wait,
-			Detail: "this token asked for the status more than 12 times in a minute; wait and ask again"}
+			Detail: "the status was asked for more than 12 times in a minute with this token or login; wait and ask again"}
 	}
 	if !a.statusGate.enter(key) {
 		return Status{}, &Problem{Code: ProblemRateLimited, RetryAfter: 1,
-			Detail: "this token has 2 status requests running; wait for one to end"}
+			Detail: "this token or login has 2 status requests running; wait for one to end"}
 	}
 	defer a.statusGate.leave(key)
 	if err := ctx.Err(); err != nil {

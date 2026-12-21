@@ -16,6 +16,14 @@ A `!` marks something that is wrong.
 The current time is 2026-12-18 12:00 UTC. `next` 16.5.2 was published 2026-12-15 18:55:01 UTC, and its cooldown on
 `npm-main` ends 2026-12-18 18:55:01 UTC ([policy model, examples](../concepts/04-policy-model.md#examples)).
 
+Built so far: on the user web UI the own requests, `Ask`, and `Withdraw` at `/exemptions` and `/exemptions/ask`; on
+the admin web UI the open requests, the exemptions in force, the closed requests of the last 30 days, the decision
+at `/exemptions/requests/<id>`, `Shorten` and `Revoke` at `/exemptions/in-force/<id>/...`, and `Add exemption` at
+`/exemptions/new`. Each change sends the ETag the page read, so a decision of another person in between is refused.
+Not built yet: the line `Block` of the form with the current decision, the lines `Published`, `Cooldown`, `Feed`,
+and `Files` of the decision, the expiry filled in with the end of the cooldown, the column `Until` of the own
+requests, and the expired and revoked exemptions under `Closed`.
+
 ## User web UI: own requests
 
 The developer `carol` asked for `next` 16.5.2 from `blocked-page`.
@@ -217,3 +225,57 @@ Alert      own-approval
   the admin port only ([decision 0015](../decisions/0015-three-ports.md)).
 - A request made with a machine token counts as a request of that token, `token:<id>`, within its scopes; the
   account that created it lends it no rights ([tokens](../concepts/05-roles-and-auth.md#tokens)).
+
+## Text keys
+
+| Key | English |
+|---|---|
+| `exemptions.title` | Exemptions |
+| `exemptions.mine` | My requests <count> |
+| `exemptions.ask` | Ask for one... |
+| `exemptions.asked` | Asked |
+| `exemptions.mirror` | Mirror |
+| `exemptions.package` | Package |
+| `exemptions.version` | Version |
+| `exemptions.code` | Code |
+| `exemptions.state` | State |
+| `exemptions.withdraw` | Withdraw |
+| `exemptions.by` | by <name> |
+| `exemptions.rejected` | rejected: "<reason>" |
+| `exemptions.ask-title` | Ask |
+| `exemptions.reason` | Reason |
+| `exemptions.ask-submit` | Ask |
+| `exemptions.not-asked` | not asked: <reason> |
+| `exemptions.not-withdrawn` | not withdrawn: <reason> |
+| `exemptions.open` | Open requests <count> |
+| `exemptions.add` | Add exemption... |
+| `exemptions.requester` | By |
+| `exemptions.own-request` | own request |
+| `exemptions.decide` | Decide... |
+| `exemptions.in-force` | In force <count> |
+| `exemptions.owner` | Owner |
+| `exemptions.expires` | Expires |
+| `exemptions.source` | From |
+| `exemptions.left` | <age> left |
+| `exemptions.from-file` | config file |
+| `exemptions.from-web` | web UI |
+| `exemptions.shorten` | Shorten |
+| `exemptions.revoke` | Revoke |
+| `exemptions.closed` | Closed, last 30 days <count> |
+| `exemptions.show` | Show |
+| `exemptions.asked-by` | Asked by |
+| `exemptions.block` | Block |
+| `exemptions.alert-own` | alert own-approval |
+| `exemptions.approve` | Approve |
+| `exemptions.needs-other` | approval by another security admin or admin |
+| `exemptions.reject` | Reject |
+| `exemptions.new-expiry` | New expiry |
+| `exemptions.revoke-confirm` | decided without the exemption from the next request |
+| `exemptions.add-title` | Add |
+| `exemptions.alert` | Alert |
+| `exemptions.add-submit` | Add |
+| `exemptions.not-approved` | not approved: <reason> |
+| `exemptions.not-rejected` | not rejected: <reason> |
+| `exemptions.not-added` | not added: <reason> |
+| `exemptions.not-changed` | not changed: <reason> |
+| `exemptions.not-revoked` | not revoked: <reason> |

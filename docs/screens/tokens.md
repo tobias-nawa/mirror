@@ -15,6 +15,12 @@ The frame around the page is the [layout](README.md#layout) of the web UIs.
 A `!` marks something that is wrong. The current time is
 2026-12-18 12:00 UTC. A token value in this document is a placeholder of `X`; a real value has 256 random bits.
 
+Built so far: both web UIs show the lists, the form, the value shown once, `Rotate`, and `Revoke` with its
+confirmation, at `/tokens`, `/tokens/new`, and `/tokens/<id>/revoke`. Each change is one call of the core with the
+person of the session; the core checks the role again and writes the audit log. The form offers only the kinds and
+scopes the role may put on a token on that port. Not built yet: the column `Last used`, which needs the last use from
+node state.
+
 ## User web UI: own tokens
 
 ```text
@@ -157,3 +163,48 @@ My tokens   0                                                                  [
 - The web UI and the command line are the only places that create, rotate, or revoke a token; no API route does
   ([tokens](../concepts/05-roles-and-auth.md#tokens)).
 - Expired and revoked tokens stay in the list with their id, so a later use in the audit log names the right token.
+
+## Text keys
+
+| Key | English |
+|---|---|
+| `tokens.title` | Tokens |
+| `tokens.mine` | My tokens <count> |
+| `tokens.create` | Create token... |
+| `tokens.machine` | Machine tokens <count> |
+| `tokens.create-machine` | Create machine token... |
+| `tokens.of-users` | Tokens of users |
+| `tokens.user` | User |
+| `tokens.state` | State |
+| `tokens.all` | all |
+| `tokens.filter` | Filter |
+| `tokens.name` | Name |
+| `tokens.owner` | Owner |
+| `tokens.kind` | Kind |
+| `tokens.scope` | Scope |
+| `tokens.created` | Created |
+| `tokens.expires` | Expires |
+| `tokens.all-mirrors` | all mirrors |
+| `tokens.rotate` | Rotate |
+| `tokens.revoke` | Revoke |
+| `tokens.expires-in` | expires in <age> |
+| `tokens.works-until` | works until <time> |
+| `tokens.create-title` | Create |
+| `tokens.create-machine-title` | Create machine token |
+| `tokens.mirrors` | Mirrors |
+| `tokens.named` | named |
+| `tokens.scopes` | Scopes |
+| `tokens.days-max` | days, at most <days> |
+| `tokens.create-submit` | Create |
+| `tokens.token` | Token |
+| `tokens.shown-once` | shown once |
+| `tokens.id` | Id |
+| `tokens.old-token` | Old token |
+| `tokens.done` | Done |
+| `tokens.revoke-confirm` | refused from the next request |
+| `tokens.days-invalid` | not created: expires: a whole number of days from 1 |
+| `tokens.days-over` | not created: expires: at most <max> days |
+| `tokens.not-created` | not created: <reason> |
+| `tokens.not-revoked` | not revoked: <reason> |
+| `tokens.not-rotated` | not rotated: <reason> |
+| `tokens.no-such-token` | no such token |
