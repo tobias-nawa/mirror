@@ -289,10 +289,13 @@ Agreed settings.
 | `policy.allow_malware_release`, `policy.approve_own_request`, `policy.exemption_max_lifetime` | yes | no | no | no |
 | `policy.external_sources` | no | no | of the types `npm` and `cargo` | no |
 
-- The types `oci`, `rpm`, `apt`, `apk`, and `pacman` have no cooldown
+- The types `rpm`, `apt`, `apk`, and `pacman` have no cooldown
   ([decision 0005](../decisions/0005-default-cooldown.md)). The global cooldown and the global dry run do not apply
   to them, and a cooldown or dry run key for one of them stops the start: a dry run changes only the publish time
   check and the cooldown, and a key that does nothing would look like protection.
+- For `oci` the cooldown is how long a tag keeps the digest it served after the upstream moved it; a pull by
+  digest is never delayed, and a dry run serves a moved tag at once
+  ([decision 0081](../decisions/0081-oci-tag-moves-wait-for-the-cooldown.md)).
 - A key at a level where it is not allowed stops the start.
 - A cooldown may be shorter or longer than the one of the level above
   ([decision 0017](../decisions/0017-operators-set-their-policy.md)). A `policy` table that sets a shorter cooldown
@@ -393,7 +396,14 @@ Agreed settings.
 | `types.<type>.private_namespaces` | list of strings | empty | an exact name, or a prefix that ends in `*` | `private_namespaces = ["@example-corp/*", "example-corp-billing"]` |
 | `types.<type>.policy` | table | see [Policy](#policy) | | `[types.npm.policy]` |
 | `types.<type>.cache` | table | see [Cache](#cache) | | `[types.oci.cache]` |
+| `types.oci.default_mirror` | string | empty | the name of an OCI mirror of the config file | `default_mirror = "docker-hub"` |
 | `types.rpm.max_list_bytes`, `types.apt.max_list_bytes`, `types.apk.max_list_bytes`, `types.pacman.max_list_bytes` | size | `"256MiB"` | `"16MiB"` to `"16GiB"`; only for these package types | `max_list_bytes = "1GiB"` |
+
+`types.oci.default_mirror` serves a client that knows only a host, such as the Docker daemon: a path below `/v2/`
+whose first segment is no OCI mirror goes to this mirror, with the whole path as the repository. Empty, such a path
+is refused. A mirror name wins over a repository of the same first segment
+([decision 0079](../decisions/0079-oci-mirrors-under-v2.md)). No mirror may be named after a word of the OCI routes:
+`v2`, `_catalog`, `manifests`, `blobs`, `tags`, `referrers`, `uploads`.
 
 `max_list_bytes` bounds the memory of the package lists that a node keeps for one distribution type, over all its
 mirrors. mirror measures each list it reads: the bytes of its names, versions, paths, and checksums, and a fixed
@@ -428,6 +438,7 @@ One table per mirror. The built-in defaults contain no mirror.
 | `mirrors.<name>.upstream_ca_file` | path | not set | certificates of a certificate authority in PEM; only with `upstream_private_host` | `upstream_ca_file = "/etc/mirror/tls/internal-ca.crt"` |
 | `mirrors.<name>.upstream_plain_http` | boolean | `false` | `false`; `true`: `upstream` is an `http` URL; only with `upstream_private_host` | `upstream_plain_http = true` |
 | `mirrors.<name>.upstream_file_hosts` | list of strings | empty | host names in lower case, without a scheme, a port, or a path: mirror also fetches the files that the metadata names from these hosts, over `https` | `upstream_file_hosts = ["files.example.com"]` |
+| `mirrors.<name>.upstream_token_servers` | list of strings | empty | only for the type `oci`; host names in lower case, without a scheme, a port, or a path: these hosts may answer a Bearer challenge of the upstream with a token, over `https` | `upstream_token_servers = ["auth.example.com"]` |
 | `mirrors.<name>.pull_without_token` | boolean | `false` | `false`; `true`: clients fetch from this mirror without a token | `pull_without_token = true` |
 | `mirrors.<name>.policy` | table | see [Policy](#policy) | | `[mirrors.npmjs.policy]` |
 | `mirrors.<name>.cache` | table | see [Cache](#cache) | | `[mirrors.npmjs.cache]` |
@@ -447,6 +458,12 @@ The name is part of the package path: clients reach the mirror `npmjs` at `/npm/
   other host is refused with `file-host-refused` and left out of the version list
   ([decision 0045](../decisions/0045-file-hosts-of-an-upstream.md)). The hosts of `upstream_file_hosts` must be
   public, like every host but `upstream_private_host`.
+- A registry may answer `401` with a Bearer challenge that names a token server. mirror asks for a token only a
+  token server that the package type declares for a known public upstream (`auth.docker.io` for
+  `registry-1.docker.io`) or one in `upstream_token_servers`, over `https`, and sends the token only to the host of
+  the upstream. A challenge that names any other token server fails with `upstream-unavailable`
+  ([decision 0079](../decisions/0079-oci-mirrors-under-v2.md)). A token stays in memory until it expires, for at
+  most an hour, and is never logged.
 - With `pull_without_token = true`, a request without a token gets every file the mirror serves, also a file that
   mirror has to fetch first. Every check stays in force.
 - The three `upstream_auth` keys ship together with the encryption of the files of such an upstream
@@ -719,6 +736,7 @@ live.
 | `mirrors.<name>.upstream_private_host`, `mirrors.<name>.upstream_ca_file` | one mirror | one named upstream host on a private address | an audit log entry |
 | `mirrors.<name>.upstream_plain_http` | one mirror | plain HTTP to that named host | A warning at every start and an audit log entry. Someone in that network can change the metadata that carries the hashes, so the first hash record of a version can be wrong. |
 | `mirrors.<name>.upstream_file_hosts` | one mirror | files that the metadata names on the listed hosts | an audit log entry. The hash checks stay in force for these files. |
+| `mirrors.<name>.upstream_token_servers` | one mirror of the type `oci` | tokens from the listed token servers | an audit log entry. The token goes only to the host of the upstream. |
 | `oidc.private_host`, `oidc.ca_file` | the installation | the identity provider on a private address | an audit log entry |
 | `policy.serve_private_namespaces` | one mirror | a private namespace, on the one mirror that serves it | an audit log entry |
 | `policy.allow_malware_release`, `[[malware_releases]]` | the switch: the installation; an entry: one exact version on one mirror | a version that the feed reports as malware | an alert for each release; the entry needs an owner, a reason, and an end |
@@ -865,7 +883,8 @@ version = 1
 # Policy for every mirror. The same keys can be set per package type and per mirror, and the cooldown per package:
 # tables [types.<type>.policy], [mirrors.<name>.policy], and [mirrors.<name>.packages."<package>".policy].
 [policy]
-# A version must have been public for this long before it is served. Not used for oci, rpm, apt, apk, pacman.
+# A version must have been public for this long before it is served. For oci: how long a moved tag keeps its old
+# digest. Not used for rpm, apt, apk, pacman.
 # A table that sets a shorter cooldown than the level above, or dry_run = true, needs a reason.
 # cooldown = "3d"
 # true: dry run. The policy records what it would block. A hash mismatch still blocks.
@@ -887,6 +906,11 @@ version = 1
 [types.npm.policy]
 # "flag" marks packages with install scripts. "block" blocks them.
 # install_scripts = "flag"
+
+# The OCI mirror for a client that knows only a host, such as the Docker daemon. Empty: a path below /v2/ without
+# a mirror name is refused.
+[types.oci]
+# example: default_mirror = "docker-hub"
 
 # Cache limits. The same keys can be set per mirror in [mirrors.<name>.cache].
 [cache]

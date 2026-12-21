@@ -4,14 +4,25 @@
 package service
 
 import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/ecosystem"
+	"github.com/tobias-nawa/mirror/internal/upstream"
 )
 
 func TestFileHostRefused(t *testing.T) {
@@ -98,4 +109,186 @@ func TestFileHostAllowedURLs(t *testing.T) {
 	if port(&url.URL{Scheme: "http", Host: "a"}) != "80" || port(&url.URL{Scheme: "https", Host: "a"}) != "443" {
 		t.Error("default ports")
 	}
+}
+
+// stated returns the hashes the metadata states for f.
+func stated(f upFile) []ecosystem.Hash {
+	algs := f.hashes
+	if len(algs) == 0 {
+		algs = []string{algSHA512}
+	}
+	var out []ecosystem.Hash
+	for _, alg := range algs {
+		switch alg {
+		case algSHA512:
+			s := sha512.Sum512([]byte(f.content))
+			out = append(out, ecosystem.Hash{Algorithm: alg, Value: hex.EncodeToString(s[:])})
+		case algSHA256:
+			s := sha256.Sum256([]byte(f.content))
+			out = append(out, ecosystem.Hash{Algorithm: alg, Value: hex.EncodeToString(s[:])})
+		case "other":
+			out = append(out, ecosystem.Hash{Algorithm: "md5", Value: "00"})
+		}
+	}
+	return out
+}
+
+// TestFileAccept: the core fetches a file with the Accept header the adapter names for it, as a registry needs for
+// an OCI image index by digest.
+func TestFileAccept(t *testing.T) {
+	e := newEnv(t, "pypi", nil)
+	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{
+		{name: "index", content: "i", accept: "application/vnd.oci.image.index.v1+json"}}})
+	status, body := e.get("file/demo@1.0/index", goodToken)
+	wantStatus(t, status, body, http.StatusOK, "")
+}
+
+// doerFunc is a Doer from a function.
+type doerFunc func(*http.Request) (*http.Response, error)
+
+func (d doerFunc) Do(r *http.Request) (*http.Response, error) { return d(r) }
+
+func TestFetcher(t *testing.T) {
+	up := newUpstream(t)
+	modified := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	up.set("/root/a", upDoc{body: []byte("a"), modTime: modified})
+	up.set("/root/plain", upDoc{body: []byte("p")})
+	up.set("/root/gone", upDoc{status: http.StatusGone})
+	base, _ := url.Parse(up.URL + "/root/")
+	f := fetcher{base: base, doer: up.Client()}
+	ctx := context.Background()
+	if got, err := f.ModTime(ctx, "a"); err != nil || !got.Equal(modified) {
+		t.Errorf("ModTime = %v, %v", got, err)
+	}
+	if got, err := f.ModTime(ctx, "plain"); err != nil || !got.IsZero() {
+		t.Errorf("ModTime without a header = %v, %v", got, err)
+	}
+	if _, err := f.ModTime(ctx, "gone"); !errors.Is(err, ecosystem.ErrNotFound) {
+		t.Errorf("ModTime of a gone source: %v", err)
+	}
+	if _, err := f.Get(ctx, "ftp://x/", ""); err == nil {
+		t.Error("Get of an ftp URL passed")
+	}
+	if _, err := f.Get(ctx, "a\x7f", ""); err == nil {
+		t.Error("Get of a source with a control character passed")
+	}
+	tests := []struct {
+		err  error
+		code string
+	}{
+		{&upstream.TooLargeError{Limit: 1}, ecosystem.CodeSizeLimit},
+		{context.DeadlineExceeded, ecosystem.CodeUpstreamUnavailable},
+		{errors.New("refused"), ecosystem.CodeUpstreamUnavailable},
+		{ecosystem.Errorf("custom", "x"), "custom"},
+	}
+	for _, tt := range tests {
+		f := fetcher{base: base, doer: doerFunc(func(*http.Request) (*http.Response, error) { return nil, tt.err })}
+		_, err := f.Get(ctx, "a", "")
+		var ee *ecosystem.Error
+		if !errors.As(err, &ee) || ee.Code != tt.code {
+			t.Errorf("Get with %v = %v, want code %s", tt.err, err, tt.code)
+		}
+	}
+}
+
+func gzipped(b []byte) []byte {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	_, _ = zw.Write(b)
+	_ = zw.Close()
+	return buf.Bytes()
+}
+
+// TestFetcherDecoded: GetDecoded returns the content of a plain or gzip index within the limit, and an error with
+// a code for any other.
+func TestFetcherDecoded(t *testing.T) {
+	up := newUpstream(t)
+	up.set("/root/list.gz", upDoc{body: gzipped([]byte("<metadata/>"))})
+	up.set("/root/list", upDoc{body: []byte("<metadata/>")})
+	up.set("/root/bomb.gz", upDoc{body: gzipped(make([]byte, 1<<20))})
+	up.set("/root/broken.gz", upDoc{body: []byte("not gzip at all")})
+	up.set("/root/cut.gz", upDoc{body: gzipped([]byte("<metadata/>"))[:15]})
+	base, _ := url.Parse(up.URL + "/root/")
+	f := fetcher{base: base, doer: up.Client()}
+	ctx := context.Background()
+	for src, enc := range map[string]string{"list.gz": "gzip", "list": "plain"} {
+		r, err := f.GetDecoded(ctx, src, enc, 11)
+		if err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		b, err := io.ReadAll(r)
+		if err != nil || string(b) != "<metadata/>" || r.Close() != nil {
+			t.Errorf("%s = %q, %v", src, b, err)
+		}
+	}
+	tests := []struct {
+		src, enc, code, msg string
+	}{
+		{"list", "plain", ecosystem.CodeSizeLimit, ""},
+		{"bomb.gz", "gzip", ecosystem.CodeSizeLimit, ""},
+		{"broken.gz", "gzip", ecosystem.CodeUpstreamUnavailable, "the compressed index cannot be read"},
+		{"cut.gz", "gzip", ecosystem.CodeUpstreamUnavailable, ""},
+		{"list.zst", "zstd", ecosystem.CodeFormatUnsupported, "with zstd"},
+		{"list.xz", "xz", ecosystem.CodeFormatUnsupported, "with xz"},
+		{"list.lz4", "lz4", ecosystem.CodeFormatUnsupported, "a format"},
+	}
+	for _, tt := range tests {
+		err := readDecoded(f, tt.src, tt.enc, 10)
+		var ee *ecosystem.Error
+		if !errors.As(err, &ee) || ee.Code != tt.code || !strings.Contains(ee.Msg, tt.msg) {
+			t.Errorf("%s: %v, want code %s", tt.src, err, tt.code)
+		}
+	}
+	if err := readDecoded(f, "missing.gz", "gzip", 10); !errors.Is(err, ecosystem.ErrNotFound) {
+		t.Errorf("missing: %v", err)
+	}
+	checkDecodedTimeout(t, base)
+	// A failure of the upstream while the body is read keeps its code.
+	for read, code := range map[error]string{&upstream.TooLargeError{Limit: 1}: ecosystem.CodeSizeLimit,
+		errors.New("reset"): ecosystem.CodeUpstreamUnavailable} {
+		f := fetcher{base: base, doer: doerFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Header: http.Header{},
+				Body: io.NopCloser(io.MultiReader(strings.NewReader("ab"), iotest.ErrReader(read)))}, nil
+		})}
+		var ee *ecosystem.Error
+		if err := readDecoded(f, "x", "plain", 10); !errors.As(err, &ee) || ee.Code != code {
+			t.Errorf("read error %v: %v, want code %s", read, err, code)
+		}
+	}
+}
+
+// checkDecodedTimeout checks that the metadata timeout ends a decoded fetch. The upstream sends a part of the body
+// and then waits until the request ends, so only the timeout can end the read.
+func checkDecodedTimeout(t *testing.T, base *url.URL) {
+	t.Helper()
+	stalled := doerFunc(func(req *http.Request) (*http.Response, error) {
+		part := bytes.NewReader(gzipped([]byte("<metadata>"))[:12])
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Header: http.Header{},
+			Body: io.NopCloser(io.MultiReader(part, stallReader{req}))}, nil
+	})
+	for _, enc := range []string{"gzip", "plain"} {
+		short := fetcher{base: base, doer: stalled, timeout: 20 * time.Millisecond}
+		if err := readDecoded(short, "list.gz", enc, 100); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: a read past the metadata timeout: %v", enc, err)
+		}
+	}
+}
+
+// stallReader blocks until the request ends, and then fails with its error.
+type stallReader struct{ req *http.Request }
+
+func (s stallReader) Read([]byte) (int, error) {
+	<-s.req.Context().Done()
+	return 0, context.Cause(s.req.Context())
+}
+
+// readDecoded reads src through GetDecoded and returns the first error.
+func readDecoded(f fetcher, src, enc string, max int64) error {
+	r, err := f.GetDecoded(context.Background(), src, enc, max)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	_, err = io.ReadAll(r)
+	return err
 }

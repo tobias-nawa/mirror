@@ -24,6 +24,10 @@ type Pull struct {
 	Accept string
 	// Token is the credential from the Authorization header, unchecked. It is empty when the client sent none.
 	Token Token
+	// Ping asks only whether Token may pull at all, as the OCI route /v2/ does before a client sends its first
+	// request (docs/concepts/14-oci-images.md, "Routes"). Mirror and Path are empty. The core answers OutcomeServe
+	// with an empty body for a valid pull token, and OutcomeUnauthenticated otherwise.
+	Ping bool
 }
 
 // Outcome says how the repository port writes an Answer.
@@ -53,6 +57,9 @@ type Answer struct {
 	// Length is the size of Body in bytes, or -1 when the core does not know it. A body of another size ends the
 	// connection, so that a client never takes a cut file for a whole one.
 	Length int64
+	// Digest is the sha256 of Body in the form "sha256:<64 hex digits>", for a file that the core checked. The OCI
+	// routes send it as Docker-Content-Digest (OCI distribution specification); the other routes leave it out.
+	Digest string
 
 	// Parsed is the request that Adapter.Parse returned, for OutcomeRefuse; the zero value when the core did not
 	// parse the path.

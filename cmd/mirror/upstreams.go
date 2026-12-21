@@ -91,7 +91,8 @@ func newSums(st gosumdb.State, logger *slog.Logger, alert func(kind string, rais
 }
 
 // upstreamClients builds the SSRF-safe client of every mirror. Its targets are the origin of the upstream, the file
-// hosts the adapter declares for that upstream, and upstream_file_hosts (decision 0045): no other host is reached.
+// hosts the adapter declares for that upstream, upstream_file_hosts (decision 0045), and the token servers of the
+// adapter and of upstream_token_servers (decision 0079): no other host is reached.
 func upstreamClients(s *config.Settings, ads []ecosystem.Adapter) (map[string]service.Doer, error) {
 	byType := make(map[string]ecosystem.Adapter, len(ads))
 	for _, a := range ads {
@@ -126,23 +127,20 @@ func upstreamClient(s *config.Settings, mc *config.Mirror, a ecosystem.Adapter) 
 	if err != nil {
 		return nil, err
 	}
-	targets := []upstream.Target{main}
 	hosts := append([]string(nil), mc.UpstreamFileHosts...)
 	if fh, ok := a.(ecosystem.FileHoster); ok {
 		hosts = append(hosts, fh.FileHosts(main.Host)...)
 	}
-	seen := map[string]bool{}
-	for _, h := range hosts {
-		h = strings.ToLower(h)
-		// A file host is reached over https on port 443, as the core checks it (decision 0045).
-		if seen[h] || main.Scheme == "https" && main.Host == h && (main.Port == 0 || main.Port == 443) {
-			continue
-		}
-		seen[h] = true
-		targets = append(targets, upstream.Target{Scheme: "https", Host: h})
+	tokens := append([]string(nil), mc.UpstreamTokenServers...)
+	if tr, ok := a.(ecosystem.TokenRealmer); ok {
+		tokens = append(tokens, tr.TokenRealms(main.Host)...)
+	}
+	for i := range tokens {
+		tokens[i] = strings.ToLower(tokens[i])
 	}
 	return upstream.New(upstream.Options{
-		Targets:               targets,
+		Targets:               withHTTPSHosts(main, append(hosts, tokens...)),
+		TokenServers:          tokens,
 		MaxBytes:              maxArtifactSize(s, mc),
 		DialTimeout:           upstreamDialTimeout,
 		TLSHandshakeTimeout:   upstreamTLSTimeout,
@@ -150,6 +148,22 @@ func upstreamClient(s *config.Settings, mc *config.Mirror, a ecosystem.Adapter) 
 		RequestTimeout:        service.DefaultFileTimeout,
 		MaxRedirects:          upstreamMaxRedirects,
 	})
+}
+
+// withHTTPSHosts returns main and a target for each host, over https on port 443, as the core checks a file host
+// (decision 0045), each once.
+func withHTTPSHosts(main upstream.Target, hosts []string) []upstream.Target {
+	targets := []upstream.Target{main}
+	seen := map[string]bool{}
+	for _, h := range hosts {
+		h = strings.ToLower(h)
+		if seen[h] || main.Scheme == "https" && main.Host == h && (main.Port == 0 || main.Port == 443) {
+			continue
+		}
+		seen[h] = true
+		targets = append(targets, upstream.Target{Scheme: "https", Host: h})
+	}
+	return targets
 }
 
 // mainTarget is the origin of the upstream with the permissions of decision 0029 that the mirror sets.

@@ -52,6 +52,15 @@ type FileHoster interface {
 	FileHosts(host string) []string
 }
 
+// TokenRealmer is an Adapter whose known public upstream asks for a Bearer token from a token server on another
+// host. The upstream client asks only these hosts and the hosts the mirror lists in upstream_token_servers for a
+// token (decision 0079).
+type TokenRealmer interface {
+	// TokenRealms returns the hosts, in lower case, of the token servers of the public upstream on host, reached
+	// over https. It returns nil for any other upstream. Each host has a source in the adapter.
+	TokenRealms(host string) []string
+}
+
 // Kind says whether a request asks for metadata or for a package file.
 type Kind int
 
@@ -69,7 +78,7 @@ type Request struct {
 	Path    string // what the client asked for, after /<type>/<name>/
 	// Form is the variant of the metadata the client asked for; empty when the type has one form. An adapter
 	// that serves several media types sets it to the media type of the answer, which the core sends as the
-	// Content-Type.
+	// Content-Type, for a file as well as for metadata.
 	Form string
 	// AnonymousPull is true when the mirror serves pulls without a token (mirrors.<name>.pull_without_token). The
 	// core sets it after Parse; Parse leaves it false. An adapter whose client must be told to send a token reads
@@ -112,6 +121,9 @@ type File struct {
 	Path   string // where a client asks for the file
 	Source string // where the core fetches it: relative to the upstream URL, or absolute
 	Hashes []Hash // algorithm and value, as the upstream metadata or a trusted log states them
+	// Accept is the Accept header of the fetch of the file; empty sends none. A registry may refuse an OCI image
+	// index or a manifest list that it is asked for by digest without its media type in Accept.
+	Accept string
 	// Published is the publish time of this file, where the package type states one per file, as PyPI does with
 	// upload-time. The core then decides the age checks for each file and hides a blocked file by its Path
 	// (docs/concepts/04-policy-model.md). Zero means Version.Published decides.
@@ -148,3 +160,56 @@ type Reply struct {
 type Fetcher interface {
 	Get(ctx context.Context, source, accept string) (io.ReadCloser, error)
 }
+
+// FormManifest is the Form of a KindFile request for an OCI manifest by digest. The media type of such a file is in
+// its bytes, and the core stores none with a file: for this form it reads the verified manifest and asks the
+// adapter, a ManifestTyper, for the Content-Type before it writes the audit log entry or any header.
+const FormManifest = "manifest"
+
+// MaxManifestSize bounds a manifest the core reads for its media type. The OCI distribution specification
+// ("Pushing Manifests") says clients and registries should expect manifests of at least 4 MiB, so a registry may
+// refuse a larger one, and mirror does too.
+const MaxManifestSize = 4 << 20
+
+// ManifestMediaTypes are the media types of the manifests mirror serves: the OCI image manifest and index (OCI image
+// specification, media-types.md) and the Docker image manifest and manifest list, schema 2
+// (https://distribution.github.io/distribution/spec/manifest-v2-2/). The core refuses a manifest whose adapter names
+// any other.
+var ManifestMediaTypes = []string{
+	"application/vnd.oci.image.manifest.v1+json",
+	"application/vnd.oci.image.index.v1+json",
+	"application/vnd.docker.distribution.manifest.v2+json",
+	"application/vnd.docker.distribution.manifest.list.v2+json",
+}
+
+// ManifestTyper is an Adapter that serves files of the form FormManifest.
+type ManifestTyper interface {
+	// MediaType returns the media type of manifest, the verified bytes of an OCI manifest. An error means the
+	// manifest names no media type the adapter serves; the core then refuses the file.
+	MediaType(manifest []byte) (string, error)
+}
+
+// HeadFetcher is a Fetcher that also sends a HEAD request, through the same client, limits, and token flow. The
+// OCI adapter reads the digest of a tag this way: Docker Hub counts a GET of a manifest as a pull, a HEAD not.
+type HeadFetcher interface {
+	Fetcher
+	// Head returns the headers of a 200 answer to a HEAD request for source that HeadAnswer names. Errors are those of
+	// Get.
+	Head(ctx context.Context, source, accept string) (HeadAnswer, error)
+}
+
+// HeadAnswer holds the headers of an answer to a HEAD request. Every other header of the upstream is dropped. A header
+// that the answer sends more than once, or with a value longer than MaxHeadValue bytes, is left empty: the upstream
+// is hostile, and the adapter checks the rest.
+type HeadAnswer struct {
+	ContentType  string // Content-Type
+	Digest       string // Docker-Content-Digest
+	ETag         string // ETag
+	LastModified string // Last-Modified
+	// ContentLength is Content-Length, or -1 when the answer has none that parses.
+	ContentLength int64
+}
+
+// MaxHeadValue bounds a header value Head returns. Starting value: a media type with parameters or a digest of
+// SHA-512 in hex (135 bytes) fits many times.
+const MaxHeadValue = 1024

@@ -38,6 +38,9 @@ var openedFiles = map[string]struct{ file, path string }{
 		"upstream_plain_http = true\n" + pair("upstream_plain_http"), "mirrors.m.upstream_plain_http"},
 	"mirror.upstream_file_hosts": {npmMirror + "upstream_file_hosts = [\"files.example.com\"]\n" +
 		pair("upstream_file_hosts"), "mirrors.m.upstream_file_hosts"},
+	"mirror.upstream_token_servers": {"[mirrors.m]\ntype = \"oci\"\nupstream = \"https://r.example.com/\"\n" +
+		"upstream_token_servers = [\"auth.example.com\"]\n" + pair("upstream_token_servers"),
+		"mirrors.m.upstream_token_servers"},
 	"oidc.private_host": {"[user]\npublic_url = \"https://a\"\n[admin]\npublic_url = \"https://b\"\n" +
 		"[oidc]\nissuer = \"https://login.example.com/\"\nclient_id = \"m\"\nprivate_host = \"login.example.com\"\n" +
 		pair("private_host") + "[oidc.role_map]\na = \"admin\"\n", "oidc.private_host"},

@@ -85,11 +85,18 @@ func (l *loader) loadTypes(root tbl) {
 		if !ok {
 			continue
 		}
-		tr.keys("private_namespaces", "policy", "cache", "max_list_bytes")
+		keys := []string{"private_namespaces", "policy", "cache", "max_list_bytes"}
+		if name == "oci" {
+			keys = append(keys, "default_mirror")
+		}
+		tr.keys(keys...)
 		ts := l.s.Types[name]
 		l.loadMaxListed(tr, name, ts)
 		if v, ok := tr.list("private_namespaces"); ok {
 			ts.PrivateNamespaces = tr.namespaces(v)
+		}
+		if v, ok := tr.str("default_mirror"); ok && name == "oci" {
+			ts.DefaultMirror = v
 		}
 		l.loadPolicyTable(tr, "policy", level{kind: levelType, typ: name, above: *l.s.Policy.Cooldown}, &ts.Policy)
 		l.loadCacheTable(tr, "cache", levelType, &ts.Cache)
@@ -132,17 +139,18 @@ func (r tbl) namespaces(v []string) []string {
 	return v
 }
 
-// fileHosts checks upstream_file_hosts: DNS names in lower case, each once. mirror compares a host of the
-// metadata with them byte for byte, so a scheme, a port, a path, or an upper-case letter would never match.
-func (r tbl) fileHosts(v []string) []string {
+// hostList checks upstream_file_hosts and upstream_token_servers: DNS names in lower case, each once. mirror
+// compares a host of the metadata or of a challenge with them byte for byte, so a scheme, a port, a path, or an
+// upper-case letter would never match.
+func (r tbl) hostList(key string, v []string) []string {
 	for i, h := range v {
 		if !validHostName(h) || strings.ToLower(h) != h {
-			r.fail("upstream_file_hosts", "must hold host names in lower case, such as \"files.example.com\", "+
+			r.fail(key, "must hold host names in lower case, such as \"files.example.com\", "+
 				"without a scheme, a port, or a path.")
 			return nil
 		}
 		if slices.Contains(v[:i], h) {
-			r.fail("upstream_file_hosts", "names a host twice. Remove one.")
+			r.fail(key, "names a host twice. Remove one.")
 			return nil
 		}
 	}
@@ -151,8 +159,8 @@ func (r tbl) fileHosts(v []string) []string {
 
 var mirrorKeys = withPairs([]string{
 	"type", "upstream", "upstream_auth", "upstream_user", "upstream_secret", "upstream_private_host",
-	"upstream_ca_file", "upstream_plain_http", "upstream_file_hosts", "pull_without_token", "policy", "cache",
-	"packages",
+	"upstream_ca_file", "upstream_plain_http", "upstream_file_hosts", "upstream_token_servers", "pull_without_token",
+	"policy", "cache", "packages",
 }, mirrorOpeners)
 
 func (l *loader) loadMirrors(root tbl) {
@@ -164,6 +172,11 @@ func (l *loader) loadMirrors(root tbl) {
 		if !validMirrorName(name) {
 			l.add(r.t.Errorf(name, "invalid mirror name. A name has 1 to 63 characters: a to z, 0 to 9, and -, "+
 				"not at the start or end."))
+			continue
+		}
+		if IsOCIPathWord(name) {
+			l.add(r.t.Errorf(name, "the mirror name %q is a word of the OCI routes below /v2/. Choose another "+
+				"name.", name))
 			continue
 		}
 		if mr, ok := r.sub(name); ok {
@@ -206,7 +219,10 @@ func (l *loader) loadMirror(name string, r tbl) {
 	r.boolean("upstream_plain_http", &m.UpstreamPlainHTTP)
 	r.boolean("pull_without_token", &m.PullWithoutToken)
 	if v, ok := r.list("upstream_file_hosts"); ok {
-		m.UpstreamFileHosts = r.fileHosts(v)
+		m.UpstreamFileHosts = r.hostList("upstream_file_hosts", v)
+	}
+	if v, ok := r.list("upstream_token_servers"); ok {
+		m.UpstreamTokenServers = r.hostList("upstream_token_servers", v)
 	}
 	r.upstreamRules(m)
 	for _, o := range m.openings() {
@@ -265,6 +281,10 @@ func (l *loader) loadPackages(r tbl, m *Mirror, mirrorLevel level) {
 // credentials of an upstream.
 func (r tbl) upstreamRules(m *Mirror) {
 	r.upstreamURL(m)
+	if m.Type != "oci" && r.t.Has("upstream_token_servers") {
+		// Only a registry of the OCI distribution specification sends a client to a token server.
+		r.fail("upstream_token_servers", "is used only by mirrors of the type oci. Remove the key.")
+	}
 	if m.UpstreamPrivateHost == "" {
 		for _, k := range []string{"upstream_ca_file", "upstream_plain_http"} {
 			if r.t.Has(k) && (k != "upstream_plain_http" || m.UpstreamPlainHTTP) {

@@ -82,3 +82,25 @@ func TestFirstStartErrors(t *testing.T) {
 		t.Error("a closed database gives no error")
 	}
 }
+
+// TestOCIRoutes: the OCI mirrors and the default mirror come from the settings in force, and a new value is read
+// at once.
+func TestOCIRoutes(t *testing.T) {
+	s := config.Defaults()
+	s.Mirrors = map[string]*config.Mirror{"hub": {Type: "oci"}, "npmjs": {Type: "npm"}}
+	live := config.NewLive(s)
+	r := ociRoutes{live}
+	if !r.IsOCIMirror("hub") || r.IsOCIMirror("npmjs") || r.IsOCIMirror("none") || r.DefaultOCIMirror() != "" {
+		t.Errorf("routes of %+v", s.Mirrors)
+	}
+	next := *s
+	next.Types = map[string]*config.TypeSettings{"oci": {DefaultMirror: "hub"}}
+	live.Store(&next)
+	if r.DefaultOCIMirror() != "hub" {
+		t.Error("the default mirror of the new settings")
+	}
+	next.Types = nil
+	if r.DefaultOCIMirror() != "" {
+		t.Error("settings without types")
+	}
+}

@@ -70,6 +70,29 @@ func (f fetcher) ModTime(ctx context.Context, source string) (time.Time, error) 
 	return t.UTC(), nil
 }
 
+// Head returns the headers of a 200 answer to a HEAD request for source that ecosystem.HeadAnswer names.
+func (f fetcher) Head(ctx context.Context, source, accept string) (ecosystem.HeadAnswer, error) {
+	resp, err := f.do(ctx, http.MethodHead, source, accept)
+	if err != nil {
+		return ecosystem.HeadAnswer{}, err
+	}
+	_ = resp.Body.Close()
+	one := func(name string) string {
+		if v := resp.Header.Values(name); len(v) == 1 && len(v[0]) <= ecosystem.MaxHeadValue {
+			return v[0]
+		}
+		return ""
+	}
+	h := ecosystem.HeadAnswer{ContentType: one("Content-Type"), Digest: one("Docker-Content-Digest"), ETag: one("Etag"),
+		LastModified: one("Last-Modified"), ContentLength: -1}
+	// net/http reads Content-Length into the response and drops a length that does not parse; a HEAD answer keeps
+	// the length of its header.
+	if resp.ContentLength >= 0 {
+		h.ContentLength = resp.ContentLength
+	}
+	return h, nil
+}
+
 // GetDecoded fetches source and returns its content decompressed by internal/archive, at most maxOutput bytes. The
 // adapters of Linux distribution formats read a compressed index through it (distro.DecodingFetcher). encoding is
 // "plain" or "gzip"; for zstd, xz, and bzip2 it returns an error with the code format-unsupported.

@@ -92,16 +92,17 @@ func TestLoadOpenersNeedTheirPair(t *testing.T) {
 func TestLoadDryRunRefusedWithoutCooldown(t *testing.T) {
 	const noCooldown = "has no cooldown, and a dry run changes only the cooldown. Remove the key."
 	runLoadCases(t, []loadCase{
-		{"oci type", "[types.oci.policy]\ndry_run = true\ndry_run_until = \"2026-12-31T00:00:00Z\"\nreason = \"r\"",
-			"m.toml:3:11: types.oci.policy.dry_run is not allowed: the package type oci " + noCooldown},
-		{"oci type end", "[types.oci.policy]\ndry_run_until = \"never\"",
-			"m.toml:3:17: types.oci.policy.dry_run_until is not allowed: the package type oci " + noCooldown},
-		{"oci type pair", "[types.oci.policy]\ndry_run_until_owner = \"bob\"",
-			"m.toml:3:23: types.oci.policy.dry_run_until_owner is not allowed: the package type oci"},
+		{"rpm type", "[types.rpm.policy]\ndry_run = true\ndry_run_until = \"2026-12-31T00:00:00Z\"\nreason = \"r\"",
+			"m.toml:3:11: types.rpm.policy.dry_run is not allowed: the package type rpm " + noCooldown},
+		{"rpm type end", "[types.rpm.policy]\ndry_run_until = \"never\"",
+			"m.toml:3:17: types.rpm.policy.dry_run_until is not allowed: the package type rpm " + noCooldown},
+		{"rpm type pair", "[types.rpm.policy]\ndry_run_until_owner = \"bob\"",
+			"m.toml:3:23: types.rpm.policy.dry_run_until_owner is not allowed: the package type rpm"},
 		{"apt type", "[types.apt.policy]\ndry_run = false",
 			"m.toml:3:11: types.apt.policy.dry_run is not allowed: the package type apt " + noCooldown},
-		{"oci mirror", ociMirror + "[mirrors.d.policy]\ndry_run = true\ndry_run_until = \"never\"\nreason = \"r\"",
-			"m.toml:6:11: mirrors.d.policy.dry_run is not allowed: the package type oci " + noCooldown},
+		{"apk mirror", "[mirrors.k]\ntype = \"apk\"\nupstream = \"https://dl-cdn.alpinelinux.org/\"\n" +
+			"[mirrors.k.policy]\ndry_run = true\ndry_run_until = \"never\"\nreason = \"r\"",
+			"m.toml:6:11: mirrors.k.policy.dry_run is not allowed: the package type apk " + noCooldown},
 		{"rpm mirror", "[mirrors.r]\ntype = \"rpm\"\nupstream = \"https://dl.fedoraproject.org/pub/\"\n" +
 			"[mirrors.r.policy]\ndry_run_until = \"2026-12-31T00:00:00Z\"",
 			"m.toml:6:17: mirrors.r.policy.dry_run_until is not allowed: the package type rpm " + noCooldown},

@@ -29,21 +29,21 @@ var mergeRejectCases = []struct {
 }{
 	{"no global cooldown", func(l *Layers) { l.Global.Cooldown = nil }, errNoGlobalCooldown},
 	{"unknown package type", func(l *Layers) { l.Type.Kind = TypeUnknown }, errUnknownType},
-	{"package type out of range", func(l *Layers) { l.Type.Kind = TypeCargo + 1 }, errUnknownType},
+	{"package type out of range", func(l *Layers) { l.Type.Kind = TypeOCI + 1 }, errUnknownType},
 	{"negative feed age", func(l *Layers) { l.Global.FeedMaxAge = -1 }, errNegative},
 	{"negative global cooldown", func(l *Layers) { l.Global.Cooldown = &negative }, errNegative},
 	{"negative mirror cooldown", func(l *Layers) { l.Mirror.Cooldown = &negative }, errNegative},
 	{"cooldown with a fraction", func(l *Layers) { l.Type.Cooldown = &fraction }, errFraction},
-	{"cooldown on an OCI type", func(l *Layers) {
-		l.Type = ociType()
+	{"cooldown on an apt type", func(l *Layers) {
+		l.Type = aptType()
 		l.Type.Cooldown = days(1)
 	}, errNoCooldownType},
-	{"cooldown on an OCI mirror", func(l *Layers) {
-		l.Type = ociType()
+	{"cooldown on an apt mirror", func(l *Layers) {
+		l.Type = aptType()
 		l.Mirror.Cooldown = days(1)
 	}, errNoCooldownType},
-	{"cooldown on an OCI package", func(l *Layers) {
-		l.Type = ociType()
+	{"cooldown on an apt package", func(l *Layers) {
+		l.Type = aptType()
 		l.Packages = []PackageLayer{{Package: "pause", Cooldown: days(1)}}
 	}, errNoCooldownType},
 	{"dry run without an end", func(l *Layers) { l.Mirror.DryRun = &DryRun{On: true} }, errNoEnd},
@@ -165,4 +165,11 @@ func TestDefaultGlobal(t *testing.T) {
 		g.AllowMalwareRelease || g.DryRun == nil || g.DryRun.On {
 		t.Errorf("DefaultGlobal = %+v, want the values of the security defaults", g)
 	}
+}
+
+// aptType is a package type without a cooldown, as the Linux distribution packages are (decision 0005).
+func aptType() TypeLayer {
+	t := ociType()
+	t.Kind = TypeWithoutCooldown
+	return t
 }

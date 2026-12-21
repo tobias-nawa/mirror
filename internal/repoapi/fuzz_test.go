@@ -67,3 +67,28 @@ func FuzzServe(f *testing.F) {
 		}
 	})
 }
+
+// FuzzOCIRoute: the mirror of a path below /v2/ is a valid mirror name, and it is either the first segment, which
+// is an OCI mirror, with the path after it, or the default mirror with the whole path.
+func FuzzOCIRoute(f *testing.F) {
+	for _, s := range []string{"docker-hub/library/alpine/manifests/3", "library/alpine", "docker-hub/", "x",
+		"/", "", "Docker-Hub/x", "ghcr//x", "-a/b"} {
+		f.Add(s, "docker-hub")
+		f.Add(s, "")
+	}
+	f.Fuzz(func(t *testing.T, rest, def string) {
+		h := &handler{routes: fakeRoutes{mirrors: map[string]bool{"docker-hub": true, "Docker-Hub": true}, def: def}}
+		mirror, path, ok := h.ociRoute(rest)
+		if !ok {
+			return
+		}
+		switch {
+		case !validMirrorName(mirror):
+			t.Fatalf("mirror %q", mirror)
+		case mirror+"/"+path == rest && path != "":
+		case mirror == def && path == rest:
+		default:
+			t.Fatalf("%q with default %q: %q, %q", rest, def, mirror, path)
+		}
+	})
+}

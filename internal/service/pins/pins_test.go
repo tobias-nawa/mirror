@@ -34,10 +34,6 @@ upstream = "https://registry.npmjs.org/"
 [mirrors.npm-off.cache]
 mode = "off"
 
-[mirrors.oci-main]
-type = "oci"
-upstream = "https://registry-1.docker.io/"
-
 [[pins]]
 mirror = "npm-main"
 package = "left-pad"
@@ -142,6 +138,14 @@ func (f *fixture) set(change func(*config.Settings)) {
 	f.settings = &s
 }
 
+// TestPinNoAdapter: a pin on a package type that no adapter serves is refused. The type is no package type at
+// all, so the test holds whichever types get an adapter.
+func TestPinNoAdapter(t *testing.T) {
+	if _, _, err := keyOf("no-such-type", "m", "a", ""); code(err) != service.ProblemInvalidRequest {
+		t.Errorf("no adapter: %v", err)
+	}
+}
+
 func TestPinLifecycle(t *testing.T) {
 	f := newFixture(t)
 	v, err := f.create(Request{Mirror: "npm-main", Package: "express", Version: "4.0.0"})
@@ -234,7 +238,6 @@ func TestPinRefused(t *testing.T) {
 		{"no mirror", Request{Package: "a"}, service.ProblemInvalidRequest},
 		{"unknown mirror", Request{Mirror: "nope", Package: "a"}, service.ProblemNotFound},
 		{"mode off", Request{Mirror: "npm-off", Package: "a"}, service.ProblemPinned},
-		{"no adapter", Request{Mirror: "oci-main", Package: "a"}, service.ProblemInvalidRequest},
 		{"prefix", Request{Mirror: "npm-main", Package: "a*"}, service.ProblemInvalidRequest},
 		{"bad name", Request{Mirror: "npm-main", Package: "a b"}, service.ProblemInvalidRequest},
 		{"bad version", Request{Mirror: "npm-main", Package: "a", Version: "x y"}, service.ProblemInvalidRequest},

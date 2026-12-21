@@ -382,3 +382,30 @@ func TestDecidePrivateNamespaces(t *testing.T) {
 		})
 	}
 }
+
+// TestTagCooldown: an OCI mirror has the cooldown of its levels for a moved tag, a package level wins, dry run
+// turns it off, and no other type has one (decision 0081). Example 17 checks that the walk of an OCI image still
+// ends after check 4 under the cooldown.
+func TestTagCooldown(t *testing.T) {
+	l := exampleLayers("oci-main")
+	l.Mirror.Cooldown = days(5)
+	l.Packages = []PackageLayer{{Package: "library/alpine", Cooldown: days(9)}}
+	p, err := Merge(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.TagCooldown("pause", exampleNow); got != *days(5) {
+		t.Errorf("mirror level: %v", got)
+	}
+	if got := p.TagCooldown("library/alpine", exampleNow); got != *days(9) {
+		t.Errorf("package level: %v", got)
+	}
+	l.Mirror.DryRun = &DryRun{On: true, Until: exampleNow.Add(time.Hour)}
+	if p, err = Merge(l); err != nil || p.TagCooldown("pause", exampleNow) != 0 {
+		t.Errorf("dry run: %v", err)
+	}
+	npm, err := Merge(exampleLayers("npm-main"))
+	if err != nil || npm.TagCooldown("left-pad", exampleNow) != 0 {
+		t.Errorf("npm: %v", err)
+	}
+}

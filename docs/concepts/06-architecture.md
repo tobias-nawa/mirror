@@ -19,7 +19,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `config` | reading and checking the config file, the built-in defaults | read the database, open a connection, print the value of a secret |
 | `store` | the database: schema, every query, encryption of secret fields; the migration files inside the binary, the table of applied migrations, and the backup before a migration ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)) | offer a way to change or delete an audit entry |
 | `blob` | the storage folder (`storage.dir`): files named by the sha256 of their content, temporary file, hash, rename, check before every read, eviction, quarantine | take a file name or a path from a caller |
-| `upstream` | every outbound connection, to upstreams, the feed, and the OIDC provider: the SSRF-safe HTTP client, HTTPS and public addresses only unless an admin named the exact host (`mirrors.<name>.upstream_private_host`, `oidc.private_host`; [decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), address check on each connection and redirect, size and time limits, attaching upstream credentials | parse package metadata, or send a credential to a host other than the one it belongs to |
+| `upstream` | every outbound connection, to upstreams, the feed, and the OIDC provider: the SSRF-safe HTTP client, HTTPS and public addresses only unless an admin named the exact host (`mirrors.<name>.upstream_private_host`, `oidc.private_host`; [decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), address check on each connection and redirect, size and time limits, attaching upstream credentials, the Bearer token flow of a registry with an allowed token server ([decision 0079](../decisions/0079-oci-mirrors-under-v2.md)) | parse package metadata, or send a credential to a host other than the one it belongs to |
 | `archive` | reading inside an upstream archive and decompressing upstream data: in memory, as a stream, with fixed limits on the number of entries, the size of one entry, the total size after decompression, and the time ([decision 0021](../decisions/0021-archives-read-in-memory.md)) | write a file, build a path or a command from an entry name, hand what it read to a client |
 | `version` | the version rules of the package types: the PEP 440 key and normal form of PyPI, the SemVer key of npm, the canonical version of Go modules, the `epoch:version-release` key of RPM | do I/O, import a package of mirror |
 | `policy` | the decision for one version: serve or block, with the reason | do I/O, read the clock, import a package of mirror other than `version` |
@@ -193,6 +193,7 @@ type File struct {
 	Path   string // where a client asks for the file
 	Source string // where the core fetches it: relative to the upstream URL, or absolute
 	Hashes []Hash // algorithm and value, as the upstream metadata states them
+	Accept string // the Accept header of the fetch; empty sends none
 }
 
 // Fetcher is the only way an adapter reaches an upstream. The core implements it on
@@ -200,6 +201,13 @@ type File struct {
 // where the adapter asks for it, decompression through internal/archive.
 type Fetcher interface {
 	Get(ctx context.Context, source, accept string) (io.ReadCloser, error)
+}
+
+// HeadFetcher also sends a HEAD request and returns a fixed, bounded set of headers,
+// such as Docker-Content-Digest; the OCI adapter reads the digest of a tag this way.
+type HeadFetcher interface {
+	Fetcher
+	Head(ctx context.Context, source, accept string) (HeadAnswer, error)
 }
 ```
 

@@ -137,7 +137,8 @@ func (w *walk) feed() (Decision, bool) {
 func (w *walk) age() Decision {
 	v, now := w.in.Version, w.in.Now
 	cooldown := w.p.cooldownFor(v.Package)
-	if cooldown == 0 {
+	// An OCI image has no publish time; its cooldown holds back a moved tag (TagCooldown), not a version.
+	if cooldown == 0 || w.p.kind == TypeOCI {
 		if w.p.kind.hasCheckFive() {
 			return serve(CodeOK, 5)
 		}

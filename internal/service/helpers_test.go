@@ -5,9 +5,6 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/sha512"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -65,7 +62,12 @@ func (a *fakeAdapter) Parse(method, path, accept string) (ecosystem.Request, err
 		pkg, rest, ok := strings.Cut(path[len("file/"):], "@")
 		v, _, ok2 := strings.Cut(rest, "/")
 		if ok && ok2 {
-			return ecosystem.Request{Kind: ecosystem.KindFile, Package: pkg, Version: v, Path: path}, nil
+			// An Accept of "manifest" asks for the form of an OCI manifest, whose media type is in its bytes.
+			form := ""
+			if accept == ecosystem.FormManifest {
+				form = accept
+			}
+			return ecosystem.Request{Kind: ecosystem.KindFile, Package: pkg, Version: v, Path: path, Form: form}, nil
 		}
 	case path == "nokind":
 		return ecosystem.Request{Path: path}, nil
@@ -190,6 +192,7 @@ type upDoc struct {
 	body    []byte
 	status  int
 	modTime time.Time
+	accept  string // the Accept header the upstream needs; any other gets 406
 }
 
 // upstreamServer is the fake upstream. It counts the requests per path. While hold is set, a request under
@@ -225,6 +228,10 @@ func (u *upstreamServer) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if d.accept != "" && r.Header.Get("Accept") != d.accept {
+		http.Error(w, "not acceptable", http.StatusNotAcceptable)
 		return
 	}
 	if !d.modTime.IsZero() {
@@ -413,6 +420,7 @@ type upFile struct {
 	published time.Time
 	// hashes names the algorithms the metadata states: "sha256", "sha512", "sha1", or "none". Empty is sha512.
 	hashes []string
+	accept string // the Accept header the metadata names and the upstream needs for the file
 }
 
 // ver is one version of the fake upstream.
@@ -436,9 +444,9 @@ func (e *env) publish(pkg string, versions ...ver) {
 				at = "https://" + f.host
 			}
 			ef := ecosystem.File{Path: "file/" + pkg + "@" + v.v + "/" + f.name, Source: at + src,
-				Published: f.published, Hashes: stated(f)}
+				Published: f.published, Hashes: stated(f), Accept: f.accept}
 			ev.Files = append(ev.Files, ef)
-			e.up.set(src, upDoc{body: []byte(f.content)})
+			e.up.set(src, upDoc{body: []byte(f.content), accept: f.accept})
 		}
 		out = append(out, ev)
 	}
@@ -447,27 +455,6 @@ func (e *env) publish(pkg string, versions ...ver) {
 		e.t.Fatal(err)
 	}
 	e.up.set("/doc/"+pkg, upDoc{body: body})
-}
-
-func stated(f upFile) []ecosystem.Hash {
-	algs := f.hashes
-	if len(algs) == 0 {
-		algs = []string{algSHA512}
-	}
-	var out []ecosystem.Hash
-	for _, alg := range algs {
-		switch alg {
-		case algSHA512:
-			s := sha512.Sum512([]byte(f.content))
-			out = append(out, ecosystem.Hash{Algorithm: alg, Value: hex.EncodeToString(s[:])})
-		case algSHA256:
-			s := sha256.Sum256([]byte(f.content))
-			out = append(out, ecosystem.Hash{Algorithm: alg, Value: hex.EncodeToString(s[:])})
-		case "other":
-			out = append(out, ecosystem.Hash{Algorithm: "md5", Value: "00"})
-		}
-	}
-	return out
 }
 
 // entries returns the audit log, oldest first.

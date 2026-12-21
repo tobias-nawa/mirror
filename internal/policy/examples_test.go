@@ -81,7 +81,7 @@ func ociType() TypeLayer {
 		}
 		return v, nil
 	}
-	return TypeLayer{Kind: TypeWithoutCooldown, Normalize: NormalizeExact, DenyKey: key, ExactKey: key}
+	return TypeLayer{Kind: TypeOCI, Normalize: NormalizeExact, DenyKey: key, ExactKey: key}
 }
 
 type example struct {

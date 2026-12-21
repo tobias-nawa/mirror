@@ -34,6 +34,8 @@ const (
 	msgAuditUnavailable = "mirror cannot write the audit log entry for this request, so it sends nothing; retry " +
 		"later, or tell the operator"
 	msgStorage = "mirror cannot store the file; retry later, or tell the operator"
+	// msgManifestType names no value of the manifest, which is upstream data.
+	msgManifestType = "the manifest names no media type that mirror serves"
 )
 
 func refuse(req ecosystem.Request, code, msg string) ecosystem.Answer {

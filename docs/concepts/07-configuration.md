@@ -129,7 +129,7 @@ entry or the longer cooldown that the operator wrote.
 | Every key and table is known, in the exact spelling | `cooldwon = "7d"`; `Cooldown = "7d"` |
 | Types and allowed values | `cooldown = 3`; `mode = "auto"` in `[cache]`; an `http` upstream without `upstream_plain_http` |
 | Names are known | a role in `[oidc.role_map]` that does not exist; an exemption for a mirror that the file does not define |
-| Keys fit together | a mirror without `upstream`; a cooldown or a dry run on an OCI mirror; `tls = "certificate"` without the two files; a shorter cooldown without `reason`; `pull_without_token = true` without `pull_without_token_reason` and `pull_without_token_owner`; `dry_run = true` without `dry_run_until`; a release while `allow_malware_release` is `false` |
+| Keys fit together | a mirror without `upstream`; a cooldown or a dry run on an APT mirror; `types.oci.default_mirror` that names no OCI mirror; `tls = "certificate"` without the two files; a shorter cooldown without `reason`; `pull_without_token = true` without `pull_without_token_reason` and `pull_without_token_owner`; `dry_run = true` without `dry_run_until`; a release while `allow_malware_release` is `false` |
 | The CA is complete | the folder of `tls.ca_dir` holds the CA certificate without the CA key |
 | Secret references | a plain value where a reference is required; an unset environment variable |
 
@@ -141,7 +141,7 @@ mirror.toml:14:1: unknown key `cooldwon` in [policy]. Fix the key and start agai
 mirror.toml:15:1: unknown key `Cooldown` in [policy]. Keys are matched exactly. Write cooldown.
 mirror.toml:18:1: dotted key `policy.cooldown`. Write cooldown under the header [policy].
 mirror.toml:9:7: user.tls is "certificate" and tls_cert_file is not set. Set both files, or remove the tls line.
-mirror.toml:27:1: mirrors.docker-hub.policy.cooldown: the package type oci has no cooldown. Remove the key.
+mirror.toml:27:1: mirrors.debian.policy.cooldown: the package type apt has no cooldown. Remove the key.
 mirror.toml:33:17: oidc.client_secret must be a reference (file: or env:). Move the value to a file, name the file.
 ```
 

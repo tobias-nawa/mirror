@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"slices"
 
 	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/archive"
@@ -188,6 +189,15 @@ func (r *request) refetch(ctx context.Context, err error, s subject) bool {
 // send writes the audit log entry of the serve, then hands the verified blob to the repository port. No byte
 // leaves before the entry is written.
 func (r *request) send(ctx context.Context, f *blob.File, d decision) ecosystem.Answer {
+	ct := contentType(r.req)
+	if r.req.Form == ecosystem.FormManifest {
+		var ans ecosystem.Answer
+		var ok bool
+		if ct, ans, ok = r.manifestType(ctx, f); !ok {
+			_ = f.Close()
+			return ans
+		}
+	}
 	e := r.event(audit.PackageServe, d.subject, string(d.Code), []audit.Note{
 		{Name: "sha256", Value: f.Digest().String()},
 	})
@@ -197,7 +207,43 @@ func (r *request) send(ctx context.Context, f *blob.File, d decision) ecosystem.
 		r.c.logger.Error("the audit log entry of a serve cannot be written", "mirror", r.m.name, "error", logErr(err))
 		return refuse(r.req, codeAuditUnavailable, msgAuditUnavailable)
 	}
-	return ecosystem.Answer{Outcome: ecosystem.OutcomeServe, Body: f, Length: f.Size()}
+	return ecosystem.Answer{Outcome: ecosystem.OutcomeServe, Body: f, Length: f.Size(),
+		ContentType: ct, Digest: "sha256:" + f.Digest().String()}
+}
+
+// maxManifestReads bounds the manifests the core holds in memory at once, each at most MaxManifestSize: 16 reads
+// hold at most 64 MiB, whatever the number of requests, also of HEAD requests, which read the manifest too.
+// Starting value.
+const maxManifestReads = 16
+
+// manifestType reads the verified manifest f and returns the media type the adapter names for it. It refuses a
+// manifest larger than MaxManifestSize, and one whose media type is not in ManifestMediaTypes, so a client never
+// gets a manifest with a Content-Type that is a guess.
+func (r *request) manifestType(ctx context.Context, f *blob.File) (string, ecosystem.Answer, bool) {
+	mt, ok := r.a.(ecosystem.ManifestTyper)
+	if !ok {
+		r.c.logger.Error("the adapter has no media type for a manifest", "mirror", r.m.name)
+		return "", refuse(r.req, codeDownloadInvalid, msgManifestType), false
+	}
+	if f.Size() > ecosystem.MaxManifestSize {
+		return "", refuse(r.req, ecosystem.CodeSizeLimit, "the manifest is larger than 4 MiB"), false
+	}
+	select {
+	case r.c.manifestReads <- struct{}{}:
+		defer func() { <-r.c.manifestReads }()
+	case <-ctx.Done():
+		return "", refuse(r.req, ecosystem.CodeUpstreamUnavailable, "mirror is busy; retry later"), false
+	}
+	buf := make([]byte, f.Size())
+	if _, err := f.ReadAt(buf, 0); err != nil {
+		r.c.logger.Error("a stored manifest cannot be read", "mirror", r.m.name, "error", logErr(err))
+		return "", refuse(r.req, codeBlobDamaged, "mirror cannot read the stored file; retry later, or tell the operator"), false
+	}
+	t, err := mt.MediaType(buf)
+	if err != nil || !slices.Contains(ecosystem.ManifestMediaTypes, t) {
+		return "", refuse(r.req, codeDownloadInvalid, msgManifestType), false
+	}
+	return t, ecosystem.Answer{}, true
 }
 
 // quarantine moves the cached copy of a version the feed reports to quarantine (rule 8 of

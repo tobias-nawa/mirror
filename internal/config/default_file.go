@@ -103,7 +103,8 @@ version = 1
 # Policy for every mirror. The same keys can be set per package type and per mirror, and the cooldown per package:
 # tables [types.<type>.policy], [mirrors.<name>.policy], and [mirrors.<name>.packages."<package>".policy].
 [policy]
-# A version must have been public for this long before it is served. Not used for oci, rpm, apt, apk, pacman.
+# A version must have been public for this long before it is served. For oci: how long a moved tag keeps its old
+# digest. Not used for rpm, apt, apk, pacman.
 # A table that sets a shorter cooldown than the level above, or dry_run = true, needs a reason.
 # cooldown = "3d"
 # true: dry run. The policy records what it would block. A hash mismatch still blocks.
@@ -125,6 +126,11 @@ version = 1
 [types.npm.policy]
 # "flag" marks packages with install scripts. "block" blocks them.
 # install_scripts = "flag"
+
+# The OCI mirror for a client that knows only a host, such as the Docker daemon. Empty: a path below /v2/ without
+# a mirror name is refused.
+[types.oci]
+# example: default_mirror = "docker-hub"
 
 # Cache limits. The same keys can be set per mirror in [mirrors.<name>.cache].
 [cache]
