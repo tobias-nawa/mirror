@@ -72,7 +72,7 @@ func foldAndLink(ctx context.Context, w *AlertWriter, a Alert) error {
 	if err := w.Insert(ctx, a); err != nil {
 		return err
 	}
-	if err := w.Seen(ctx, a.ID, alertTime.Add(time.Minute), "critical"); err != nil {
+	if err := w.Seen(ctx, a.ID, alertTime.Add(time.Minute), "critical", 1); err != nil {
 		return err
 	}
 	for _, seq := range []int64{7, 7, 8} {
@@ -145,8 +145,8 @@ func TestAlertRules(t *testing.T) {
 	checkConstraints(t, s, a)
 	for name, fn := range map[string]func(w *AlertWriter) error{
 		"second active": func(w *AlertWriter) error { return w.Insert(ctx, sampleAlert(alertID(2), `{"mirror":"m"}`)) },
-		"severity down": func(w *AlertWriter) error { return w.Seen(ctx, a.ID, alertTime, "info") },
-		"bad time":      func(w *AlertWriter) error { return w.Seen(ctx, a.ID, farTime, "warning") },
+		"severity down": func(w *AlertWriter) error { return w.Seen(ctx, a.ID, alertTime, "info", 1) },
+		"bad time":      func(w *AlertWriter) error { return w.Seen(ctx, a.ID, farTime, "warning", 1) },
 		"bad insert":    func(w *AlertWriter) error { return w.Insert(ctx, Alert{ID: alertID(3)}) },
 		"bad end":       func(w *AlertWriter) error { return w.End(ctx, a.ID, AlertCleared, farTime, "", "") },
 		"no such alert": func(w *AlertWriter) error { return w.End(ctx, alertID(9), AlertCleared, alertTime, "", "") },
@@ -172,7 +172,7 @@ func TestAlertRules(t *testing.T) {
 	if err != nil || !got.EndedAt.Equal(alertTime) {
 		t.Errorf("an end before the raise: %+v, %v", got, err)
 	}
-	seen := func(w *AlertWriter) error { return w.Seen(ctx, a.ID, alertTime, "critical") }
+	seen := func(w *AlertWriter) error { return w.Seen(ctx, a.ID, alertTime, "critical", 1) }
 	if err := writeAlerts(t, s, seen); err == nil {
 		t.Error("an ended alert counted an event")
 	}

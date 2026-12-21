@@ -20,6 +20,32 @@ import (
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
+// Feed answers check 3 of the policy model: whether the malware feed lists a version, and when the feed was last
+// read. FeedOf turns the malware feed of internal/feed into one.
+type Feed interface {
+	// Lookup returns what the feed data says about one version. typ is the package type, pkg the name as the
+	// adapter reports it. An error blocks the version with feed-unavailable.
+	Lookup(ctx context.Context, typ, pkg, version string) (policy.Feed, error)
+}
+
+// noFeed is the feed of a core that has none: it was never read, so every version is blocked with
+// feed-unavailable.
+type noFeed struct{}
+
+func (noFeed) Lookup(context.Context, string, string, string) (policy.Feed, error) {
+	return policy.Feed{}, nil
+}
+
+// lookupFeed asks the feed and turns an error into the unknown state, which blocks.
+func (r *request) lookupFeed(ctx context.Context, pkg, version string) policy.Feed {
+	f, err := r.c.feed.Lookup(ctx, r.m.typ, pkg, version)
+	if err != nil {
+		r.c.logger.Warn("the feed lookup failed", "mirror", r.m.name, "error", logErr(err))
+		return policy.Feed{}
+	}
+	return f
+}
+
 // FeedOf turns the malware feed into the Feed of the core. A version that a record reports or cannot rule out is
 // listed; the feed's own staleness answer is unknown, so check 3 blocks it with feed-unavailable.
 func FeedOf(f *feed.Feed) Feed { return feedLink{f: f} }
@@ -241,30 +267,4 @@ func printable(s string, limit int) string {
 		return r
 	}, s)
 	return s[:min(len(s), limit)]
-}
-
-// Feed answers check 3 of the policy model: whether the malware feed lists a version, and when the feed was last
-// read. FeedOf turns the malware feed of internal/feed into one.
-type Feed interface {
-	// Lookup returns what the feed data says about one version. typ is the package type, pkg the name as the
-	// adapter reports it. An error blocks the version with feed-unavailable.
-	Lookup(ctx context.Context, typ, pkg, version string) (policy.Feed, error)
-}
-
-// noFeed is the feed of a core that has none: it was never read, so every version is blocked with
-// feed-unavailable.
-type noFeed struct{}
-
-func (noFeed) Lookup(context.Context, string, string, string) (policy.Feed, error) {
-	return policy.Feed{}, nil
-}
-
-// lookupFeed asks the feed and turns an error into the unknown state, which blocks.
-func (r *request) lookupFeed(ctx context.Context, pkg, version string) policy.Feed {
-	f, err := r.c.feed.Lookup(ctx, r.m.typ, pkg, version)
-	if err != nil {
-		r.c.logger.Warn("the feed lookup failed", "mirror", r.m.name, "error", logErr(err))
-		return policy.Feed{}
-	}
-	return f
 }
