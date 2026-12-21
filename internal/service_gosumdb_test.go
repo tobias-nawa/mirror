@@ -22,7 +22,6 @@ import (
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/gomod"
 	"github.com/tobias-nawa/mirror/internal/gosumdb"
-	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // sumdbServer is a checksum database of x/mod that logs the record goSums holds for a module version on its first
@@ -68,13 +67,7 @@ func (s *sumdbServer) reader(t *testing.T) *gosumdb.DB {
 	t.Helper()
 	dir := t.TempDir()
 	key := filepath.Join(dir, "database.key")
-	if err := store.CreateKey(key); err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(filepath.Join(dir, "db", "mirror.db"), key, store.Options{Version: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := openCopy(t, filepath.Join(dir, "db", "mirror.db"), key)
 	t.Cleanup(func() { _ = st.Close() })
 	d, err := gosumdb.New(gosumdb.Options{State: st, Client: s.srv.Client(), URL: s.srv.URL,
 		Keys: []string{s.vkey}, Logger: slog.New(slog.DiscardHandler)})

@@ -18,7 +18,6 @@ import (
 	"github.com/tobias-nawa/mirror/internal/hostapi"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
 	"github.com/tobias-nawa/mirror/internal/service"
-	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 func TestPrintCreated(t *testing.T) {
@@ -116,13 +115,7 @@ func closedOps(t *testing.T) (tokenOps, *bytes.Buffer) {
 	t.Helper()
 	dir := t.TempDir()
 	key := filepath.Join(dir, "database.key")
-	if err := store.CreateKey(key); err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(filepath.Join(dir, "db", "mirror.db"), key, store.Options{Version: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := openCopy(t, filepath.Join(dir, "db", "mirror.db"), key)
 	log, err := audit.New(context.Background(), st, "node-1")
 	if err != nil {
 		t.Fatal(err)

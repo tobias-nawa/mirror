@@ -40,16 +40,14 @@ func (b *logBuffer) String() string {
 	return b.buf.String()
 }
 
-// openStore opens the database in dir, creating it and its key on first use.
+// openStore opens the database in dir, a copy of the migrated one on first use.
 func openStore(t *testing.T, dir string) *store.Store {
 	t.Helper()
-	key := filepath.Join(dir, "database.key")
+	key, db := filepath.Join(dir, "database.key"), filepath.Join(dir, "data", "mirror.db")
 	if _, err := os.Stat(key); errors.Is(err, fs.ErrNotExist) {
-		if err := store.CreateKey(key); err != nil {
-			t.Fatal(err)
-		}
+		return openCopy(t, db, key)
 	}
-	st, err := store.Open(filepath.Join(dir, "data", "mirror.db"), key, store.Options{Version: "test"})
+	st, err := store.Open(db, key, store.Options{Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}

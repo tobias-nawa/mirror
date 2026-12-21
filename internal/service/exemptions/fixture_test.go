@@ -89,13 +89,7 @@ func buildFixture(t testing.TB, withAlerts bool) *fixture {
 	f.ctx = service.WithClientAddress(context.Background(), netip.MustParseAddr("192.0.2.1"))
 	dir := t.TempDir()
 	key := filepath.Join(dir, "database.key")
-	if err := store.CreateKey(key); err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(filepath.Join(dir, "db", "mirror.db"), key, store.Options{Version: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := openCopy(t, filepath.Join(dir, "db", "mirror.db"), key)
 	t.Cleanup(func() { _ = st.Close() })
 	f.st = st
 	log, err := audit.New(f.ctx, st, "node-1")

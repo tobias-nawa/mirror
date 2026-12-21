@@ -20,9 +20,9 @@ import (
 var start = time.Date(2026, 12, 18, 11, 0, 0, 0, time.UTC)
 
 // privateDir returns the name of a folder for the database that does not exist yet. store.Open refuses a folder
-// that others can read, and the temporary folder of a test can be open to others. Open creates a missing folder
-// private on every system, and this package may not import fileperm (docs/concepts/06-architecture.md). The key file
-// goes next to the folder: CreateKey makes the file itself private.
+// that others can read, and the temporary folder of a test can be open to others. Open and openCopy create a missing
+// folder private, and this package may not import fileperm (docs/concepts/06-architecture.md). The key file goes
+// next to the folder.
 func privateDir(t *testing.T) string {
 	t.Helper()
 	return filepath.Join(t.TempDir(), "data")
@@ -33,13 +33,7 @@ func newStore(t *testing.T) *store.Store {
 	t.Helper()
 	dir := privateDir(t)
 	key := filepath.Join(filepath.Dir(dir), "database.key")
-	if err := store.CreateKey(key); err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(filepath.Join(dir, "mirror.db"), key, store.Options{Version: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := openCopy(t, filepath.Join(dir, "mirror.db"), key)
 	t.Cleanup(func() {
 		if err := st.Close(); err != nil {
 			t.Error(err)
@@ -159,13 +153,7 @@ func TestNewRefuses(t *testing.T) {
 	}
 	dir := privateDir(t)
 	key := filepath.Join(filepath.Dir(dir), "database.key")
-	if err := store.CreateKey(key); err != nil {
-		t.Fatal(err)
-	}
-	closed, err := store.Open(filepath.Join(dir, "mirror.db"), key, store.Options{Version: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	closed := openCopy(t, filepath.Join(dir, "mirror.db"), key)
 	if err := closed.Close(); err != nil {
 		t.Fatal(err)
 	}

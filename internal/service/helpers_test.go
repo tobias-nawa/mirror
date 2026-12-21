@@ -325,13 +325,7 @@ func openStores(t *testing.T) (*store.Store, *blob.Store, string) {
 	t.Helper()
 	root := t.TempDir()
 	key := filepath.Join(root, "database.key")
-	if err := store.CreateKey(key); err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(filepath.Join(root, "data", "mirror.db"), key, store.Options{Version: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := openCopy(t, filepath.Join(root, "data", "mirror.db"), key)
 	t.Cleanup(func() { _ = st.Close() })
 	dir := filepath.Join(root, "storage")
 	bs, err := blob.Open(dir)

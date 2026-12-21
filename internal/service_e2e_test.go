@@ -197,14 +197,7 @@ func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings))
 	}
 	root := t.TempDir()
 	key := filepath.Join(root, "database.key")
-	if err := store.CreateKey(key); err != nil {
-		t.Fatal(err)
-	}
-	// store.Open creates the folder of the database with mode 0700.
-	st, err := store.Open(filepath.Join(root, "db", "mirror.db"), key, store.Options{Version: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := openCopy(t, filepath.Join(root, "db", "mirror.db"), key)
 	t.Cleanup(func() { _ = st.Close() })
 	e.st = st
 	e.blobDir = filepath.Join(root, "storage")

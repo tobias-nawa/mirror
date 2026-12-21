@@ -6,8 +6,10 @@ package main
 import (
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/blob"
@@ -20,13 +22,7 @@ func openNode(t *testing.T) *node {
 	t.Helper()
 	dir := t.TempDir()
 	key := filepath.Join(dir, "database.key")
-	if err := store.CreateKey(key); err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(filepath.Join(dir, "db", "mirror.db"), key, store.Options{Version: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := openCopy(t, filepath.Join(dir, "db", "mirror.db"), key)
 	t.Cleanup(func() { _ = st.Close() })
 	bs, err := blob.Open(filepath.Join(dir, "storage"))
 	if err != nil {
@@ -81,4 +77,58 @@ func TestFirstStartErrors(t *testing.T) {
 	if err := n.firstStart(); err == nil {
 		t.Error("a closed database gives no error")
 	}
+}
+
+// migrated is a new database with every migration applied, and its key, made once per test binary. A new database
+// applies each migration in a commit of its own, and on the Windows runner of CI a commit takes about 0.1 s
+// (issue #303). A copy of this one needs no commit. The tests of package store check the migrations.
+var migrated struct {
+	once    sync.Once
+	db, key []byte
+	err     error
+}
+
+// openCopy opens a copy of the migrated database at db, with its key at key. The folder of db must not exist: it is
+// created with mode 0700, and on Windows it inherits the access list of the temp folder, which gives access only to
+// the user, SYSTEM, and Administrators. Open refuses a folder that others can open.
+func openCopy(t testing.TB, db, key string) *store.Store {
+	t.Helper()
+	migrated.once.Do(func() { migrated.db, migrated.key, migrated.err = createMigrated(t.TempDir()) })
+	if migrated.err != nil {
+		t.Fatal(migrated.err)
+	}
+	if err := os.MkdirAll(filepath.Dir(db), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(key, migrated.key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(db, migrated.db, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(db, key, store.Options{Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// createMigrated creates a database and its key in dir and returns the bytes of both.
+func createMigrated(dir string) (db, key []byte, err error) {
+	keyFile, dbFile := filepath.Join(dir, "database.key"), filepath.Join(dir, "data", "mirror.db")
+	if err := store.CreateKey(keyFile); err != nil {
+		return nil, nil, err
+	}
+	st, err := store.Open(dbFile, keyFile, store.Options{Version: "test"})
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := st.Close(); err != nil {
+		return nil, nil, err
+	}
+	if key, err = os.ReadFile(keyFile); err != nil {
+		return nil, nil, err
+	}
+	db, err = os.ReadFile(dbFile)
+	return db, key, err
 }

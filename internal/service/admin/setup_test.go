@@ -13,7 +13,6 @@ import (
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/service"
-	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // noAccounts knows no token.
@@ -28,13 +27,7 @@ func freshAPI(t *testing.T, ca []byte) *service.API {
 	t.Helper()
 	dir := t.TempDir()
 	key := filepath.Join(dir, "database.key")
-	if err := store.CreateKey(key); err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(filepath.Join(dir, "db", "mirror.db"), key, store.Options{Version: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := openCopy(t, filepath.Join(dir, "db", "mirror.db"), key)
 	t.Cleanup(func() { _ = st.Close() })
 	log, err := audit.New(context.Background(), st, "node-1")
 	if err != nil {

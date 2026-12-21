@@ -7,18 +7,57 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
+// migrated is a new database with every migration applied, and its key, made once per test binary. A new database
+// applies each migration in a commit of its own, and on the Windows runner of CI a commit takes about 0.1 s
+// (issue #303). A copy of this one needs no commit. The tests of the migrations open a new database with mustOpen.
+var migrated struct {
+	once    sync.Once
+	db, key []byte
+	err     error
+}
+
+// newStore opens a copy of the migrated database in a new private folder.
 func newStore(t *testing.T) *Store {
 	t.Helper()
+	migrated.once.Do(func() { migrated.db, migrated.key, migrated.err = createMigrated(t.TempDir()) })
+	if migrated.err != nil {
+		t.Fatal(migrated.err)
+	}
 	dir := tempDir(t)
-	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
+	key, db := filepath.Join(dir, "database.key"), filepath.Join(dir, "mirror.db")
+	writePrivate(t, key, migrated.key)
+	writePrivate(t, db, migrated.db)
+	s := mustOpen(t, db, key)
 	t.Cleanup(func() { mustClose(t, s) })
 	return s
+}
+
+// createMigrated creates a database and its key in dir and returns the bytes of both.
+func createMigrated(dir string) (db, key []byte, err error) {
+	keyFile, dbFile := filepath.Join(dir, "database.key"), filepath.Join(dir, "data", "mirror.db")
+	if err := CreateKey(keyFile); err != nil {
+		return nil, nil, err
+	}
+	s, err := Open(dbFile, keyFile, testOptions)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.Close(); err != nil {
+		return nil, nil, err
+	}
+	if key, err = os.ReadFile(keyFile); err != nil {
+		return nil, nil, err
+	}
+	db, err = os.ReadFile(dbFile)
+	return db, key, err
 }
 
 func putHashRecord(s *Store, r HashRecord) error {

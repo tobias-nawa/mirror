@@ -327,13 +327,7 @@ func TestVerify(t *testing.T) {
 func TestReadsOnAClosedStore(t *testing.T) {
 	dir := privateDir(t)
 	key := filepath.Join(filepath.Dir(dir), "database.key")
-	if err := store.CreateKey(key); err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(filepath.Join(dir, "mirror.db"), key, store.Options{Version: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := openCopy(t, filepath.Join(dir, "mirror.db"), key)
 	l, err := New(context.Background(), st, "node-1")
 	if err != nil {
 		t.Fatal(err)
