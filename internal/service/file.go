@@ -75,7 +75,7 @@ func (r *request) serveFile(ctx context.Context, vf *versionFacts, ff *fileFacts
 		if ans, ok := r.quarantined(err, ff.record, d); !ok {
 			return ans
 		}
-		if !errors.Is(err, errPrivateBlob) && !r.refetch(ctx, err, d.subject) {
+		if !r.refetch(ctx, err, d.subject) {
 			return refuse(r.req, codeBlobDamaged, msgBlobDamaged)
 		}
 	}
@@ -87,7 +87,7 @@ func (r *request) serveFile(ctx context.Context, vf *versionFacts, ff *fileFacts
 		return r.failed(ctx, d.subject, out.fail)
 	}
 	// The download of this mirror verified these bytes against its own metadata. An encrypted blob that its plain
-	// copy could not replace holds the same bytes, so this request serves them from it.
+	// copy could not replace holds the same bytes, so this request serves them from it, as openRecorded does.
 	f, err := r.c.blobs.Open(ctx, out.digest)
 	if err != nil {
 		r.c.logger.Error("a blob cannot be opened after its download", "mirror", r.m.name, "error", logErr(err))
@@ -146,23 +146,14 @@ func (r *request) checkAndSend(ctx context.Context, vf *versionFacts, ff *fileFa
 	return r.send(ctx, f, d)
 }
 
+// openRecorded opens the blob that the hash record of this mirror names. A record of a public mirror was written by
+// a download from a public upstream, so the bytes it names are public even when the blob that holds them is
+// encrypted, as when a mirror with credentials stored the same file, or a plain copy could not replace it: such a
+// blob is served without a new download. A public mirror never reads the record of a mirror with credentials, so it
+// never opens a blob that only a private download vouches for (docs/concepts/09-storage-and-cache.md, Scope of
+// records).
 func (r *request) openRecorded(ctx context.Context, rec *store.HashRecord) (*blob.File, error) {
-	return r.openBlob(ctx, recordDigest(*rec))
-}
-
-// errPrivateBlob is the answer of openBlob for an encrypted blob on a public mirror: a miss, so the mirror fetches
-// the file from its own upstream, whose plain copy then replaces the encrypted one.
-var errPrivateBlob = errors.New("the blob is stored for a mirror with credentials")
-
-// openBlob opens the blob d for this mirror. A public mirror never opens an encrypted blob: such a blob was written
-// for a mirror whose upstream needs credentials (docs/concepts/09-storage-and-cache.md, Scope of records).
-func (r *request) openBlob(ctx context.Context, d blob.Digest) (*blob.File, error) {
-	f, err := r.c.blobs.Open(ctx, d)
-	if err == nil && f.Encrypted() && !r.m.credentials {
-		_ = f.Close()
-		return nil, errPrivateBlob
-	}
-	return f, err
+	return r.c.blobs.Open(ctx, recordDigest(*rec))
 }
 
 // recordDigest is the digest of the blob of rec. The record holds the 32 bytes that DigestFromBytes takes, so it

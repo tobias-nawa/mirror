@@ -141,23 +141,28 @@ func TestPrivateFilesStayWithTheirMirror(t *testing.T) {
 			}
 			r.want(r.url("repository", "/npm/corp/@corp/x/-/x-1.0.0.tgz"), "", http.StatusOK, string(private))
 			if bytes.Equal(c.body, private) {
-				// The public record names the blob, and the blob is encrypted again: the public mirror treats it
-				// as a miss and fetches its own copy.
-				removeStored(t, root)
-				r.want(r.url("repository", "/npm/corp/@corp/x/-/x-1.0.0.tgz"), "", http.StatusOK, string(private))
-				wantEncrypted(t, root, private)
-				r.want(r.url("repository", "/npm/npmjs/@corp/x/-/x-1.0.0.tgz"), "", http.StatusOK, string(private))
+				samePublicFile(t, r, root, public, private)
 			}
 			r.stop()
-			if bytes.Equal(c.body, private) {
-				for _, b := range storedFiles(t, root, "blobs") {
-					if string(b) != string(private) {
-						t.Fatal("the public download did not replace the encrypted blob")
-					}
-				}
-			}
 		})
 	}
+}
+
+// samePublicFile: the public download replaced the encrypted blob. Once the blob is encrypted again, the public
+// record of the same bytes serves it without a download: the public upstream no longer has the file.
+func samePublicFile(t *testing.T, r *running, root string, public *fakeRegistry, private []byte) {
+	t.Helper()
+	for _, b := range storedFiles(t, root, "blobs") {
+		if string(b) != string(private) {
+			t.Fatal("the public download did not replace the encrypted blob")
+		}
+	}
+	removeStored(t, root)
+	r.want(r.url("repository", "/npm/corp/@corp/x/-/x-1.0.0.tgz"), "", http.StatusOK, string(private))
+	wantEncrypted(t, root, private)
+	delete(public.files, "/@corp/x/-/x-1.0.0.tgz")
+	r.want(r.url("repository", "/npm/npmjs/@corp/x/-/x-1.0.0.tgz"), "", http.StatusOK, string(private))
+	wantEncrypted(t, root, private)
 }
 
 // removeStored deletes every blob under root.
@@ -227,8 +232,10 @@ func TestPublicMirrorServesWhenTheBlobStaysEncrypted(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = os.Chmod(shards[0], 0o700) }()
-	for range 2 {
-		r.want(r.url("repository", "/npm/npmjs/acme-utils/-/acme-utils-1.0.0.tgz"), "", http.StatusOK, string(body))
-	}
+	r.want(r.url("repository", "/npm/npmjs/acme-utils/-/acme-utils-1.0.0.tgz"), "", http.StatusOK, string(body))
+	wantEncrypted(t, root, body)
+	// The next request finds the public record of the bytes and serves the blob without a new download.
+	delete(public.files, npmPackage{name: "acme-utils"}.tarball())
+	r.want(r.url("repository", "/npm/npmjs/acme-utils/-/acme-utils-1.0.0.tgz"), "", http.StatusOK, string(body))
 	wantEncrypted(t, root, body)
 }

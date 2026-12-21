@@ -230,11 +230,13 @@ Hash records, publish times, and sights of a version are kept per scope:
 - A pull through a mirror with credentials decides by its own hash records and publish times only. Its exemptions
   and its sights also count the versions the records of the type hold, since an exemption only lifts a block that
   its own check still decides. The checks of the malware feed read the records of every scope.
-- A public mirror treats a blob in the encrypted format as a miss: it never opens it. It downloads the file from its
-  own upstream, which must match the upstream metadata and its own hash record. The same bytes from a public
-  upstream replace the encrypted blob with a plain one; the mirror with credentials opens a plain blob as well.
-  Where the encrypted blob cannot be replaced while a serve reads it, as on Windows, the public mirror serves its
-  verified download and the blob stays as it is.
+- A public mirror opens a blob only by its own hash record or its own download. Both mean a public upstream sent
+  these bytes, so it serves them also from a blob in the encrypted format. Without a record it downloads the file
+  from its own upstream, which must match the upstream metadata; a private record of the same name never vouches
+  for it.
+- The same bytes from a public upstream replace an encrypted blob with a plain one; the mirror with credentials
+  opens a plain blob as well. Where the encrypted blob cannot be replaced while a serve reads it, as on Windows, it
+  stays, and the public mirror serves it by its record without a new download.
 
 ## Read path
 
