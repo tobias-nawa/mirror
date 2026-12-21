@@ -100,6 +100,10 @@ func TestTokenPages(t *testing.T) {
 		{"no days", "/tokens", url.Values{"name": {"x"}}, http.StatusBadRequest, []string{"tokens.days-invalid"}},
 		{"0 days", "/tokens", url.Values{"days": {"0"}}, http.StatusBadRequest, []string{"tokens.days-invalid"}},
 		{"days that are no number", "/tokens", url.Values{"days": {"x"}}, http.StatusBadRequest, nil},
+		{"days over the most", "/tokens", url.Values{"name": {"x"}, "days": {"366"}}, http.StatusBadRequest,
+			[]string{"en:tokens.days-over max=<bdi>365</bdi>"}},
+		{"days past a duration", "/tokens", url.Values{"name": {"x"}, "days": {"9223372036854775807"}},
+			http.StatusBadRequest, []string{"tokens.days-over"}},
 		{"a refused rotation", "/tokens/k7/rotate", url.Values{}, http.StatusConflict, []string{"tokens.not-rotated"}},
 		{"a refused revocation", "/tokens/k7/revoke", url.Values{}, http.StatusConflict,
 			[]string{"tokens.not-revoked"}},
@@ -117,6 +121,9 @@ func TestTokenPages(t *testing.T) {
 	postForm(h, "/tokens", url.Values{"name": {"ci"}, "kind": {"pull"}, "mirror": {"npm-main"}, "days": {"1"}})
 	if got.Named || got.Mirrors != nil {
 		t.Errorf("mirrors without named: %+v", got)
+	}
+	if n := maxDays(0); n != 106751 || time.Duration(n)*24*time.Hour <= 0 {
+		t.Errorf("the most days without a maximum: %d", n)
 	}
 }
 

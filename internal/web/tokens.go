@@ -4,6 +4,7 @@
 package web
 
 import (
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -139,9 +140,13 @@ func (p tokenPages) create(w http.ResponseWriter, r *http.Request) {
 	f := p.core.Form(r, in.Machine)
 	var refused []Message
 	n, err := strconv.Atoi(in.Days)
+	most := maxDays(f.Max)
 	switch {
 	case err != nil || n < 1:
 		refused = append(refused, Message{Key: "tokens.days-invalid"})
+	case n > most:
+		// Refused before the multiplication: a count of days past the most would overflow the duration.
+		refused = append(refused, Message{Key: "tokens.days-over", Args: []string{"max", strconv.Itoa(most)}})
 	default:
 		in.Lifetime = time.Duration(n) * 24 * time.Hour
 		issued, err := p.core.Create(r, in)
@@ -214,4 +219,12 @@ func (p tokenPages) refused(w http.ResponseWriter, r *http.Request, key string, 
 }
 
 // days writes a lifetime as whole days, for the field of the form.
+// maxDays is the most days a form accepts: auth.token_max_expiry, or without it the most a duration holds.
+func maxDays(most time.Duration) int {
+	if most <= 0 {
+		most = math.MaxInt64
+	}
+	return int(most / (24 * time.Hour))
+}
+
 func days(d time.Duration) string { return strconv.FormatInt(int64(d/(24*time.Hour)), 10) }

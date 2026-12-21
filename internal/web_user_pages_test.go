@@ -121,7 +121,7 @@ func TestWebUserTokenRefusals(t *testing.T) {
 		text   string
 	}{
 		{"a lifetime over the most", url.Values{"name": {"x"}, "kind": {"pull"}, "days": {"400"}},
-			http.StatusBadRequest, "not created: <bdi>expires after 400d; at most 365d</bdi>"},
+			http.StatusBadRequest, "not created: expires: at most <bdi>365</bdi> days"},
 		{"no number of days", url.Values{"name": {"x"}, "kind": {"pull"}, "days": {"soon"}},
 			http.StatusBadRequest, "a whole number of days"},
 		{"a scope of the admin port", url.Values{"name": {"x"}, "kind": {"api"}, "scope": {"audit.read"},
@@ -192,4 +192,42 @@ func TestWebUserExemptions(t *testing.T) {
 	want(t, "a refused request", post(e.user, "/exemptions", cookie, url.Values{"mirror": {"npm-main"},
 		"package": {"next"}, "version": {"16.*"}, "reason": {"x"}}), http.StatusBadRequest, "not asked:",
 		`value="16.*"`)
+}
+
+// TestWebUserPortOtherTokens: an admin logged in on the user port gets only what the user port offers, so the token
+// of another owner and a machine token are neither rotated nor revoked there, and both keep working.
+func TestWebUserPortOtherTokens(t *testing.T) {
+	e := newWebEnv(t, true)
+	ctx := context.Background()
+	if _, err := e.accounts.CreateUser(ctx, operator(), auth.NewUser{Name: "boss", Role: auth.Admin,
+		Password: webPassword}); err != nil {
+		t.Fatal(err)
+	}
+	e.settle(t, "dev")
+	e.settle(t, "boss")
+	dev := e.login(t, e.user, "dev", "__Host-mirror_user")
+	want(t, "the token of dev", post(e.user, "/tokens", dev, url.Values{"name": {"laptop"}, "kind": {"pull"},
+		"days": {"30"}}), http.StatusOK, "shown once")
+	machine, err := e.accounts.CreateToken(ctx, operator(), auth.TokenRequest{Kind: auth.PullToken, Name: "ci",
+		Machine: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := e.st.Tokens(ctx)
+	if err != nil || len(tokens) != 2 {
+		t.Fatalf("tokens: %+v %v", tokens, err)
+	}
+	boss := e.login(t, e.user, "boss", "__Host-mirror_user")
+	for _, tk := range tokens {
+		want(t, "rotate "+tk.Name, post(e.user, "/tokens/"+tk.ID+"/rotate", boss, nil), http.StatusForbidden,
+			"not rotated:")
+		want(t, "revoke "+tk.Name, post(e.user, "/tokens/"+tk.ID+"/revoke", boss, nil), http.StatusForbidden,
+			"not revoked:")
+		if got, err := e.st.Token(ctx, tk.ID); err != nil || !got.RevokedAt.IsZero() || got.ReplacedBy != "" {
+			t.Errorf("token %s changed: %+v %v", tk.Name, got, err)
+		}
+	}
+	if tokens[0].ID != machine.ID && tokens[1].ID != machine.ID {
+		t.Error("the machine token is not among the tokens")
+	}
 }

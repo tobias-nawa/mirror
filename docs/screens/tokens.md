@@ -203,6 +203,7 @@ My tokens   0                                                                  [
 | `tokens.done` | Done |
 | `tokens.revoke-confirm` | refused from the next request |
 | `tokens.days-invalid` | not created: expires: a whole number of days from 1 |
+| `tokens.days-over` | not created: expires: at most <max> days |
 | `tokens.not-created` | not created: <reason> |
 | `tokens.not-revoked` | not revoked: <reason> |
 | `tokens.not-rotated` | not rotated: <reason> |

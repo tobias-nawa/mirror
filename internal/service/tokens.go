@@ -121,9 +121,14 @@ func (w *Web) OwnTokens(ctx context.Context, who APICaller) ([]TokenView, error)
 	return out, nil
 }
 
-// CreateToken creates a token for the person of who, or a machine token. Each mirror of a pull token must exist.
+// CreateToken creates a token for the person of who, or a machine token on the admin web UI. Each mirror of a pull
+// token must exist.
 func (w *Web) CreateToken(ctx context.Context, who APICaller, req TokenRequest) (IssuedToken, error) {
-	if _, err := sessionPerson(who); err != nil {
+	person := sessionPerson
+	if req.Machine {
+		person = adminPerson
+	}
+	if _, err := person(who); err != nil {
 		return IssuedToken{}, err
 	}
 	for _, m := range req.Mirrors {

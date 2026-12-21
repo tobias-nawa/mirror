@@ -310,6 +310,17 @@ func ownersOf(ctx context.Context, r nameReader, tokens []store.Token) (map[int6
 	return out, nil
 }
 
+// adminPerson returns the person of a session of the admin port. Accounts change on the admin web UI only: a security
+// admin or admin who logs in on the user port gets only what the user port offers
+// (docs/concepts/05-roles-and-auth.md).
+func adminPerson(who APICaller) (auth.Person, error) {
+	p, err := sessionPerson(who)
+	if err == nil && who.port != AdminAPIPort {
+		return auth.Person{}, NewProblem(ProblemForbidden, "this change is made on the admin web UI only")
+	}
+	return p, err
+}
+
 // NewUser is a local account that an admin adds in the web UI; the user changes the password at the first login.
 type NewUser struct {
 	Name, Role, Password string
@@ -320,7 +331,11 @@ type BreakGlassSecret = auth.Secret
 
 // AddUser creates a local account and returns its id. It needs users.write.
 func (w *Web) AddUser(ctx context.Context, who APICaller, u NewUser) (int64, error) {
-	if _, err := sessionPerson(who); err != nil {
+	if _, err := adminPerson(who); err != nil {
+		return 0, err
+	}
+	// users.write comes before the name check: a person without it must not learn which names exist.
+	if err := w.api.Require(who, "users.write"); err != nil {
 		return 0, err
 	}
 	role, err := auth.ParseRole(u.Role)
@@ -347,7 +362,7 @@ func (w *Web) AddUser(ctx context.Context, who APICaller, u NewUser) (int64, err
 
 // SetUserRole gives user id a new role and ends the user's sessions. It needs users.write.
 func (w *Web) SetUserRole(ctx context.Context, who APICaller, id int64, role string) error {
-	if _, err := sessionPerson(who); err != nil {
+	if _, err := adminPerson(who); err != nil {
 		return err
 	}
 	r, err := auth.ParseRole(role)
@@ -359,7 +374,7 @@ func (w *Web) SetUserRole(ctx context.Context, who APICaller, id int64, role str
 
 // SetUserDisabled disables or enables user id. It needs users.write.
 func (w *Web) SetUserDisabled(ctx context.Context, who APICaller, id int64, disabled bool) error {
-	if _, err := sessionPerson(who); err != nil {
+	if _, err := adminPerson(who); err != nil {
 		return err
 	}
 	return w.refused("disable a user", w.m.SetDisabled(ctx, who.actor, id, disabled))
@@ -367,7 +382,7 @@ func (w *Web) SetUserDisabled(ctx context.Context, who APICaller, id int64, disa
 
 // SetOneTimePassword sets a password that user id changes at the next login, and ends the user's sessions.
 func (w *Web) SetOneTimePassword(ctx context.Context, who APICaller, id int64, password string) error {
-	if _, err := sessionPerson(who); err != nil {
+	if _, err := adminPerson(who); err != nil {
 		return err
 	}
 	return w.refused("set a password", w.m.ResetPassword(ctx, who.actor, id, password))
@@ -375,7 +390,7 @@ func (w *Web) SetOneTimePassword(ctx context.Context, who APICaller, id int64, p
 
 // EndUserSessions ends every session of user id on both ports and returns how many ended.
 func (w *Web) EndUserSessions(ctx context.Context, who APICaller, id int64) (int64, error) {
-	if _, err := sessionPerson(who); err != nil {
+	if _, err := adminPerson(who); err != nil {
 		return 0, err
 	}
 	n, err := w.m.EndSessions(ctx, who.actor, id)
@@ -384,7 +399,7 @@ func (w *Web) EndUserSessions(ctx context.Context, who APICaller, id int64) (int
 
 // NewBreakGlass creates the break-glass admin, or rotates its secret when it exists, and returns the secret once.
 func (w *Web) NewBreakGlass(ctx context.Context, who APICaller, rotate bool) (BreakGlassSecret, error) {
-	if _, err := sessionPerson(who); err != nil {
+	if _, err := adminPerson(who); err != nil {
 		return BreakGlassSecret{}, err
 	}
 	var secret BreakGlassSecret

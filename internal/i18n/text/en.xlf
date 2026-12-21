@@ -1266,5 +1266,10 @@
         <source>not removed: <ph id="reason"/></source>
       </segment>
     </unit>
+    <unit id="tokens.days-over">
+      <segment>
+        <source>not created: expires: at most <ph id="max"/> days</source>
+      </segment>
+    </unit>
   </file>
 </xliff>
