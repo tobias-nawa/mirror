@@ -40,6 +40,7 @@ var byType = map[string]Rules{
 	"maven": {policy.TypeWithCooldown, policy.NormalizeMaven, version.MavenKey, version.MavenExact},
 	"nuget": {policy.TypeWithCooldown, policy.NormalizeNuGet, version.NuGetKey, version.NuGetKey},
 	"rpm":   {policy.TypeWithoutCooldown, policy.NormalizeRPM, version.RPMKey, version.RPMKey},
+	"apt":   {policy.TypeWithoutCooldown, policy.NormalizeAPT, version.DebKey, version.DebKey},
 }
 
 // RulesOf returns the rules of the package type typ; false when no adapter serves it.

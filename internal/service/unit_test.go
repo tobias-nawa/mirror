@@ -122,7 +122,7 @@ func TestNew(t *testing.T) {
 		{"no settings", func(o *Options) { o.Settings = nil }},
 		{"no auth", func(o *Options) { o.Auth = nil }},
 		{"no client", func(o *Options) { o.Upstreams = nil }},
-		{"unknown type", func(o *Options) { o.Settings.Mirrors["main"].Type = "apt" }},
+		{"unknown type", func(o *Options) { o.Settings.Mirrors["main"].Type = "apk" }},
 		{"bad upstream", func(o *Options) { o.Settings.Mirrors["main"].Upstream = "ftp://x/" }},
 		{"user info", func(o *Options) { o.Settings.Mirrors["main"].Upstream = "https://u:p@x/" }},
 		{"no repository URL", func(o *Options) { o.Settings.Repository.PublicURL, o.Settings.TLS.Names = "", nil }},
@@ -147,15 +147,15 @@ func TestCheckPolicies(t *testing.T) {
 	s := config.Defaults()
 	s.Mirrors["b-go"] = &config.Mirror{Type: "go"}
 	s.Mirrors["b-go"].Policy.Deny = []config.Rule{{Package: "github.com/!burnt!sushi/toml", Reason: "r"}}
-	s.Mirrors["a-apt"] = &config.Mirror{Type: "apt"}
+	s.Mirrors["a-apk"] = &config.Mirror{Type: "apk"}
 	s.Mirrors["c-npm"] = &config.Mirror{Type: "npm"}
 	s.Mirrors["c-npm"].Policy.Allow = []config.Rule{{Package: "left-pad", Reason: "r"}}
 	err := CheckPolicies(s)
-	if err == nil || !strings.HasPrefix(err.Error(), "mirror a-apt: mirror has no adapter") ||
+	if err == nil || !strings.HasPrefix(err.Error(), "mirror a-apk: mirror has no adapter") ||
 		!strings.Contains(err.Error(), "\nmirror b-go: the policy does not merge") || strings.Contains(err.Error(), "c-npm") {
 		t.Errorf("CheckPolicies: %v", err)
 	}
-	delete(s.Mirrors, "a-apt")
+	delete(s.Mirrors, "a-apk")
 	delete(s.Mirrors, "b-go")
 	if err := CheckPolicies(s); err != nil {
 		t.Errorf("a file that starts: %v", err)

@@ -266,6 +266,42 @@ chmod 600 /etc/yum.repos.d/mirror.repo
 `zchunk=False` because mirror serves no partial content, and dnf fetches zchunk metadata in ranges. Set
 `repo_gpgcheck=0` for a repository that publishes no `repomd.xml.asc`.
 
+### APT
+
+`/etc/apt/sources.list.d/mirror.sources`, one stanza for each archive. The URI is the mirror; the suites and
+components stay as the distribution names them. Disable the sources of the distribution (`Enabled: no`), so that
+apt asks mirror only.
+
+```text
+Types: deb
+URIs: https://mirror.example.org:6477/apt/debian/
+Suites: trixie trixie-updates
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+```
+
+`/etc/apt/auth.conf.d/mirror.conf`:
+
+```text
+machine mirror.example.org:6477/apt/debian/
+login token
+password <token>
+```
+
+`/etc/apt/apt.conf.d/50mirror`:
+
+```text
+Acquire::https::mirror.example.org::CAInfo "<path of ca.crt>";
+```
+
+```sh
+chmod 600 /etc/apt/auth.conf.d/mirror.conf
+apt-get update
+```
+
+Run `apt-get update` once after mirror starts, before the first install: mirror serves a package only from a
+`Packages` index that a client fetched through it.
+
 ## Sources of the snippets
 
 | Package type | Client reads | Token sent as | CA trusted through | Source |
@@ -277,11 +313,14 @@ chmod 600 /etc/yum.repos.d/mirror.repo
 | NuGet | `nuget.config`; `ClearTextPassword` with `%VAR%` from the environment, also on Linux and macOS; the credential element is named by the key of the source | HTTP Basic, after the `401` with `WWW-Authenticate: Basic` | the certificate store of the system | [nuget.config reference](https://learn.microsoft.com/en-us/nuget/reference/nuget-config-file), [.NET TLS troubleshooting](https://learn.microsoft.com/en-us/dotnet/core/extensions/sslstream-troubleshooting) |
 | Maven, planned | `settings.xml`; the `server` whose `id` equals the `mirror` id gives the credentials; `${env.VAR}` from the environment | HTTP Basic | a trust store in `javax.net.ssl.trustStore` | [settings reference](https://maven.apache.org/settings.html), [guide to mirror settings](https://maven.apache.org/guides/mini/guide-mirror-settings.html), [repository over SSL](https://maven.apache.org/guides/mini/guide-repository-ssl.html) |
 | RPM | a `.repo` file in `reposdir`, `/etc/yum.repos.d/` by default; `baseurl`, `username`, `password` | HTTP Basic, sent with the first request | `sslcacert` | [dnf5.conf(5)](https://dnf5.readthedocs.io/en/latest/dnf5.conf.5.html), [createrepo_c(8)](https://github.com/rpm-software-management/createrepo_c/blob/master/doc/createrepo_c.8.in) |
+| APT | a deb822 `.sources` file in `/etc/apt/sources.list.d/`; an entry of `/etc/apt/auth.conf.d/`, which matches the host and a path prefix, and without a protocol only https | HTTP Basic | `Acquire::https::<host>::CAInfo`, for that host only | [sources.list(5)](https://manpages.debian.org/unstable/apt/sources.list.5.en.html), [apt_auth.conf(5)](https://manpages.debian.org/unstable/apt/apt_auth.conf.5.en.html), [apt-transport-https(1)](https://manpages.debian.org/unstable/apt/apt-transport-https.1.en.html) |
 
 - NuGet keeps `%MIRROR_TOKEN%` as it is when the variable is unset; the request then gets 401.
 - The `cert` of pip, `http.cainfo` of cargo, `javax.net.ssl.trustStore` of Maven, and `sslcacert` of dnf replace the
   CA list of the client. That is enough while the client talks to mirror only.
 - The NuGet snippet was checked against the documentation and not yet against the real client with a token.
+- The APT snippet was checked against the documentation; the test with the real apt-get runs where apt is
+  installed.
 
 ## Elements
 

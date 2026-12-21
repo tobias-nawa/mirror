@@ -21,6 +21,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/cargo"
+	"github.com/tobias-nawa/mirror/internal/ecosystem/distro/apt"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/distro/rpm"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/gomod"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/maven"
@@ -54,7 +55,7 @@ const (
 // rules of the policy, so a policy entry and a request meet one rule. sums is the reader of the Go checksum database;
 // without it no Go module file has a hash, and the core blocks it with hash-missing.
 func newAdapters(sums gomod.Sums) ([]ecosystem.Adapter, error) {
-	// Each New fails only for a missing rule, so one check covers all five.
+	// Each New fails only for a missing rule, so one check covers all of them.
 	py, errPy := pypi.New(pypi.Options{Normalize: policy.NormalizePyPI, VersionKey: versions.PEP440Key,
 		VersionNormal: versions.PEP440Normal})
 	cg, errCargo := cargo.New(cargo.Options{Normalize: policy.NormalizeCargo, VersionKey: versions.SemVerKey})
@@ -62,11 +63,12 @@ func newAdapters(sums gomod.Sums) ([]ecosystem.Adapter, error) {
 		Compare: versions.MavenCompare})
 	ng, errNuGet := nuget.New(nuget.Options{Normalize: policy.NormalizeNuGet, VersionKey: versions.NuGetKey})
 	rp, errRPM := rpm.New(rpm.Options{Normalize: policy.NormalizeRPM, VersionKey: versions.RPMKey})
-	if err := errors.Join(errPy, errCargo, errMaven, errNuGet, errRPM); err != nil {
+	ap, errAPT := apt.New(apt.Options{Normalize: policy.NormalizeAPT, VersionKey: versions.DebKey})
+	if err := errors.Join(errPy, errCargo, errMaven, errNuGet, errRPM, errAPT); err != nil {
 		return nil, err
 	}
 	gm := gomod.New(gomod.Options{Sums: sums})
-	return []ecosystem.Adapter{gm, npm.New(), py, cg, mv, ng, rp}, nil
+	return []ecosystem.Adapter{gm, npm.New(), py, cg, mv, ng, rp, ap}, nil
 }
 
 // newSums returns the reader of the Go checksum database on the database of the node (decision 0042); alert raises

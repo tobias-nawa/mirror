@@ -21,7 +21,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `blob` | the storage folder (`storage.dir`): files named by the sha256 of their content, temporary file, hash, rename, check before every read, eviction, quarantine | take a file name or a path from a caller |
 | `upstream` | every outbound connection, to upstreams, the feed, and the OIDC provider: the SSRF-safe HTTP client, HTTPS and public addresses only unless an admin named the exact host (`mirrors.<name>.upstream_private_host`, `oidc.private_host`; [decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), address check on each connection and redirect, size and time limits, attaching upstream credentials | parse package metadata, or send a credential to a host other than the one it belongs to |
 | `archive` | reading inside an upstream archive and decompressing upstream data: in memory, as a stream, with fixed limits on the number of entries, the size of one entry, the total size after decompression, and the time ([decision 0021](../decisions/0021-archives-read-in-memory.md)) | write a file, build a path or a command from an entry name, hand what it read to a client |
-| `version` | the version rules of the package types: the PEP 440 key and normal form of PyPI, the SemVer key of npm, the canonical version of Go modules, the `epoch:version-release` key of RPM | do I/O, import a package of mirror |
+| `version` | the version rules of the package types: the PEP 440 key and normal form of PyPI, the SemVer key of npm, the canonical version of Go modules, the `epoch:version-release` key of RPM, the `epoch:upstream_version-debian_revision` key of APT | do I/O, import a package of mirror |
 | `policy` | the decision for one version: serve or block, with the reason | do I/O, read the clock, import a package of mirror other than `version` |
 | `ecosystem` | the adapter interface and the types of a package request | know a single package type |
 | `ecosystem/<type>` | one adapter each: `gomod`, `pypi`, `npm`, `oci`, `cargo`, `maven`, `nuget` | open a connection, write a file, decide policy |
@@ -224,6 +224,8 @@ What the core does with the answers:
 APT and RPM indexes are compressed: the core decompresses them through `archive` before the adapter parses them.
 The RPM adapter reads gzip and uncompressed package lists and refuses the others with `format-unsupported`; mirror
 passes `repomd.xml.asc` through, and the client checks it ([decision 0082](../decisions/0082-rpm-repositories.md)).
+The APT adapter reads the gzip or uncompressed `Packages` index, also when the client fetches the xz one, and passes
+`InRelease`, `Release`, and `Release.gpg` through ([decision 0084](../decisions/0084-apt-repositories.md)).
 
 ## Three servers in one binary
 
@@ -494,4 +496,4 @@ The package request runs in `service`, and the audit log is a table in the datab
 
 | Decision | Options | Decided by |
 |---|---|---|
-| Decoders for xz and zstd, for APT and RPM indexes | (a) a dependency for each; (b) own decoders; (c) only upstreams that also offer gzip | the concepts of the RPM and APT adapters. (c) needs no new code, but the Debian format tells servers to offer only xz. Until then the RPM adapter is (c) ([decision 0082](../decisions/0082-rpm-repositories.md)). |
+| Decoders for xz and zstd, for APT and RPM indexes | (a) a dependency for each; (b) own decoders; (c) only upstreams that also offer gzip | the concepts of the RPM and APT adapters. (c) needs no new code, but the Debian format tells servers to offer only xz. Until then the RPM and APT adapters are (c) ([decision 0082](../decisions/0082-rpm-repositories.md), [decision 0084](../decisions/0084-apt-repositories.md)). |

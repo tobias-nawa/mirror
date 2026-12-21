@@ -99,6 +99,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0074](0074-htmx-2-0-11-vendored.md) | The web UIs ship htmx 2.0.11 as one vendored file, pinned by SHA-256 | accepted |
 | [0075](0075-api-mirrors-are-settings-checked-as-the-file.md) | A mirror added through the admin API is stored as settings and checked as a mirror of the config file | accepted |
 | [0082](0082-rpm-repositories.md) | An RPM mirror serves the tree below its upstream and checks each package against its repository | accepted |
+| [0084](0084-apt-repositories.md) | An APT mirror serves the archive below its upstream and checks each package against a Packages index | accepted |
 
 ## Open decisions
 
