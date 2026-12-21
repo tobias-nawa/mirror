@@ -11,6 +11,7 @@ import (
 
 // TestWebAdminAlerts acknowledges a real alert from the dashboard of an admin.
 func TestWebAdminAlerts(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	id := e.alertID(t)
 	cookie := e.login(t, e.admin, "alice", "__Host-mirror_admin")

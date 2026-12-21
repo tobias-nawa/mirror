@@ -213,6 +213,7 @@ func session(p auth.Person, port auth.Port) context.Context {
 }
 
 func TestWebCaller(t *testing.T) {
+	t.Parallel()
 	webs, ctx, alice := webChanges(t)
 	admin := webs[auth.AdminPort]
 	_, none := admin.Caller(context.Background())
@@ -243,6 +244,7 @@ func TestWebCaller(t *testing.T) {
 }
 
 func TestWebForms(t *testing.T) {
+	t.Parallel()
 	webs, ctx, _ := webChanges(t)
 	admin := webs[auth.AdminPort]
 	who, _ := admin.Caller(ctx)
@@ -265,6 +267,7 @@ func TestWebForms(t *testing.T) {
 }
 
 func TestWebTokenChanges(t *testing.T) {
+	t.Parallel()
 	webs, ctx, _ := webChanges(t)
 	w := webs[auth.AdminPort]
 	who, _ := w.Caller(ctx)
@@ -299,6 +302,7 @@ func TestWebTokenChanges(t *testing.T) {
 }
 
 func TestWebTokensWithoutPerson(t *testing.T) {
+	t.Parallel()
 	webs, ctx, _ := webChanges(t)
 	w := webs[auth.AdminPort]
 	for name, err := range map[string]error{
@@ -314,6 +318,7 @@ func TestWebTokensWithoutPerson(t *testing.T) {
 }
 
 func TestWebAccountChanges(t *testing.T) {
+	t.Parallel()
 	webs, ctx, alice := webChanges(t)
 	w := webs[auth.AdminPort]
 	who, _ := w.Caller(ctx)
@@ -387,6 +392,7 @@ func TestWebAccountChanges(t *testing.T) {
 }
 
 func TestWebAcknowledgeAlerts(t *testing.T) {
+	t.Parallel()
 	webs, ctx, alice := webChanges(t)
 	w := webs[auth.AdminPort]
 	who, _ := w.Caller(ctx)
@@ -421,6 +427,7 @@ func TestWebAcknowledgeAlerts(t *testing.T) {
 }
 
 func TestWebRefused(t *testing.T) {
+	t.Parallel()
 	w := &Web{log: slog.New(slog.DiscardHandler)}
 	tests := []struct {
 		err  error

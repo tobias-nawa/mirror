@@ -4,6 +4,7 @@
 package service
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sync"
@@ -64,4 +65,19 @@ func createMigrated(dir string) (db, key []byte, err error) {
 	}
 	db, err = os.ReadFile(dbFile)
 	return db, key, err
+}
+
+// addRow adds an entry to the database as another node or an older build could have, without the checks of the
+// API.
+func addRow(t *testing.T, st *store.Store, list store.EntryList, e store.PolicyEntry) store.PolicyEntry {
+	t.Helper()
+	err := st.WriteAgreed(context.Background(), func(a *store.Agreed) error {
+		var err error
+		e, err = a.AddPolicyEntry(context.Background(), list, e)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
 }

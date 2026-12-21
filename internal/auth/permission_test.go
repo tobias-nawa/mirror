@@ -230,6 +230,7 @@ func TestParseRole(t *testing.T) {
 }
 
 func TestTokenScopes(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		role    Role
 		machine bool

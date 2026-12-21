@@ -16,6 +16,7 @@ import (
 // TestWebAdminAudit reads the audit log on the real core: the rows, one entry, a refused filter, and a chain check
 // through to its report.
 func TestWebAdminAudit(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	cookie := e.login(t, e.admin, "alice", "__Host-mirror_admin")
 	list := get(e.admin, "/audit-log", cookie)

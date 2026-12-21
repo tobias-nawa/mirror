@@ -44,6 +44,7 @@ func firstID(t *testing.T, body, prefix string) string {
 }
 
 func TestWebAdminExemptions(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	e.settle(t, "dev")
 	e.settle(t, "alice")
@@ -104,6 +105,7 @@ func TestWebAdminExemptions(t *testing.T) {
 }
 
 func TestWebAdminExemptionReject(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	e.settle(t, "dev")
 	e.settle(t, "alice")
@@ -126,6 +128,7 @@ func TestWebAdminExemptionReject(t *testing.T) {
 }
 
 func TestWebAdminOwnRequest(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	e.settle(t, "alice")
 	own := e.login(t, e.user, "alice", "__Host-mirror_user")
@@ -139,6 +142,7 @@ func TestWebAdminOwnRequest(t *testing.T) {
 }
 
 func TestWebAdminGrant(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	e.settle(t, "alice")
 	admin := e.login(t, e.admin, "alice", "__Host-mirror_admin")

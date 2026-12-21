@@ -18,6 +18,7 @@ import (
 // TestWebAdminUsers runs the users pages on a real core: an admin adds a user, changes the role, ends the
 // sessions, and creates the break-glass admin; the core refuses the own role and a security admin.
 func TestWebAdminUsers(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	e.settle(t, "alice")
 	cookie := e.login(t, e.admin, "alice", "__Host-mirror_admin")

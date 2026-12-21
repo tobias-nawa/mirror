@@ -13,6 +13,7 @@ import (
 
 // TestWebAdminEntries adds and removes a deny entry of a mirror on the real core, with a stale ETag in between.
 func TestWebAdminEntries(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	e.settle(t, "alice")
 	cookie := e.login(t, e.admin, "alice", "__Host-mirror_admin")

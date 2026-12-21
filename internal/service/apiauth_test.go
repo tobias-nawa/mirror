@@ -138,6 +138,7 @@ func TestProblems(t *testing.T) {
 // TestWebAdminPortOnly: a person logged in on the user port gets only what the user port offers, so an admin there
 // changes no account, no break-glass secret, no machine token, and no token of another owner.
 func TestWebAdminPortOnly(t *testing.T) {
+	t.Parallel()
 	webs, ctx, alice := webChanges(t)
 	w, u := webs[auth.AdminPort], webs[auth.UserPort]
 	who, _ := w.Caller(ctx)
@@ -184,6 +185,7 @@ func TestWebAdminPortOnly(t *testing.T) {
 
 // TestWebAddUserNeedsUsersWrite: a person without users.write learns nothing about the names that exist.
 func TestWebAddUserNeedsUsersWrite(t *testing.T) {
+	t.Parallel()
 	webs, _, _ := webChanges(t)
 	w := webs[auth.AdminPort]
 	ctx := session(auth.Person{ID: 7, Name: "sam", Role: auth.SecurityAdmin}, auth.AdminPort)
@@ -199,6 +201,7 @@ func TestWebAddUserNeedsUsersWrite(t *testing.T) {
 // TestStatusLimitOfAPerson: the rate limit of the status names a token or a login, since a person of a web UI
 // session counts as well.
 func TestStatusLimitOfAPerson(t *testing.T) {
+	t.Parallel()
 	webs, ctx, _ := webChanges(t)
 	w := webs[auth.AdminPort]
 	who, _ := w.Caller(ctx)

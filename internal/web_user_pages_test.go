@@ -69,6 +69,7 @@ func (e *webEnv) settle(t *testing.T, name string) {
 var tokenValue = regexp.MustCompile(`<code class="secret">([^<]+)</code>`)
 
 func TestWebUserTokens(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	e.settle(t, "dev")
 	cookie := e.login(t, e.user, "dev", "__Host-mirror_user")
@@ -111,6 +112,7 @@ func TestWebUserTokens(t *testing.T) {
 }
 
 func TestWebUserTokenRefusals(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	e.settle(t, "dev")
 	cookie := e.login(t, e.user, "dev", "__Host-mirror_user")
@@ -146,6 +148,7 @@ func TestWebUserTokenRefusals(t *testing.T) {
 }
 
 func TestWebReaderPages(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	if _, err := e.accounts.CreateUser(context.Background(), operator(), auth.NewUser{Name: "rita",
 		Role: auth.Reader, Password: webPassword}); err != nil {
@@ -161,6 +164,7 @@ func TestWebReaderPages(t *testing.T) {
 }
 
 func TestWebUserExemptions(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	e.settle(t, "dev")
 	cookie := e.login(t, e.user, "dev", "__Host-mirror_user")
@@ -197,6 +201,7 @@ func TestWebUserExemptions(t *testing.T) {
 // TestWebUserPortOtherTokens: an admin logged in on the user port gets only what the user port offers, so the token
 // of another owner and a machine token are neither rotated nor revoked there, and both keep working.
 func TestWebUserPortOtherTokens(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	ctx := context.Background()
 	if _, err := e.accounts.CreateUser(ctx, operator(), auth.NewUser{Name: "boss", Role: auth.Admin,

@@ -327,6 +327,7 @@ func TestWriteFailsInTheTransaction(t *testing.T) {
 }
 
 func TestLogKeepsOneLine(t *testing.T) {
+	t.Parallel()
 	if got := oneLine("a\r\nb\nc"); got != "abc" {
 		t.Errorf("oneLine = %q, want %q", got, "abc")
 	}
