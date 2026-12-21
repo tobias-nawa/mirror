@@ -92,6 +92,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0067](0067-language-choice-in-the-user-record.md) | A user's language choice is a field of the user record | accepted |
 | [0068](0068-each-language-is-a-row-of-code.md) | Each language of the UIs is a row of code and one translation file | accepted |
 | [0069](0069-shared-http-package-for-both-apis.md) | One shared package holds the HTTP code of the user API and the admin API | accepted |
+| [0070](0070-common-password-list-from-seclists.md) | The list of common and leaked passwords comes from SecLists, cut to 15 to 128 characters | accepted |
 
 ## Open decisions
 
