@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/policy"
@@ -185,14 +186,23 @@ func (a *API) Decide(ctx context.Context, mirror, pkg, raw, version string) (pol
 
 // AppendAudit appends ev in the transaction of a change, as who on the port of the call, at the time of the call.
 func (a *API) AppendAudit(ctx context.Context, tx *store.Agreed, who APICaller, ev audit.Event) error {
+	_, err := a.AppendAuditEntry(ctx, tx, who, ev)
+	return err
+}
+
+// AppendAuditEntry is AppendAudit that returns the entry, for an alert that links it.
+func (a *API) AppendAuditEntry(ctx context.Context, tx *store.Agreed, who APICaller, ev audit.Event) (audit.Entry,
+	error) {
 	ev.Time, ev.Actor, ev.Address = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx)
 	ev.Port = audit.AdminPort
 	if who.port == UserAPIPort {
 		ev.Port = audit.UserPort
 	}
-	_, err := a.log.Append(ctx, tx.AuditLog(), ev)
-	return err
+	return a.log.Append(ctx, tx.AuditLog(), ev)
 }
+
+// Alerts returns the alert state of the node, nil without one.
+func (a *API) Alerts() *alerts.Alerts { return a.alerts }
 
 // Person returns the user behind the token of who: the owner of a personal token, or the user who created a machine
 // token. A machine token created on the command line belongs to no user; it gets forbidden.

@@ -39,3 +39,6 @@ func syncDir(root *os.Root, name string) error {
 	}
 	return nil
 }
+
+// keyOpenFlags keeps the open of a key file from waiting when the name was swapped for a FIFO after the check.
+const keyOpenFlags = syscall.O_NONBLOCK

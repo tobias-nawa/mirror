@@ -145,6 +145,49 @@ func TestBadBaseURL(t *testing.T) {
 	}
 }
 
+// TestAlertsLogged checks that the feed writes no alert line of its own when its Auditor logs the alerts.
+func TestAlertsLogged(t *testing.T) {
+	e := newEnv(t, "npm")
+	e.feed.opts.BaseURL = "http://a b"
+	e.feed.opts.AlertsLogged = true
+	var logs bytes.Buffer
+	e.feed.opts.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	if err := e.update(); err == nil {
+		t.Fatal("Update with a broken base URL succeeded")
+	}
+	if strings.Contains(logs.String(), "alert=") {
+		t.Errorf("log = %q, want no alert line", logs.String())
+	}
+}
+
+// TestAlertsLoggedWhenNotStored checks that the feed logs the alerts of an update itself when the transaction of
+// its feed.update entry fails: the alerts that Audit keeps in it are not stored.
+func TestAlertsLoggedWhenNotStored(t *testing.T) {
+	// Built at run time, so no scanner takes it for a token.
+	odd := "MAL-2025-" + strings.Join([]string{"MIRROR", "API", "x"}, "_")
+	e := newEnv(t, "npm")
+	loadNPM(e)
+	e.bucket.put("npm", odd, t1, "npm", "odd", `"versions":["1.0.0"]`)
+	// Schema version 2 is refused by ParseRecord; the package name is still read.
+	e.bucket.putBody("npm", "MAL-2025-7", t1, `{"id":"MAL-2025-7","modified":"`+t1.Format(time.RFC3339Nano)+
+		`","schema_version":"2.0.0","affected":[{"package":{"ecosystem":"npm","name":"evil"}}]}`)
+	e.feed.opts.AlertsLogged = true
+	var logs bytes.Buffer
+	e.feed.opts.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	e.auditErr = errors.New("audit down")
+	if err := e.update(); err == nil {
+		t.Fatal("Update without its audit log entry succeeded")
+	}
+	for _, kind := range []string{"feed-update-failed", "feed-record-skipped", "feed-record-unreadable"} {
+		if strings.Count(logs.String(), "alert="+kind) != 1 {
+			t.Errorf("log = %q, want one line of %s", logs.String(), kind)
+		}
+	}
+	if strings.Contains(logs.String(), "audit down") {
+		t.Errorf("log = %q, holds the error text", logs.String())
+	}
+}
+
 // TestBrokenStoredEntry covers data in the database that does not decode: Lookup and the check of the cache refuse
 // it, and the version stays blocked.
 func TestBrokenStoredEntry(t *testing.T) {

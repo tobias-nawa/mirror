@@ -162,6 +162,19 @@ func (a *Agreed) DeleteFeedRecords(ctx context.Context, ecosystem string, ids []
 	return nil
 }
 
+// HasUnreadableFeedRecord reports whether the directory ecosystem holds a record that did not parse, in the
+// transaction of a. The feed marks the data of each entry of such a record with "unreadable": true
+// (internal/feed, storedEntry).
+func (a *Agreed) HasUnreadableFeedRecord(ctx context.Context, ecosystem string) (bool, error) {
+	var found bool
+	err := a.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM feed_entries WHERE ecosystem = ?
+		AND json_valid(data) AND json_extract(data, '$.unreadable') = 1)`, ecosystem).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("read the unreadable feed records of %s: %w", ecosystem, err)
+	}
+	return found, nil
+}
+
 // FeedEntries returns the entries of the package type typ whose name is one of names, from every directory.
 func (s *Store) FeedEntries(ctx context.Context, typ string, names ...string) ([]FeedMatch, error) {
 	if len(names) == 0 {

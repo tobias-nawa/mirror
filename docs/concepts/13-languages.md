@@ -156,7 +156,7 @@ The terminal UI takes its language from the environment of the operator and from
 The choice is kept in the user record, in the agreed state
 ([decision 0067](../decisions/0067-language-choice-in-the-user-record.md)).
 
-- The column is `language TEXT REFERENCES user_languages (tag)`, added by the migration `0011_user_language.sql`.
+- The column is `language TEXT REFERENCES user_languages (tag)`, added by the migration `0012_user_language.sql`.
   `NULL` means `browser`, the default. The table `user_languages` holds one row per language, `en` and `de`, and works
   like `audit_kinds`: a row is inserted once and never changed or deleted. A new language is one `INSERT` in a new
   migration, with no rebuild of the user table.

@@ -14,10 +14,10 @@ import (
 // The reads of names for the ids that one page of the API shows: they read the name columns only, so no password
 // hash is unsealed and no list of scopes is read.
 
-// maxNameIDs bounds the ids of one read of names: a page of the API has at most 500 entries, each with at most one
+// MaxNameIDs bounds the ids of one read of names: a page of the API has at most 500 entries, each with at most one
 // user and one token, and SQLite takes at most 32766 parameters in a statement
 // (https://www.sqlite.org/limits.html#max_variable_number).
-const maxNameIDs = 1000
+const MaxNameIDs = 1000
 
 // TokenName is the name of a token and the id of its owner; OwnerID is 0 for a machine token.
 type TokenName struct {
@@ -76,8 +76,8 @@ func (s *Store) readNames(ctx context.Context, query string, args []any, scan fu
 	if len(args) == 0 {
 		return nil
 	}
-	if len(args) > maxNameIDs {
-		return fmt.Errorf("%d ids; at most %d", len(args), maxNameIDs)
+	if len(args) > MaxNameIDs {
+		return fmt.Errorf("%d ids; at most %d", len(args), MaxNameIDs)
 	}
 	marks := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
 	rows, err := s.db.QueryContext(ctx, query+"("+marks+")", args...)

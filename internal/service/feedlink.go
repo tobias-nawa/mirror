@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/feed"
 	"github.com/tobias-nawa/mirror/internal/policy"
@@ -62,9 +63,19 @@ func FeedAudit(log *audit.Log, now func() time.Time) feed.Auditor {
 	return feedAudit{log: log, now: now}
 }
 
+// FeedAuditWithAlerts is FeedAudit that also keeps the feed alerts of each package type in the transaction of its
+// feed.update entry: it raises feed-update-failed, feed-record-skipped, and feed-record-unreadable, and clears
+// feed-update-failed after an update that succeeded and feed-record-unreadable once no stored record of the type
+// is unreadable, and logs the changes; feed.Options.AlertsLogged keeps the feed from logging them too, unless the
+// transaction fails.
+func FeedAuditWithAlerts(log *audit.Log, now func() time.Time, al *alerts.Alerts) feed.Auditor {
+	return feedAudit{log: log, now: now, alerts: al}
+}
+
 type feedAudit struct {
-	log *audit.Log
-	now func() time.Time
+	log    *audit.Log
+	now    func() time.Time
+	alerts *alerts.Alerts
 }
 
 func (a feedAudit) Marked(ctx context.Context, ag *store.Agreed, m store.QuarantineMark) error {
@@ -87,6 +98,7 @@ func (a feedAudit) Updated(ctx context.Context, ag *store.Agreed, r feed.Result)
 		code = string(policy.CodeFeedUnavailable)
 	}
 	now := a.now()
+	var head audit.Entry
 	for i, ids := range parts {
 		notes := next
 		if i == 0 {
@@ -99,12 +111,56 @@ func (a feedAudit) Updated(ctx context.Context, ag *store.Agreed, r feed.Result)
 		for _, n := range ids {
 			notes = append(slices.Clip(notes), audit.Note{Name: n.name, Value: strings.Join(n.ids, " ")})
 		}
-		_, err := a.log.Append(ctx, ag.AuditLog(), audit.Event{Time: now, Kind: audit.FeedUpdate,
+		e, err := a.log.Append(ctx, ag.AuditLog(), audit.Event{Time: now, Kind: audit.FeedUpdate,
 			Actor: audit.System, Code: code, Notes: notes})
 		if err != nil {
 			return err
 		}
+		if i == 0 {
+			head = e
+		}
 	}
+	if a.alerts == nil {
+		return nil
+	}
+	return a.feedAlerts(ctx, ag, r, &head)
+}
+
+// feedAlerts raises and clears the alerts of the update r in the transaction of ag, linked to its first entry, and
+// logs the changes.
+func (a feedAudit) feedAlerts(ctx context.Context, ag *store.Agreed, r feed.Result, entry *audit.Entry) error {
+	w, subject := ag.AuditLog(), alerts.Subject{Type: r.Type}
+	var changes []alerts.Change
+	add := func(c alerts.Change, err error) error {
+		changes = append(changes, c)
+		return err
+	}
+	var err error
+	if r.Err != nil {
+		err = add(a.alerts.RaiseIn(ctx, w, alerts.Event{Kind: "feed-update-failed", Subject: subject, Entry: entry}))
+	} else {
+		err = add(a.alerts.ClearIn(ctx, w, "feed-update-failed", subject))
+	}
+	if err == nil && r.Skipped > 0 {
+		err = add(a.alerts.RaiseIn(ctx, w, alerts.Event{Kind: "feed-record-skipped", Subject: subject, Entry: entry}))
+	}
+	if err != nil {
+		return err
+	}
+	if len(r.Unreadable) > 0 {
+		err = add(a.alerts.RaiseIn(ctx, w, alerts.Event{Kind: "feed-record-unreadable", Subject: subject,
+			Entry: entry}))
+	} else if left, lerr := ag.HasUnreadableFeedRecord(ctx, r.Ecosystem); lerr != nil {
+		err = lerr
+	} else if !left {
+		err = add(a.alerts.ClearIn(ctx, w, "feed-record-unreadable", subject))
+	}
+	if err != nil {
+		return err
+	}
+	// The update commits after Updated returns. When the commit fails, the feed logs the alerts of the update
+	// itself (feed.Options.AlertsLogged), and the next update raises them again.
+	a.alerts.Log(changes...)
 	return nil
 }
 
