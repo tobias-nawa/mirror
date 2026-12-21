@@ -4,7 +4,7 @@ How the people who run the machine operate mirror on that machine: the commands,
 through which both reach the running mirror.
 
 Planned design: today `mirror serve`, `mirror config` with `reload`, `mirror version`, `mirror status`,
-`mirror token`, and the local socket exist; the other commands and the terminal UI do not. The terms are defined in
+`mirror token`, `mirror install`, `mirror uninstall`, and the local socket exist; the other commands and the terminal UI do not. The terms are defined in
 `docs/concepts/01-overview.md`. Screens are in `docs/screens/` (see [Screens](#screens)).
 
 ## Who does what
@@ -69,7 +69,7 @@ only under a narrower rule ([Which socket the client trusts](#which-socket-the-c
 |---|---|---|---|---|
 | Linux | `/run/mirror/mirror.sock` | `/run/mirror`, created by systemd at each start (`RuntimeDirectory=mirror`, `RuntimeDirectoryMode=0750`, [systemd.exec(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)) | `mirror-operators` | folder: owner the service user, group `host.group`, mode 0750; socket: the same owner and group, mode 0660 |
 | macOS | `/Library/Application Support/mirror/run/mirror.sock` | `/Library/Application Support/mirror/run`, created once by the installer | `mirror-operators` | the same as on Linux |
-| Windows | the pipe `\\.\pipe\mirror-<32 hex digits>`, a new random name at each start; the file `pipe` in the socket folder holds the name | `C:\ProgramData\mirror\run`, created once by the installer, with `C:\ProgramData\mirror`; under another service name that name replaces `mirror` in both; the installer refuses a folder that exists with another owner | a local group `mirror-operators` | both folders: owner the service account `NT SERVICE\<host.service>`; an access list with inheritance from the parent off, full control for the service account, `SYSTEM`, and `Administrators`, read for `host.group`; pipe: see [Windows](#windows) |
+| Windows | the pipe `\\.\pipe\mirror-<32 hex digits>`, a new random name at each start; the file `pipe` in the socket folder holds the name | `C:\ProgramData\mirror\run`, created by `mirror serve` at its first start, in `C:\ProgramData\mirror`, which the installer creates; under another service name that name replaces `mirror` in both; the installer refuses a folder that exists with an owner other than `SYSTEM`, `Administrators`, or the service account, or with a list that lets another account change it ([decision 0078](../decisions/0078-service-setup-per-system.md)) | a local group `mirror-operators` | both folders: an access list with inheritance from the parent off, full control for the service account, `SYSTEM`, and `Administrators`, read for `host.group`; owner of `C:\ProgramData\mirror` is `Administrators`, owner of `run` the service account `NT SERVICE\<host.service>`; pipe: see [Windows](#windows) |
 
 - Without `host.group` the folder has mode 0700 and the socket 0600; on Windows the group has no entry.
 - On Windows the service runs as the virtual account `NT SERVICE\<service name>`, by default `NT SERVICE\mirror`. It
@@ -333,6 +333,8 @@ rights of the person who runs it; a file that only the service user can read nee
 | `mirror serve` | starts mirror in the foreground; the service manager runs it. Writes `node-id` at the first start and `setup-code` while no user exists, next to the database; serves `/livez` and `/readyz` on the repository and user ports | no | 0 at a clean stop, 1 when the start fails | the log on stderr; the path and the fingerprint of the CA certificate at the start | no |
 | `mirror status` | the state of this node: cluster, load, storage, health, active alerts | yes | 0, 1, 4, 5 | one line per row of the status page | yes |
 | `mirror tui` | opens the terminal UI | no: it waits for mirror | 0 at quit, 2 without a terminal | the pages below | no |
+| `mirror install [--user] [--apply] [--yes]` | sets mirror up as a service with an account of its own ([decision 0078](../decisions/0078-service-setup-per-system.md)); without `--apply` a dry run that changes nothing. Asks before it creates an account; `--yes` without a terminal. `--user`: a systemd user service on Linux, without root | no | 0, 1, 2 | every step, one per line, with the service definition | no |
+| `mirror uninstall [--user] [--purge] [--apply] [--yes]` | stops the service and removes it and the program; the config file, the keys, the data, and the accounts stay. `--purge` deletes them too, after a question | no | 0, 1, 2 | every step, one per line | no |
 | `mirror config init`, `check`, `ca` | write the default file, check the file, show the CA certificate (`docs/concepts/07-configuration.md`) | no | 0, 1, 2 | as 07 says | `check` |
 | `mirror config show`, `reload` | the effective settings; apply a changed file (`docs/concepts/07-configuration.md`) | yes | 0, 1, 2, 3, 5 | as 07 says | `show` |
 | `mirror user ...` | the accounts, as 07 says | yes | 0, 1, 2, 5 | one line that says what changed | `list` |

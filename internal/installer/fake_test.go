@@ -1,0 +1,167 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package installer
+
+import (
+	"errors"
+	"strings"
+)
+
+// fakeHost is a machine in memory. Its maps say what exists; its fail map makes one method fail; calls records the
+// changes in order.
+type fakeHost struct {
+	files    map[string][]byte
+	users    map[string]bool
+	groups   map[string]bool
+	members  map[string]bool // "user group"
+	services map[string]bool
+	same     bool
+	freeIDs  []int
+	tools    map[string]bool // a candidate that is missing; every other one is found
+	fail     map[string]error
+	unsafe   map[string]bool // paths that CheckExisting refuses
+	calls    []string
+}
+
+func newFake() *fakeHost {
+	return &fakeHost{files: map[string][]byte{}, users: map[string]bool{}, groups: map[string]bool{},
+		members: map[string]bool{}, services: map[string]bool{}, tools: map[string]bool{}, fail: map[string]error{},
+		unsafe: map[string]bool{}, freeIDs: []int{400, 399}}
+}
+
+var errFake = errors.New("fake failure")
+
+func (f *fakeHost) err(method string) error { return f.fail[method] }
+
+func (f *fakeHost) Exists(p string) (bool, error) {
+	_, ok := f.files[p]
+	return ok, f.err("Exists")
+}
+
+func (f *fakeHost) ReadFile(p string, _ int64) ([]byte, error) { return f.files[p], f.err("ReadFile") }
+
+func (f *fakeHost) SameFile(string, string) (bool, error) { return f.same, f.err("SameFile") }
+
+func (f *fakeHost) UserExists(n string) (bool, error) { return f.users[n], f.err("UserExists") }
+
+func (f *fakeHost) GroupExists(n string) (bool, error) { return f.groups[n], f.err("GroupExists") }
+
+func (f *fakeHost) InGroup(u, g string) (bool, error) { return f.members[u+" "+g], f.err("InGroup") }
+
+func (f *fakeHost) FreeID(lo, hi int) (int, error) {
+	if err := f.err("FreeID"); err != nil {
+		return 0, err
+	}
+	for _, id := range f.freeIDs {
+		if id >= lo && id <= hi {
+			return id, nil
+		}
+	}
+	return 0, errFake
+}
+
+func (f *fakeHost) FindTool(c ...string) (string, error) {
+	if err := f.err("FindTool"); err != nil {
+		return "", err
+	}
+	for _, p := range c {
+		if !f.tools[p] {
+			return p, nil
+		}
+	}
+	return "", errFake
+}
+
+func (f *fakeHost) ServiceExists(n string) (bool, error) {
+	return f.services[n], f.err("ServiceExists")
+}
+
+func (f *fakeHost) CheckExisting(s Step) error {
+	if f.unsafe[s.Path] {
+		return errFake
+	}
+	return nil
+}
+
+func (f *fakeHost) record(call string, err string) error {
+	if e := f.err(err); e != nil {
+		return e
+	}
+	f.calls = append(f.calls, call)
+	return nil
+}
+
+func (f *fakeHost) MakeDir(s Step) error {
+	f.files[s.Path] = nil
+	return f.record("mkdir "+s.Path, "MakeDir")
+}
+
+func (f *fakeHost) WriteFile(s Step) error {
+	f.files[s.Path] = s.Data
+	return f.record("write "+s.Path, "WriteFile")
+}
+
+func (f *fakeHost) CreateKey(s Step) error {
+	f.files[s.Path] = []byte("key")
+	return f.record("key "+s.Path, "CreateKey")
+}
+
+func (f *fakeHost) CopyBinary(s Step) error {
+	f.files[s.Path] = []byte("program")
+	return f.record("copy "+s.Path, "CopyBinary")
+}
+
+func (f *fakeHost) Run(argv []string) error {
+	if e, ok := f.fail["Run "+argv[0]]; ok {
+		return e
+	}
+	return f.record("run "+strings.Join(argv, " "), "Run")
+}
+
+func (f *fakeHost) Service(s Step) error { return f.record("service "+s.String(), "Service") }
+
+func (f *fakeHost) Remove(p string) error {
+	delete(f.files, p)
+	return f.record("remove "+p, "Remove")
+}
+
+func (f *fakeHost) RemoveAll(p string) error {
+	for k := range f.files {
+		if k == p || strings.HasPrefix(k, p+"/") || strings.HasPrefix(k, p+`\`) {
+			delete(f.files, k)
+		}
+	}
+	return f.record("removeall "+p, "RemoveAll")
+}
+
+// testDefaults is a default config file with every line that ConfigFile sets.
+const testDefaults = `version = 1
+
+[storage]
+# dir = "mirror-data/storage"
+
+[database]
+# path = "mirror-data/mirror.db"
+# key_file = "mirror-data/database.key"
+
+[tls]
+# ca_dir = "mirror-data/ca"
+
+[host]
+# example: socket_dir = "/run/mirror"
+# example: group = "mirror-operators"
+`
+
+var testOptions = Options{Executable: "/build/mirror", DefaultConfig: testDefaults}
+
+var testSystem = SystemPaths{Home: "/srv/alice", UID: 1000, ProgramFiles: `C:\Program Files`,
+	ProgramData: `C:\ProgramData`, SystemDir: `C:\Windows\system32`}
+
+func mustLayout(m Mode) Layout {
+	l, err := NewLayout(m, testSystem)
+	if err != nil {
+		panic(err)
+	}
+	return l
+}

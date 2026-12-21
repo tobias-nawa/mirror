@@ -9,6 +9,11 @@ import (
 	"io"
 	"os"
 	"runtime"
+
+	"github.com/tobias-nawa/mirror/internal/blob"
+	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/installer"
+	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // Set at build time with -ldflags "-X main.version=... -X main.commit=...".
@@ -50,6 +55,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runAudit(args[1:], stdout, stderr)
 	case "session":
 		return runSession(args[1:], stdout, stderr)
+	case "install":
+		return installCommand.Install(args[1:], stdout, stderr)
+	case "uninstall":
+		return installCommand.Uninstall(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return exitOK
@@ -59,6 +68,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 }
+
+// installCommand runs mirror install and mirror uninstall with the default config file and the code that writes
+// the keys, which the installer package does not import (docs/concepts/06-architecture.md, Layer rules).
+var installCommand = installer.Command{DefaultConfig: config.DefaultFile, NewKey: store.CreateKey,
+	NewBlobKey: blob.CreateKey, Ask: func() (io.Reader, bool) { return answerIn() }}
 
 func usage(w io.Writer) {
 	fmt.Fprint(w, `Usage: mirror <command>
@@ -71,6 +85,10 @@ Commands:
   token     create, list, rotate, and revoke machine tokens of the running mirror ("mirror token help")
   audit     export the audit log of the running mirror, filtered ("mirror audit help")
   session   list and end the login sessions of the running mirror ("mirror session help")
+  install [--user] [--apply] [--yes]
+            set mirror up as a service; without --apply it only shows the steps
+  uninstall [--user] [--purge] [--apply] [--yes]
+            remove the service; --purge also deletes the data; without --apply it only shows the steps
   version   print the version, commit, Go version, and platform
   help      print this text
 
