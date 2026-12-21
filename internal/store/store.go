@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -132,7 +133,7 @@ func open(path, keyFile string) (*Store, error) {
 		clear(key)
 		return nil, err
 	}
-	name, vfs, err := xts.Register("", key)
+	name, vfs, err := registerVFS(key)
 	clear(key)
 	if err != nil {
 		return nil, fmt.Errorf("register the encrypting file layer: %w", err)
@@ -224,6 +225,32 @@ func (s *Store) check(name string) error {
 			name, id)
 	}
 	return nil
+}
+
+// vfsMu lets one store at a time register or remove its encrypting VFS. xts.Register copies the VFS of the system
+// without the lock of SQLite, while the registration or the removal of another VFS changes the link of that VFS to
+// the next one in the list of SQLite (Register in vfs/xts/shim.go of modernc.org/sqlite v1.64.0). Two stores that
+// open or close at the same time would race on it.
+var vfsMu sync.Mutex
+
+// registerVFS registers an encrypting VFS with key and returns its name and the closer that removes it.
+func registerVFS(key []byte) (string, io.Closer, error) {
+	vfsMu.Lock()
+	defer vfsMu.Unlock()
+	name, vfs, err := xts.Register("", key)
+	if err != nil {
+		return "", nil, err
+	}
+	return name, lockedVFS{vfs}, nil
+}
+
+// lockedVFS removes its VFS with vfsMu held.
+type lockedVFS struct{ vfs io.Closer }
+
+func (v lockedVFS) Close() error {
+	vfsMu.Lock()
+	defer vfsMu.Unlock()
+	return v.vfs.Close()
 }
 
 // Ping reports whether the database answers. It fails after Close.
