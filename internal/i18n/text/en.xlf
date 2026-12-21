@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <xliff xmlns="urn:oasis:names:tc:xliff:document:2.0" version="2.0" srcLang="en">
   <file id="ui">
+    <unit id="common.back">
+      <segment>
+        <source>back</source>
+      </segment>
+    </unit>
     <unit id="common.brand">
       <segment>
         <source>mirror</source>
@@ -9,6 +14,21 @@
     <unit id="common.brand-admin">
       <segment>
         <source>mirror admin</source>
+      </segment>
+    </unit>
+    <unit id="common.language-unknown">
+      <segment>
+        <source>not saved: unknown language. Choose one from the menu.</source>
+      </segment>
+    </unit>
+    <unit id="common.menu.language">
+      <segment>
+        <source>Language</source>
+      </segment>
+    </unit>
+    <unit id="common.menu.language-browser">
+      <segment>
+        <source>browser</source>
       </segment>
     </unit>
     <unit id="common.menu.log-out">
@@ -64,6 +84,16 @@
     <unit id="common.nav.users">
       <segment>
         <source>Users</source>
+      </segment>
+    </unit>
+    <unit id="common.not-saved">
+      <segment>
+        <source>not saved: <ph id="code"/></source>
+      </segment>
+    </unit>
+    <unit id="common.save">
+      <segment>
+        <source>Save</source>
       </segment>
     </unit>
     <unit id="common.time-utc">

@@ -428,9 +428,9 @@ func TestSessionViewer(t *testing.T) {
 	if _, ok := SessionViewer(ctx); ok {
 		t.Error("a context without a session has a viewer")
 	}
-	p := auth.Person{ID: 7, Name: "carol", Role: auth.Developer}
+	p := auth.Person{ID: 7, Name: "carol", Role: auth.Developer, Language: "de"}
 	got, ok := SessionViewer(context.WithValue(ctx, actorKey{}, auth.PersonActor(p)))
-	if !ok || got != (Viewer{Name: "carol", Role: "developer"}) {
+	if !ok || got != (Viewer{Name: "carol", Role: "developer", Language: "de"}) {
 		t.Errorf("SessionViewer = %+v %v", got, ok)
 	}
 	if _, ok := SessionViewer(context.WithValue(ctx, actorKey{}, auth.LocalActor("root"))); ok {

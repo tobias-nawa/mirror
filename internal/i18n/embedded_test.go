@@ -46,6 +46,9 @@ func TestTextIn(t *testing.T) {
 	if de.Lang() != "de" || de.T("common.nav.users", nil) != "Benutzer" {
 		t.Errorf("German: %q %q", de.Lang(), de.T("common.nav.users", nil))
 	}
+	if de.Name() != "Deutsch" || c.In(English).Name() != "English" || Tag(99).Name() != "English" {
+		t.Errorf("own names: %q %q %q", de.Name(), c.In(English).Name(), Tag(99).Name())
+	}
 }
 
 func TestChoose(t *testing.T) {

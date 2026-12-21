@@ -19,12 +19,15 @@ import (
 	"github.com/tobias-nawa/mirror/internal/web"
 )
 
-// Sessions is the login, the logout, and the session check of the user port. *user.Web implements it.
+// Sessions is the login, the logout, the session check, and the language choice of the user port. *user.Web
+// implements it.
 type Sessions interface {
-	Login() http.Handler
+	TryLogin(w http.ResponseWriter, r *http.Request) user.LoginResult
 	Logout() http.Handler
 	RequireSession(next http.Handler) http.Handler
 	LoginState(ctx context.Context) (user.LoginState, error)
+	SetupDone(ctx context.Context) (bool, error)
+	SetLanguage(ctx context.Context, choice string) error
 }
 
 // Options configure the pages of the user port.
@@ -76,31 +79,33 @@ func Handler(o Options) (http.Handler, error) {
 	for _, tag := range i18n.Tags() {
 		texts = append(texts, o.Text.In(tag))
 	}
-	site, err := web.NewSite(web.SiteOptions{Pages: pageFiles, PagesDir: "pages", Texts: texts, Lang: lang, State: state(o.Sessions),
-		Submit: o.Sessions.Login(), Viewer: viewer(o.Viewer), Nav: navOf, PlainHTTP: o.PlainHTTP,
+	site, err := web.NewSite(web.SiteOptions{Pages: pageFiles, PagesDir: "pages", Texts: texts,
+		Lang: lang(o.Viewer), State: state(o.Sessions), SetupDone: o.Sessions.SetupDone, Submit: submit(o.Sessions),
+		Logout: o.Sessions.Logout(), Require: o.Sessions.RequireSession, SetLanguage: setLanguage(o.Sessions),
+		LocalPath: user.LocalPath, Viewer: viewer(o.Viewer), Nav: navOf, PlainHTTP: o.PlainHTTP,
 		IdleTimeout: o.IdleTimeout, MaxSessionAge: o.MaxSessionAge, Logger: o.Logger})
 	if err != nil {
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	mux.Handle("GET /login", site.LoginPage())
-	mux.Handle("POST /login", site.LoginSubmit())
-	mux.Handle("POST /logout", o.Sessions.Logout())
-	mux.Handle("GET "+web.StaticPrefix, site.Static())
 	// The start page of the user port is mirrors-list (docs/screens/README.md, "Navigation map").
 	//
 	// TODO(#31): the content of mirrors-list.
-	mux.Handle("GET /{$}", o.Sessions.RequireSession(site.Page("home", nil)))
-	mux.Handle("/", http.HandlerFunc(notFound))
-	return web.Secure(mux), nil
+	mux.Handle("GET /{$}", site.Page("home", nil))
+	return site.Handler(mux), nil
 }
 
-// lang picks the language of a page: the choice of the user record, then Accept-Language.
-//
-// TODO(#31): pass the field language of the user record once its migration of decision 0067 exists.
-func lang(r *http.Request) (string, bool) {
-	t, fromHeader := i18n.Choose("", r.Header.Get("Accept-Language"))
-	return t.String(), fromHeader
+// lang picks the language of a page: the choice of the user record of the session, then Accept-Language. The login
+// page has no session, so the header decides there.
+func lang(view func(ctx context.Context) (user.Viewer, bool)) func(r *http.Request) (string, bool) {
+	return func(r *http.Request) (string, bool) {
+		stored := ""
+		if v, ok := view(r.Context()); ok {
+			stored = v.Language
+		}
+		t, fromHeader := i18n.Choose(stored, r.Header.Get("Accept-Language"))
+		return t.String(), fromHeader
+	}
 }
 
 func state(s Sessions) func(ctx context.Context) (web.LoginState, error) {
@@ -110,14 +115,21 @@ func state(s Sessions) func(ctx context.Context) (web.LoginState, error) {
 	}
 }
 
-func viewer(f func(ctx context.Context) (user.Viewer, bool)) func(r *http.Request) (web.Viewer, bool) {
-	return func(r *http.Request) (web.Viewer, bool) {
-		v, ok := f(r.Context())
-		return web.Viewer{Name: v.Name, Role: v.Role}, ok
+func submit(s Sessions) func(w http.ResponseWriter, r *http.Request) web.LoginResult {
+	return func(w http.ResponseWriter, r *http.Request) web.LoginResult {
+		res := s.TryLogin(w, r)
+		return web.LoginResult{Code: string(res.Code), Status: res.Status, Failures: res.Failures, Wait: res.Wait,
+			Next: res.Next}
 	}
 }
 
-// notFound answers every path that is not a page: docs/screens/README.md, "Navigation map".
-func notFound(w http.ResponseWriter, _ *http.Request) {
-	web.Plain(w, http.StatusNotFound, "not found")
+func setLanguage(s Sessions) func(r *http.Request, choice string) error {
+	return func(r *http.Request, choice string) error { return s.SetLanguage(r.Context(), choice) }
+}
+
+func viewer(f func(ctx context.Context) (user.Viewer, bool)) func(r *http.Request) (web.Viewer, bool) {
+	return func(r *http.Request) (web.Viewer, bool) {
+		v, ok := f(r.Context())
+		return web.Viewer{Name: v.Name, Role: v.Role, Language: v.Language}, ok
+	}
 }

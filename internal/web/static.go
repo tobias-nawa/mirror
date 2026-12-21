@@ -16,7 +16,7 @@ import (
 )
 
 // HTMXSHA256 pins static/htmx.min.js: htmx 2.0.11, dist/htmx.min.js of the npm package htmx.org
-// (decision 0072, docs/contribute/licenses.md). A file with another hash stops the start.
+// (decision 0074, docs/contribute/licenses.md). A file with another hash stops the start.
 const HTMXSHA256 = "d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717"
 
 //go:embed static/htmx.min.js static/mirror.css

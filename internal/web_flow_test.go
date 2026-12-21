@@ -186,7 +186,8 @@ func TestWebWaits(t *testing.T) {
 	}
 	body := w.Body.String()
 	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "30" ||
-		!strings.Contains(body, "5 failures; next try in 30 s") || !strings.Contains(body, "disabled for 30 s") ||
+		!strings.Contains(body, "<bdi>5</bdi> failures; next try in <bdi>30</bdi> s") ||
+		!strings.Contains(body, "disabled for <bdi>30</bdi> s") ||
 		!strings.Contains(body, " disabled>") {
 		t.Errorf("the 5th failure: %d %v\n%s", w.Code, w.Header(), body)
 	}
@@ -252,7 +253,7 @@ func TestWebSetupNotDone(t *testing.T) {
 	e := newWebEnv(t, false)
 	for name, h := range map[string]http.Handler{"user": e.user, "admin": e.admin} {
 		w := webSend(h, http.MethodGet, "/login", nil)
-		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "no account exists yet") ||
+		if w.Code != map[string]int{"user": http.StatusOK, "admin": http.StatusServiceUnavailable}[name] || !strings.Contains(w.Body.String(), "no account exists yet") ||
 			strings.Contains(w.Body.String(), "<form class") {
 			t.Errorf("%s port in setup mode: %d\n%s", name, w.Code, w.Body)
 		}

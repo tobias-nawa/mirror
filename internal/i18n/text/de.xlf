@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <xliff xmlns="urn:oasis:names:tc:xliff:document:2.0" version="2.0" srcLang="en" trgLang="de">
   <file id="ui">
+    <unit id="common.back">
+      <segment>
+        <source>back</source>
+        <target>zur&#xFC;ck</target>
+      </segment>
+    </unit>
     <unit id="common.brand">
       <segment>
         <source>mirror</source>
@@ -11,6 +17,24 @@
       <segment>
         <source>mirror admin</source>
         <target>mirror admin</target>
+      </segment>
+    </unit>
+    <unit id="common.language-unknown">
+      <segment>
+        <source>not saved: unknown language. Choose one from the menu.</source>
+        <target>nicht gespeichert: unbekannte Sprache. Bitte im Men&#xFC; w&#xE4;hlen.</target>
+      </segment>
+    </unit>
+    <unit id="common.menu.language">
+      <segment>
+        <source>Language</source>
+        <target>Sprache</target>
+      </segment>
+    </unit>
+    <unit id="common.menu.language-browser">
+      <segment>
+        <source>browser</source>
+        <target>Browser</target>
       </segment>
     </unit>
     <unit id="common.menu.log-out">
@@ -77,6 +101,18 @@
       <segment>
         <source>Users</source>
         <target>Benutzer</target>
+      </segment>
+    </unit>
+    <unit id="common.not-saved">
+      <segment>
+        <source>not saved: <ph id="code"/></source>
+        <target>nicht gespeichert: <ph id="code"/></target>
+      </segment>
+    </unit>
+    <unit id="common.save">
+      <segment>
+        <source>Save</source>
+        <target>Speichern</target>
       </segment>
     </unit>
     <unit id="common.time-utc">

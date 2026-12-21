@@ -14,25 +14,18 @@ import (
 	"time"
 )
 
-// fakeCore answers a login with a fixed status and text, and reads the form as the core does.
+// fakeCore answers a login with a fixed result, and reads the form as the core does.
 type fakeCore struct {
-	status int
-	text   string
+	res    LoginResult
 	header map[string]string
 }
 
-func (c fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (c fakeCore) submit(w http.ResponseWriter, r *http.Request) LoginResult {
 	_ = r.ParseForm()
 	for k, v := range c.header {
 		w.Header().Set(k, v)
 	}
-	if c.status == http.StatusSeeOther {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(c.status)
-	_, _ = w.Write([]byte(c.text + "\n"))
+	return c.res
 }
 
 type siteEnv struct {
@@ -40,6 +33,8 @@ type siteEnv struct {
 	err     error
 	core    fakeCore
 	viewer  *Viewer
+	setErr  error
+	chosen  string
 	options func(*SiteOptions)
 }
 
@@ -52,14 +47,25 @@ func (e *siteEnv) site(t *testing.T, admin bool) *Site {
 	return s
 }
 
+// localPath is the rule of the core in short: a path that starts with one slash.
+func localPath(p string) (string, bool) {
+	return p, strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//")
+}
+
 func (e *siteEnv) opts(t *testing.T, admin bool) SiteOptions {
 	t.Helper()
 	o := SiteOptions{Admin: admin, Pages: testPages, PagesDir: "pages", Texts: testTexts,
-		Lang:  func(r *http.Request) (string, bool) { return r.Header.Get("Accept-Language"), true },
-		State: func(context.Context) (LoginState, error) { return e.state, e.err },
-		Submit: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			e.core.ServeHTTP(w, r)
-		}),
+		Lang:      func(r *http.Request) (string, bool) { return r.Header.Get("Accept-Language"), true },
+		State:     func(context.Context) (LoginState, error) { return e.state, e.err },
+		SetupDone: func(context.Context) (bool, error) { return e.state.SetupDone, e.err },
+		Submit:    e.core.submit,
+		Logout:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }),
+		Require:   func(next http.Handler) http.Handler { return next },
+		SetLanguage: func(_ *http.Request, choice string) error {
+			e.chosen = choice
+			return e.setErr
+		},
+		LocalPath: localPath,
 		Viewer: func(*http.Request) (Viewer, bool) {
 			if e.viewer == nil {
 				return Viewer{}, false
@@ -131,9 +137,15 @@ func TestLoginPage(t *testing.T) {
 		{"setup not done", false, LoginState{LocalAccounts: true}, "/login?ended=idle",
 			[]string{"en:login.setup-not-done", "en:login.no-account"}, []string{"<form class", "session"}},
 		{"idle", false, on, "/login?ended=idle",
-			[]string{"en:login.session-ended", "en:login.session-idle minutes=30", `name="password"`}, nil},
-		{"lifetime", false, on, "/login?ended=max-age", []string{"en:login.session-age hours=12"}, nil},
+			[]string{"en:login.session-ended", "en:login.session-idle minutes=<bdi>30</bdi>", `name="password"`}, nil},
+		{"lifetime", false, on, "/login?ended=max-age", []string{"en:login.session-age hours=<bdi>12</bdi>"}, nil},
 		{"unknown end", false, on, "/login?ended=%3Cb%3E", nil, []string{"login.session", "<b>"}},
+		{"next", true, on, "/login?next=%2Fmirrors", []string{`<input type="hidden" name="next" value="/mirrors">`,
+			`href="/login?form=break-glass&amp;next=%2fmirrors"`}, nil},
+		{"next in the break-glass form", true, on, "/login?form=break-glass&next=%2Fmirrors",
+			[]string{`name="next" value="/mirrors"`, `href="/login?next=%2fmirrors"`}, nil},
+		{"next to another host", false, on, "/login?next=%2F%2Fevil.example", nil, []string{"evil", `name="next"`}},
+		{"next to the start page", false, on, "/login?next=%2F", nil, []string{`name="next"`}},
 	}
 	for _, tt := range tests {
 		e := &siteEnv{state: tt.state}
@@ -164,7 +176,7 @@ func TestLoginPagePlainHTTPAndState(t *testing.T) {
 
 func TestLoginSubmit(t *testing.T) {
 	on := LoginState{SetupDone: true, LocalAccounts: true, BreakGlass: true}
-	local := url.Values{"name": {"alice"}, "password": {"secret words"}}
+	local := url.Values{"name": {"alice"}, "password": {"secret words"}, "next": {"/mirrors"}}
 	glass := url.Values{"secret": {"break glass secret"}}
 	tests := []struct {
 		name          string
@@ -174,23 +186,25 @@ func TestLoginSubmit(t *testing.T) {
 		status        int
 		want, refuses []string
 	}{
-		{"wrong", false, fakeCore{status: 401, text: "login failed: wrong user name or password"}, local, 401,
-			[]string{"! <span", "en:login.failed", "en:login.wrong", `value="alice"`}, []string{"secret words"}},
-		{"wait", false, fakeCore{status: 429, text: "login failed: 6 failures; next try in 60 s",
+		{"wrong", false, fakeCore{res: LoginResult{Code: LoginWrong}}, local, 401,
+			[]string{"! <span", "en:login.failed", "en:login.wrong", `value="alice"`, `name="next" value="/mirrors"`},
+			[]string{"secret words"}},
+		{"wait", false, fakeCore{res: LoginResult{Code: LoginWait, Failures: 6, Wait: 60 * time.Second},
 			header: map[string]string{"Retry-After": "60"}}, local, 429,
-			[]string{"en:login.wait count=6 seconds=60", "disabled>", "en:login.disabled-for seconds=60"}, nil},
-		{"locked address", false, fakeCore{status: 429, text: "too many failed logins from this address; " +
-			"retry later"}, local, 429, []string{"en:login.address-locked"}, []string{"disabled>"}},
-		{"no admin role", true, fakeCore{status: 403, text: "login failed: this account has no admin role; " +
-			"use the user web UI"}, local, 403, []string{"en:login.no-admin-role", `href="https://mirror.example/"`,
-			"en:login.user-web-ui"}, []string{`name="password"`, "form=break-glass"}},
-		{"unknown role", true, fakeCore{status: 403, text: "login failed: the role of this account is unknown " +
-			"to this version of mirror; ask an admin"}, local, 403, []string{"en:login.unknown-role"}, nil},
-		{"unavailable", false, fakeCore{status: 500, text: "mirror cannot check the login now; retry later"},
-			local, 500, []string{"en:login.unavailable"}, nil},
-		{"form", false, fakeCore{status: 400, text: "the login form cannot be read"}, local, 400,
+			[]string{"en:login.wait count=<bdi>6</bdi> seconds=<bdi>60</bdi>", "disabled>",
+				"en:login.disabled-for seconds=<bdi>60</bdi>"}, nil},
+		{"locked address", false, fakeCore{res: LoginResult{Code: LoginAddressLocked}}, local, 429,
+			[]string{"en:login.address-locked"}, []string{"disabled>"}},
+		{"no admin role", true, fakeCore{res: LoginResult{Code: LoginNoAdminRole}}, local, 403,
+			[]string{"en:login.no-admin-role", `href="https://mirror.example/"`, "en:login.user-web-ui"},
+			[]string{`name="password"`, "form=break-glass"}},
+		{"unknown role", true, fakeCore{res: LoginResult{Code: LoginUnknownRole}}, local, 403,
+			[]string{"en:login.unknown-role"}, nil},
+		{"unavailable", false, fakeCore{res: LoginResult{Code: LoginUnavailable}}, local, 503,
+			[]string{"en:login.unavailable"}, nil},
+		{"form", false, fakeCore{res: LoginResult{Code: LoginFormUnreadable}}, local, 400,
 			[]string{"en:login.form-unreadable"}, nil},
-		{"break-glass", true, fakeCore{status: 401, text: "login failed: wrong user name or password"}, glass, 401,
+		{"break-glass", true, fakeCore{res: LoginResult{Code: LoginWrong}}, glass, 401,
 			[]string{`name="secret"`, "en:login.wrong"}, []string{`name="password"`, "break glass secret"}},
 	}
 	for _, tt := range tests {
@@ -207,29 +221,29 @@ func TestLoginSubmit(t *testing.T) {
 	}
 }
 
-// TestLoginSubmitPassesThrough checks that a success and an answer the page does not know reach the browser as the
-// core wrote them.
-func TestLoginSubmitPassesThrough(t *testing.T) {
+// TestLoginSubmitOther checks a success, an API token, and a code the page does not know: none of them shows the
+// text of the core, and an unknown code is plain text.
+func TestLoginSubmitOther(t *testing.T) {
 	on := LoginState{SetupDone: true, LocalAccounts: true}
 	form := url.Values{"name": {"alice"}, "password": {"x"}}
-	e := &siteEnv{state: on, core: fakeCore{status: 303, header: map[string]string{"Set-Cookie": "a=b"}}}
-	w := post(e.site(t, false).LoginSubmit(), form)
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" || w.Header().Get("Set-Cookie") != "a=b" {
-		t.Errorf("success: %d %v", w.Code, w.Header())
-	}
-	for _, c := range []fakeCore{
-		{status: 401, text: "the web UI takes no API token; send it to the API under /api/v1"},
-		{status: 403, text: "login failed: wrong user name or password"},
-		{status: 401, text: "login failed: 6 failures; next try in 60 s"},
-		{status: 429, text: "login failed: 6 failures; next try in 60 s or later"},
-	} {
-		e.core = c
+	for next, want := range map[string]string{"/mirrors": "/mirrors", "//evil.example": "/", "": "/"} {
+		e := &siteEnv{state: on, core: fakeCore{res: LoginResult{Code: LoginOK, Next: next},
+			header: map[string]string{"Set-Cookie": "a=b"}}}
 		w := post(e.site(t, false).LoginSubmit(), form)
-		if w.Code != c.status || w.Body.String() != c.text+"\n" {
-			t.Errorf("%d %q: %d %q", c.status, c.text, w.Code, w.Body)
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != want || w.Header().Get("Set-Cookie") != "a=b" ||
+			w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("success to %q: %d %v", next, w.Code, w.Header())
 		}
 	}
-	e.core, e.err = fakeCore{status: 401, text: "login failed: wrong user name or password"}, errors.New("closed")
+	for code, status := range map[string]int{LoginToken: 401, "something new": 500} {
+		e := &siteEnv{state: on, core: fakeCore{res: LoginResult{Code: code}}}
+		w := post(e.site(t, false).LoginSubmit(), form)
+		if w.Code != status || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" ||
+			w.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: %d %v", code, w.Code, w.Header())
+		}
+	}
+	e := &siteEnv{state: on, core: fakeCore{res: LoginResult{Code: LoginWrong}}, err: errors.New("closed")}
 	if w := post(e.site(t, false).LoginSubmit(), form); w.Code != http.StatusServiceUnavailable ||
 		!strings.Contains(w.Body.String(), "login.unavailable") {
 		t.Errorf("a failure with an unreadable state: %d %q", w.Code, w.Body)
@@ -257,16 +271,5 @@ func TestSitePage(t *testing.T) {
 	e.options = func(o *SiteOptions) { o.Texts = nil }
 	if _, err := NewSite(e.opts(t, false)); err == nil {
 		t.Error("NewSite without a language: no error")
-	}
-}
-
-func TestRecorder(t *testing.T) {
-	r := newRecorder()
-	big := strings.Repeat("x", maxAnswer+10)
-	if n, err := r.Write([]byte(big)); n != len(big) || err != nil || r.body.Len() != maxAnswer {
-		t.Errorf("Write = %d %v, kept %d", n, err, r.body.Len())
-	}
-	if _, _ = r.Write([]byte("y")); r.body.Len() != maxAnswer {
-		t.Errorf("a write past the limit kept %d", r.body.Len())
 	}
 }

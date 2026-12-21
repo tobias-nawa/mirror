@@ -31,7 +31,7 @@ type PlainHTTP struct {
 
 // SiteOptions are what the pages of one web UI need from internal/userweb or internal/adminweb.
 type SiteOptions struct {
-	// Admin selects the admin web UI: its brand and the break-glass form.
+	// Admin selects the admin web UI: its brand, the break-glass form, and the setup gate.
 	Admin bool
 	// Pages holds the page files of the web UI in the folder PagesDir; Texts the text of each language, the
 	// fallback first.
@@ -40,10 +40,18 @@ type SiteOptions struct {
 	Texts    []Text
 	// Lang picks the language of a request, and reports whether Accept-Language decided it.
 	Lang func(r *http.Request) (string, bool)
-	// State reads the login state of the port.
-	State func(ctx context.Context) (LoginState, error)
-	// Submit is the login of the core: it answers 303 on success and a fixed text on a failure.
-	Submit http.Handler
+	// State reads the login state of the port; SetupDone only whether a user exists.
+	State     func(ctx context.Context) (LoginState, error)
+	SetupDone func(ctx context.Context) (bool, error)
+	// Submit is the login of the core: it sets the session cookie and Retry-After and writes no body.
+	Submit func(w http.ResponseWriter, r *http.Request) LoginResult
+	// Logout is the logout of the core; Require the session check of the core in front of a page.
+	Logout  http.Handler
+	Require func(next http.Handler) http.Handler
+	// SetLanguage stores the language choice of the person of the session of r.
+	SetLanguage func(r *http.Request, choice string) error
+	// LocalPath is the rule of the core for a path that the browser goes back to.
+	LocalPath func(p string) (string, bool)
 	// Viewer returns the person whose session the session check put into the request.
 	Viewer func(r *http.Request) (Viewer, bool)
 	// Nav returns the navigation of a role.
@@ -60,17 +68,18 @@ type SiteOptions struct {
 // Site builds the handlers of the login page, of the pages after the login, and of the static files. The caller
 // registers them.
 type Site struct {
-	o      SiteOptions
-	r      *Renderer
-	static *Static
+	o         SiteOptions
+	r         *Renderer
+	static    *Static
+	languages []Language
 }
 
 // NewSite parses the templates and reads the static files. A template that does not parse, or a vendored file
 // whose hash differs from its pin, is an error, and the web UI does not start.
 func NewSite(o SiteOptions) (*Site, error) {
-	if o.Lang == nil || o.State == nil || o.Submit == nil || o.Viewer == nil || o.Nav == nil {
-		return nil, errors.New("web: the site needs the language, the login state, the login, the viewer, " +
-			"and the navigation")
+	if o.Lang == nil || o.State == nil || o.SetupDone == nil || o.Submit == nil || o.Logout == nil ||
+		o.Require == nil || o.SetLanguage == nil || o.LocalPath == nil || o.Viewer == nil || o.Nav == nil {
+		return nil, errors.New("web: the site needs every function of the core")
 	}
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
@@ -83,29 +92,55 @@ func NewSite(o SiteOptions) (*Site, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Site{o: o, r: r, static: static}, nil
+	langs := make([]Language, 0, len(o.Texts))
+	for _, tx := range o.Texts {
+		langs = append(langs, Language{Tag: tx.Lang(), Name: tx.Name()})
+	}
+	return &Site{o: o, r: r, static: static, languages: langs}, nil
+}
+
+// Handler registers the routes that both web UIs share on mux: the login page, the login, the logout, the static
+// files, and the language choice; every path without a route answers 404 (docs/screens/README.md, "Navigation
+// map"). The caller registers its pages first. Every answer carries the security headers, and on the admin port a
+// path goes to the setup page while no user exists.
+func (s *Site) Handler(mux *http.ServeMux) http.Handler {
+	mux.Handle("GET "+LoginPath, s.LoginPage())
+	mux.Handle("POST "+LoginPath, s.LoginSubmit())
+	mux.Handle("POST /logout", s.o.Logout)
+	mux.Handle("GET "+StaticPrefix, s.static)
+	mux.Handle("POST "+LanguagePath, s.o.Require(s.language()))
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		Plain(w, http.StatusNotFound, "not found")
+	}))
+	return Secure(s.setupGate(mux))
 }
 
 // Static returns the handler of the static files, for the paths under StaticPrefix.
 func (s *Site) Static() http.Handler { return s.static }
 
-// Page returns the handler of a page after the login. The caller puts the session check in front of it. data gives
-// the content of the page; nil means none.
+// Page returns the handler of a page after the login, behind the session check. data gives the content of the
+// page; nil means none.
 func (s *Site) Page(name string, data func(r *http.Request) any) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		v, ok := s.o.Viewer(r)
-		if !ok {
-			// The session check runs before every page; without a person the route was registered without it.
-			s.o.Logger.Error("a web page ran without a session", "page", name)
-			Plain(w, http.StatusInternalServerError, "mirror cannot show this page")
-			return
-		}
+	return s.o.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var d any
 		if data != nil {
 			d = data(r)
 		}
-		lang, fromHeader := s.o.Lang(r)
-		s.r.Render(w, Page{Name: name, Lang: lang, FromHeader: fromHeader, Admin: s.o.Admin, Viewer: &v,
-			Nav: s.o.Nav(v.Role), Path: r.URL.Path, Data: d})
-	})
+		s.render(w, r, Page{Name: name, Path: r.URL.Path, Data: d})
+	}))
+}
+
+// render writes page p after the login, given its name, status, path, and data, with the header, the menu, and
+// the navigation of the person of r.
+func (s *Site) render(w http.ResponseWriter, r *http.Request, p Page) {
+	v, ok := s.o.Viewer(r)
+	if !ok {
+		// The session check runs before every page; without a person the session check let a request through.
+		s.o.Logger.Error("a web page ran without a session", "page", p.Name)
+		Plain(w, http.StatusInternalServerError, "mirror cannot show this page")
+		return
+	}
+	p.Lang, p.FromHeader = s.o.Lang(r)
+	p.Admin, p.Viewer, p.Nav, p.Languages = s.o.Admin, &v, s.o.Nav(v.Role), s.languages
+	s.r.Render(w, p)
 }

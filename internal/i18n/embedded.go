@@ -45,6 +45,9 @@ func (c *Catalog) In(lang Tag) Text { return Text{c: c, tag: lang} }
 // Lang returns the BCP 47 tag of the language.
 func (t Text) Lang() string { return t.tag.String() }
 
+// Name returns the name of the language in that language.
+func (t Text) Name() string { return t.tag.Name() }
+
 // T returns the text of a plain key, as Catalog.T does.
 func (t Text) T(key string, args map[string]string) string { return t.c.T(t.tag, key, args) }
 

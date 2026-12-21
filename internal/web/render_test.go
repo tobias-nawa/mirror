@@ -18,6 +18,8 @@ type fakeText struct{ lang string }
 
 func (f fakeText) Lang() string { return f.lang }
 
+func (f fakeText) Name() string { return "name-" + f.lang }
+
 func (f fakeText) T(key string, args map[string]string) string {
 	var b strings.Builder
 	b.WriteString(f.lang + ":" + key)
@@ -152,8 +154,10 @@ func TestFuncs(t *testing.T) {
 	if got := tf("k"); got != "en:k" {
 		t.Errorf("t without arguments = %q", got)
 	}
-	if got := f["msg"].(func(Message) string)(Message{Key: "k", Args: []string{"n", "2"}}); got != "en:k n=2" {
-		t.Errorf("msg = %q", got)
+	got := f["msg"].(func(Message) []Part)(Message{Key: "k", Args: []string{"n", "2", "m", "<b>"}})
+	want := []Part{{Text: "en:k m="}, {Text: "<b>", Value: true}, {Text: " n="}, {Text: "2", Value: true}}
+	if !slices.Equal(got, want) {
+		t.Errorf("msg = %+v, want %+v", got, want)
 	}
 }
 

@@ -22,11 +22,8 @@ type fakeSessions struct {
 	err   error
 }
 
-func (f fakeSessions) Login() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte("login failed: this account has no admin role; use the user web UI\n"))
-	})
+func (f fakeSessions) TryLogin(http.ResponseWriter, *http.Request) user.LoginResult {
+	return user.LoginResult{Code: user.LoginNoAdminRole, Status: http.StatusForbidden}
 }
 
 func (f fakeSessions) Logout() http.Handler {
@@ -38,6 +35,10 @@ func (f fakeSessions) Logout() http.Handler {
 func (f fakeSessions) RequireSession(next http.Handler) http.Handler { return next }
 
 func (f fakeSessions) LoginState(context.Context) (user.LoginState, error) { return f.state, f.err }
+
+func (f fakeSessions) SetupDone(context.Context) (bool, error) { return f.state.SetupDone, f.err }
+
+func (f fakeSessions) SetLanguage(context.Context, string) error { return errors.New("no audit log") }
 
 func catalog(t *testing.T) *i18n.Catalog {
 	t.Helper()
@@ -87,6 +88,7 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/static/htmx.min.js", http.StatusOK, "htmx"},
 		{"GET", "/users", http.StatusNotFound, "not found"},
 		{"GET", "/setup", http.StatusNotFound, "not found"},
+		{"POST", "/account/language?language=de", http.StatusBadRequest, "unknown language"},
 	}
 	for _, tt := range tests {
 		w := send(h, tt.method, tt.target, "")
@@ -136,10 +138,22 @@ func TestGerman(t *testing.T) {
 	}
 }
 
+// TestSetupNotDone checks that every path of the admin port but the static files shows "Setup not done" while no
+// user exists.
 func TestSetupNotDone(t *testing.T) {
-	body := send(handler(t, "admin", user.LoginState{LocalAccounts: true}), "GET", "/login", "").Body.String()
-	if !strings.Contains(body, "Setup not done") || strings.Contains(body, "<form class") {
-		t.Errorf("setup mode:\n%s", body)
+	h := handler(t, "admin", user.LoginState{LocalAccounts: true})
+	for _, target := range []string{"/login", "/", "/users"} {
+		w := send(h, "GET", target, "")
+		if body := w.Body.String(); w.Code != http.StatusServiceUnavailable || !strings.Contains(body, "Setup not done") ||
+			strings.Contains(body, "<form") {
+			t.Errorf("setup mode, %s: %d\n%s", target, w.Code, body)
+		}
+	}
+	if w := send(h, "POST", "/logout", ""); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("setup mode, POST /logout: %d", w.Code)
+	}
+	if w := send(h, "GET", "/static/mirror.css", ""); w.Code != http.StatusOK {
+		t.Errorf("setup mode, a static file: %d", w.Code)
 	}
 }
 
@@ -151,10 +165,17 @@ func TestHandlerErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, target := range []string{"/", "/login"} {
+		if w := send(h, "GET", target, ""); w.Code != http.StatusServiceUnavailable ||
+			!strings.Contains(w.Body.String(), "cannot check the login now") {
+			t.Errorf("an unreadable login state, %s: %d %q", target, w.Code, w.Body)
+		}
+	}
+	h, err = Handler(Options{Sessions: fakeSessions{state: ready}, Text: catalog(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if w := send(h, "GET", "/", ""); w.Code != http.StatusInternalServerError {
 		t.Errorf("a dashboard without a person: %d", w.Code)
-	}
-	if w := send(h, "GET", "/login", ""); w.Code != http.StatusServiceUnavailable {
-		t.Errorf("an unreadable login state: %d", w.Code)
 	}
 }

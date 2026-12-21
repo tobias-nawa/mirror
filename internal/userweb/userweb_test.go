@@ -17,13 +17,14 @@ import (
 )
 
 // fakeSessions lets every request through the session check and logs nobody in.
-type fakeSessions struct{ state user.LoginState }
+type fakeSessions struct {
+	state  user.LoginState
+	err    error
+	chosen *string
+}
 
-func (f fakeSessions) Login() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte("login failed: wrong user name or password\n"))
-	})
+func (f fakeSessions) TryLogin(http.ResponseWriter, *http.Request) user.LoginResult {
+	return user.LoginResult{Code: user.LoginWrong, Status: http.StatusUnauthorized}
 }
 
 func (f fakeSessions) Logout() http.Handler {
@@ -34,7 +35,16 @@ func (f fakeSessions) Logout() http.Handler {
 
 func (f fakeSessions) RequireSession(next http.Handler) http.Handler { return next }
 
-func (f fakeSessions) LoginState(context.Context) (user.LoginState, error) { return f.state, nil }
+func (f fakeSessions) LoginState(context.Context) (user.LoginState, error) { return f.state, f.err }
+
+func (f fakeSessions) SetupDone(context.Context) (bool, error) { return f.state.SetupDone, f.err }
+
+func (f fakeSessions) SetLanguage(_ context.Context, choice string) error {
+	if f.chosen != nil {
+		*f.chosen = choice
+	}
+	return nil
+}
 
 func catalog(t *testing.T) *i18n.Catalog {
 	t.Helper()
@@ -76,6 +86,7 @@ func TestRoutes(t *testing.T) {
 	}{
 		{"GET", "/login", http.StatusOK, "<h1>Log in</h1>"},
 		{"POST", "/login", http.StatusUnauthorized, "wrong user name or password"},
+		{"POST", "/account/language", http.StatusBadRequest, "unknown language"},
 		{"POST", "/logout", http.StatusSeeOther, ""},
 		{"GET", "/", http.StatusOK, `<a class="brand" href="/">mirror</a>`},
 		{"HEAD", "/", http.StatusOK, ""},
@@ -149,16 +160,32 @@ func TestHandlerErrors(t *testing.T) {
 		t.Errorf("a start page without a person: %d", w.Code)
 	}
 	e := errors.New("x")
-	if _, err := state(errSessions{e})(context.Background()); !errors.Is(err, e) {
+	if _, err := state(fakeSessions{err: e})(context.Background()); !errors.Is(err, e) {
 		t.Errorf("state: %v", err)
 	}
 }
 
-type errSessions struct{ err error }
-
-func (e errSessions) Login() http.Handler                        { return nil }
-func (e errSessions) Logout() http.Handler                       { return nil }
-func (e errSessions) RequireSession(n http.Handler) http.Handler { return n }
-func (e errSessions) LoginState(context.Context) (user.LoginState, error) {
-	return user.LoginState{}, e.err
+// TestLanguageChoice checks that the choice of the user record decides the language of a page over the header, and
+// that the menu stores a choice.
+func TestLanguageChoice(t *testing.T) {
+	var chosen string
+	h, err := Handler(Options{Sessions: fakeSessions{state: user.LoginState{SetupDone: true}, chosen: &chosen},
+		Text: catalog(t), Viewer: func(context.Context) (user.Viewer, bool) {
+			return user.Viewer{Name: "carol", Role: "developer", Language: "de"}, true
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := send(h, "GET", "/", "en")
+	if w.Header().Get("Content-Language") != "de" || w.Header().Get("Vary") != "" ||
+		!strings.Contains(w.Body.String(), `<option value="de" lang="de" selected>Deutsch</option>`) {
+		t.Errorf("a stored choice: %v\n%s", w.Header(), w.Body)
+	}
+	r := httptest.NewRequest("POST", "/account/language", strings.NewReader("language=browser&back=%2F"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" || chosen != "browser" {
+		t.Errorf("a choice: %d %v, stored %q", w.Code, w.Header(), chosen)
+	}
 }

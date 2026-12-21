@@ -85,6 +85,9 @@ var guardTriggers = [][2]string{
 	{"deny_entries_count_delete", "deny_entries"},
 	{"allow_entries_count_insert", "allow_entries"},
 	{"allow_entries_count_delete", "allow_entries"},
+	{"user_languages_never_replaced", "user_languages"},
+	{"user_languages_never_changed", "user_languages"},
+	{"user_languages_never_deleted", "user_languages"},
 }
 
 // checkGuards refuses a database in which a trigger of guardTriggers is missing, sits on another table, or has

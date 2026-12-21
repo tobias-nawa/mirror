@@ -54,6 +54,7 @@ const (
 	UserCreate           Kind = "user.create"
 	UserDisable          Kind = "user.disable"
 	UserEnable           Kind = "user.enable"
+	UserLanguage         Kind = "user.language"
 	UserPassword         Kind = "user.password"
 )
 
@@ -64,7 +65,7 @@ var kinds = []Kind{
 	Login, LoginFail, Logout, MalwareMark, MalwareRelease, MirrorAdd, MirrorChange, MirrorRemove, PackageBlock,
 	PackageFirstDownload, PackageServe, PolicyAllow, PolicyAllowRemove, PolicyDeny, PolicyDenyRemove,
 	PublishTimeChange, QuarantineDelete, QuarantineDownload, SessionEnd, SettingChange, TokenCreate, TokenRevoke,
-	TokenRotate, UserChange, UserCreate, UserDisable, UserEnable, UserPassword,
+	TokenRotate, UserChange, UserCreate, UserDisable, UserEnable, UserLanguage, UserPassword,
 }
 
 // Kinds returns every kind, in order.

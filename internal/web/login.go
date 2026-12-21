@@ -6,8 +6,53 @@ package web
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
+
+// LoginPath is the path of the login page of both web UIs.
+const LoginPath = "/login"
+
+// LoginResult is how a login of the core ended. Code is one of the Login* codes.
+type LoginResult struct {
+	Code   string
+	Status int
+	// Failures and Wait are set for LoginWait.
+	Failures int
+	Wait     time.Duration
+	// Next is the path that the browser goes to after a login.
+	Next string
+}
+
+// The codes of a login of the core. A test at internal/ checks them against internal/service/user.
+const (
+	LoginOK             = "ok"
+	LoginWrong          = "wrong"
+	LoginWait           = "wait"
+	LoginNoAdminRole    = "no-admin-role"
+	LoginUnknownRole    = "unknown-role"
+	LoginAddressLocked  = "address-locked"
+	LoginUnavailable    = "unavailable"
+	LoginFormUnreadable = "form-unreadable"
+	LoginToken          = "token"
+)
+
+// loginFailure is the line and the status of a login that failed.
+type loginFailure struct {
+	key    string
+	status int
+}
+
+// loginFailures map each code of a failed login to its line on the login page.
+var loginFailures = map[string]loginFailure{
+	LoginWrong:          {"login.wrong", http.StatusUnauthorized},
+	LoginWait:           {"login.wait", http.StatusTooManyRequests},
+	LoginNoAdminRole:    {"login.no-admin-role", http.StatusForbidden},
+	LoginUnknownRole:    {"login.unknown-role", http.StatusForbidden},
+	LoginAddressLocked:  {"login.address-locked", http.StatusTooManyRequests},
+	LoginUnavailable:    {"login.unavailable", http.StatusServiceUnavailable},
+	LoginFormUnreadable: {"login.form-unreadable", http.StatusBadRequest},
+}
 
 // Login is the content of the login page (docs/screens/login.md).
 type Login struct {
@@ -25,6 +70,8 @@ type Login struct {
 	UserWebURL string
 	// Name is the user name of the failed login, so that only the password is typed again.
 	Name string
+	// Next is the local path that the browser goes back to after the login; empty for the start page.
+	Next string
 }
 
 // formBreakGlass is the query of the login page that shows the form of the break-glass admin.
@@ -39,41 +86,90 @@ func (s *Site) LoginPage() http.Handler {
 				v.BreakGlassForm, v.BreakGlassLink, v.LocalForm = true, false, false
 			}
 			v.Ended = s.ended(q.Get("ended"))
+			v.Next = s.next(q.Get("next"))
 		})
 	})
 }
 
-// LoginSubmit is the handler of POST /login. It runs the login of the core. A success, and an answer it does not
-// know, go to the browser as the core wrote them. A known failure shows the login page again with its line, under
-// the status code of the core, so that a failed login never looks like a success.
+// LoginSubmit is the handler of POST /login. It runs the login of the core. A success goes to the page the login
+// came from, a local path. A failure shows the login page again with its line and status, so that a failed login
+// never looks like a success. A code it does not know answers 500 with a fixed text.
 func (s *Site) LoginSubmit() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rec := newRecorder()
-		s.o.Submit.ServeHTTP(rec, r)
-		f, ok := loginFailure(rec.status, rec.body.String())
-		if rec.status == http.StatusSeeOther || !ok {
-			rec.copyTo(w)
+		res := s.o.Submit(w, r)
+		switch res.Code {
+		case LoginOK:
+			next, ok := s.o.LocalPath(res.Next)
+			if !ok {
+				next = "/"
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, next, http.StatusSeeOther)
+			return
+		case LoginToken:
+			Plain(w, http.StatusUnauthorized, "the web UI takes no API token; send it to the API under /api/v1")
 			return
 		}
-		if v := rec.header.Get("Retry-After"); v != "" {
-			w.Header().Set("Retry-After", v)
+		f, ok := loginFailures[res.Code]
+		if !ok {
+			s.o.Logger.Error("a login ended with a code the web UI does not know", "admin", s.o.Admin)
+			Plain(w, http.StatusInternalServerError, "mirror cannot show this page")
+			return
 		}
-		// The core has read the form; a login with the secret failed in the break-glass form.
-		breakGlass := r.PostForm.Get("secret") != ""
-		s.renderLogin(w, r, rec.status, func(v *Login) {
-			v.Error, v.Wait = &f.msg, f.wait
-			if breakGlass && v.BreakGlassLink {
-				v.BreakGlassForm, v.BreakGlassLink, v.LocalForm = true, false, false
-			}
-			if f.noAdmin {
-				// The account cannot use this port: the page shows the way to the user web UI, not the form again.
-				v.LocalForm, v.BreakGlassForm, v.BreakGlassLink = false, false, false
-				v.UserWebURL = s.o.UserWebURL
-			}
-			if !breakGlass {
-				v.Name = r.PostForm.Get("name")
-			}
-		})
+		s.renderLogin(w, r, f.status, func(v *Login) { s.failed(v, r, f, res) })
+	})
+}
+
+// failed puts the line of failure f of result res into the login page v of the request r.
+func (s *Site) failed(v *Login, r *http.Request, f loginFailure, res LoginResult) {
+	v.Error = &Message{Key: f.key}
+	if res.Code == LoginWait {
+		secs := whole(res.Wait, time.Second)
+		v.Error.Args = []string{"count", strconv.Itoa(res.Failures), "seconds", secs}
+		v.Wait = &Message{Key: "login.disabled-for", Args: []string{"seconds", secs}}
+	}
+	// The core has read the form; a login with the secret failed in the break-glass form.
+	breakGlass := r.PostForm.Get("secret") != ""
+	if breakGlass && v.BreakGlassLink {
+		v.BreakGlassForm, v.BreakGlassLink, v.LocalForm = true, false, false
+	}
+	if res.Code == LoginNoAdminRole {
+		// The account cannot use this port: the page shows the way to the user web UI, not the form again.
+		v.LocalForm, v.BreakGlassForm, v.BreakGlassLink = false, false, false
+		v.UserWebURL = s.o.UserWebURL
+	}
+	if !breakGlass {
+		v.Name = r.PostForm.Get("name")
+	}
+	v.Next = s.next(r.PostForm.Get("next"))
+}
+
+// next returns p when it is a local path other than the start page, else "".
+func (s *Site) next(p string) string {
+	if p, ok := s.o.LocalPath(p); ok && p != "/" {
+		return p
+	}
+	return ""
+}
+
+// setupGate sends every path of the admin port but the static files to the setup page while no user exists
+// (docs/screens/login.md, "Setup mode"). The user port shows "Setup not done" on its login page only.
+func (s *Site) setupGate(next http.Handler) http.Handler {
+	if !s.o.Admin {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, StaticPrefix) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if done, err := s.o.SetupDone(r.Context()); err == nil && done {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// TODO(#31): the setup wizard of docs/screens/setup-wizard.md. Until it exists, every path of the admin
+		// port shows "Setup not done", or "unavailable" when the users cannot be read.
+		s.renderLogin(w, r, http.StatusServiceUnavailable, nil)
 	})
 }
 
@@ -91,7 +187,7 @@ func (s *Site) renderLogin(w http.ResponseWriter, r *http.Request, status int, e
 	}
 	v := Login{PlainHTTP: s.o.PlainHTTP, SetupNotDone: !st.SetupDone, LocalForm: st.LocalAccounts,
 		BreakGlassLink: s.o.Admin && st.BreakGlass}
-	if st.SetupDone {
+	if st.SetupDone && edit != nil {
 		edit(&v)
 	}
 	page.Data = v

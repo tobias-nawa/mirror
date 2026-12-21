@@ -13,7 +13,7 @@ import (
 	"testing/fstest"
 )
 
-// TestHTMXPin checks the vendored htmx file against the hash of decision 0072.
+// TestHTMXPin checks the vendored htmx file against the hash of decision 0074.
 func TestHTMXPin(t *testing.T) {
 	body, err := staticFiles.ReadFile("static/htmx.min.js")
 	if err != nil {

@@ -25,6 +25,8 @@ import (
 type Text interface {
 	// Lang is the BCP 47 tag of the language, for the lang attribute and Content-Language.
 	Lang() string
+	// Name is the name of the language in that language, for the language menu.
+	Name() string
 	// T returns the text of a key with its placeholders filled from args.
 	T(key string, args map[string]string) string
 }
@@ -35,9 +37,22 @@ type Message struct {
 	Args []string
 }
 
-// Viewer is the person of a session, as the header of a page shows it.
+// Viewer is the person of a session, as the header of a page shows it. Language is the choice of the user record:
+// the tag of a language, or "" for the browser.
 type Viewer struct {
-	Name, Role string
+	Name, Role, Language string
+}
+
+// Language is one entry of the language menu: the tag, and the name of the language in that language.
+type Language struct {
+	Tag, Name string
+}
+
+// Part is a piece of a translated text: a fixed text of the catalog, or the value of a placeholder, which the layout
+// wraps in <bdi> so that a value written right to left cannot reorder the text around it.
+type Part struct {
+	Text  string
+	Value bool
 }
 
 // NavItem is one entry of the navigation: the key of its text and the path it links to.
@@ -62,6 +77,8 @@ type Page struct {
 	// Nav is the navigation of the role of the viewer; Path marks the entry of the page.
 	Nav  []NavItem
 	Path string
+	// Languages are the entries of the language menu after "browser".
+	Languages []Language
 	// Data is the content of the page.
 	Data any
 }
@@ -137,11 +154,34 @@ func parsePages(set map[string]*template.Template, fsys fs.FS, dir string, tx Te
 func funcs(tx Text) template.FuncMap {
 	return template.FuncMap{
 		"t":        func(key string, pairs ...string) string { return tx.T(key, argMap(pairs)) },
-		"msg":      func(m Message) string { return tx.T(m.Key, argMap(m.Args)) },
+		"msg":      func(m Message) []Part { return parts(tx, m) },
 		"age":      func(d time.Duration) string { return Age(tx, d) },
 		"utc":      func(t time.Time) string { return UTC(tx, t) },
 		"datetime": func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	}
+}
+
+// mark is the byte around the name of a placeholder while parts splits a text. XML 1.0 has no NUL character, so no
+// text of a translation file holds one.
+const mark = "\x00"
+
+// parts returns the text of m in the language of tx, split into the fixed text and the values of its placeholders.
+func parts(tx Text, m Message) []Part {
+	args := argMap(m.Args)
+	marks := make(map[string]string, len(args))
+	for name := range args {
+		marks[name] = mark + name + mark
+	}
+	var out []Part
+	for i, piece := range strings.Split(tx.T(m.Key, marks), mark) {
+		switch {
+		case i%2 == 1:
+			out = append(out, Part{Text: args[piece], Value: true})
+		case piece != "":
+			out = append(out, Part{Text: piece})
+		}
+	}
+	return out
 }
 
 // argMap turns pairs of name and value into the arguments of a text. A name without a value gets the empty value.

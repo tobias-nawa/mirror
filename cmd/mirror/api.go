@@ -14,6 +14,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/service/admin"
 	"github.com/tobias-nawa/mirror/internal/service/user"
 	"github.com/tobias-nawa/mirror/internal/userapi"
+	"github.com/tobias-nawa/mirror/internal/web"
 )
 
 // openAPI builds the API part of the core and the handlers of the user port and the admin port.
@@ -60,11 +61,12 @@ func adminAPI(api *service.API, log *slog.Logger) http.Handler {
 // portHandler is the handler of the user port or the admin port: /api/ goes to the API when the API of the port is
 // on, and every other path to the web UI when web_ui is on. A part that is off answers 404 for each of its paths. The
 // web UI runs behind the protection against requests from another origin of docs/concepts/05-roles-and-auth.md,
-// "Sessions"; with web_ui off, a state-changing cross-origin request is refused all the same.
+// "Sessions"; with web_ui off, a state-changing cross-origin request is refused all the same. The security headers
+// of internal/web wrap the protection, so its refusal carries them too.
 func portHandler(apiOn bool, api, ui http.Handler) http.Handler {
-	web := http.NewCrossOriginProtection().Handler(http.NotFoundHandler())
+	page := http.NewCrossOriginProtection().Handler(http.NotFoundHandler())
 	if ui != nil {
-		web = service.Protect(ui, nil)
+		page = web.Secure(service.Protect(ui, nil))
 	}
 	return withClientAddress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The API has its own cross-origin check, which answers with problem details.
@@ -72,6 +74,6 @@ func portHandler(apiOn bool, api, ui http.Handler) http.Handler {
 			api.ServeHTTP(w, r)
 			return
 		}
-		web.ServeHTTP(w, r)
+		page.ServeHTTP(w, r)
 	}))
 }

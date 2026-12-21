@@ -47,13 +47,16 @@ func TestWebUIOn(t *testing.T) {
 	}
 	for name, h := range map[string]http.Handler{"user": portHandler(true, n.userAPI, userUI),
 		"admin": portHandler(true, n.adminAPI, adminUI)} {
+		// The node has no user yet: the admin port shows "Setup not done" on every path.
+		want := map[string]int{"user": http.StatusOK, "admin": http.StatusServiceUnavailable}[name]
 		w := send(h, http.MethodGet, "/login")
-		if w.Code != http.StatusOK || w.Header().Get("Content-Security-Policy") != web.CSP {
+		if w.Code != want || w.Header().Get("Content-Security-Policy") != web.CSP {
 			t.Errorf("%s: GET /login = %d %v", name, w.Code, w.Header())
 		}
 		w = send(h, http.MethodPost, "/login", "Sec-Fetch-Site", "cross-site")
-		if w.Code != http.StatusForbidden {
-			t.Errorf("%s: a cross-site login = %d", name, w.Code)
+		if w.Code != http.StatusForbidden || w.Header().Get("Content-Security-Policy") != web.CSP ||
+			w.Header().Get("X-Frame-Options") != "DENY" {
+			t.Errorf("%s: a cross-site login = %d %v", name, w.Code, w.Header())
 		}
 		if w := send(h, http.MethodGet, "/api/v1/me"); w.Code != http.StatusUnauthorized &&
 			w.Code != http.StatusServiceUnavailable {
@@ -95,7 +98,7 @@ func TestPlainHTTPNotice(t *testing.T) {
 // TestServeWebUI checks the web UI on a running mirror; TestConfigReloadPorts turns it off with a reload.
 func TestServeWebUI(t *testing.T) {
 	r := startServe(t, testConfig(t, t.TempDir(), ""), newFakeRegistry(t))
-	r.want(r.url("admin", "/login"), "", http.StatusOK, "no account exists yet")
+	r.want(r.url("admin", "/login"), "", http.StatusServiceUnavailable, "no account exists yet")
 	r.want(r.url("user", "/static/htmx.min.js"), "", http.StatusOK, "htmx")
 }
 

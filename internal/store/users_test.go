@@ -256,3 +256,47 @@ func TestPasswordHashRedacted(t *testing.T) {
 		}
 	}
 }
+
+// TestUserLanguage checks the language column: NULL means "browser", a known tag is stored, an unknown one is
+// refused by the foreign key, and the rows of user_languages are put once.
+func TestUserLanguage(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	id := createUser(t, s, localUser("alice", "admin"))
+	if u, err := s.User(ctx, id); err != nil || u.Language != "" {
+		t.Fatalf("a new user: language %q, %v; want empty", u.Language, err)
+	}
+	set := func(tag string) error {
+		return write(s, func(ctx context.Context, a *Agreed) error { return a.SetUserLanguage(ctx, id, tag) })
+	}
+	if err := set("de"); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := s.User(ctx, id); err != nil || u.Language != "de" {
+		t.Errorf("after de: %q, %v", u.Language, err)
+	}
+	if err := set("fr"); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+		t.Errorf("an unknown tag: %v, want a foreign key error", err)
+	}
+	if err := set(""); err != nil {
+		t.Fatal(err)
+	}
+	var null bool
+	if err := s.db.writable.QueryRow("SELECT language IS NULL FROM users WHERE id = ?", id).Scan(&null); err != nil ||
+		!null {
+		t.Errorf("browser is stored as NULL: %v, %v", null, err)
+	}
+	if err := write(s, func(ctx context.Context, a *Agreed) error { return a.SetUserLanguage(ctx, 99, "en") }); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an unknown user: %v", err)
+	}
+	for stmt, want := range map[string]string{
+		"INSERT OR REPLACE INTO user_languages VALUES ('en')":   "never replaced",
+		"UPDATE user_languages SET tag = 'fr' WHERE tag = 'en'": "never changed",
+		"DELETE FROM user_languages WHERE tag = 'de'":           "never deleted",
+		"INSERT INTO user_languages VALUES ('de-AT')":           "CHECK",
+	} {
+		if _, err := s.db.writable.Exec(stmt); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", stmt, err, want)
+		}
+	}
+}

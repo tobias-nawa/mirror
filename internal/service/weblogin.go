@@ -14,21 +14,59 @@ import (
 	"github.com/tobias-nawa/mirror/internal/auth"
 )
 
-// The answers of a login. They are the same for a wrong name, a wrong password, and a disabled password, so the
-// answer does not tell which accounts exist (docs/screens/login.md).
+// LoginCode says how a login ended. The web UIs map each code to a line of the login page; Login writes it as a
+// fixed text.
+type LoginCode string
+
+// The codes of a login.
 const (
-	msgLoginFailed  = "login failed: wrong user name or password"
-	msgNoAdminRole  = "login failed: this account has no admin role; use the user web UI"
-	msgUnknownRole  = "login failed: the role of this account is unknown to this version of mirror; ask an admin"
-	msgLoginLocked  = "too many failed logins from this address; retry later"
-	msgLoginUnavail = "mirror cannot check the login now; retry later"
+	LoginOK             LoginCode = "ok"
+	LoginWrong          LoginCode = "wrong"
+	LoginWait           LoginCode = "wait"
+	LoginNoAdminRole    LoginCode = "no-admin-role"
+	LoginUnknownRole    LoginCode = "unknown-role"
+	LoginAddressLocked  LoginCode = "address-locked"
+	LoginUnavailable    LoginCode = "unavailable"
+	LoginFormUnreadable LoginCode = "form-unreadable"
+	LoginToken          LoginCode = "token"
 )
 
-// Login is the handler of POST /login: the form fields name and password log in a local account, and the field
-// secret alone logs in the break-glass admin. A request locked out by the failed credentials of its address gets
-// 429 without a check. A wrong login gets 401, and from the 5th failure in a row of the name 429 with the wait in
-// Retry-After; both count toward the lockout of the address. On success the session cookie of the port is set and
-// the browser goes to / with 303 See Other. The form is read from the body only, never from the query.
+// LoginCodes returns every code of a login.
+func LoginCodes() []LoginCode {
+	return []LoginCode{LoginOK, LoginWrong, LoginWait, LoginNoAdminRole, LoginUnknownRole, LoginAddressLocked,
+		LoginUnavailable, LoginFormUnreadable, LoginToken}
+}
+
+// LoginResult is how one login ended.
+type LoginResult struct {
+	Code LoginCode
+	// Status is the HTTP status of the answer: 303 for LoginOK.
+	Status int
+	// Failures and Wait are set for LoginWait: the failures in a row of the account, and the time until its next
+	// try.
+	Failures int
+	Wait     time.Duration
+	// Next is the local path that the browser goes to after a login, from the form field next; "/" without one.
+	Next string
+}
+
+// loginTexts are the fixed texts of Login. They are the same for a wrong name, a wrong password, and a disabled
+// password, so the answer does not tell which accounts exist (docs/screens/login.md).
+var loginTexts = map[LoginCode]string{
+	LoginWrong:          "login failed: wrong user name or password",
+	LoginNoAdminRole:    "login failed: this account has no admin role; use the user web UI",
+	LoginUnknownRole:    "login failed: the role of this account is unknown to this version of mirror; ask an admin",
+	LoginAddressLocked:  "too many failed logins from this address; retry later",
+	LoginUnavailable:    "mirror cannot check the login now; retry later",
+	LoginFormUnreadable: "the login form cannot be read",
+	LoginToken:          msgWebToken,
+}
+
+// msgWebToken refuses an API token on a web UI route.
+const msgWebToken = "the web UI takes no API token; send it to the API under /api/v1"
+
+// Login is the handler of POST /login for a client without the pages of a web UI: it runs TryLogin and writes the
+// result as a fixed text, or sends the browser to the next page with 303 See Other.
 func (w *Web) Login() http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -36,44 +74,63 @@ func (w *Web) Login() http.Handler {
 			plain(rw, http.StatusMethodNotAllowed, "log in with POST")
 			return
 		}
-		if refuseToken(rw, r) {
-			return
+		res := w.TryLogin(rw, r)
+		switch res.Code {
+		case LoginOK:
+			rw.Header().Set("Cache-Control", "no-store")
+			http.Redirect(rw, r, res.Next, http.StatusSeeOther)
+		case LoginWait:
+			plain(rw, res.Status, (&auth.WaitError{Failures: res.Failures, Wait: res.Wait}).Error())
+		default:
+			plain(rw, res.Status, loginTexts[res.Code])
 		}
-		from := w.origin(r)
-		if !from.Address.IsValid() {
-			// The audit log and the lockout name a login by its address; the server always sets one.
-			w.log.Error("a login came without a client address", "port", string(w.port))
-			plain(rw, http.StatusInternalServerError, msgLoginUnavail)
-			return
-		}
-		if wait := w.api.lock.locked(from.Address, w.api.now()); wait > 0 {
-			rw.Header().Set("Retry-After", strconv.Itoa(wait))
-			plain(rw, http.StatusTooManyRequests, msgLoginLocked)
-			return
-		}
-		r.Body = http.MaxBytesReader(rw, r.Body, maxLoginForm)
-		if err := r.ParseForm(); err != nil {
-			plain(rw, http.StatusBadRequest, "the login form cannot be read")
-			return
-		}
-		name, password := r.PostForm.Get("name"), r.PostForm.Get("password")
-		if secret := r.PostForm.Get("secret"); secret != "" {
-			name, password = auth.BreakGlassName, secret
-		}
-		// The session of the cookie that the browser sent ends with the login (OWASP session management).
-		replaces, _ := w.sessionID(r)
-		_, id, err := w.m.LoginWith(r.Context(), from, auth.LoginRequest{Name: name, Password: password,
-			Replaces: replaces})
-		if strings.EqualFold(name, auth.BreakGlassName) {
-			w.breakGlassAlert(err)
-		}
-		if err != nil {
-			w.loginFailed(rw, from, err)
-			return
-		}
-		w.setCookie(rw, id)
-		toHome(rw, r)
 	})
+}
+
+// TryLogin runs the login of the form of r and writes no body: the form fields name and password log in a local
+// account, and the field secret alone logs in the break-glass admin. A request with an Authorization header is
+// refused. A request locked out by the failed credentials of its address gets LoginAddressLocked without a check. A
+// wrong login gets LoginWrong, and from the 5th failure in a row of the name LoginWait; both count toward the
+// lockout of the address, and Retry-After carries a wait. On success the session cookie of the port is set. The form
+// is read from the body only, never from the query.
+func (w *Web) TryLogin(rw http.ResponseWriter, r *http.Request) LoginResult {
+	if r.Header.Get("Authorization") != "" {
+		return LoginResult{Code: LoginToken, Status: http.StatusUnauthorized}
+	}
+	from := w.origin(r)
+	if !from.Address.IsValid() {
+		// The audit log and the lockout name a login by its address; the server always sets one.
+		w.log.Error("a login came without a client address", "port", string(w.port))
+		return LoginResult{Code: LoginUnavailable, Status: http.StatusInternalServerError}
+	}
+	if wait := w.api.lock.locked(from.Address, w.api.now()); wait > 0 {
+		rw.Header().Set("Retry-After", strconv.Itoa(wait))
+		return LoginResult{Code: LoginAddressLocked, Status: http.StatusTooManyRequests}
+	}
+	r.Body = http.MaxBytesReader(rw, r.Body, maxLoginForm)
+	if err := r.ParseForm(); err != nil {
+		return LoginResult{Code: LoginFormUnreadable, Status: http.StatusBadRequest}
+	}
+	name, password := r.PostForm.Get("name"), r.PostForm.Get("password")
+	if secret := r.PostForm.Get("secret"); secret != "" {
+		name, password = auth.BreakGlassName, secret
+	}
+	// The session of the cookie that the browser sent ends with the login (OWASP session management).
+	replaces, _ := w.sessionID(r)
+	_, id, err := w.m.LoginWith(r.Context(), from, auth.LoginRequest{Name: name, Password: password,
+		Replaces: replaces})
+	if strings.EqualFold(name, auth.BreakGlassName) {
+		w.breakGlassAlert(err)
+	}
+	if err != nil {
+		return w.loginFailed(rw, from, err)
+	}
+	w.setCookie(rw, id)
+	next, ok := LocalPath(r.PostForm.Get("next"))
+	if !ok {
+		next = "/"
+	}
+	return LoginResult{Code: LoginOK, Status: http.StatusSeeOther, Next: next}
 }
 
 // codeBreakGlassLogin is the alert of every try as the break-glass admin, failed or not
@@ -141,34 +198,28 @@ func (l *alertLimit) writeLocked(write func(tries, failed int)) {
 	l.last, l.tries, l.failed = time.Now(), 0, 0
 }
 
-// loginFailed answers a login that failed with err.
-func (w *Web) loginFailed(rw http.ResponseWriter, from auth.Origin, err error) {
+// loginFailed returns the result of a login that failed with err.
+func (w *Web) loginFailed(rw http.ResponseWriter, from auth.Origin, err error) LoginResult {
 	var wait *auth.WaitError
 	switch {
 	case errors.Is(err, auth.ErrUnavailable):
 		w.log.Error("the login check failed", "port", string(w.port), "cause", authFailure(err))
-		plain(rw, http.StatusServiceUnavailable, msgLoginUnavail)
+		return LoginResult{Code: LoginUnavailable, Status: http.StatusServiceUnavailable}
 	case errors.As(err, &wait):
 		w.api.lock.fail(from.Address, w.api.now())
 		retryAfter(rw, wait.Wait)
-		plain(rw, http.StatusTooManyRequests, wait.Error())
+		return LoginResult{Code: LoginWait, Status: http.StatusTooManyRequests, Failures: wait.Failures,
+			Wait: wait.Wait}
 	case errors.Is(err, auth.ErrUnauthenticated):
 		w.api.lock.fail(from.Address, w.api.now())
-		plain(rw, http.StatusUnauthorized, msgLoginFailed)
+		return LoginResult{Code: LoginWrong, Status: http.StatusUnauthorized}
 	case errors.Is(err, auth.ErrNoAdminRole):
-		plain(rw, http.StatusForbidden, msgNoAdminRole)
+		return LoginResult{Code: LoginNoAdminRole, Status: http.StatusForbidden}
 	case errors.Is(err, auth.ErrForbidden):
-		plain(rw, http.StatusForbidden, msgUnknownRole)
-	default:
-		w.log.Error("the login failed", "port", string(w.port), "cause", authFailure(err))
-		plain(rw, http.StatusInternalServerError, msgLoginUnavail)
+		return LoginResult{Code: LoginUnknownRole, Status: http.StatusForbidden}
 	}
-}
-
-// toHome sends the browser to the start page of the web UI after a login.
-func toHome(rw http.ResponseWriter, r *http.Request) {
-	rw.Header().Set("Cache-Control", "no-store")
-	http.Redirect(rw, r, "/", http.StatusSeeOther)
+	w.log.Error("the login failed", "port", string(w.port), "cause", authFailure(err))
+	return LoginResult{Code: LoginUnavailable, Status: http.StatusInternalServerError}
 }
 
 // Logout is the handler of POST /logout: it ends the session of the cookie of the port on the server, with its
