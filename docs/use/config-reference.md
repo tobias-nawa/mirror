@@ -36,8 +36,8 @@ A key is named by its path, such as `policy.cooldown`: in the file that is the k
 | list | strings in square brackets; a list holds nothing but strings | `["openid", "email"]` |
 
 Names: a role that does not exist, or a mirror name that the file uses and does not define, stops the start and is
-an error in `mirror config check`. A package name with a character outside ASCII is accepted and reported as a
-warning.
+an error in `mirror config check`. A package name with a character outside ASCII is an error, and so is a name in a
+deny or an allow entry that the rules of its package type refuse.
 
 ## Levels
 
@@ -370,6 +370,11 @@ What an entry does in a decision is defined in `docs/concepts/04-policy-model.md
 An allow entry names a package or one exact version, never a prefix
 ([decision 0017](../decisions/0017-operators-set-their-policy.md)). It lifts the publish time check and the cooldown,
 and no other check.
+
+An admin adds and removes entries in the database through the admin API as well (`createDenyEntry` with the scope
+`packages.block`, `createAllowEntry` with `policy.write`). They add to the entries of this file and are in force from
+the next request. An entry of the file is read only there, and the file wins when both hold the same entry. With
+`database.ignore_settings = true` the entries of the database are not used.
 
 ```toml
 [[mirrors.npmjs.policy.deny]]

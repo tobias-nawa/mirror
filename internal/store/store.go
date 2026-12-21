@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/fileperm"
@@ -66,6 +67,8 @@ type Store struct {
 	seal cipher.AEAD
 	// path is the database file, for the backup next to it; name is its base name, for errors.
 	path, name string
+	// entryChanges is the count of changes of the deny and allow entries this store saw last (see EntryChanges).
+	entryChanges atomic.Int64
 }
 
 // Options are the settings of Open.
@@ -102,6 +105,9 @@ func Open(path, keyFile string, opts Options) (*Store, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	if err := s.checkGuards(ctx, ms); err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
+	if err := s.loadEntryChanges(ctx); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return s, nil

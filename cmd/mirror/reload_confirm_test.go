@@ -220,7 +220,7 @@ func TestConfigReloadReadsTheResolvedFile(t *testing.T) {
 
 func TestConfigReloadLogsWarningsAsAttributes(t *testing.T) {
 	r, path, write := reloadMirror(t, "")
-	write("\n[types.npm.policy]\n[[types.npm.policy.deny]]\npackage = \"l\u0435ft-pad\"\nreason = \"x\"\n")
+	write(expiredExemption)
 	logged := len(r.stderr.String())
 	mustReload(t, path)
 	tail := r.stderr.String()[logged:]

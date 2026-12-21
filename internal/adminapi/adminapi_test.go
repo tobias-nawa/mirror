@@ -31,6 +31,7 @@ type fakeCore struct {
 	args               []string
 	verification       admin.AuditVerification
 	verifyReq          admin.AuditVerifyRequest
+	entries            entryFake
 }
 
 func (f *fakeCore) Authenticate(_ context.Context, cred admin.Credentials) (admin.Caller, error) {

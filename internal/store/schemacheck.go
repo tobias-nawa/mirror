@@ -61,6 +61,19 @@ var guardTriggers = [][2]string{
 	{"sumdb_latest_forward", "sumdb_latest"},
 	{"sumdb_latest_never_deleted", "sumdb_latest"},
 	{"token_scopes_no_alerts_write", "token_scopes"},
+	{"deny_entries_never_replaced", "deny_entries"},
+	{"deny_entries_never_changed", "deny_entries"},
+	{"deny_entries_fit", "deny_entries"},
+	{"allow_entries_never_replaced", "allow_entries"},
+	{"allow_entries_never_changed", "allow_entries"},
+	{"allow_entries_fit", "allow_entries"},
+	{"policy_entry_changes_once", "policy_entry_changes"},
+	{"policy_entry_changes_forward", "policy_entry_changes"},
+	{"policy_entry_changes_never_deleted", "policy_entry_changes"},
+	{"deny_entries_count_insert", "deny_entries"},
+	{"deny_entries_count_delete", "deny_entries"},
+	{"allow_entries_count_insert", "allow_entries"},
+	{"allow_entries_count_delete", "allow_entries"},
 }
 
 // checkGuards refuses a database in which a trigger of guardTriggers is missing, sits on another table, or has

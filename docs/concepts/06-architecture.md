@@ -95,7 +95,8 @@ row. Every row names only rows above it, so the table has no cycle.
 | `i18n` | nothing | translated text in an API error, a log line, or a reason code, where scripts and searches need one fixed text. Only `userweb`, `adminweb`, and `tui` import it. |
 | `hostcall` | nothing | a command that opens the database next to the running server: two writers on one file, and a change that skips the core |
 | `tui` | `i18n`, `hostcall` | the same, for the terminal UI |
-| `service` | `config`, `store`, `blob`, `upstream`, `archive`, `version`, `policy`, `ecosystem`, `audit`, `command`, `cluster`, `feed`, `auth`, `metrics` | |
+| `service/entries` | `config`, `store`, `version`, `policy` | |
+| `service` | `config`, `store`, `blob`, `upstream`, `archive`, `version`, `policy`, `ecosystem`, `audit`, `command`, `cluster`, `feed`, `auth`, `metrics`, `service/entries` | |
 | `service/user` | `store`, `service` | a user operation that skips the permission check or the audit log entry of the core |
 | `service/admin` | `store`, `service` | the same, for an admin operation |
 | `userapi` | `service/user`, `apihttp` | an admin operation linked into the user port: a stolen admin password changes nothing there |

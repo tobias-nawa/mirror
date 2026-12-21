@@ -203,6 +203,10 @@ func (s *schema) checkAnswer(op schemaOp, status int, contentType string, body [
 		m = target.(map[string]any)
 	}
 	content, _ := m["content"].(map[string]any)
+	if content == nil && contentType == "" && len(body) == 0 {
+		// A response without content in the schema, such as 204, and an answer without a body.
+		return nil
+	}
 	media, ok := content[contentType].(map[string]any)
 	if !ok {
 		return fmt.Errorf("the content type %q of status %d is not in the schema", contentType, status)

@@ -4,8 +4,11 @@
 package user
 
 import (
+	"context"
 	"errors"
 	"testing"
+
+	"github.com/tobias-nawa/mirror/internal/service"
 )
 
 // The operations of Ops reach the API of internal/service, whose tests cover them; the contract test in internal/
@@ -25,5 +28,12 @@ func TestHelpers(t *testing.T) {
 	}
 	if AdminPort == "" || CallTimeout <= 0 {
 		t.Error("the constants are not set")
+	}
+}
+
+// TestMeChecksTheCaller: Me reaches the API, which refuses a caller that it did not check before it reads anything.
+func TestMeChecksTheCaller(t *testing.T) {
+	if _, err := New(&service.API{}).Me(context.Background(), Caller{}); AsProblem(err).Code != service.ProblemForbidden {
+		t.Errorf("Me: %v", err)
 	}
 }

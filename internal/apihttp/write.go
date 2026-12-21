@@ -83,6 +83,8 @@ type Answer struct {
 	ContentType string
 	// Location is the path of a resource that the call created, such as a job, for the Location header.
 	Location string
+	// ETag is the entity tag of the object in the answer, quoted, for the ETag header.
+	ETag string
 }
 
 // Call is one call of an operation: its id for the log, its time limit, and how an error becomes a problem.
@@ -113,6 +115,14 @@ func Serve(w http.ResponseWriter, r *http.Request, c Call, fn func(ctx context.C
 	}
 	if res.Location != "" {
 		w.Header().Set("Location", res.Location)
+	}
+	if res.ETag != "" {
+		w.Header().Set("ETag", res.ETag)
+	}
+	if res.Status == http.StatusNoContent {
+		// RFC 9110, section 15.3.5: a 204 answer has no content.
+		w.WriteHeader(res.Status)
+		return
 	}
 	if res.Raw != nil {
 		w.Header().Set("Content-Type", res.ContentType)

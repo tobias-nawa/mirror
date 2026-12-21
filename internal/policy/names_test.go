@@ -24,7 +24,10 @@ func TestNormalizers(t *testing.T) {
 		{"PyPI separators", NormalizePyPI, "Event_Stream", "event-stream", nil},
 		{"PyPI run of separators", NormalizePyPI, "a._-b", "a-b", nil},
 		{"PyPI dot", NormalizePyPI, "zope.interface", "zope-interface", nil},
-		{"PyPI prefix with a trailing separator", NormalizePyPI, "acme_", "acme-", nil},
+		{"PyPI refuses a trailing separator", NormalizePyPI, "acme_", "", errPyPIChar},
+		{"PyPI refuses a leading separator", NormalizePyPI, "-acme", "", errPyPIChar},
+		{"PyPI refuses an empty name", NormalizePyPI, "", "", errPyPIChar},
+		{"PyPI keeps one character", NormalizePyPI, "Z", "z", nil},
 		{"PyPI refuses a slash", NormalizePyPI, "a/b", "", errPyPIChar},
 		{"PyPI refuses a non-ASCII letter", NormalizePyPI, "caf\u00e9", "", errPyPIChar},
 		{"npm keeps a scoped name", NormalizeNPM, "@acme/billing-client", "@acme/billing-client", nil},
@@ -38,7 +41,30 @@ func TestNormalizers(t *testing.T) {
 		{"npm refuses a scope without a slash", NormalizeNPM, "@acme", "", errNPMName},
 		{"npm refuses an empty scope", NormalizeNPM, "@/x", "", errNPMName},
 		{"npm refuses a space", NormalizeNPM, "a b", "", errNPMName},
-		{"Go keeps the case", NormalizeExact, "github.com/BurntSushi/toml", "github.com/BurntSushi/toml", nil},
+		{"npm refuses a leading dash", NormalizeNPM, "-x", "", errNPMName},
+		{"npm refuses node_modules", NormalizeNPM, "Node_Modules", "", errNPMName},
+		{"npm refuses favicon.ico", NormalizeNPM, "favicon.ico", "", errNPMName},
+		{"npm refuses a slash outside a scope", NormalizeNPM, "a/b", "", errNPMName},
+		{"npm refuses a character encodeURIComponent changes", NormalizeNPM, "a%20b", "", errNPMName},
+		{"npm refuses a non-ASCII letter", NormalizeNPM, "caf\u00e9", "", errNPMName},
+		{"npm refuses a scope that starts with a dot", NormalizeNPM, "@../x", "", errNPMName},
+		{"npm refuses a scoped name that starts with a dot", NormalizeNPM, "@acme/.x", "", errNPMName},
+		{"npm keeps the characters encodeURIComponent keeps", NormalizeNPM, "a-_.!~*'()Z9", "a-_.!~*'()Z9", nil},
+		{"Go keeps the case", NormalizeGo, "github.com/BurntSushi/toml", "github.com/BurntSushi/toml", nil},
+		{"Go keeps a tilde", NormalizeGo, "example.com/a~b/v2", "example.com/a~b/v2", nil},
+		{"Go refuses the encoded form", NormalizeGo, "github.com/!burnt!sushi/toml", "", errGoPath},
+		{"Go refuses a first element without a dot", NormalizeGo, "localhost/x", "", errGoPath},
+		{"Go refuses an upper-case domain", NormalizeGo, "GitHub.com/x", "", errGoPath},
+		{"Go refuses a leading dash", NormalizeGo, "-x.com/y", "", errGoPath},
+		{"Go refuses an empty element", NormalizeGo, "x.com//y", "", errGoPath},
+		{"Go refuses a trailing slash", NormalizeGo, "x.com/y/", "", errGoPath},
+		{"Go refuses a dot at the start of an element", NormalizeGo, "x.com/.y", "", errGoPath},
+		{"Go refuses a dot at the end of an element", NormalizeGo, "x.com/y.", "", errGoPath},
+		{"Go refuses a reserved Windows name", NormalizeGo, "x.com/nul.txt", "", errGoPath},
+		{"Go refuses a Windows short name", NormalizeGo, "x.com/abc~1", "", errGoPath},
+		{"Go keeps a tilde not followed by digits", NormalizeGo, "x.com/abc~", "x.com/abc~", nil},
+		{"Go refuses a non-ASCII letter", NormalizeGo, "x.com/caf\u00e9", "", errGoPath},
+		{"Go refuses an empty path", NormalizeGo, "", "", errGoPath},
 		{"Cargo lowercase and underscore", NormalizeCargo, "Serde_JSON", "serde-json", nil},
 		{"Cargo keeps a dash and digits", NormalizeCargo, "base64-url2", "base64-url2", nil},
 		{"Cargo keeps 64 characters", NormalizeCargo, strings.Repeat("a", 64), strings.Repeat("a", 64), nil},
@@ -266,4 +292,25 @@ func TestNormalizerThatChangesThePrefixEnd(t *testing.T) {
 	if _, err := normalizeName(upper, "ab*"); !errors.Is(err, errPrefixEnd) {
 		t.Errorf("normalizeName error = %v, want %v", err, errPrefixEnd)
 	}
+}
+
+// FuzzNameRules: every name a rule takes is ASCII without a space, and its normal form is a fixed point: the rule
+// takes it and leaves it as it is, so an entry and a request meet in one form.
+func FuzzNameRules(f *testing.F) {
+	for _, s := range []string{"github.com/BurntSushi/toml", "x.com/nul", "@acme/x", "node_modules", "Event_Stream",
+		"-x", "a~1", "caf\u00e9", ""} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		for i, norm := range []Normalizer{NormalizeGo, NormalizeNPM, NormalizePyPI} {
+			n, err := norm(s)
+			if err != nil {
+				continue
+			}
+			again, err := norm(n)
+			if err != nil || again != n || strings.ContainsFunc(n, func(r rune) bool { return r > 0x7e || r <= ' ' }) {
+				t.Fatalf("rule %d: %q gives %q, then %q, %v", i, s, n, again, err)
+			}
+		}
+	})
 }

@@ -423,3 +423,21 @@ func TestStatus(t *testing.T) {
 		t.Errorf("the 13th call in a minute: %v", err)
 	}
 }
+
+// TestEntryFromTheUserPort: a change through the user port is recorded with that port.
+func TestEntryFromTheUserPort(t *testing.T) {
+	x := newEntriesTest(t)
+	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "user", Port: auth.UserPort,
+		Scopes: []auth.Scope{auth.PackagesBlock}})
+	who, err := x.api.Authenticate(addrCtx("192.0.2.1"), bearer(UserAPIPort, tok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.api.CreateEntry(addrCtx("192.0.2.1"), who, DenyList, entryBody(EntryRequest{Type: "npm",
+		Package: "a", Reason: "r"})); err != nil {
+		t.Fatal(err)
+	}
+	if e := x.lastKind(t); e.Port != "user" {
+		t.Errorf("port %s", e.Port)
+	}
+}

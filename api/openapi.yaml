@@ -3055,7 +3055,7 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     Conflict:
-      description: "already-exists, wrong-state, set-in-file, settings-ignored, start-setting, not-exemptable, release-not-allowed, pinned, or job-running"
+      description: "already-exists, wrong-state, set-in-file, settings-ignored, start-setting, not-exemptable, release-not-allowed, pinned, job-running, or too-many-entries"
       content:
         application/problem+json:
           schema:
@@ -3179,6 +3179,7 @@ components:
         - "release-not-allowed"
         - "pinned"
         - "job-running"
+        - "too-many-entries"
         - "precondition-failed"
         - "request-too-large"
         - "unsupported-media-type"
@@ -3778,7 +3779,7 @@ components:
     DenyEntry:
       type: object
       additionalProperties: false
-      required: ["id", "package", "reason", "source", "etag"]
+      required: ["id", "package", "reason", "source", "in_force", "etag"]
       properties:
         id:
           $ref: "#/components/schemas/Id"
@@ -3787,6 +3788,7 @@ components:
         mirror:
           $ref: "#/components/schemas/MirrorName"
         package:
+          description: "The name in the form the policy compares, such as event-stream for Event_Stream on PyPI, for an entry of the config file as well."
           $ref: "#/components/schemas/PackageName"
         version:
           $ref: "#/components/schemas/VersionName"
@@ -3794,6 +3796,9 @@ components:
           $ref: "#/components/schemas/Reason"
         source:
           $ref: "#/components/schemas/EntrySource"
+        in_force:
+          type: boolean
+          description: "false for an entry of the database that decides nothing now: database.ignore_settings is true, the config holds no mirror of its name, or the mirror has another package type than the one the entry was added for. An entry of a removed mirror is in force again when a mirror of the same name and type comes back."
         created_by:
           description: "Absent for an entry from the config file."
           $ref: "#/components/schemas/ActorText"

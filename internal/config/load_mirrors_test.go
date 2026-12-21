@@ -101,6 +101,8 @@ func TestLoadMirrorPolicies(t *testing.T) {
 			"mirrors.m.packages.a.policy.dry_run is not allowed at this level."},
 		{"package name with space", npmMirror + "[mirrors.m.packages.\"a b\".policy]\ncooldown = \"7d\"",
 			"invalid package name in [mirrors.m.packages]."},
+		{"package outside ASCII", npmMirror + "[mirrors.m.packages.\"l\u0435ft-pad\".policy]\ncooldown = \"7d\"",
+			"the package name has a character outside ASCII."},
 		{"package unknown key", npmMirror + "[mirrors.m.packages.a]\ncooldown = \"7d\"", "m.toml:6:1: unknown key."},
 		{"package shorter than mirror", npmMirror + "[mirrors.m.policy]\ncooldown = \"7d\"\n" +
 			"[mirrors.m.packages.\"left-pad\".policy]\ncooldown = \"5d\"",

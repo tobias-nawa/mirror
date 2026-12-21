@@ -30,6 +30,7 @@ const (
 	ProblemReleaseNotAllowed      = "release-not-allowed"
 	ProblemPinned                 = "pinned"
 	ProblemJobRunning             = "job-running"
+	ProblemTooManyEntries         = "too-many-entries"
 	ProblemPreconditionFailed     = "precondition-failed"
 	ProblemRequestTooLarge        = "request-too-large"
 	ProblemUnsupportedMediaType   = "unsupported-media-type"
@@ -79,6 +80,7 @@ var problems = []struct {
 	{ProblemReleaseNotAllowed, problemInfo{http.StatusConflict, "Release not allowed"}},
 	{ProblemPinned, problemInfo{http.StatusConflict, "Pinned"}},
 	{ProblemJobRunning, problemInfo{http.StatusConflict, "Job running"}},
+	{ProblemTooManyEntries, problemInfo{http.StatusConflict, "Too many entries"}},
 	{ProblemPreconditionFailed, problemInfo{http.StatusPreconditionFailed, "Precondition failed"}},
 	{ProblemRequestTooLarge, problemInfo{http.StatusRequestEntityTooLarge, "Request too large"}},
 	{ProblemUnsupportedMediaType, problemInfo{http.StatusUnsupportedMediaType, "Unsupported media type"}},

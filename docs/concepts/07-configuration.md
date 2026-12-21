@@ -144,8 +144,14 @@ mirror.toml:33:17: oidc.client_secret must be a reference (file: or env:). Move 
 
 The last message does not repeat the value: a pasted password must not reach the terminal or the log.
 
-A package name with a character outside ASCII is accepted and reported as a warning, by `mirror config check`, at
-the start, and at a reload: a look-alike letter in a deny entry would block nothing.
+A package name with a character outside ASCII is an error, in `mirror config check`, at the start, and at a reload: a
+look-alike letter would match no real package, and no package type takes one. So is a name in a deny or an allow
+entry that the rules of the package type refuse (`docs/concepts/04-policy-model.md`, "Entries and exemptions"): an
+entry that names no package fails instead of blocking nothing.
+
+`mirror config check` opens no database. The deny and allow entries that the API stored are checked at the start and
+at a reload: a mirror whose package type differs from the type its entries were added for stops the start, and a
+reload refuses it with exit code 1 and the ids of the entries.
 
 Every port uses TLS without any setting, with a certificate from the CA of mirror
 ([decision 0019](../decisions/0019-tls-on-by-default.md)). Plain HTTP is never a fallback: a port with `tls = "off"`
@@ -191,6 +197,7 @@ SHA-256 fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 | mirror is not running | The command says so. Exit code 5. |
 | The caller may not open the socket | The command says so and names the group. Exit code 1. |
 | The running mirror was started with another file | The command names both paths, with symbolic links resolved, and nothing changes. Exit code 1. |
+| A mirror has another package type than deny or allow entries of the database that were added on it | Nothing changes. The finding names the ids of the entries to remove first. Exit code 1. |
 | The file is unchanged | `reloaded <path>: no change`, exit code 0. |
 | The reload stops serving something, and nobody confirmed it | Nothing changes. Without a terminal and without `--yes`, exit code 1, and the message names `--yes`. |
 

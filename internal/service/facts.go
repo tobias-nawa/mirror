@@ -119,7 +119,7 @@ func (r *request) decide(vf *versionFacts, ff *fileFacts) policy.Decision {
 	return policy.Decide(policy.Input{
 		Now:          r.now,
 		Confirmation: confirmation(),
-		Policy:       r.m.policy,
+		Policy:       r.pol,
 		Feed:         vf.feed,
 		Version: policy.Version{
 			Package: vf.v.Package, Version: vf.v.Version, Published: published, PublishedKnown: !published.IsZero(),

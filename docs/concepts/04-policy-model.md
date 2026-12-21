@@ -109,6 +109,12 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   and the install script block still apply to it.
 - A name prefix is written with a trailing `*`, in a deny entry and in a private namespace. There are no version
   ranges. How names are normalized and where a prefix may end is decided in the adapter research of each package type.
+- The policy refuses a name that the client of the package type never sends, with the rules its adapter applies to a
+  request: a Go module path of ASCII letters, digits, `-`, `.`, `_`, `~`, and `/` that starts with a domain name and
+  is written decoded, without the `!` of the proxy protocol; an npm name of the characters that `encodeURIComponent`
+  leaves as they are, with an optional `@scope/`; a PyPI name in the syntax of PEP 508, with a letter or a digit first
+  and last; the crate, Maven, and NuGet rules of their adapters. A name outside ASCII is refused on every type. A file
+  with such an entry stops the start and a reload; an entry of the admin API gets `invalid-request`.
 - A version is compared in the form its package type compares it. For PyPI that is the key of PEP 440: `1.0`,
   `1.0.0`, and `v1.0` are one version, and `1.0RC1` is `1.0rc1`. npm takes a SemVer 2.0.0 version without a leading
   `v` or `=` and ignores build metadata: `1.2.3+build` is `1.2.3`. Go modules take the canonical version with the
@@ -124,6 +130,17 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   written.
 - A version without a publish time is released only by an allow entry or an exemption. When that exemption expires,
   the version is blocked again.
+- An admin adds and removes deny and allow entries in the database through the admin API. They add to the entries
+  of the config file and are in force from the next request: every change counts up a number in the database in the
+  same transaction, and a node builds the policy of a mirror again only when that number moved. A list holds at most
+  10000 entries of the database on one package type and 10000 on one mirror; one more gets `too-many-entries`.
+- An entry on a mirror keeps the package type the mirror had when the entry was added. A start or a reload in which
+  that mirror has another type is refused and names the entries to remove first: a deny entry is never dropped
+  without a word, and an allow entry is never read by the rules of another type. The entries of a mirror that the
+  config no longer holds stay in the database and decide nothing; they are in force again when a mirror of the same
+  name and type comes back. An entry of the database that the policy cannot take, such as one another node wrote
+  with older rules, blocks every version of its mirror with `policy-unavailable`, the log names its id, and it can
+  still be removed through the API.
 - By default a request for an exemption is approved by another user than the one who made it. With
   `policy.approve_own_request` on, a security admin or an admin can approve an own request, and each such approval
   raises an alert (decision 0029, `docs/concepts/05-roles-and-auth.md`).

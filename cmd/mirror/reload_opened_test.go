@@ -4,9 +4,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // opener returns the reason and owner keys of key in a mirror table.
@@ -104,4 +109,43 @@ func mirrorOf(t *testing.T, line string) string {
 		t.Fatal(err)
 	}
 	return e.Mirror
+}
+
+// TestReloadRefusesAnotherMirrorType checks that a reload that gives a mirror another package type is refused while
+// entries of the database were added on it for the old type: the finding names the entry ids, the exit code is 1,
+// and the mirror keeps its type. Without the entries, the same file reloads.
+func TestReloadRefusesAnotherMirrorType(t *testing.T) {
+	second := func(typ string) string {
+		return "\n[mirrors.second]\ntype = \"" + typ + "\"\nupstream = \"https://registry.example/simple/\"\n"
+	}
+	// The upstream clients of the configuration; no test request reaches them.
+	r, path, write := reloadMirror(t, second("npm"), func(o *startOptions) { o.upstreams = nil })
+	var added store.PolicyEntry
+	err := r.n.st.WriteAgreed(context.Background(), func(a *store.Agreed) (err error) {
+		added, err = a.AddPolicyEntry(context.Background(), store.DenyEntries, store.PolicyEntry{Level: store.LevelMirror,
+			Scope: "second", Type: "npm", Package: "evil-pkg", Reason: "malware", CreatedBy: "local:test",
+			CreatedAt: time.Now()})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(second("pypi"))
+	for _, args := range [][]string{{"config", "reload", "--check"}, {"config", "reload"}} {
+		code, out, errOut := cli(append(args, "--config", path)...)
+		want := fmt.Sprintf("deny entry %d on mirror second (type npm, the mirror is pypi)", added.ID)
+		if code != exitFail || out != "" || !strings.Contains(errOut, want) {
+			t.Errorf("%v = %d, %q, %q; want 1 and %q", args, code, out, errOut, want)
+		}
+	}
+	if got := r.n.settings().Mirrors["second"].Type; got != "npm" {
+		t.Errorf("the mirror has the type %q after a refused reload", got)
+	}
+	err = r.n.st.WriteAgreed(context.Background(), func(a *store.Agreed) error {
+		return a.RemovePolicyEntry(context.Background(), store.DenyEntries, added.ID)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustReload(t, path, "--yes")
 }

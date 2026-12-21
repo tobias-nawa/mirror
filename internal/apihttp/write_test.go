@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +22,23 @@ func testCall(log *slog.Logger) Call {
 		}
 		return testProblems(CodeInternal, "d")
 	}}
+}
+
+// TestServeHeaders: an answer with an ETag gets the header, and a 204 answer has no body and no type.
+func TestServeHeaders(t *testing.T) {
+	run := func(a Answer) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		Serve(w, httptest.NewRequest("GET", "/", nil), testCall(slog.New(slog.DiscardHandler)),
+			func(context.Context) (Answer, error) { return a, nil })
+		return w
+	}
+	if w := run(Answer{Status: 200, Body: map[string]int{"a": 1}, ETag: `"abc"`}); w.Header().Get("ETag") != `"abc"` {
+		t.Errorf("etag: %v", w.Header())
+	}
+	w := run(Answer{Status: 204, Body: map[string]int{"a": 1}})
+	if got := fmt.Sprintf("%d %q %q", w.Code, w.Body, w.Header().Get("Content-Type")); got != `204 "" ""` {
+		t.Errorf("no content: %s", got)
+	}
 }
 
 func TestServe(t *testing.T) {

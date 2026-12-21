@@ -15,6 +15,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/fileperm"
+	"github.com/tobias-nawa/mirror/internal/service"
 )
 
 // configEnv names the config file when --config is not given (docs/concepts/07-configuration.md). mirror looks in no
@@ -181,6 +182,13 @@ func configCheck(args []string, stdout, stderr io.Writer) int {
 	}
 	if err := s.CheckFiles(!*skipSecrets); err != nil {
 		fmt.Fprintln(stderr, err)
+		return exitFail
+	}
+	// The policy of each mirror merges as at the start, so a name that the rules of its package type refuse is a
+	// finding here too. The entries of the database are checked at the start and at a reload: check opens no
+	// database.
+	if err := service.CheckPolicies(s); err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", path, err)
 		return exitFail
 	}
 	for _, w := range s.Warnings(time.Now()) {

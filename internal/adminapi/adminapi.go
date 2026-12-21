@@ -29,6 +29,11 @@ type Core interface {
 	VerifyAudit(ctx context.Context, who admin.Caller, body func(*admin.AuditVerifyRequest) error) (
 		admin.AuditVerification, error)
 	AuditVerification(ctx context.Context, who admin.Caller, id string) (admin.AuditVerification, error)
+	ListEntries(ctx context.Context, who admin.Caller, list admin.EntryList, q admin.Query) (admin.EntryPage, error)
+	GetEntry(ctx context.Context, who admin.Caller, list admin.EntryList, id string) (admin.EntryView, error)
+	CreateEntry(ctx context.Context, who admin.Caller, list admin.EntryList,
+		body func(*admin.EntryRequest) error) (admin.EntryView, error)
+	DeleteEntry(ctx context.Context, who admin.Caller, list admin.EntryList, id string, ifMatch []string) error
 }
 
 // Options configure the routes.
@@ -49,7 +54,7 @@ func Routes(core Core, opts Options) []apihttp.Route {
 	if a.log == nil {
 		a.log = slog.Default()
 	}
-	return []apihttp.Route{
+	routes := []apihttp.Route{
 		a.route(http.MethodGet, "/api/v1/status", "getStatus", nil, a.status),
 		a.route(http.MethodGet, "/api/v1/users", "listUsers", admin.UserListParams, a.listUsers),
 		a.route(http.MethodGet, "/api/v1/users/{id}", "getUser", nil, a.getUser),
@@ -61,6 +66,8 @@ func Routes(core Core, opts Options) []apihttp.Route {
 		a.route(http.MethodGet, "/api/v1/audit/verifications/{id}", "getAuditVerification", nil,
 			a.getAuditVerification),
 	}
+	routes = append(routes, a.entryRoutes(admin.DenyList, "/api/v1/deny-entries", "Deny")...)
+	return append(routes, a.entryRoutes(admin.AllowList, "/api/v1/allow-entries", "Allow")...)
 }
 
 // call is one request after the checks of its route.

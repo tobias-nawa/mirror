@@ -67,6 +67,8 @@ type API struct {
 	now      func() time.Time
 	logger   *slog.Logger
 	started  time.Time
+	// settings is the config in force; a reload replaces it.
+	settings atomic.Pointer[config.Settings]
 
 	rate       *rateLimiter
 	statusRate *rateLimiter
@@ -75,6 +77,8 @@ type API struct {
 	jobs       *jobs
 	// verifyLimit is the time limit of a chain check; tests make it short.
 	verifyLimit time.Duration
+	// maxEntries is the most entries of one list on one scope (store.MaxEntriesPerScope); tests make it small.
+	maxEntries int
 	// hasUsers is set once a user exists. A user is never removed while it is the last admin, so it stays set.
 	hasUsers atomic.Bool
 }
@@ -94,6 +98,7 @@ func NewAPI(opts APIOptions) (*API, error) {
 	a := &API{st: opts.Store, accounts: opts.Accounts, log: opts.Audit,
 		ready: opts.Ready, node: opts.NodeID, version: opts.Version, caCert: opts.CACertificate, now: opts.Now,
 		logger: opts.Logger}
+	a.settings.Store(opts.Settings)
 	if a.now == nil {
 		a.now = time.Now
 	}
@@ -110,6 +115,7 @@ func NewAPI(opts APIOptions) (*API, error) {
 	a.lock = newLockout()
 	a.jobs = newJobs(a.now, a.logger)
 	a.verifyLimit = verifyLimit
+	a.maxEntries = store.MaxEntriesPerScope
 	return a, nil
 }
 
@@ -136,14 +142,32 @@ func (a *API) setupMode(ctx context.Context) error {
 	return nil
 }
 
+// change runs fn as one change of agreed state with its audit log entry. A problem of fn reaches the caller; any
+// other failure is logged with a fixed text and nothing changed.
+func (a *API) change(ctx context.Context, fn func(*store.Agreed) error) error {
+	err := a.st.WriteAgreed(ctx, fn)
+	var p *Problem
+	switch {
+	case err == nil, errors.As(err, &p), errors.Is(err, context.DeadlineExceeded):
+		return err
+	}
+	a.logger.Error("an API change failed", "cause", "database write")
+	return NewProblem(ProblemInternal, "mirror cannot store the change now, and nothing changed; the log of the "+
+		"node has the details")
+}
+
 // PrepareReload checks the API settings of s and returns the function that puts them in force: api.rate_limit
-// counts from the next request, and a bucket that holds more than the new burst is cut to it.
+// counts from the next request, and a bucket that holds more than the new burst is cut to it. The deny and allow
+// entries of the API read the mirrors and database.ignore_settings of s from the next call.
 func (a *API) PrepareReload(s *config.Settings) (commit func(), err error) {
 	rate := s.API.RateLimit
 	if err := checkRate(rate); err != nil {
 		return nil, err
 	}
-	return func() { a.rate.setRate(float64(rate), burstFactor*rate) }, nil
+	return func() {
+		a.rate.setRate(float64(rate), burstFactor*rate)
+		a.settings.Store(s)
+	}, nil
 }
 
 // checkRate applies the range of api.rate_limit in the config reference.

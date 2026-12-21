@@ -37,6 +37,8 @@ const (
 	// DefaultDownloadGrace is how long a download runs on after its last waiting request went away: a client that
 	// retries a broken transfer finds it still running.
 	DefaultDownloadGrace = 30 * time.Second
+	// entryReadTimeout bounds the read of the entries of the database at the start and at a reload.
+	entryReadTimeout = 30 * time.Second
 )
 
 // Starting values of the request limits. No source sets them.
@@ -131,7 +133,7 @@ func New(opts Options) (*Core, error) {
 	if c.logger == nil {
 		c.logger = slog.Default()
 	}
-	st, err := newCoreState(opts.Settings, opts.Upstreams)
+	st, err := c.newState(opts.Settings, opts.Upstreams)
 	if err != nil {
 		return nil, err
 	}
@@ -170,6 +172,9 @@ type request struct {
 	req    ecosystem.Request
 	caller caller
 	now    time.Time
+	// pol is the policy of the mirror with the entries of the database as this request read them; nil blocks
+	// with policy-unavailable.
+	pol *policy.Policy
 }
 
 // Serve answers one package request. It has the signature of repoapi.Core, and cmd/mirror passes the Core to
@@ -194,8 +199,14 @@ func (c *Core) Serve(ctx context.Context, req ecosystem.Pull) ecosystem.Answer {
 	parsed.AnonymousPull = m.anonymous
 	parsed.Private = m.credentials || m.inPrivateNamespace(parsed.Package)
 	r := &request{c: c, m: m, a: req.Adapter, req: parsed, caller: who, now: c.now().UTC()}
+	if r.pol, err = c.policyOf(ctx, m); err != nil {
+		c.logger.Error("the deny and allow entries of the database cannot be read", "mirror", m.name,
+			"error", logErr(err))
+		return refuse(parsed, codePolicyUnavailable, "mirror cannot read the policy of this mirror now; retry "+
+			"later, or tell the operator")
+	}
 	if parsed.Package != "" {
-		d, done := policy.DecideName(policy.NameInput{Now: r.now, Confirmation: confirmation(), Policy: m.policy,
+		d, done := policy.DecideName(policy.NameInput{Now: r.now, Confirmation: confirmation(), Policy: r.pol,
 			Package: parsed.Package})
 		if done {
 			return r.blocked(ctx, subject{pkg: parsed.Package}, d)
@@ -231,9 +242,24 @@ func newCoreState(s *config.Settings, doers map[string]Doer) (*coreState, error)
 // request that is being answered finishes with the mirror it started with (docs/concepts/07-configuration.md,
 // Reload).
 func (c *Core) PrepareReload(s *config.Settings, doers map[string]Doer) (commit func(), err error) {
-	st, err := newCoreState(s, doers)
+	st, err := c.newState(s, doers)
 	if err != nil {
 		return nil, err
 	}
 	return func() { c.state.Store(st) }, nil
+}
+
+// newState builds the mirrors of s and refuses settings in which a mirror has another package type than the entries
+// of the database that were added on it, with their ids (see CheckEntryTypes), at the start and at a reload.
+func (c *Core) newState(s *config.Settings, doers map[string]Doer) (*coreState, error) {
+	st, err := newCoreState(s, doers)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), entryReadTimeout)
+	defer cancel()
+	if err := CheckEntryTypes(ctx, c.st, s); err != nil {
+		return nil, err
+	}
+	return st, nil
 }

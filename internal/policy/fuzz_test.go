@@ -28,7 +28,7 @@ func (c fuzzCase) bits(n, width uint) uint64 { return c.flags >> n & (1<<width -
 
 // normalizer picks one of the normalizers, or none, which Merge refuses.
 func (c fuzzCase) normalizer() Normalizer {
-	return []Normalizer{nil, NormalizeExact, NormalizeNPM, NormalizePyPI}[c.bits(24, 2)]
+	return []Normalizer{nil, NormalizeGo, NormalizeNPM, NormalizePyPI}[c.bits(24, 2)]
 }
 
 // versionKey is the version key of the package type of the normalizer: Go, npm, or PyPI. Without a normalizer

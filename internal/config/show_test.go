@@ -107,7 +107,6 @@ func TestSettingsNeverPrintASecret(t *testing.T) {
 }
 
 func TestWarnings(t *testing.T) {
-	cyrillic := "l\u0435ft-pad"
 	s := mustLoad(t, `
 [repository]
 addresses = ["0.0.0.0"]
@@ -124,7 +123,7 @@ dry_run = true
 dry_run_until = "2026-12-01T00:00:00Z"
 reason = "measure"
 [types.npm]
-private_namespaces = ["`+cyrillic+`"]
+private_namespaces = ["@example-corp/*"]
 `+npmMirror+`pull_without_token = true
 pull_without_token_reason = "lab"
 pull_without_token_owner = "bob"
@@ -138,8 +137,8 @@ upstream_plain_http = true
 upstream_plain_http_reason = "no TLS"
 upstream_plain_http_owner = "bob"
 [[mirrors.p.policy.deny]]
-package = "`+cyrillic+`"
-reason = "look-alike"
+package = "left-pad"
+reason = "an entry in ASCII has no warning"
 [[exemptions]]
 mirror = "m"
 package = "a"
@@ -154,10 +153,8 @@ expires = "2026-12-07T00:00:00Z"
 		`m.toml:5:7: warning: repository.tls is "off": tokens, passwords`,
 		`m.toml:7:7: warning: user.tls is "off"`,
 		"m.toml:15:17: warning: the dry run of policy ended at 2026-12-01T00:00:00Z",
-		"m.toml:18:22: warning: the package name has a character outside ASCII.",
 		"m.toml:22:22: warning: the mirror m serves pulls without a token on an address that is not loopback.",
 		"m.toml:31:23: warning: the mirror p reaches its upstream over plain HTTP.",
-		"m.toml:34:1: warning: the package name has a character outside ASCII.",
 		"m.toml:37:1: warning: the exemption expired at 2026-12-07T00:00:00Z and has no effect.",
 	} {
 		if !strings.Contains(got, want) {

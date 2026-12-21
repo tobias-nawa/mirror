@@ -92,6 +92,11 @@ code.
 
 409. A chain check already runs on this node; `existing` is its path. Read its result, then start another.
 
+## too-many-entries
+
+409. The deny list or the allow list holds 10000 entries of the database on this package type or this mirror.
+Remove entries that are no longer needed, or write a name prefix that covers several packages.
+
 ## precondition-failed
 
 412. `If-Match` does not match the current `ETag`: the object changed since it was read. Read it again and decide

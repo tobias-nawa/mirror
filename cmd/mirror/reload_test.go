@@ -306,9 +306,9 @@ func TestReloadCallerUnknown(t *testing.T) {
 
 func TestReloadPrintsWarnings(t *testing.T) {
 	_, path, write := reloadMirror(t, "")
-	write("\n[types.npm.policy]\n[[types.npm.policy.deny]]\npackage = \"l\u0435ft-pad\"\nreason = \"x\"\n")
+	write(expiredExemption)
 	code, out, errOut := cli("config", "reload", "--config", path)
-	if code != exitOK || !strings.Contains(errOut, "outside ASCII") || !strings.Contains(out, "keys changed") {
+	if code != exitOK || !strings.Contains(errOut, "the exemption expired") || !strings.Contains(out, "keys changed") {
 		t.Errorf("reload = %d, %q, %q", code, out, errOut)
 	}
 	var b bytes.Buffer
@@ -317,3 +317,7 @@ func TestReloadPrintsWarnings(t *testing.T) {
 		t.Errorf("a control character reached the terminal: %q", b.String())
 	}
 }
+
+// expiredExemption is an exemption of the mirror npmjs that expired: the file loads, and it gets a warning.
+const expiredExemption = "\n[[exemptions]]\nmirror = \"npmjs\"\npackage = \"left-pad\"\nversion = \"1.3.0\"\nowner = \"alice\"\n" +
+	"reason = \"x\"\nexpires = \"2020-01-01T00:00:00Z\"\n"

@@ -83,9 +83,10 @@ func TestReloadHelpers(t *testing.T) {
 		t.Error("resolvedPath changed a path it cannot resolve")
 	}
 	var b strings.Builder
-	b.WriteString("version = 1\n[types.npm.policy]\n")
+	b.WriteString("version = 1\n[mirrors.m]\ntype = \"npm\"\nupstream = \"https://registry.example/\"\n")
 	for i := range maxWarnings + 5 {
-		fmt.Fprintf(&b, "[[types.npm.policy.deny]]\npackage = \"p\u00e9%d\"\nreason = \"x\"\n", i)
+		fmt.Fprintf(&b, "[[exemptions]]\nmirror = \"m\"\npackage = \"p%d\"\nversion = \"1.0.0\"\nowner = \"o\"\n"+
+			"reason = \"x\"\nexpires = \"2020-01-01T00:00:00Z\"\n", i)
 	}
 	s, err := config.Load("mirror.toml", []byte(b.String()))
 	if err != nil {

@@ -107,7 +107,7 @@ func (r tbl) namespaces(v []string) []string {
 			r.fail("private_namespaces", "names an entry twice. Remove one.")
 			return nil
 		}
-		r.l.warnName(r.t.Errorf("private_namespaces", "").Pos, ns)
+		r.l.asciiName(r.t.Errorf("private_namespaces", "").Pos, ns)
 	}
 	return v
 }
@@ -234,7 +234,7 @@ func (l *loader) loadPackages(r tbl, m *Mirror, mirrorLevel level) {
 		if !ok {
 			continue
 		}
-		l.warnName(p.t.Pos(), name)
+		l.asciiName(p.t.Pos(), name)
 		p.keys("policy")
 		m.Packages[name] = &Policy{}
 		l.loadPolicyTable(p, "policy", lv, m.Packages[name])

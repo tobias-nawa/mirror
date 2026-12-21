@@ -38,8 +38,7 @@ func (l *loader) startWarnings() {
 	}
 }
 
-// Warnings returns what `mirror config check` and the start report without stopping: a package name with a
-// character outside ASCII, a port in plain HTTP, an upstream over plain HTTP, pulls without a token on the network,
+// Warnings returns what `mirror config check` and the start report without stopping: a port in plain HTTP, an upstream over plain HTTP, pulls without a token on the network,
 // and, at the time now, an exemption or a release that expired and a dry run whose end has passed. They are sorted
 // by line.
 func (s *Settings) Warnings(now time.Time) ErrorList {

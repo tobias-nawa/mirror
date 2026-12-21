@@ -76,6 +76,18 @@ const (
 	MaxDetails = 16 << 10
 )
 
+// CheckField refuses s as Append refuses it in the field name of an event: "package", "version", or "reason". An
+// operation checks its input with it before it changes anything, so a change never fails on its own audit log
+// entry. The error names the field and quotes nothing of s.
+func CheckField(name, s string) error {
+	limits := map[string]int{"package": maxName, "version": maxVersion, "reason": maxReason}
+	limit, ok := limits[name]
+	if !ok {
+		return fmt.Errorf("an event has no field %q to check", name)
+	}
+	return checkText("the "+name, s, limit)
+}
+
 // checkText refuses text by the rules of safetext.Check, and names what in the error.
 func checkText(what, s string, limit int) error {
 	err := safetext.Check(s, limit)

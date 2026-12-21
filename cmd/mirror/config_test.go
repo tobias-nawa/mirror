@@ -70,6 +70,8 @@ func TestConfigCommands(t *testing.T) {
 		"issuer = \"https://login.example.com/\"\nclient_id = \"mirror\"\n"+
 		"client_secret = \"env:MIRROR_TEST_UNSET_SECRET\"\n[oidc.role_map]\na = \"admin\"\n")
 	warn := writeFile(t, "warn.toml", "version = 1\n[repository]\ntls = \"off\"\n")
+	goName := writeFile(t, "go.toml", "version = 1\n[mirrors.go]\ntype = \"go\"\nupstream = \"https://proxy.golang.org/\"\n"+
+		"[[mirrors.go.policy.deny]]\npackage = \"github.com/!burnt!sushi/toml\"\nreason = \"encoded form\"\n")
 	large := writeFile(t, "large.toml", strings.Repeat("#", config.MaxFileSize+10))
 	runCases(t, []cmdCase{
 		{"config alone", []string{"config"}, exitUsage, "", "Usage: mirror config <command>"},
@@ -89,6 +91,8 @@ func TestConfigCommands(t *testing.T) {
 		{"check secret", []string{"config", "check", "--config", oidc}, exitFail, "",
 			"oidc.client_secret: the environment variable MIRROR_TEST_UNSET_SECRET is not set or is empty."},
 		{"check skip secrets", []string{"config", "check", "--config", oidc, "--skip-secrets"}, exitOK, "ok: ", ""},
+		{"check name rule of the type", []string{"config", "check", "--config", goName}, exitFail, "",
+			goName + ": mirror go: the policy does not merge"},
 		{"check warning", []string{"config", "check", "--config", warn}, exitOK, "ok: ",
 			warn + `:3:7: warning: repository.tls is "off"`},
 		{"show defaults", []string{"config", "show"}, exitOK, "policy.cooldown", "no config file, using the built-in"},

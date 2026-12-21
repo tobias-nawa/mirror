@@ -5,6 +5,8 @@ package internal_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -23,8 +25,11 @@ import (
 
 // writeBodies are the request bodies that the contract tests send to a built operation. A built operation whose
 // schema has a requestBody needs an entry here, so that every test reaches it with a body it accepts.
+// {n} becomes a number that differs on every call, so a create never meets the entry of an earlier call.
 var writeBodies = map[string]string{
 	"verifyAuditChain": `{"since":"2000-01-01T00:00:00Z","heads":[]}`,
+	"createDenyEntry":  `{"type":"npm","package":"deny-{n}","version":"1.0.0","reason":"contract test"}`,
+	"createAllowEntry": `{"type":"npm","package":"allow-{n}","version":"1.0.0","reason":"contract test"}`,
 }
 
 // successStatus returns the lowest 2xx status of op in the schema.
@@ -52,18 +57,55 @@ func sendBody(h http.Handler, method, target, token, body string, headers ...str
 	return w
 }
 
-// call sends the operation of r with its sample body. When it started a job, call waits until the job ended, so the
-// next call of the test does not find it running.
+// call sends the operation of r with its sample body. A DELETE or PATCH gets the If-Match of a GET of its object,
+// unless headers name one. When it started a job, call waits until the job ended, so the next call of the test does
+// not find it running.
 func (e *apiEnv) call(t *testing.T, h http.Handler, r builtRoute, token string, headers ...string) *httptest.ResponseRecorder {
 	t.Helper()
-	return e.callAt(t, h, r, e.target(t, r.pattern), token, headers...)
+	target := e.target(t, r.pattern)
+	if (r.method == http.MethodDelete || r.method == http.MethodPatch) && !slices.Contains(headers, "If-Match") {
+		headers = append(headers, "If-Match", send(h, http.MethodGet, target, e.readToken(t)).Header().Get("ETag"))
+	}
+	return e.callAt(t, h, r, target, token, headers...)
+}
+
+// readToken returns a token that reads every object, made once per environment.
+func (e *apiEnv) readToken(t *testing.T) string {
+	t.Helper()
+	if e.reader == "" {
+		e.reader = e.token(t, "reader", machineScopes()...)
+	}
+	return e.reader
+}
+
+// entryID adds an entry to the list at base, such as /api/v1/deny-entries, and returns its id, for the path of
+// an operation on one entry.
+func (e *apiEnv) entryID(t *testing.T, base string) string {
+	t.Helper()
+	op := "createDenyEntry"
+	if strings.Contains(base, "allow") {
+		op = "createAllowEntry"
+	}
+	w := sendBody(e.admin, http.MethodPost, base, e.readToken(t), e.sample(op), "Content-Type", "application/json")
+	loc := w.Header().Get("Location")
+	if w.Code != http.StatusCreated || !strings.HasPrefix(loc, base+"/") {
+		t.Fatalf("add an entry to %s: %d %s", base, w.Code, w.Body)
+	}
+	return strings.TrimPrefix(loc, base+"/")
+}
+
+// sample returns the sample body of op with a new number for {n}.
+func (e *apiEnv) sample(op string) string {
+	e.samples++
+	return strings.ReplaceAll(writeBodies[op], "{n}", strconv.Itoa(e.samples))
 }
 
 // callAt is call with the path target.
 func (e *apiEnv) callAt(t *testing.T, h http.Handler, r builtRoute, target, token string,
 	headers ...string) *httptest.ResponseRecorder {
 	t.Helper()
-	body, ok := writeBodies[r.op]
+	_, ok := writeBodies[r.op]
+	body := e.sample(r.op)
 	if ok {
 		headers = append(headers, "Content-Type", "application/json")
 	}
@@ -294,5 +336,24 @@ func TestStaleIfMatch(t *testing.T) {
 	}
 	if tested != want {
 		t.Errorf("%d built operations need If-Match, %d were tested", want, tested)
+	}
+}
+
+// TestETagIsTheHashOfTheAnswer: the ETag of an entry is the first 32 hex digits of the sha256 of the answer of its
+// GET without the member etag (docs/concepts/08-api.md, "Changes"), and the answer carries it as etag too.
+func TestETagIsTheHashOfTheAnswer(t *testing.T) {
+	e := newAPIEnv(t, true)
+	for _, base := range []string{"/api/v1/deny-entries", "/api/v1/allow-entries"} {
+		w := send(e.admin, http.MethodGet, base+"/"+e.entryID(t, base), e.readToken(t))
+		body := strings.TrimSpace(w.Body.String())
+		i := strings.LastIndex(body, `,"etag":`)
+		if w.Code != http.StatusOK || i < 0 {
+			t.Fatalf("%s: %d %s", base, w.Code, body)
+		}
+		sum := sha256.Sum256([]byte(body[:i] + "}"))
+		want := `"` + hex.EncodeToString(sum[:16]) + `"`
+		if w.Header().Get("ETag") != want || body[i:] != `,"etag":`+strconv.Quote(want)+"}" {
+			t.Errorf("%s: ETag %s, want %s: %s", base, w.Header().Get("ETag"), want, body)
+		}
 	}
 }
