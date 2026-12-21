@@ -249,3 +249,32 @@ func TestIsHeaderLine(t *testing.T) {
 		}
 	}
 }
+
+// TestParseSkipsOnlyTheRefusedValue: text after a refused value on its line opens nothing, and a dotted key with
+// more names than a header may have is still one finding.
+func TestParseSkipsOnlyTheRefusedValue(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{"string start after a float", "a = 1.5 \"\"\"\nb c\n", []string{"1:5", "2:3"}},
+		{"bracket after a float", "a = 1.5 [\nb c\n", []string{"1:5", "2:3"}},
+		{"brace after a word", "a = x {\nb c\n", []string{"1:5", "2:3"}},
+		{"bracket after a refused string", "a = \"\\b\" [\nb c\n", []string{"1:6", "2:3"}},
+		{"long dotted key", "a.b.c.d.e.f.g.h.i.j = [\n\"x\",\n]\nc d", []string{"1:1", "4:3"}},
+		{"long dotted key with a broken name", "a.b.c.d.e.f.g.h.i. = 1\nc d", []string{"1:20", "2:3"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse("f.toml", []byte(c.in))
+			var got []string
+			for _, e := range errorList(t, err) {
+				got = append(got, strconv.Itoa(e.Line)+":"+strconv.Itoa(e.Column))
+			}
+			if strings.Join(got, " ") != strings.Join(c.want, " ") {
+				t.Errorf("findings at %v, want %v\n%v", got, c.want, err)
+			}
+		})
+	}
+}

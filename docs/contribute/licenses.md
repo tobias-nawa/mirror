@@ -66,5 +66,5 @@ Copied into the repository and read by the tests only. They are not part of the 
 | `internal/config/testdata/toml-test/` | [`toml-lang/toml-test`](https://github.com/toml-lang/toml-test), commit `96fd088448ec0f4d9f061c730ed7854399c46faf`: the list `tests/files-toml-1.0.0`, every `.toml` file it names, and the `.json` file of each valid case inside the subset of [decision 0020](../decisions/0020-config-file-format.md) | MIT, copyright 2018 TOML authors | the config parser refuses every invalid case, reads every valid case inside the subset to the expected values, and refuses every other valid case with the form it does not support |
 
 To move to a newer commit, copy the same files from it, remove the `.json` file of each valid case that the parser
-refuses, check each refusal by hand, and update the commit here and the case counts in
-`internal/config/tomltest_test.go`.
+refuses, check each refusal by hand, and update the commit here, the case counts in
+`internal/config/tomltest_test.go`, and the list in `internal/config/tomltest_cases_test.go`.

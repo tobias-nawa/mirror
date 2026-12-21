@@ -92,7 +92,7 @@ func TestConfigCommands(t *testing.T) {
 			"oidc.client_secret: the environment variable MIRROR_TEST_UNSET_SECRET is not set or is empty."},
 		{"check skip secrets", []string{"config", "check", "--config", oidc, "--skip-secrets"}, exitOK, "ok: ", ""},
 		{"check name rule of the type", []string{"config", "check", "--config", goName}, exitFail, "",
-			goName + ":3:8: mirror go: the policy does not merge"},
+			goName + ":5:1: mirror go: the policy does not merge"},
 		{"check warning", []string{"config", "check", "--config", warn}, exitOK, "ok: ",
 			warn + `:3:7: warning: repository.tls is "off"`},
 		{"show defaults", []string{"config", "show"}, exitOK, "policy.cooldown", "no config file, using the built-in"},
@@ -214,15 +214,15 @@ func TestConfigCheckReportsEveryFinding(t *testing.T) {
 		{"syntax.toml", "version = 1\na = \"\"\"x\ny = 1\n\"\"\"\n[log]\nlevel = 1.5\nformat = {}\n",
 			[]string{":2:5: strings over several lines", ":6:9: floats are not supported", ":7:10: inline tables"}},
 		{"keys.toml", "version = 1\n[policy]\ncooldwon = \"7d\"\n[log]\nlevel = \"loud\"\n[metrics]\nport = 0\n",
-			// In the order of the checks: the start settings, then the agreed settings.
-			[]string{":5:9: log.level must be", ":7:8: metrics.port must be from 1 to 65535", ":3:1: unknown key"}},
+			[]string{":3:1: unknown key", ":5:9: log.level must be", ":7:8: metrics.port must be from 1 to 65535"}},
 		{"steps.toml", "version = 1\n[user]\nweb_ui = false\n[admin]\nweb_ui = false\n[oidc]\n" +
 			"issuer = \"https://login.example.com/\"\nclient_id = \"mirror\"\n" +
 			"client_secret = \"env:MIRROR_TEST_UNSET_SECRET\"\n[oidc.role_map]\na = \"admin\"\n" +
 			"[mirrors.a]\ntype = \"go\"\nupstream = \"https://proxy.golang.org/\"\n" + strings.ReplaceAll(deny, "%s", "a") +
+			strings.ReplaceAll(strings.ReplaceAll(deny, "%s", "a"), "!burnt", "!other") +
 			"[mirrors.b]\ntype = \"go\"\nupstream = \"https://proxy.golang.org/\"\n" + strings.ReplaceAll(deny, "%s", "b"),
-			[]string{":9:17: oidc.client_secret: the environment variable", ":13:8: mirror a: the policy does not merge",
-				":19:8: mirror b: the policy does not merge"}},
+			[]string{":9:17: oidc.client_secret: the environment variable", ":15:1: mirror a: the policy does not merge",
+				":18:1: mirror a: name \"github.com/!other!sushi/toml\"", ":24:1: mirror b: the policy does not merge"}},
 	}
 	for _, f := range files {
 		t.Run(f.name, func(t *testing.T) {
@@ -268,5 +268,23 @@ func TestStartWithoutAFileUsesTheDefaultFile(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the start without a file differs from the default file:\n%v\n%v", got, want)
+	}
+}
+
+func TestQuotedValue(t *testing.T) {
+	for _, c := range []struct {
+		line, want string
+		version    bool
+	}{
+		{`mirror a: name "x/y": bad`, "x/y", false},
+		{`mirror a: version "1.*": bad`, "1.*", true},
+		{`version "1" of name "x"`, "1", true},
+		{`name "a\"b" and version "2"`, `a"b`, false},
+		{`mirror a: no merge`, "", false},
+		{`name "not closed`, "", false},
+	} {
+		if got, version := quotedValue(c.line); got != c.want || version != c.version {
+			t.Errorf("quotedValue(%q) = %q, %v, want %q, %v", c.line, got, version, c.want, c.version)
+		}
 	}
 }

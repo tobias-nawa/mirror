@@ -59,7 +59,7 @@ func (p *parser) fail(err *Error) {
 		return
 	}
 	if len(p.errs) == maxErrors {
-		p.errs = append(p.errs, p.errAt(err.Pos, "stopped after %d errors. Fix these and check the file again.", maxErrors))
+		p.errs = append(p.errs, p.errAt(err.Pos, msgStopped+"%d errors. Fix these and check the file again.", maxErrors))
 		p.stopped = true
 		return
 	}
@@ -146,10 +146,19 @@ func (p *parser) skipLine() {
 }
 
 // skipValue follows a finding inside a value: it moves past the end of the value, also over the lines of a list, an
-// inline table, or a string over several lines, so their content does not show up as findings of its own. Inside
-// brackets, a line that has the form of a header ends the skip: a list that is not closed does not hide the tables
-// after it. It reports whether it stopped at the start of such a line.
+// inline table, or a string over several lines, so their content does not show up as findings of its own. Only a
+// bracket or a string over several lines at the start of the value spans lines; any other value ends at the line
+// break, so text after a refused number cannot hide the lines below it. Inside brackets, a line that has the form
+// of a header ends the skip: a list that is not closed does not hide the tables after it. It reports whether it
+// stopped at the start of such a line.
 func (p *parser) skipValue() bool {
+	switch {
+	case p.hasPrefix(`"""`) || p.hasPrefix("'''"):
+		p.skipMultiline(p.data[p.off])
+		return false
+	case !p.peekIs('[') && !p.peekIs('{'):
+		return false
+	}
 	depth := 0
 	for !p.eof() {
 		switch c := p.data[p.off]; {
@@ -163,15 +172,12 @@ func (p *parser) skipValue() bool {
 		case c == ']' || c == '}':
 			depth--
 			p.off++
-			if depth <= 0 {
+			if depth == 0 {
 				return false
 			}
 		case c == '#':
 			p.skipTo('\n')
 		case c == '\n':
-			if depth <= 0 {
-				return false
-			}
 			p.newline()
 			if isHeaderLine(p.data[p.off:]) {
 				return true

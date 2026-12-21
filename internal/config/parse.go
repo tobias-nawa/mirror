@@ -93,10 +93,11 @@ func (p *parser) keyValue() *Error {
 	return p.endOfLine()
 }
 
-// dottedKey refuses a dotted key left of "=" and says how to write it. The message names no key: a key from the
-// file could be a pasted secret.
+// dottedKey refuses a dotted key left of "=" and says how to write it. It reads every name, which the length of a
+// line bounds, and marks the value, so the rest of the statement gives no finding of its own. The message names no
+// key: a key from the file could be a pasted secret.
 func (p *parser) dottedKey(pos Pos) *Error {
-	for names := 1; p.peekIs('.') && names <= p.lim.depth; names++ {
+	for p.peekIs('.') {
 		p.off++
 		p.skipSpace()
 		if _, _, err := p.simpleKey("a key after the dot"); err != nil {

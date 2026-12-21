@@ -297,12 +297,14 @@ func TestTypeCacheMatchesTheStorageConcept(t *testing.T) {
 
 // TestDefaultsAreTheStartWithoutAFile compares the built-in defaults with the row "no config file" of
 // docs/concepts/07-configuration.md: the three ports on loopback, on their port numbers, with TLS from the CA of
-// mirror, the metrics port off, and no mirror.
+// mirror, the metrics port off, the cluster port closed, and no mirror.
 func TestDefaultsAreTheStartWithoutAFile(t *testing.T) {
 	m := regexp.MustCompile(`\| no config file \| The three ports listen on loopback, on (\d+) \(repository\), (\d+) ` +
-		`\(user\), and (\d+) \(admin\)`).FindStringSubmatch(readDoc(t, "docs/concepts/07-configuration.md"))
+		`\(user\), and (\d+) \(admin\) \(\[decision \d+\]\([^)]*\)\), with TLS from the CA of mirror ` +
+		`\(\[decision \d+\]\([^)]*\)\)\. The metrics port is ` +
+		`off, and the cluster port is closed\. \|`).FindStringSubmatch(readDoc(t, "docs/concepts/07-configuration.md"))
 	if m == nil {
-		t.Fatal("07-configuration.md has no row \"no config file\" in the expected form")
+		t.Fatal("07-configuration.md has no row \"no config file\" in the form this test checks")
 	}
 	s := Defaults()
 	for i, ln := range []Listener{s.Repository.Listener, s.User.Listener, s.Admin.Listener} {
@@ -318,7 +320,16 @@ func TestDefaultsAreTheStartWithoutAFile(t *testing.T) {
 	if !s.User.WebUI || !s.User.API || !s.Admin.WebUI || !s.Admin.API {
 		t.Errorf("a web UI or an API is off without a file: %+v %+v", s.User, s.Admin)
 	}
-	if s.Metrics.Enabled || len(s.Mirrors) != 0 || len(s.Exemptions)+len(s.MalwareReleases)+len(s.Pins) != 0 {
-		t.Errorf("without a file the metrics port is off and nothing is served: %+v", s)
+	if s.Metrics.Enabled {
+		t.Errorf("the metrics port is on without a file")
+	}
+	// This version has no cluster port: no setting can open one.
+	for _, l := range s.Lines() {
+		if strings.HasPrefix(l.Key, "cluster") {
+			t.Errorf("setting %s: the cluster port must be closed without a file", l.Key)
+		}
+	}
+	if len(s.Mirrors) != 0 || len(s.Exemptions)+len(s.MalwareReleases)+len(s.Pins) != 0 {
+		t.Errorf("without a file nothing is served: %+v", s)
 	}
 }

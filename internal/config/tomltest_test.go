@@ -16,8 +16,8 @@ import (
 
 // tomlTestDir holds the TOML 1.0.0 cases of toml-test (https://github.com/toml-lang/toml-test) at the commit that
 // docs/contribute/licenses.md names. files-toml-1.0.0 is the list of the suite. Every .toml file of the list is
-// copied; the .json file of a valid case only when the case is inside the subset of decision 0020, so a valid case
-// without its .json file is one that Parse must refuse.
+// copied; the .json file of a valid case only when the case is inside the subset of decision 0020, that is, not in
+// outsideSubset.
 var tomlTestDir = filepath.Join("testdata", "toml-test")
 
 // subsetRefusals are the findings that say a valid TOML file uses a form outside the subset (decision 0020), and
@@ -91,23 +91,30 @@ func TestTOMLTestInvalid(t *testing.T) {
 // refused with a finding that names the form and how to write it, never misread.
 func TestTOMLTestValid(t *testing.T) {
 	valid, _ := tomlTestCases(t)
-	inside := 0
+	outside := map[string]bool{}
+	for _, name := range outsideSubset {
+		outside[name] = true
+	}
+	listed := 0
 	for _, name := range valid {
 		data := readCase(t, name)
 		want, err := os.ReadFile(filepath.Join(tomlTestDir, filepath.FromSlash(strings.TrimSuffix(name, ".toml")+".json")))
 		switch {
-		case err == nil:
-			inside++
-			checkTOMLTestValues(t, name, data, want)
-		case errors.Is(err, os.ErrNotExist):
+		case outside[name]:
+			listed++
+			if err == nil {
+				t.Errorf("%s: a case outside the subset has a .json file", name)
+			}
 			checkSubsetRefusal(t, name, data)
+		case err != nil:
+			t.Errorf("%s: a case inside the subset has no .json file: %v", name, err)
 		default:
-			t.Fatal(err)
+			checkTOMLTestValues(t, name, data, want)
 		}
 	}
-	// The cases inside the subset at the pinned commit. A smaller number means a .json file was lost.
-	if inside != 72 {
-		t.Errorf("%d valid cases inside the subset, want 72", inside)
+	if listed != len(outsideSubset) || len(valid)-listed != 72 {
+		t.Errorf("%d of %d cases outside the subset are valid cases of the list, and %d are inside, want 72",
+			listed, len(outsideSubset), len(valid)-listed)
 	}
 }
 
