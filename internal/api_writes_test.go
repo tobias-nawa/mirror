@@ -56,11 +56,18 @@ func sendBody(h http.Handler, method, target, token, body string, headers ...str
 // next call of the test does not find it running.
 func (e *apiEnv) call(t *testing.T, h http.Handler, r builtRoute, token string, headers ...string) *httptest.ResponseRecorder {
 	t.Helper()
+	return e.callAt(t, h, r, e.target(t, r.pattern), token, headers...)
+}
+
+// callAt is call with the path target.
+func (e *apiEnv) callAt(t *testing.T, h http.Handler, r builtRoute, target, token string,
+	headers ...string) *httptest.ResponseRecorder {
+	t.Helper()
 	body, ok := writeBodies[r.op]
 	if ok {
 		headers = append(headers, "Content-Type", "application/json")
 	}
-	w := sendBody(h, r.method, e.target(t, r.pattern), token, body, headers...)
+	w := sendBody(h, r.method, target, token, body, headers...)
 	if loc := w.Header().Get("Location"); w.Code == http.StatusAccepted && loc != "" {
 		e.waitJob(t, h, loc, token)
 	}
@@ -205,27 +212,87 @@ func TestWriteBodies(t *testing.T) {
 	}
 }
 
-// TestStaleIfMatch sends every built operation that takes If-Match a stale ETag: it gets precondition-failed and
-// changes nothing, and without If-Match it gets precondition-required.
+// needsIfMatch reports whether op changes an object that has an ETag: every PATCH, every DELETE but evictBlob,
+// whose blob is node state, and every action, a POST to a word after a path parameter that changes something, such
+// as approveExemptionRequest (docs/concepts/08-api.md, "Changes").
+func needsIfMatch(op schemaOp) bool {
+	switch op.method {
+	case http.MethodPatch:
+		return true
+	case http.MethodDelete:
+		return op.id != "evictBlob"
+	case http.MethodPost:
+		i := strings.LastIndex(op.path, "/")
+		return strings.HasSuffix(op.path[:i], "}") && op.auditKind != "none"
+	}
+	return false
+}
+
+// objectPath is the path of the GET of the object that op at target changes: the path itself, or for an action the
+// path without its last word.
+func objectPath(op schemaOp, target string) string {
+	if op.method == http.MethodPost {
+		return target[:strings.LastIndex(target, "/")]
+	}
+	return target
+}
+
+// TestChangesDeclareIfMatch: every operation of needsIfMatch declares If-Match in the schema, and no other does.
+func TestChangesDeclareIfMatch(t *testing.T) {
+	s := loadSchema(t)
+	actions := 0
+	for _, op := range s.ops {
+		declared := slices.Contains(op.headers, "If-Match")
+		if needsIfMatch(op) != declared {
+			t.Errorf("%s %s: If-Match declared %v, needed %v", op.method, op.path, declared, needsIfMatch(op))
+		}
+		if op.method == http.MethodPost && declared {
+			actions++
+		}
+	}
+	// The schema has actions; a change of the rule above that finds none checks nothing.
+	if actions == 0 {
+		t.Error("no action takes If-Match")
+	}
+}
+
+// TestStaleIfMatch sends every built operation that takes If-Match a stale ETag: it gets precondition-failed,
+// changes nothing, and the ETag of the object stays; without If-Match it gets precondition-required.
 func TestStaleIfMatch(t *testing.T) {
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
 	tok := e.token(t, "all", machineScopes()...)
+	want, tested := 0, 0
 	for _, r := range e.writeRoutes() {
 		op := s.op(r.op)
+		if needsIfMatch(op) {
+			want++
+		}
 		if !slices.Contains(op.headers, "If-Match") {
 			continue
 		}
-		before := e.lastAudit(t)
-		w := e.call(t, e.handlerOf(r), r, tok, "If-Match", `"stale"`)
+		tested++
+		target := e.target(t, r.pattern)
+		etag := func() string {
+			w := send(e.handlerOf(r), http.MethodGet, objectPath(op, target), tok)
+			if w.Code != http.StatusOK || w.Header().Get("ETag") == "" {
+				t.Fatalf("GET of the object of %s: %d %s", r.op, w.Code, w.Body)
+			}
+			return w.Header().Get("ETag")
+		}
+		before, audit := etag(), e.lastAudit(t)
+		w := e.callAt(t, e.handlerOf(r), r, target, tok, "If-Match", `"stale"`)
 		if w.Code != http.StatusPreconditionFailed || problemCode(w.Body.Bytes()) != "precondition-failed" {
 			t.Errorf("%s with a stale If-Match: %d %s", r.op, w.Code, w.Body)
 		}
-		if e.lastAudit(t) != before {
-			t.Errorf("%s with a stale If-Match wrote to the audit log", r.op)
+		if e.lastAudit(t) != audit || etag() != before {
+			t.Errorf("%s with a stale If-Match changed the object or wrote to the audit log", r.op)
 		}
-		if w := e.call(t, e.handlerOf(r), r, tok); w.Code != http.StatusPreconditionRequired {
+		if w := e.callAt(t, e.handlerOf(r), r, target, tok); w.Code != http.StatusPreconditionRequired {
 			t.Errorf("%s without If-Match: %d %s", r.op, w.Code, w.Body)
 		}
+	}
+	if tested != want {
+		t.Errorf("%d built operations need If-Match, %d were tested", want, tested)
 	}
 }

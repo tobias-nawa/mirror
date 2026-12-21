@@ -128,6 +128,14 @@ const (
 	JobFailed  = service.JobFailed
 )
 
+// The reasons of a failed job.
+const (
+	JobTimeLimit = service.JobTimeLimit
+	JobStopped   = service.JobStopped
+	JobDatabase  = service.JobDatabase
+	JobInternal  = service.JobInternal
+)
+
 // AuditVerificationPath is the path of the result of a chain check.
 func AuditVerificationPath(id string) string { return service.AuditVerificationPath(id) }
 

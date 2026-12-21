@@ -58,6 +58,11 @@ func TestVerifyAuditChain(t *testing.T) {
 		!strings.Contains(w.Body.String(), `"report":{"whole":true,"checked":0}`) {
 		t.Errorf("getAuditVerification: %d %s", w.Code, w.Body)
 	}
+	f.verification.Report, f.verification.State, f.verification.Reason = nil, admin.JobFailed, admin.JobTimeLimit
+	if w := serve(h, "GET", "/api/v1/audit/verifications/ABC"); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"state":"failed","reason":"time-limit"`) {
+		t.Errorf("a failed check: %d %s", w.Code, w.Body)
+	}
 }
 
 func TestVerifyAuditChainRefusesBodies(t *testing.T) {
@@ -70,6 +75,9 @@ func TestVerifyAuditChainRefusesBodies(t *testing.T) {
 		{"application/json", `{"since":1}`, "invalid-request", "/since", 400},
 		{"application/json", `{"other":1}`, "invalid-request", "/other", 400},
 		{"application/json", `{"heads":[],"heads":[]}`, "invalid-request", "/heads", 400},
+		{"application/json", `{"since":null}`, "invalid-request", "/since", 400},
+		{"application/json", `{"heads":[{"seq":1e400}]}`, "invalid-request", "/heads/0/seq", 400},
+		{"application/json", `{"seq":1e400}`, "invalid-request", "/seq", 400},
 		{"application/json", `{}x`, "invalid-request", "", 400},
 		{"application/json", `{"since":"` + strings.Repeat("a", 1<<20) + `"}`, "request-too-large", "", 413},
 	} {

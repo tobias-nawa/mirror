@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
@@ -324,19 +325,30 @@ func (a *API) VerifyAudit(ctx context.Context, who APICaller, body func(*AuditVe
 	if _, err := a.log.Query(ctx, f, audit.Cursor{}, 1); err != nil {
 		return AuditVerification{}, a.auditFailed(err)
 	}
-	job, err := a.jobs.start(jobAuditVerify, audit.Token(who.TokenID()).String(), AuditVerificationPath,
-		func(ctx context.Context) (any, error) { return a.runVerify(ctx, f, heads) })
+	job, err := a.jobs.start(jobAuditVerify, audit.Token(who.TokenID()).String(), a.verifyLimit,
+		AuditVerificationPath, func(ctx context.Context, progress *atomic.Int64) (any, error) {
+			return a.runVerify(ctx, f, heads, progress)
+		})
 	if err != nil {
 		return AuditVerification{}, err
 	}
 	return a.verification(job), nil
 }
 
-// runVerify is the job of a chain check. A failure is a database that cannot be read, which the log of the node
-// gets; the check then found nothing about the chain.
-func (a *API) runVerify(ctx context.Context, f audit.Filter, heads []audit.Head) (audit.Report, error) {
-	r, err := a.log.Verify(ctx, f, heads...)
-	if err != nil {
+// verifyLimit is the time limit of one chain check: about 10 million entries at the speed of a small disk.
+const verifyLimit = time.Hour
+
+// runVerify is the job of a chain check. A failure is a database that cannot be read, the time limit, or a node
+// that stops; the check then found nothing about the chain. The log of the node gets the first two with a fixed
+// text: a stop is no failure of the database.
+func (a *API) runVerify(ctx context.Context, f audit.Filter, heads []audit.Head, progress *atomic.Int64) (
+	audit.Report, error) {
+	r, err := a.log.VerifyCounting(ctx, f, progress, heads...)
+	switch {
+	case err == nil, a.jobs.ctx.Err() != nil:
+	case ctx.Err() != nil:
+		a.logger.Error("a chain check of the audit log reached its time limit of one hour")
+	default:
 		a.logger.Error("a chain check of the audit log failed", "cause", "database read")
 	}
 	return r, err
@@ -394,7 +406,7 @@ func (a *API) AuditVerificationOf(_ context.Context, who APICaller, rawID string
 }
 
 func (a *API) verification(job Job) AuditVerification {
-	v := AuditVerification{Job: job, Node: a.node}
+	v := AuditVerification{Job: job, Node: a.node, Checked: job.Progress()}
 	if r, ok := job.Result.(audit.Report); ok && job.State == JobDone {
 		v.Report, v.Checked = &r, r.Checked
 	}

@@ -64,6 +64,7 @@ type verificationDTO struct {
 	ID         string     `json:"id"`
 	Node       string     `json:"node"`
 	State      string     `json:"state"`
+	Reason     string     `json:"reason,omitempty"`
 	StartedAt  string     `json:"started_at"`
 	StartedBy  string     `json:"started_by"`
 	FinishedAt string     `json:"finished_at,omitempty"`
@@ -90,7 +91,8 @@ type breakDTO struct {
 }
 
 func verificationOf(v admin.AuditVerification) verificationDTO {
-	d := verificationDTO{ID: v.ID, Node: v.Node, State: v.State, StartedAt: apihttp.TimeText(v.StartedAt),
+	d := verificationDTO{ID: v.ID, Node: v.Node, State: v.State, Reason: v.Reason,
+		StartedAt: apihttp.TimeText(v.StartedAt),
 		StartedBy: v.StartedBy, FinishedAt: apihttp.TimeText(v.FinishedAt), Checked: v.Checked}
 	if r := v.Report; r != nil {
 		d.Report = &reportDTO{Whole: r.Break == nil, Checked: r.Checked, First: apihttp.TimeText(r.First),

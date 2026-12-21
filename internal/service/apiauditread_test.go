@@ -4,12 +4,15 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -290,8 +293,8 @@ func TestVerifyAuditOneAtATime(t *testing.T) {
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	release := make(chan struct{})
-	running, err := x.api.jobs.start(jobAuditVerify, "token:x", AuditVerificationPath,
-		func(context.Context) (any, error) { <-release; return nil, nil })
+	running, err := x.api.jobs.start(jobAuditVerify, "token:x", time.Hour, AuditVerificationPath,
+		func(context.Context, *atomic.Int64) (any, error) { <-release; return nil, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,8 +304,8 @@ func TestVerifyAuditOneAtATime(t *testing.T) {
 		t.Errorf("a second check: %v", err)
 	}
 	close(release)
-	other, err := x.api.jobs.start("export", "token:x", AuditVerificationPath,
-		func(context.Context) (any, error) { return nil, nil })
+	other, err := x.api.jobs.start("export", "token:x", time.Hour, AuditVerificationPath,
+		func(context.Context, *atomic.Int64) (any, error) { return nil, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +324,53 @@ func TestVerifyAuditOnAClosedDatabase(t *testing.T) {
 	if _, err := x.api.VerifyAudit(context.Background(), x.who, verifyBody(AuditVerifyRequest{})); codeOf(err) != ProblemInternal {
 		t.Errorf("%v", err)
 	}
-	if _, err := x.api.runVerify(context.Background(), audit.Filter{}, nil); err == nil {
+	var logged bytes.Buffer
+	x.api.logger = slog.New(slog.NewTextHandler(&logged, nil))
+	if _, err := x.api.runVerify(context.Background(), audit.Filter{}, nil, nil); err == nil {
 		t.Error("the job passed on a closed database")
+	}
+	if !strings.Contains(logged.String(), "cause=\"database read\"") {
+		t.Errorf("log: %s", logged.String())
+	}
+}
+
+// TestVerifyAuditEnds: a check past its time limit fails with time-limit and logs that, not a database failure; a
+// check that a stop of the node ends fails with node-stopping and logs nothing.
+func TestVerifyAuditEnds(t *testing.T) {
+	x := newAccountsTest(t)
+	var logged bytes.Buffer
+	x.api.logger = slog.New(slog.NewTextHandler(&logged, nil))
+	expired, cancel := context.WithTimeout(context.Background(), -time.Second)
+	defer cancel()
+	if _, err := x.api.runVerify(expired, audit.Filter{}, nil, nil); err == nil {
+		t.Error("an expired check passed")
+	}
+	if !strings.Contains(logged.String(), "time limit") || strings.Contains(logged.String(), "database read") {
+		t.Errorf("log after the time limit: %s", logged.String())
+	}
+	logged.Reset()
+	if err := x.api.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.api.runVerify(x.api.jobs.ctx, audit.Filter{}, nil, nil); err == nil {
+		t.Error("a check after the stop passed")
+	}
+	if logged.Len() != 0 {
+		t.Errorf("log after the stop: %s", logged.String())
+	}
+}
+
+// TestVerifyAuditTimeLimit: a chain check runs with the time limit of the API and shows its reason.
+func TestVerifyAuditTimeLimit(t *testing.T) {
+	x := newAccountsTest(t)
+	x.api.verifyLimit = time.Nanosecond
+	v, err := x.api.VerifyAudit(context.Background(), x.who, verifyBody(AuditVerifyRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.api.jobs.wg.Wait()
+	got, err := x.api.AuditVerificationOf(context.Background(), x.who, v.ID)
+	if err != nil || got.State != JobFailed || got.Reason != JobTimeLimit || got.Report != nil {
+		t.Errorf("%+v, %v", got, err)
 	}
 }

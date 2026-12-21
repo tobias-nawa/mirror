@@ -45,6 +45,7 @@ func TestReadJSON(t *testing.T) {
 		{"empty", ``, "application/json", CodeInvalidRequest, ""},
 		{"not UTF-8", "{\"name\":\"\xff\"}", "application/json", CodeInvalidRequest, ""},
 		{"not JSON", `{"name":`, "application/json", CodeInvalidRequest, ""},
+		{"bad token", `{"name":}`, "application/json", CodeInvalidRequest, ""},
 		{"unknown member", `{"other":1}`, "application/json", CodeInvalidRequest, "/other"},
 		{"nested unknown member", `{"inner":{"other":1}}`, "application/json", CodeInvalidRequest, "/other"},
 		{"member twice", `{"name":"a","name":"b"}`, "application/json", CodeInvalidRequest, "/name"},
@@ -58,6 +59,21 @@ func TestReadJSON(t *testing.T) {
 		{"array member of another type", `{"list":{}}`, "application/json", CodeInvalidRequest, "/list"},
 		{"two values", `{} {}`, "application/json", CodeInvalidRequest, ""},
 		{"too deep", deep, "application/json", CodeInvalidRequest, ""},
+		{"null member", `{"name":null}`, "application/json", CodeInvalidRequest, "/name"},
+		{"null item", `{"list":[{},null]}`, "application/json", CodeInvalidRequest, "/list/1"},
+		{"null nested", `{"list":[{"inner":{"name":null}}]}`, "application/json", CodeInvalidRequest,
+			"/list/0/inner/name"},
+		{"number out of range", `{"count":1e400}`, "application/json", CodeInvalidRequest, "/count"},
+		{"number out of range in an item", `{"list":[{},{"count":-1e400}]}`, "application/json",
+			CodeInvalidRequest, "/list/1/count"},
+		{"surrogate pair", `{"name":"\ud83d\ude00"}`, "application/json", "", ""},
+		{"escaped backslash before u", `{"name":"\\ud800"}`, "application/json", "", ""},
+		{"other escapes", `{"name":"\"\n\u00e9"}`, "application/json", "", ""},
+		{"high surrogate alone", `{"name":"\ud800"}`, "application/json", CodeInvalidRequest, ""},
+		{"high surrogate at the end", `{"name":"a\ud800"}`, "application/json", CodeInvalidRequest, ""},
+		{"high surrogate and a letter", `{"name":"\ud800\u0041"}`, "application/json", CodeInvalidRequest, ""},
+		{"low surrogate alone", `{"name":"\udc00"}`, "application/json", CodeInvalidRequest, ""},
+		{"two high surrogates", `{"name":"\ud800\ud800"}`, "application/json", CodeInvalidRequest, ""},
 		{"too large", `{"name":"` + strings.Repeat("a", MaxBody) + `"}`, "application/json", CodeRequestTooLarge, ""},
 	} {
 		var dst sample
@@ -103,7 +119,8 @@ func (errReader) Close() error             { return nil }
 // encoding/json decodes it the same way, and no member name is there twice in an object.
 func FuzzReadJSON(f *testing.F) {
 	for _, s := range []string{`{"name":"a","count":1}`, `{"inner":{"list":[{}]}}`, `{"name":"a","name":"b"}`,
-		`{"Name":"a"}`, `[]`, `{} {}`, "{\"name\":\"\xff\"}", `{"count":1e400}`} {
+		`{"Name":"a"}`, `[]`, `{} {}`, "{\"name\":\"\xff\"}", `{"count":1e400}`, `{"name":null}`,
+		`{"name":"\ud800"}`, `{"name":"\ud83d\ude00"}`} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, body string) {

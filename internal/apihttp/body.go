@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -92,6 +93,9 @@ func decodeJSON(body []byte, dst any) error {
 	if !utf8.Valid(body) {
 		return invalidBody("", "the body is not UTF-8")
 	}
+	if unpairedSurrogate(body) {
+		return invalidBody("", "the body escapes half of a UTF-16 surrogate pair; send the character as UTF-8")
+	}
 	if err := checkMembers(body); err != nil {
 		return err
 	}
@@ -126,9 +130,15 @@ func decodeFailed(err error) error {
 }
 
 // checkMembers walks the tokens of body: every member name has the form of memberName and is there once in its
-// object, and nothing nests deeper than maxDepth.
+// object, no value is null, every number fits a float64, and nothing nests deeper than maxDepth. A refused value
+// gets the JSON pointer (RFC 6901) of its place.
+//
+// null is refused because no schema of a POST body allows it, and encoding/json would leave the field unchanged, so
+// null and a missing member would look the same. A JSON merge patch (RFC 7396) uses null to remove a member; the
+// PATCH routes need a reader of their own for that.
 func checkMembers(body []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
 	var stack []level
 	for {
 		tok, err := dec.Token()
@@ -140,15 +150,22 @@ func checkMembers(body []byte) error {
 		}
 		top := len(stack) - 1
 		if top >= 0 && stack[top].object && stack[top].key {
-			if d, ok := tok.(json.Delim); ok && d == '}' {
+			if tok == json.Delim('}') {
 				stack = stack[:top]
 			} else if err := stack[top].member(tok); err != nil {
 				return err
 			}
 			continue
 		}
-		if top >= 0 && stack[top].object {
-			stack[top].key = true
+		if tok == json.Delim(']') {
+			stack = stack[:top]
+			continue
+		}
+		if top >= 0 {
+			stack[top].enter()
+		}
+		if err := checkValue(tok, pointer(stack)); err != nil {
+			return err
 		}
 		if stack, err = nest(stack, tok); err != nil {
 			return err
@@ -162,6 +179,9 @@ type level struct {
 	seen   map[string]bool
 	// key is set when the next token of an object is a member name.
 	key bool
+	// name is the member of an object whose value is read; index is the item of an array that is read.
+	name  string
+	index int
 }
 
 // member checks the member name tok of the object l.
@@ -173,11 +193,49 @@ func (l *level) member(tok json.Token) error {
 	if l.seen[name] {
 		return invalidBody("/"+name, "the member is there twice; send it once")
 	}
-	l.seen[name], l.key = true, false
+	l.seen[name], l.key, l.name = true, false, name
 	return nil
 }
 
-// nest opens or closes a level for the value tok.
+// enter moves l to the next value: in an object the value of the member just read, in an array the next item.
+func (l *level) enter() {
+	if l.object {
+		l.key = true
+		return
+	}
+	l.index++
+}
+
+// pointer is the JSON pointer of the value that stack reads. Member names have the form of memberName, so none
+// needs the escapes of RFC 6901.
+func pointer(stack []level) string {
+	var b strings.Builder
+	for _, l := range stack {
+		b.WriteByte('/')
+		if l.object {
+			b.WriteString(l.name)
+		} else {
+			b.WriteString(strconv.Itoa(l.index))
+		}
+	}
+	return b.String()
+}
+
+// checkValue refuses null and a number that no float64 holds: encoding/json would fail on it without naming the
+// member.
+func checkValue(tok json.Token, at string) error {
+	switch v := tok.(type) {
+	case nil:
+		return invalidBody(at, "null is not a value of the schema; leave the member out")
+	case json.Number:
+		if _, err := strconv.ParseFloat(string(v), 64); err != nil {
+			return invalidBody(at, "the number is out of range")
+		}
+	}
+	return nil
+}
+
+// nest opens a level for the value tok when it starts an object or an array.
 func nest(stack []level, tok json.Token) ([]level, error) {
 	switch tok {
 	case json.Delim('{'), json.Delim('['):
@@ -185,9 +243,45 @@ func nest(stack []level, tok json.Token) ([]level, error) {
 			return nil, invalidBody("", "the body nests too deep")
 		}
 		obj := tok == json.Delim('{')
-		return append(stack, level{object: obj, seen: map[string]bool{}, key: obj}), nil
-	case json.Delim(']'):
-		return stack[:len(stack)-1], nil
+		// index starts before the first item; enter moves it to 0.
+		return append(stack, level{object: obj, seen: map[string]bool{}, key: obj, index: -1}), nil
 	}
 	return stack, nil
+}
+
+// unpairedSurrogate reports whether body escapes one half of a UTF-16 surrogate pair without the other, such as
+// "\ud800". encoding/json puts U+FFFD in its place, so the server would store another text than the client sent.
+// A backslash appears only in a string of valid JSON, so the scan needs no state of its own.
+func unpairedSurrogate(body []byte) bool {
+	for i := 0; i+1 < len(body); i++ {
+		if body[i] != '\\' {
+			continue
+		}
+		r, ok := escapedUnit(body[i:])
+		switch {
+		case !ok:
+			// Another escape, such as \" or \\: skip its second byte.
+			i++
+		case r >= 0xdc00 && r <= 0xdfff:
+			return true
+		case r >= 0xd800 && r <= 0xdbff:
+			low, ok := escapedUnit(body[i+6:])
+			if !ok || low < 0xdc00 || low > 0xdfff {
+				return true
+			}
+			i += 11
+		default:
+			i += 5
+		}
+	}
+	return false
+}
+
+// escapedUnit reads the escape \uXXXX at the start of b.
+func escapedUnit(b []byte) (rune, bool) {
+	if len(b) < 6 || b[0] != '\\' || b[1] != 'u' {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(string(b[2:6]), 16, 16)
+	return rune(v), err == nil
 }
