@@ -10,6 +10,7 @@ import (
 	"io"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 var errBroken = errors.New("broken")
@@ -146,4 +147,31 @@ func TestMarshalNil(t *testing.T) {
 			t.Errorf("%T: %s, %v", m, b, err)
 		}
 	}
+}
+
+func TestLockHeldTooLong(t *testing.T) {
+	_, dir, clock := newTestCA(t)
+	unlock, err := lockDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	wait := lockWait
+	lockWait = 50 * time.Millisecond
+	t.Cleanup(func() { lockWait = wait })
+	_, err = LoadOrCreate(dir, defaultNames, Options{Now: clock.now})
+	wantErr(t, err, "another start of mirror has held the CA folder")
+}
+
+func TestCreateWritesFilesThatDoNotLoad(t *testing.T) {
+	// A key that does not belong to the intermediate is written, and the load after the create refuses it.
+	other, err := generateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := encodePKCS8
+	encodePKCS8 = func(any) ([]byte, error) { return mk(other) }
+	t.Cleanup(func() { encodePKCS8 = mk })
+	_, err = LoadOrCreate(filepath.Join(t.TempDir(), "ca"), defaultNames, Options{Now: newClock().now})
+	wantErr(t, err, "ca-issuer.crt and ca.key do not belong together")
 }

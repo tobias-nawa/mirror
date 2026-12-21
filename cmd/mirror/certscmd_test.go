@@ -129,7 +129,8 @@ func TestCertsCommandErrors(t *testing.T) {
 	}{
 		{"no command", []string{"certs"}, exitUsage, "Usage: mirror certs"},
 		{"unknown command", []string{"certs", "renew"}, exitUsage, `unknown command "renew"`},
-		{"bad flag", []string{"certs", "new-ca", "--nope"}, exitUsage, "nope"},
+		{"bad flag", []string{"certs", "new-ca", "--nope"}, exitUsage, "mirror certs new-ca"},
+		{"argument", []string{"certs", "new-ca", "mirror.toml"}, exitUsage, "unexpected argument"},
 		{"missing config file", []string{"certs", "new-ca", "--config", path + ".missing"}, exitFail, ".missing"},
 		{"CA folder is a file", []string{"certs", "new-ca", "--config", badCA, "--yes"}, exitFail, "CA folder"},
 	}

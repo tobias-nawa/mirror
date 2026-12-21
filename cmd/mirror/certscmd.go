@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -52,7 +53,8 @@ Commands:
 // trust the new CA certificate, so it runs only after y to the question on a terminal, or with --yes
 // (docs/concepts/11-host-operation.md, Confirmation).
 func certsNewCA(args []string, stdout, stderr io.Writer) int {
-	flags := newFlags("new-ca", stderr)
+	flags := flag.NewFlagSet("mirror certs new-ca", flag.ContinueOnError)
+	flags.SetOutput(stderr)
 	file := flags.String("config", "", "the config file `path`; default: $"+configEnv)
 	yes := flags.Bool("yes", false, "create the new CA without the question")
 	if code := parseFlags(flags, args, stderr); code >= 0 {
