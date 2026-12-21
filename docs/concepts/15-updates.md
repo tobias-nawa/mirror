@@ -202,8 +202,9 @@ and is reported.
 6. For each file it downloads: the size while it downloads, then the SHA-256 of the file on disk.
 
 A failed step 5 does not refuse the manifest. It means "the newest release is unknown": the daily check raises
-`release-freshness-unknown`, and `mirror update` says that it cannot confirm that the release is the newest and asks
-before it goes on.
+`release-freshness-unknown`, and `mirror update` and the install scripts say that they cannot confirm that the
+release is the newest and ask before they go on. `--yes` never answers this question; without a terminal they stop and
+name `--version <release>` as the way to install that release.
 
 ## Which manifest counts
 
