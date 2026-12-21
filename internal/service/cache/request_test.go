@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/blob"
@@ -183,5 +184,59 @@ func TestEvictFails(t *testing.T) {
 	}
 	if _, err := f.ev.Evict(f.ctx, f.request("", sum)); err == nil {
 		t.Error("Evict on a closed database passed")
+	}
+}
+
+// addPin pins the npm package pkg on the mirror in the database.
+func (f *evictFixture) addPin(mirror, pkg string) {
+	f.t.Helper()
+	err := f.st.WriteAgreed(f.ctx, func(a *store.Agreed) error {
+		_, err := a.AddPin(f.ctx, store.Pin{Mirror: mirror, Type: "npm", Package: pkg, PinnedBy: "user:7",
+			PinnedAt: planNow})
+		return err
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// TestPinAddedDuringAnEviction: a pin added after a cleanup run or a request read the uses keeps the blob, as each
+// blob's transaction reads the pins again.
+func TestPinAddedDuringAnEviction(t *testing.T) {
+	f := newEvictFixture(t)
+	old := f.put("npm-main", "old and unused", 100)
+	f.record(old, "left-pad", "1.0.0")
+	pinned := false
+	f.ev.o.Now = func() time.Time {
+		// plan reads the time after the uses and the pins: the pin comes in between plan and apply.
+		if !pinned {
+			pinned = true
+			f.addPin("npm-main", "left-pad")
+		}
+		return planNow
+	}
+	res, err := f.ev.Run(f.ctx)
+	if err != nil || res.Pinned != 1 || res.Removed != 0 {
+		t.Errorf("Run: %+v, %v", res, err)
+	}
+	if file, row := f.present(old); !file || !row {
+		t.Errorf("after the run: file %v, row %v", file, row)
+	}
+	other := f.put("npm-main", "requested", 1)
+	f.record(other, "right-pad", "1.0.0")
+	r := f.request("npm-main", other)
+	change := r.Change
+	r.Change = func(fn func(*store.Agreed) error) error {
+		f.addPin("npm-main", "right-pad")
+		return change(fn)
+	}
+	if _, err := f.ev.Evict(f.ctx, r); !errors.Is(err, ErrPinned) {
+		t.Errorf("Evict: %v", err)
+	}
+	if file, row := f.present(other); !file || !row {
+		t.Errorf("after the request: file %v, row %v", file, row)
+	}
+	if got := f.entries(); len(got) != 0 {
+		t.Errorf("entries %v", got)
 	}
 }

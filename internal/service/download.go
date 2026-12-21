@@ -96,6 +96,14 @@ func (r *request) download(ctx context.Context, vf *versionFacts, ff *fileFacts)
 	if out.fail != nil {
 		return out
 	}
+	defer func() {
+		// A panic loses the outcome, and with it the release of the hold or the temp file: release here, and let
+		// flights.run answer the panic.
+		if v := recover(); v != nil {
+			out.release()
+			panic(v)
+		}
+	}()
 	if ff.record == nil {
 		if fout := r.writeRecord(ctx, rec, vf, ff); fout.fail != nil {
 			out.release()

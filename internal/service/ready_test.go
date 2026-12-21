@@ -18,6 +18,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
+	"github.com/tobias-nawa/mirror/internal/service/cache"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -311,5 +312,31 @@ func TestKeepHoldsTheBlob(t *testing.T) {
 	}
 	if out, stored := r.keep(ctx, tmp, d, n); out.fail == nil || out.fail.code != codeStorageFull || stored {
 		t.Errorf("keep on a closed store: %+v, %v", out.fail, stored)
+	}
+}
+
+// panicWriter is a record of uses that panics, as a bug would.
+type panicWriter struct{}
+
+func (panicWriter) RecordStoredBlob(context.Context, store.BlobServe) error {
+	panic("record a stored blob")
+}
+
+func (panicWriter) RecordBlobServes(context.Context, []store.BlobServe) error { return nil }
+
+// TestDownloadPanicReleases: a panic after the store releases the hold of the blob, so eviction can remove it.
+func TestDownloadPanicReleases(t *testing.T) {
+	e := newEnv(t, "pypi", nil)
+	e.core.uses = cache.New(panicWriter{}, time.Now)
+	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "panics"}}})
+	status, body := e.get("file/demo@1.0/a.tar.gz", goodToken)
+	wantStatus(t, status, body, http.StatusForbidden, ecosystem.CodeUpstreamUnavailable)
+	sum := sha256.Sum256([]byte("panics"))
+	d, err := blob.DigestFromBytes(sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.blobs.Remove(d); err != nil {
+		t.Errorf("Remove after a panic: %v", err)
 	}
 }

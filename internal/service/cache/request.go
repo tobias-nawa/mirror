@@ -62,8 +62,9 @@ func (v Evicted) Bytes() int64 {
 // ended use. Each blob is evicted in a transaction of its own, as in a cleanup run, so a blob that is being sent is
 // left as it was while the others go; when every blob is being sent, Evict returns ErrBusy and nothing changed. A
 // pin refuses the whole request, as a pin also keeps a blob from a cleanup run; a mirror in keep does not, as the
-// person asks for exactly this. It runs while no cleanup run and no flush of serves runs. On another error it
-// returns what was evicted before it.
+// person asks for exactly this. A pin added while the request runs is read again in the transaction of each blob,
+// and stops the request at the blob it covers. It runs while no cleanup run and no flush of serves runs. On another
+// error it returns what was evicted before it.
 func (e *Evictor) Evict(ctx context.Context, r Request) (Evicted, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -99,6 +100,9 @@ func (e *Evictor) evictRequested(ctx context.Context, r Request, sum string, end
 	err := r.Change(func(tx *store.Agreed) error {
 		c := tx.AuditLog().Cache()
 		for _, ev := range ends {
+			if err := checkPin(ctx, c, ev); err != nil {
+				return err
+			}
 			if err := endRequested(ctx, c, ev); err != nil {
 				return err
 			}

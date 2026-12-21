@@ -220,6 +220,23 @@ func (w *CacheWriter) EndUse(ctx context.Context, mirror, sum string) (int, erro
 	return left, nil
 }
 
+// pinnedUse reports whether a pin of the database covers a use of the blob ?1: the use of the mirror ?2, or any use
+// when ?2 is empty. It is the pin condition of usesOfBlobs.
+const pinnedUse = `SELECT EXISTS (SELECT 1 FROM hash_records h JOIN pins p ON p.type = h.type AND p.package = h.package
+	AND (p.version IS NULL OR p.version = h.version) JOIN blob_uses u ON u.sha256 = h.sha256 AND u.mirror = p.mirror
+	WHERE h.sha256 = ?1 AND (?2 = '' OR u.mirror = ?2))`
+
+// Pinned reports whether a pin of the database covers the use of the blob sum by the mirror, or any use of it when
+// mirror is "". An eviction asks it in its own transaction, so a pin that was added after the eviction read the
+// uses still keeps the blob.
+func (w *CacheWriter) Pinned(ctx context.Context, mirror, sum string) (bool, error) {
+	var pinned bool
+	if err := w.tx.QueryRowContext(ctx, pinnedUse, sum, mirror).Scan(&pinned); err != nil {
+		return false, fmt.Errorf("read the pins of the blob %s: %w", sum, err)
+	}
+	return pinned, nil
+}
+
 // EndUses ends every use of the blob sum.
 func (w *CacheWriter) EndUses(ctx context.Context, sum string) error {
 	if _, err := w.tx.ExecContext(ctx, `DELETE FROM blob_uses WHERE sha256 = ?`, sum); err != nil {

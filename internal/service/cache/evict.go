@@ -60,9 +60,10 @@ type Result struct {
 	//
 	// TODO(#282): add them to mirror_cache_evicted_bytes once the node has a metrics port.
 	Bytes map[string]int64
-	// Removed counts the files removed, Ended the uses ended, and Held the blobs left because a File of them was
-	// open; the next run tries them again.
-	Removed, Ended, Held int
+	// Removed counts the files removed, Ended the uses ended, Held the blobs left because a File of them was open,
+	// and Pinned the blobs left because a pin was added after the run read the uses; the next run tries the held
+	// ones again.
+	Removed, Ended, Held, Pinned int
 }
 
 // Run is one cleanup run: it writes the serves that wait, reads the uses and the limits in force, and evicts by
@@ -195,6 +196,9 @@ func (e *Evictor) apply(ctx context.Context, sum string, ends []Eviction, drop b
 			if ev.Mirror == "" {
 				continue
 			}
+			if err := checkPin(ctx, c, ev); err != nil {
+				return err
+			}
 			if _, err := c.EndUse(ctx, ev.Mirror, sum); err != nil {
 				return err
 			}
@@ -219,6 +223,9 @@ func (e *Evictor) apply(ctx context.Context, sum string, ends []Eviction, drop b
 	case errors.Is(err, errHeld):
 		res.Held++
 		return nil
+	case errors.Is(err, ErrPinned):
+		res.Pinned++
+		return nil
 	case err != nil:
 		return fmt.Errorf("evict the blob %s: %w", sum, err)
 	}
@@ -230,6 +237,25 @@ func (e *Evictor) apply(ctx context.Context, sum string, ends []Eviction, drop b
 		// The last eviction of the blob ended its last use, so its reason removed the file.
 		last := ends[len(ends)-1]
 		res.Bytes[last.Reason] += last.Size
+	}
+	return nil
+}
+
+// checkPin refuses with ErrPinned the eviction ev when a pin of the database covers its use, read in the
+// transaction that ends it: a pin may be added after the plan read the uses, and no lock of the Evictor keeps it
+// out. The end of a use of a removed mirror, of a mirror in off, or of a blob without a use is no limit, which a
+// pin does not hold back.
+func checkPin(ctx context.Context, c *store.CacheWriter, ev Eviction) error {
+	switch ev.Reason {
+	case ReasonMirrorOff, ReasonMirrorRemoved, ReasonNoUse:
+		return nil
+	}
+	pinned, err := c.Pinned(ctx, ev.Mirror, ev.SHA256)
+	switch {
+	case err != nil:
+		return err
+	case pinned:
+		return ErrPinned
 	}
 	return nil
 }

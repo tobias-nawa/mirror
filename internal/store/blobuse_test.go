@@ -217,6 +217,28 @@ func TestUnusedBlobsAndBlobsOfPackage(t *testing.T) {
 	}
 }
 
+// TestPinned: a pin of the database covers the use of its mirror, and any use of the blob for "".
+func TestPinned(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	sum := seedUses(t, s)
+	for _, tt := range []struct {
+		mirror, sum string
+		want        bool
+	}{{"npm-main", sum, true}, {"npm-other", sum, false}, {"", sum, true}, {"", sumA, false}} {
+		err := s.WriteAudit(ctx, func(w *AuditWriter) error {
+			got, err := w.Cache().Pinned(ctx, tt.mirror, tt.sum)
+			if err == nil && got != tt.want {
+				t.Errorf("Pinned(%q, %s) = %v", tt.mirror, tt.sum[:4], got)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // TestCacheWriter: ending a use counts the uses left, and a blob is dropped only once no use of it is left.
 func TestCacheWriter(t *testing.T) {
 	s := newStore(t)
@@ -261,6 +283,7 @@ func TestCacheWritesFail(t *testing.T) {
 		"EndUse":   func(w *CacheWriter) error { _, err := w.EndUse(ended, "a", sumA); return err },
 		"DropBlob": func(w *CacheWriter) error { _, err := w.DropBlob(ended, sumA); return err },
 		"EndUses":  func(w *CacheWriter) error { return w.EndUses(ended, sumA) },
+		"Pinned":   func(w *CacheWriter) error { _, err := w.Pinned(ended, "a", sumA); return err },
 	} {
 		if err := s.WriteAudit(ctx, func(w *AuditWriter) error { return fn(w.Cache()) }); err == nil {
 			t.Errorf("%s with an ended context passed", name)
