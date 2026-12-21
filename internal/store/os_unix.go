@@ -5,9 +5,12 @@
 
 package store
 
+// The parts of the store that differ between Unix and Windows.
+
 import (
 	"errors"
 	"os"
+	"syscall"
 )
 
 // syncDir syncs a folder, so that a file created in it survives a power failure: on Linux a file's sync does not
@@ -19,3 +22,7 @@ func syncDir(dir string) error {
 	}
 	return errors.Join(pathless(d.Sync()), d.Close())
 }
+
+// openFlags makes an open of a FIFO return at once instead of waiting for a writer, in case one takes the place of
+// the file between the check of the path and the open.
+const openFlags = syscall.O_NONBLOCK

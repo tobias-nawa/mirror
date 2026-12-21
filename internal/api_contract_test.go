@@ -4,6 +4,7 @@
 package internal_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/service"
 )
@@ -177,11 +179,11 @@ func TestAnswersMatchSchema(t *testing.T) {
 				t.Errorf("%s: %v", r.op, err)
 			}
 		}
-		w := sendBody(h, op.method, e.target(t, r.pattern)+"?unknown=1", tok, writeBodies[r.op],
+		w := sendBody(h, op.method, withParam(e.target(t, r.pattern), "unknown=1"), tok, writeBodies[r.op],
 			"Content-Type", "application/json")
 		if err := s.checkAnswer(op, w.Code, w.Header().Get("Content-Type"), w.Body.Bytes()); err != nil ||
 			w.Code != http.StatusBadRequest {
-			t.Errorf("%s with an unknown parameter: %d, %v", r.op, w.Code, err)
+			t.Errorf("%s with an unknown parameter: %d, %v %s", r.op, w.Code, err, w.Body)
 		}
 	}
 }
@@ -211,10 +213,29 @@ func (s *schema) checkAnswer(op schemaOp, status int, contentType string, body [
 	if !ok {
 		return fmt.Errorf("the content type %q of status %d is not in the schema", contentType, status)
 	}
-	if !strings.Contains(contentType, "json") {
+	switch {
+	case contentType == "application/jsonl":
+		return s.checkLines(body, media["x-mirror-line-schema"])
+	case !strings.Contains(contentType, "json"):
 		return s.v.validate("", string(body), media["schema"])
 	}
 	return s.v.validateJSON(body, media["schema"])
+}
+
+// checkLines validates each line of a JSON Lines body against the schema of a line.
+func (s *schema) checkLines(body []byte, line any) error {
+	if line == nil {
+		return fmt.Errorf("JSON Lines without x-mirror-line-schema")
+	}
+	if len(body) == 0 || body[len(body)-1] != '\n' {
+		return fmt.Errorf("JSON Lines that do not end with a newline: %.80q", body)
+	}
+	for i, l := range bytes.Split(body[:len(body)-1], []byte("\n")) {
+		if err := s.v.validateJSON(l, line); err != nil {
+			return fmt.Errorf("line %d %.300s: %w", i+1, l, err)
+		}
+	}
+	return nil
 }
 
 func TestScopesOfEveryOperation(t *testing.T) {
@@ -364,6 +385,25 @@ func TestProblemCodesAgree(t *testing.T) {
 		if !strings.HasSuffix(p.Type(), "/docs/use/api-problems.md#"+c) {
 			t.Errorf("%s: the type %s does not point at its heading", c, p.Type())
 		}
+	}
+}
+
+// TestAuditKindsAgree: the enum AuditKind of the schema holds every kind of the audit log, so that every line of an
+// export and every entry of the API matches it.
+func TestAuditKindsAgree(t *testing.T) {
+	s := loadSchema(t)
+	var inSchema, inCode []string
+	kinds := s.doc["components"].(map[string]any)["schemas"].(map[string]any)["AuditKind"].(map[string]any)
+	for _, k := range kinds["enum"].([]any) {
+		inSchema = append(inSchema, k.(string))
+	}
+	for _, k := range audit.Kinds() {
+		inCode = append(inCode, string(k))
+	}
+	sort.Strings(inSchema)
+	sort.Strings(inCode)
+	if !slices.Equal(inSchema, inCode) {
+		t.Errorf("the audit kinds differ:\ncode   %v\nschema %v", inCode, inSchema)
 	}
 }
 

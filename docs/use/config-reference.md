@@ -277,6 +277,7 @@ Agreed settings.
 | `policy.allow_malware_release` | boolean | `false` | `false`; `true`: one exact version that the feed reports as malware can be released, see [Releases of reported versions](#releases-of-reported-versions) | `allow_malware_release = true` |
 | `policy.approve_own_request` | boolean | `false` | `false`; `true`: a security admin or an admin can approve an own request for an exemption | `approve_own_request = true` |
 | `policy.exemption_max_lifetime` | duration | `"30d"` | `"1h"` to `"365d"`: the longest time from the approval of an exemption to its expiry ([decision 0071](../decisions/0071-exemption-max-lifetime.md)) | `exemption_max_lifetime = "7d"` |
+| `policy.malware_release_max_lifetime` | duration | `"7d"` | `"1h"` to `"90d"`: the longest time from the creation of a release through the API to its expiry; releases of `[[malware_releases]]` have no cap ([decision 0077](../decisions/0077-malware-release-max-lifetime.md)) | `malware_release_max_lifetime = "2d"` |
 
 | Key | global | package type | mirror | package |
 |---|---|---|---|---|
@@ -286,7 +287,7 @@ Agreed settings.
 | `policy.install_scripts` | no | `npm` | of the type `npm` | no |
 | `policy.allow`, `policy.deny` | no | yes | yes | no |
 | `policy.serve_private_namespaces` | no | no | yes | no |
-| `policy.allow_malware_release`, `policy.approve_own_request`, `policy.exemption_max_lifetime` | yes | no | no | no |
+| `policy.allow_malware_release`, `policy.approve_own_request`, `policy.exemption_max_lifetime`, `policy.malware_release_max_lifetime` | yes | no | no | no |
 | `policy.external_sources` | no | no | of the types `npm` and `cargo` | no |
 
 - The types `oci`, `rpm`, `apt`, `apk`, and `pacman` have no cooldown
@@ -866,6 +867,8 @@ version = 1
 # approve_own_request = false
 # The longest time from the approval of an exemption to its expiry, 1h to 365d.
 # exemption_max_lifetime = "30d"
+# The longest time from the creation of a release through the API to its expiry, 1h to 90d.
+# malware_release_max_lifetime = "7d"
 
 # Names that are internal. mirror never asks an upstream for them, except on the one mirror that names them in
 # serve_private_namespaces.

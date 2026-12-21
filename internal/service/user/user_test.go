@@ -63,3 +63,20 @@ func TestSessionViewer(t *testing.T) {
 		t.Errorf("SessionViewer = %+v", v)
 	}
 }
+
+// TestPackageOpsCheckTheCaller: the reads of packages and versions reach the API, which refuses a caller that it
+// did not check.
+func TestPackageOpsCheckTheCaller(t *testing.T) {
+	o, ctx, who := New(&service.API{}), context.Background(), Caller{}
+	for name, call := range map[string]func() error{
+		"ListPackages":  func() error { _, err := o.ListPackages(ctx, who, "m", Query{}); return err },
+		"GetPackage":    func() error { _, err := o.GetPackage(ctx, who, "m", Query{}); return err },
+		"ListVersions":  func() error { _, err := o.ListVersions(ctx, who, "m", Query{}); return err },
+		"GetVersion":    func() error { _, err := o.GetVersion(ctx, who, "m", Query{}); return err },
+		"CheckVersions": func() error { _, err := o.CheckVersions(ctx, who, "m", nil); return err },
+	} {
+		if p := AsProblem(call()); p.Code != service.ProblemForbidden {
+			t.Errorf("%s: %+v", name, p)
+		}
+	}
+}

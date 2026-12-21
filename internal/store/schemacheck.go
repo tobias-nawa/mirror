@@ -96,6 +96,11 @@ var guardTriggers = [][2]string{
 	{"user_languages_never_replaced", "user_languages"},
 	{"user_languages_never_changed", "user_languages"},
 	{"user_languages_never_deleted", "user_languages"},
+	{"malware_releases_never_replaced", "malware_releases"},
+	{"malware_releases_never_changed", "malware_releases"},
+	{"malware_releases_fit", "malware_releases"},
+	{"malware_releases_count_insert", "malware_releases"},
+	{"malware_releases_count_delete", "malware_releases"},
 }
 
 // checkGuards refuses a database in which a trigger of guardTriggers is missing, sits on another table, or has

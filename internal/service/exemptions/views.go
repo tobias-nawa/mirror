@@ -176,3 +176,36 @@ func fromFile(s *config.Settings, now time.Time) []fileExemption {
 
 // keyOf is the key of an exemption: its mirror, its name in normal form, and its version as its exact key.
 func keyOf(mirror, pkg, version string) string { return mirror + "\x00" + pkg + "\x00" + version }
+
+// InForce returns the id and the expiry of the exemption that is in force at now for the version of pkg on the
+// mirror: one of the config file first, then one of rows, the exemptions of the database, unless
+// database.ignore_settings leaves them out. The name and the version are compared as the policy compares them.
+func InForce(s *config.Settings, rows []store.Exemption, mirror, pkg, version string, now time.Time) (string,
+	time.Time, bool) {
+	mc := s.Mirrors[mirror]
+	if mc == nil {
+		return "", time.Time{}, false
+	}
+	n, k, err := normalize(mc.Type, pkg, version)
+	if err != nil {
+		return "", time.Time{}, false
+	}
+	key := keyOf(mirror, n, k)
+	for _, f := range fromFile(s, now) {
+		if f.key == key && f.view.State == StateActive {
+			return f.view.ID, f.view.expires, true
+		}
+	}
+	if s.Database.IgnoreSettings {
+		return "", time.Time{}, false
+	}
+	for _, e := range rows {
+		if e.Mirror != mirror || e.Type != mc.Type || !now.Before(e.Expires) {
+			continue
+		}
+		if en, ek, err := normalize(e.Type, e.Package, e.Version); err == nil && keyOf(mirror, en, ek) == key {
+			return strconv.FormatInt(e.ID, 10), e.Expires, true
+		}
+	}
+	return "", time.Time{}, false
+}

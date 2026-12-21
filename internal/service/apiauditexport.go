@@ -9,7 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
@@ -150,4 +153,76 @@ func (w *exportLines) name(actor string) ([2]string, error) {
 	}
 	w.names[actor] = [2]string{v.ActorName, v.ActorOwner}
 	return w.names[actor], nil
+}
+
+// ExportParams are the query parameters of exportAuditEntries.
+var ExportParams = []string{"since", "until", "kind", "code", "mirror", "package", "version", "actor", "address"}
+
+// The exports of the audit log at once (docs/concepts/08-api.md, "Jobs").
+const (
+	exportsPerNode  = 2
+	exportsPerToken = 1
+)
+
+// downloadsPerNode is the most downloads of files in quarantine that run at once on a node
+// (docs/concepts/08-api.md, "Limits"): each holds a file open for up to the time limit of an export.
+const downloadsPerNode = 2
+
+// EnterDownload counts one more download of a file in quarantine on the node; the caller must call leave once when
+// the download ends. A node that runs downloadsPerNode already answers rate-limited.
+func (a *API) EnterDownload() (leave func(), err error) {
+	if !a.downloads.enter("") {
+		return nil, &Problem{Code: ProblemRateLimited, RetryAfter: 60,
+			Detail: "this node sends 2 files from quarantine already; wait for one to end"}
+	}
+	var once sync.Once
+	return func() { once.Do(func() { a.downloads.leave("") }) }, nil
+}
+
+// ExportTimeout is the time limit of the call exportAuditEntries: the write timeout of internal/server
+// (docs/concepts/08-api.md, "Limits").
+const ExportTimeout = 30 * time.Minute
+
+// AuditFile is an export of the audit log that passed its checks: Name is the file name of the answer, and Write
+// writes the lines. Write must be called once; the next export may start when it returns.
+type AuditFile struct {
+	Name  string
+	Write func(w io.Writer) error
+}
+
+// ExportAuditFile checks an export of the audit log of this node (exportAuditEntries): the scope, the filters, and the
+// exports that run. Write writes the lines; more than audit.ExportLimit entries fail there, before the first line,
+// with invalid-request.
+func (a *API) ExportAuditFile(ctx context.Context, who APICaller, q Query) (AuditFile, error) {
+	if err := a.Require(who, "audit.read"); err != nil {
+		return AuditFile{}, err
+	}
+	f, _, err := auditFilter(q)
+	if err != nil {
+		return AuditFile{}, err
+	}
+	key := who.TokenID()
+	if !a.exportNode.enter("") {
+		return AuditFile{}, &Problem{Code: ProblemRateLimited, RetryAfter: 60,
+			Detail: "this node runs 2 exports of the audit log already; wait for one to end"}
+	}
+	if !a.exportToken.enter(key) {
+		a.exportNode.leave("")
+		return AuditFile{}, &Problem{Code: ProblemRateLimited, RetryAfter: 60,
+			Detail: "this token runs an export of the audit log already; wait for it to end"}
+	}
+	name := "mirror-audit-" + a.node + "-" + a.now().UTC().Format("20060102T150405Z") + ".jsonl"
+	return AuditFile{Name: name, Write: func(w io.Writer) error {
+		defer a.exportNode.leave("")
+		defer a.exportToken.leave(key)
+		_, err := a.log.Export(ctx, f, w)
+		switch {
+		case errors.Is(err, audit.ErrExportTooLarge):
+			return NewProblem(ProblemInvalidRequest, "more than 1000000 entries match; export a shorter time "+
+				"with since and until")
+		case err != nil && ctx.Err() == nil:
+			a.logger.Error("an export of the audit log failed", "cause", "database read")
+		}
+		return err
+	}}, nil
 }

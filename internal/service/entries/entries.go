@@ -63,6 +63,7 @@ type Source interface {
 	EntryChanges() int64
 	PolicyEntries(ctx context.Context, list store.EntryList, ofType, mirror string) ([]store.PolicyEntry, error)
 	Exemptions(ctx context.Context, mirror string) ([]store.Exemption, error)
+	MalwareReleases(ctx context.Context, mirror string) ([]store.MalwareRelease, error)
 }
 
 // BadEntry is an entry of the database that the policy of a mirror cannot take: the rules of the package type
@@ -70,15 +71,18 @@ type Source interface {
 // version until the entry is removed. The text names the list and the id, never the entry: the name is client text.
 type BadEntry struct {
 	List store.EntryList
-	// Exemption marks an exemption of the database in place of an entry of List.
-	Exemption bool
-	ID        int64
-	Why       string
+	// Exemption marks an exemption of the database in place of an entry of List, and Release a release.
+	Exemption, Release bool
+	ID                 int64
+	Why                string
 }
 
 func (e *BadEntry) Error() string {
-	if e.Exemption {
+	switch {
+	case e.Exemption:
 		return fmt.Sprintf("exemption %d %s", e.ID, e.Why)
+	case e.Release:
+		return fmt.Sprintf("malware release %d %s", e.ID, e.Why)
 	}
 	return fmt.Sprintf("%s entry %d %s", listName(e.List), e.ID, e.Why)
 }
@@ -157,20 +161,18 @@ func (m *Mirror) build(ctx context.Context, src Source, now time.Time) (*built, 
 	if err != nil {
 		return nil, err
 	}
-	if len(lists[0])+len(lists[1])+len(grants) == 0 {
+	released, rel, err := m.releases(ctx, src, now)
+	if err != nil {
+		return nil, err
+	}
+	if len(lists[0])+len(lists[1])+len(grants)+len(released) == 0 {
 		return &built{pol: m.file}, nil
 	}
 	p, err := m.file.WithEntries(lists[0], lists[1])
-	if err == nil && len(grants) != 0 {
-		var withGrants *policy.Policy
-		if withGrants, err = p.WithExemptions(grants); err != nil {
-			var at *policy.EntryAtError
-			if errors.As(err, &at) {
-				return &built{bad: &BadEntry{Exemption: true, ID: ex[at.Index].ID,
-					Why: "does not fit the rules of its package type"}}, nil
-			}
+	if err == nil {
+		if bad := addGrants(&p, grants, released, ex, rel); bad != nil {
+			return &built{bad: bad}, nil
 		}
-		p = withGrants
 	}
 	var at *policy.EntryAtError
 	switch {
@@ -208,6 +210,51 @@ func (m *Mirror) exemptions(ctx context.Context, src Source, now time.Time) ([]p
 		kept = append(kept, e)
 	}
 	return grants, kept, nil
+}
+
+// releases returns the releases of the mirror that are active at now, as grants and as rows, by the rule of
+// exemptions.
+func (m *Mirror) releases(ctx context.Context, src Source, now time.Time) ([]policy.Grant, []store.MalwareRelease,
+	error) {
+	rows, err := src.MalwareReleases(ctx, m.name)
+	if err != nil {
+		return nil, nil, err
+	}
+	var grants []policy.Grant
+	var kept []store.MalwareRelease
+	for _, r := range rows {
+		if r.Type != m.typ || !now.Before(r.Expires) {
+			continue
+		}
+		grants = append(grants, policy.Grant{Package: r.Package, Version: r.Version, Owner: r.Owner,
+			Reason: r.Reason, Expires: r.Expires, Reports: r.Reports})
+		kept = append(kept, r)
+	}
+	return grants, kept, nil
+}
+
+// addGrants adds the exemptions and the releases to *p. It returns the first that does not fit the rules of the
+// package type, and then leaves *p as it was.
+func addGrants(p **policy.Policy, grants, released []policy.Grant, ex []store.Exemption,
+	rel []store.MalwareRelease) *BadEntry {
+	q := *p
+	var at *policy.EntryAtError
+	if len(grants) != 0 {
+		next, err := q.WithExemptions(grants)
+		if errors.As(err, &at) {
+			return &BadEntry{Exemption: true, ID: ex[at.Index].ID, Why: "does not fit the rules of its package type"}
+		}
+		q = next
+	}
+	if len(released) != 0 {
+		next, err := q.WithReleases(released)
+		if errors.As(err, &at) {
+			return &BadEntry{Release: true, ID: rel[at.Index].ID, Why: "does not fit the rules of its package type"}
+		}
+		q = next
+	}
+	*p = q
+	return nil
 }
 
 // CheckTypes refuses a config whose mirrors, by name and package type in mirrors, differ in type from the entries

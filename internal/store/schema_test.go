@@ -112,8 +112,9 @@ var fixture = []string{
 	"INSERT INTO exemption_requests (mirror, type, package, version, reason, requester_id, requested_by, " +
 		"block_code, block_until, created_at, state) VALUES ('npm-main', 'npm', 'next', '16.5.2', 'release', 2, " +
 		"'token:t3', 'cooldown-active', 50, 1, 'open')",
-	"INSERT INTO malware_releases (mirror, package, version, owner, reason, expires_at, released_by, released_at) " +
-		"VALUES ('npm-main', 'evil', '1.0.0', 'security', 'analysis', 100, 'alice', 1)",
+	"INSERT INTO malware_releases (mirror, type, package, version, owner, reason, expires_at, released_by, " +
+		"released_at, reports) VALUES ('npm-main', 'npm', 'evil', '1.0.0', 'security', 'analysis', 100, 'alice', 1, " +
+		"'[\"MAL-1\"]')",
 	insertUser + "(1, 'alice', 'admin', 'local', x'01', NULL, NULL, 0, 1)",
 	insertUser + "(2, 'bob', 'developer', 'oidc', NULL, 'https://idp.example', 'sub-bob', 0, 1)",
 	insertUser + "(3, 'glass', 'admin', 'break-glass', x'01', NULL, NULL, 0, 1)",
@@ -242,6 +243,8 @@ func entryConstraintCases() []struct{ name, stmt, want string } {
 }
 
 func constraintCases() []struct{ name, stmt, want string } {
+	const rel = "INSERT INTO malware_releases (mirror, type, package, version, owner, reason, expires_at, " +
+		"released_by, released_at, reports) VALUES "
 	cases := append(append(recordConstraintCases(), entryConstraintCases()...), exemptionConstraintCases()...)
 	return append(cases, []struct{ name, stmt, want string }{
 		{"use of an unknown blob", "INSERT INTO blob_uses VALUES ('npm-main', '" + hexB + "', 1, 1)", "FOREIGN KEY"},
@@ -250,8 +253,22 @@ func constraintCases() []struct{ name, stmt, want string } {
 			"VALUES ('npm-main', 'left-pad', 'bob', 2)", "UNIQUE"},
 		{"damaged file without its blob", "INSERT INTO quarantine_files VALUES ('" + hexA +
 			"', 'blob-damaged', NULL, 1)", "CHECK"},
-		{"release without owner", "INSERT INTO malware_releases (mirror, package, version, owner, reason, " +
-			"expires_at, released_by, released_at) VALUES ('npm-main', 'x', '1', '', 'r', 100, 'alice', 1)", "CHECK"},
+		{"release without owner", rel + "('npm-main', 'npm', 'x', '1', '', 'r', 100, 'alice', 1, '[\"M\"]')", "CHECK"},
+		{"release without a package type", rel + "('npm-main', '', 'x', '1', 'o', 'r', 100, 'alice', 1, '[\"M\"]')",
+			"malware_release_has_package_type"},
+		{"second active release", rel + "('npm-main', 'npm', 'evil', '1.0.0', 'o', 'r', 200, 'bob', 2, '[\"M\"]')",
+			"never made twice"},
+		{"release that ends before it starts", rel + "('npm-main', 'npm', 'x', '1', 'o', 'r', 1, 'alice', 1, '[\"M\"]')",
+			"CHECK"},
+		{"release changed", "UPDATE malware_releases SET expires_at = 50", "never changed"},
+		{"release without reports", rel + "('npm-main', 'npm', 'x', '1', 'o', 'r', 100, 'alice', 1, '[]')",
+			"malware_release_names_reports"},
+		{"release with reports that are no list", rel + "('npm-main', 'npm', 'x', '1', 'o', 'r', 100, 'alice', 1, " +
+			"'{}')", "malware_release_names_reports"},
+		{"release with long reports", rel + "('npm-main', 'npm', 'x', '1', 'o', 'r', 100, 'alice', 1, '[\"" +
+			strings.Repeat("M", 16384) + "\"]')", "longer than the API allows"},
+		{"long release", rel + "('npm-main', 'npm', 'x', '1', 'o', '" + strings.Repeat("r", 4097) + "', 100, " +
+			"'alice', 1, '[\"M\"]')", "longer than the API allows"},
 		{"name that differs in case", insertUser + "(4, 'Alice', 'reader', 'local', x'01', NULL, NULL, " +
 			"0, 1)", "UNIQUE"},
 		{"unknown role", insertUser + "(4, 'carol', 'root', 'local', x'01', NULL, NULL, 0, 1)", "CHECK"},

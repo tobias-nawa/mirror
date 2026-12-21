@@ -31,17 +31,23 @@ func init() {
 	}
 }
 
-// allScopes are the scopes of a machine token and exemptions.approve, which only a personal token holds: the scopes
-// of a personal token of alice that reaches every operation.
-func allScopes() []auth.Scope { return append(machineScopes(), auth.ExemptionsApprove) }
+// allScopes are the scopes of a machine token, exemptions.approve, and packages.release, which only a personal token
+// holds: the scopes of a personal token of alice that reaches every operation.
+func allScopes() []auth.Scope {
+	return append(machineScopes(), auth.ExemptionsApprove, auth.PackagesRelease)
+}
 
-// contractSettings are the defaults with the mirror npm-main, and with policy.approve_own_request on: the tokens of
-// the tests are all alice's, so every approval is her own.
+// contractSettings are the defaults with the mirror npm-main, with policy.approve_own_request on, because the tokens of
+// the tests are all alice's, so every approval is her own, and with policy.allow_malware_release on.
 func contractSettings() *config.Settings {
 	s := config.Defaults()
 	s.Mirrors = map[string]*config.Mirror{"npm-main": {Type: "npm", Upstream: "https://registry.npmjs.org/"}}
 	on := true
 	s.Policy.ApproveOwnRequest = &on
+	s.Policy.AllowMalwareRelease = &on
+	// The contract tests send every operation in quick succession with one token; the largest rate keeps them clear
+	// of rate-limited, which tests of their own cover.
+	s.API.RateLimit = 1000
 	return s
 }
 

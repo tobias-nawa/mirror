@@ -184,6 +184,7 @@ ends with an acknowledgment.
 | `tag-moved` | warning | cluster | an OCI tag points to another digest than the one recorded ([security defaults](03-security-defaults.md)) | acknowledged; what a client gets is decided with issue [#36](https://github.com/tobias-nawa/mirror/issues/36) | yes |
 | `feed-record-skipped` | warning | node | the malware feed names a record id in the form of a token of mirror, and the record is left out | acknowledged | yes |
 | `malware-release` | warning | cluster | a release of a version that the feed reports comes into force ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | acknowledged | yes |
+| `malware-release-voided` | warning | cluster | a new feed report lists a version whose release did not name it, so the release ends its effect and the version is blocked again ([policy model](04-policy-model.md)) | acknowledged | yes |
 | `own-approval` | warning | cluster | a security admin or an admin approved an own request with `policy.approve_own_request` ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | acknowledged | yes |
 | `cluster-port-open` | warning | node | an operator opened the cluster port ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)); the audit log entry is `cluster.port-open` | acknowledged | yes |
 
@@ -323,7 +324,7 @@ counts every active alert, also past the 500 of the list. `off` means the check 
 |---|---|
 | `serving` | `no-quorum` |
 | `integrity` | `hash-mismatch`, `download-mismatch`, `download-invalid`, `blob-damaged`, `blob-missing`, `tag-moved`, `publish-time-changed`, `checksum-database-misbehavior`, `checksum-database-unavailable`, `first-sight-mismatch` |
-| `access` | `break-glass-login`, `own-approval`, `malware-release`, `token-expiring`, `default-opened`, `local-socket-unavailable` |
+| `access` | `break-glass-login`, `own-approval`, `malware-release`, `malware-release-voided`, `token-expiring`, `default-opened`, `local-socket-unavailable` |
 | `feed` | `feed-unavailable`, `feed-update-failed`, `feed-record-unreadable`, `feed-record-skipped` |
 | `upstreams` | `upstream-unavailable`, `stale-metadata` |
 | `storage` | `storage-full`, `disk-low`, `scrub-slow` |

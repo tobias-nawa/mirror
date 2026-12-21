@@ -116,6 +116,11 @@ func checkDamagedAndLate(t *testing.T, e *env, al *alerts.Alerts) {
 	if bd := activeOf(t, al)[codeBlobDamaged]; len(bd) == 0 || bd[0].Scope != alerts.NodeScope {
 		t.Errorf("blob-damaged alerts %+v", bd)
 	}
+	// With an alert state the damaged file is recorded in quarantine too.
+	if q, err := e.st.QuarantinedFile(context.Background(), digestOf("xyz")); err != nil ||
+		q.Cause != store.CauseBlobDamaged {
+		t.Errorf("the record of the damaged file: %+v, %v", q.QuarantineFile, err)
+	}
 
 	e.publish("late", ver{v: "1.0", published: young, files: []upFile{{name: "c.tar.gz", content: "c"}}})
 	status, body = e.get("file/late@1.0/c.tar.gz", goodToken)
@@ -411,5 +416,31 @@ func TestAlertReadsFail(t *testing.T) {
 	}
 	if _, err := x.api.ListAlerts(ctx, who, query(t, "", AlertListParams)); codeOf(err) != ProblemInternal {
 		t.Errorf("list: %v", err)
+	}
+}
+
+// TestVoidedReleaseAlert: a malware block of a version whose release a new report ended raises the alert
+// malware-release-voided with the block, or logs it without an alert state; a plain malware block raises none.
+func TestVoidedReleaseAlert(t *testing.T) {
+	e := newEnv(t, "pypi", nil)
+	logs := &logBuffer{}
+	e.core.logger = slog.New(slog.NewTextHandler(logs, nil))
+	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter, now: testNow}
+	s := subject{pkg: "demo", version: "1.0"}
+	voided := policy.Decision{Action: policy.ActionBlock, Code: policy.CodeMalware, Check: 3, Alert: true}
+	r.blocked(t.Context(), s, voided)
+	if !strings.Contains(logs.String(), "alert=malware-release-voided") {
+		t.Errorf("no alert line without an alert state: %s", logs.String())
+	}
+	al := withAlerts(t, e)
+	plain := voided
+	plain.Alert = false
+	r.blocked(t.Context(), s, plain)
+	if len(activeOf(t, al)) != 0 {
+		t.Errorf("a plain malware block raised %v", activeOf(t, al))
+	}
+	r.blocked(t.Context(), s, voided)
+	if v := activeOf(t, al)[alertVoided]; len(v) != 1 || v[0].Subject.Package != "demo" || !v[0].NeedsAck {
+		t.Errorf("malware-release-voided alerts %+v", v)
 	}
 }

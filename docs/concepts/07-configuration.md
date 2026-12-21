@@ -377,7 +377,7 @@ admin web UI also offers what the user web UI offers. A screen may add an action
 | Approve or reject a request; grant, shorten, or revoke an exemption | admin | `[[exemptions]]`; the review of the file change is the approval |
 | Ask for an exemption; see or withdraw one's own request | user | ask the owner of the config file for an `[[exemptions]]` entry |
 | Declare a private namespace; name the mirror that serves it | admin | `types.<type>.private_namespaces`; `policy.serve_private_namespaces` of that mirror, with its own reason and owner |
-| Allow releases of reported versions; release one exact version | admin | `policy.allow_malware_release`; `[[malware_releases]]`, where the review of the file change takes the place of the security admin |
+| Allow releases of reported versions; release one exact version | admin | `policy.allow_malware_release` and `policy.malware_release_max_lifetime`; `[[malware_releases]]`, where the review of the file change takes the place of the security admin, without the cap of `policy.malware_release_max_lifetime` |
 | Allow the approval of an own request | admin | `policy.approve_own_request`, with its own reason and owner |
 | Change the cache limits and the scrub, globally, for a package type, or for a mirror | admin | `[cache]`, `[types.<type>.cache]`, `[mirrors.<name>.cache]` |
 | Pin a package or a version in the cache, or remove the pin | admin | `[[pins]]` |

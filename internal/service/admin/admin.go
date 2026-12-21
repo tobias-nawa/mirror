@@ -12,6 +12,8 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/service/exemptions"
+	"github.com/tobias-nawa/mirror/internal/service/malware"
+	"github.com/tobias-nawa/mirror/internal/service/storage"
 )
 
 // The types of the core that the admin API uses.
@@ -64,6 +66,7 @@ const (
 	ProblemUnsupportedMediaType = service.ProblemUnsupportedMediaType
 	ProblemSetInFile            = service.ProblemSetInFile
 	ProblemPreconditionFailed   = service.ProblemPreconditionFailed
+	ProblemReleaseNotAllowed    = service.ProblemReleaseNotAllowed
 )
 
 // ParseQuery checks the query of a request against the parameters of an operation.
@@ -79,10 +82,14 @@ func NewProblem(code, detail string) *Problem { return service.NewProblem(code, 
 type Ops struct {
 	api *service.API
 	ex  *exemptions.Ops
+	st  *storage.Ops
+	mw  *malware.Ops
 }
 
 // New returns the admin operations of api.
-func New(api *service.API) *Ops { return &Ops{api: api, ex: exemptions.New(api)} }
+func New(api *service.API) *Ops {
+	return &Ops{api: api, ex: exemptions.New(api), st: storage.New(api), mw: malware.New(api)}
+}
 
 // Authenticate checks the caller of a request.
 func (o *Ops) Authenticate(ctx context.Context, cred Credentials) (Caller, error) {

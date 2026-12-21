@@ -32,6 +32,9 @@ func TestHelpers(t *testing.T) {
 	if EntryPath(DenyList, "3") == "" || AuditVerificationPath("j1") == "" {
 		t.Error("the paths of an entry and of a chain check are empty")
 	}
+	if ReleasePath("4") != "/api/v1/malware-releases/4" || ExportTimeout <= CallTimeout {
+		t.Error("the path of a release or the time limit of the export")
+	}
 	if AdminPort == "" || CallTimeout <= 0 {
 		t.Error("the constants are not set")
 	}
@@ -70,6 +73,18 @@ func TestOpsCheckTheCaller(t *testing.T) {
 		"GrantExemption":    func() error { _, err := o.GrantExemption(ctx, who, nil); return err },
 		"ShortenExemption":  func() error { _, err := o.ShortenExemption(ctx, who, "1", nil, nil); return err },
 		"RevokeExemption":   func() error { return o.RevokeExemption(ctx, who, "1", nil) },
+		"Storage":           func() error { _, err := o.Storage(ctx, who); return err },
+		"ListBlobs":         func() error { _, err := o.ListBlobs(ctx, who, Query{}); return err },
+		"ListBlobUses":      func() error { _, err := o.ListBlobUses(ctx, who, "a", Query{}); return err },
+		"ListQuarantined":   func() error { _, err := o.ListQuarantined(ctx, who, Query{}); return err },
+		"GetQuarantined":    func() error { _, err := o.GetQuarantined(ctx, who, "a"); return err },
+		"DeleteQuarantined": func() error { return o.DeleteQuarantined(ctx, who, "a", nil) },
+		"QuarantineContent": func() error { _, err := o.QuarantinedContent(ctx, who, "a"); return err },
+		"ListReleases":      func() error { _, err := o.ListReleases(ctx, who, Query{}); return err },
+		"GetRelease":        func() error { _, err := o.GetRelease(ctx, who, "1"); return err },
+		"CreateRelease":     func() error { _, err := o.CreateRelease(ctx, who, nil); return err },
+		"DeleteRelease":     func() error { return o.DeleteRelease(ctx, who, "1", nil) },
+		"ExportAudit":       func() error { _, err := o.ExportAudit(ctx, who, Query{}); return err },
 	} {
 		if p := AsProblem(call()); p.Code != service.ProblemForbidden {
 			t.Errorf("%s: %+v", name, p)

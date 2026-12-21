@@ -37,6 +37,11 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   and lifts nothing else: the deny list is checked before it, and the hash check, the blocks of check 5, and the age
   checks run after it. A serve decision for a released version carries `malware-release` in place of the code
   it would have had.
+- A release made through the admin API names the feed reports that listed the version when it was made, at most 100,
+  and its expiry is at most `policy.malware_release_max_lifetime` ahead (7 days by default, decision 0077). It counts
+  only while every report that lists the version is one of them: a new report ends its effect, because the person
+  who released the version never saw it, and the block raises the alert `malware-release-voided`. A version that
+  the feed lists for more reports than a release can name cannot be released. A release of the config file names no reports and answers any.
 - A release never moves a file out of quarantine. mirror fetches the file again from the upstream, and it must match
   the hash record; when the upstream no longer has the file, the request fails with `not-found`. When the release
   ends, the fetched copy goes to quarantine. `docs/concepts/09-storage-and-cache.md` owns this rule.
@@ -268,7 +273,7 @@ The codes are stable. The audit log, both web UIs, the client error, the user AP
 | `ok` | serve | 4, 5, or 9 | a check gives another result |
 | `allow-list` | serve | 6 | the entry is removed |
 | `exemption` | serve | 7 | the exemption expires or is removed |
-| `malware-release` | serve | 3, then every later check | the release expires or is removed, `policy.allow_malware_release` is turned off, or a later check blocks |
+| `malware-release` | serve | 3, then every later check | the release expires or is removed, `policy.allow_malware_release` is turned off, a new feed report lists the version, or a later check blocks |
 | `dry-run` | serve | 8, 9 | dry run is turned off or its end time passes; the audit entry also carries the code of the block that did not apply |
 | `no-quorum` | no decision: every package request gets the error | 0 | the node holds a fresh confirmation again |
 | `policy-unavailable` | block | 0 | the policy can be read again |

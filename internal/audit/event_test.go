@@ -208,3 +208,17 @@ func TestCheckField(t *testing.T) {
 		}
 	}
 }
+
+// TestQuarantineKindsNeedNoMirror: a quarantined file belongs to no one mirror, so its download needs none, while
+// the removal of a release names its mirror and package.
+func TestQuarantineKindsNeedNoMirror(t *testing.T) {
+	download := Event{Time: start, Kind: QuarantineDownload, Actor: Token("t1"), Port: AdminPort,
+		Notes: []Note{{Name: "sha256", Value: strings.Repeat("a", 64)}}}
+	if err := download.check(); err != nil {
+		t.Errorf("a download without a mirror: %v", err)
+	}
+	remove := Event{Time: start, Kind: MalwareReleaseRemove, Actor: Token("t1"), Port: AdminPort}
+	if err := remove.check(); err == nil {
+		t.Error("the removal of a release without its mirror passed")
+	}
+}

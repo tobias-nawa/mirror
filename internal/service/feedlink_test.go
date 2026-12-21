@@ -17,8 +17,10 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/feed"
 	"github.com/tobias-nawa/mirror/internal/policy"
+	"github.com/tobias-nawa/mirror/internal/service/entries"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -70,14 +72,31 @@ func TestFeedLink(t *testing.T) {
 			t.Errorf("Lookup(%s %s %s) = %+v, %v; want status %d", c.typ, c.pkg, c.version, got, err, c.want)
 		}
 	}
+	if got, _ := link.Lookup(ctx, "npm", "demo", "1.0.0"); !slices.Equal(got.Reports, []string{"MAL-1"}) {
+		t.Errorf("the reports of a listed version: %v", got.Reports)
+	}
 	if _, err := link.Lookup(ctx, "npm", "bad", "1.0.0"); err == nil {
 		t.Error("Lookup of a broken entry gave no error")
 	}
+	checkReports(t, link.(feedReporter))
 	state, ok := link.(interface {
 		LastRead(context.Context) (time.Time, error)
 	})
 	if got, err := state.LastRead(ctx); !ok || err != nil || !got.Equal(read) {
 		t.Errorf("LastRead = %v, %v", got, err)
+	}
+}
+
+// checkReports checks the ids of the records that report a version, and the error of a broken entry.
+func checkReports(t *testing.T, r feedReporter) {
+	t.Helper()
+	ctx := context.Background()
+	if f, ids, err := r.reports(ctx, "npm", "demo", "1.0.0"); err != nil || f.Status != policy.FeedListed ||
+		len(ids) != 1 || ids[0] != "MAL-1" {
+		t.Errorf("reports = %+v %v %v", f, ids, err)
+	}
+	if _, _, err := r.reports(ctx, "npm", "bad", "1.0.0"); err == nil {
+		t.Error("reports of a broken entry gave no error")
 	}
 }
 
@@ -247,6 +266,125 @@ func TestPackIDs(t *testing.T) {
 	}
 	if got := fmt.Sprint(packIDs(nil, 10, 10)); got != "[[]]" {
 		t.Errorf("packIDs of no ids = %s", got)
+	}
+}
+
+// TestCoreInventory: the Core answers the reads of the inventory from its mirrors, its store, and its feed.
+func TestCoreInventory(t *testing.T) {
+	x := newRequestTest(t)
+	ctx := context.Background()
+	x.file("1.0", "", http.StatusOK)
+	x.file("2.0", "cooldown-active", http.StatusForbidden)
+	key, err := mustRules(t, "pypi").ExactKey("7.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := x.st.WriteAgreed(ctx, func(a *store.Agreed) error {
+		return a.PutVersionSight(ctx, store.VersionSight{Type: "pypi", Package: "demo", Version: key,
+			FirstSeen: testNow})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := x.core.StoredDecisions(ctx, "main", "demo", "Demo", []string{"1.0", "2.0", "3.0", "7.0", "x y"})
+	var codes []string
+	for _, d := range got {
+		codes = append(codes, string(d.Code))
+	}
+	if err != nil || strings.Join(codes, " ") != "ok cooldown-active version-not-seen publish-time-missing "+
+		"version-not-seen" {
+		t.Errorf("StoredDecisions = %v, %v", codes, err)
+	}
+	checkCoreFeed(t, x)
+	if x.core.InPrivateNamespace("nope", "demo") || x.core.InPrivateNamespace("main", "demo") {
+		t.Error("InPrivateNamespace without a namespace")
+	}
+	if seen, _ := x.core.seenOfPackage(ctx, "oci", "a", "a"); seen.exactKey != nil {
+		t.Error("a type without rules has versions")
+	}
+	if _, ok := (packageSeen{}).at("1.0"); ok {
+		t.Error("an empty package has a version")
+	}
+	if err := x.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.core.StoredDecisions(ctx, "main", "demo", "demo", []string{"1.0"}); err == nil {
+		t.Error("a closed database decides")
+	}
+}
+
+// checkCoreFeed checks the decisions and the reports of the Core with a broken feed, a listed version, and an
+// unknown mirror.
+func checkCoreFeed(t *testing.T, x *requestTest) {
+	t.Helper()
+	ctx := context.Background()
+	x.feed.broken = true
+	if got, err := x.core.StoredDecisions(ctx, "main", "demo", "demo", []string{"1.0"}); err != nil ||
+		got[0].Code != policy.CodeFeedUnavailable {
+		t.Errorf("a broken feed: %+v %v", got, err)
+	}
+	if _, _, err := x.core.FeedReports(ctx, "main", "demo", "1.0"); err == nil {
+		t.Error("FeedReports of a broken feed")
+	}
+	x.feed.broken = false
+	x.feed.listed["demo@1.0"] = true
+	if f, reports, err := x.core.FeedReports(ctx, "main", "demo", "1.0"); err != nil ||
+		f.Status != policy.FeedListed || reports != nil {
+		t.Errorf("FeedReports of a feed without ids: %+v %v %v", f, reports, err)
+	}
+	for name, call := range map[string]func() error{
+		"StoredDecisions": func() error {
+			_, err := x.core.StoredDecisions(ctx, "nope", "demo", "demo", nil)
+			return err
+		},
+		"FeedReports": func() error { _, _, err := x.core.FeedReports(ctx, "nope", "demo", "1.0"); return err },
+	} {
+		if err := call(); !errors.Is(err, ErrNoMirror) {
+			t.Errorf("%s of an unknown mirror: %v", name, err)
+		}
+	}
+}
+
+func mustRules(t *testing.T, typ string) entries.Rules {
+	t.Helper()
+	r, ok := entries.RulesOf(typ)
+	if !ok {
+		t.Fatalf("no rules for %s", typ)
+	}
+	return r
+}
+
+func TestCorePrivateNamespace(t *testing.T) {
+	e := newEnv(t, "pypi", func(s *config.Settings) {
+		s.Types["pypi"] = &config.TypeSettings{PrivateNamespaces: []string{"acme-tool"}}
+	})
+	if !e.core.InPrivateNamespace("main", "acme-tool") || e.core.InPrivateNamespace("main", "demo") {
+		t.Error("InPrivateNamespace")
+	}
+}
+
+// TestCoreStoredDecisionsNone: no versions asked, none decided.
+func TestCoreStoredDecisionsNone(t *testing.T) {
+	x := newRequestTest(t)
+	ctx := context.Background()
+	got, err := x.core.StoredDecisions(ctx, "main", "demo", "demo", nil)
+	if err != nil || len(got) != 0 {
+		t.Errorf("no versions: %v %v", got, err)
+	}
+}
+
+// reportingFeed is a Feed that names the records of a version, as feedLink does.
+type reportingFeed struct{ fakeFeed }
+
+func (f *reportingFeed) reports(context.Context, string, string, string) (policy.Feed, []string, error) {
+	return policy.Feed{Status: policy.FeedListed}, []string{"MAL-2"}, nil
+}
+
+func TestCoreFeedReportsNamesRecords(t *testing.T) {
+	e := newEnv(t, "pypi", nil)
+	e.core.feed = &reportingFeed{}
+	if f, reports, err := e.core.FeedReports(context.Background(), "main", "demo", "1.0"); err != nil ||
+		f.Status != policy.FeedListed || len(reports) != 1 || reports[0] != "MAL-2" {
+		t.Errorf("FeedReports = %+v %v %v", f, reports, err)
 	}
 }
 

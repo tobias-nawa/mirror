@@ -86,10 +86,27 @@ func (c *Core) seenAt(ctx context.Context, typ, version string, names ...string)
 	if err != nil {
 		return time.Time{}, err
 	}
+	published, seen := publishedIn(rows, r.ExactKey, want)
+	if !seen {
+		// A version the upstream listed at a pull, with no time and no file stored, such as one blocked with
+		// publish-time-missing.
+		if seen, err = c.st.VersionSighted(ctx, typ, want, names...); err != nil {
+			return time.Time{}, err
+		}
+	}
+	if !seen {
+		return time.Time{}, ErrNotSeen
+	}
+	return published, nil
+}
+
+// publishedIn returns the publish time of the version with the exact key want among rows, and whether rows hold it:
+// the time of the whole version first, otherwise the latest time of a file.
+func publishedIn(rows []store.SeenVersion, exactKey policy.VersionKey, want string) (time.Time, bool) {
 	seen := false
 	var whole, latest time.Time
 	for _, v := range rows {
-		if k, err := r.ExactKey(v.Version); err != nil || k != want {
+		if k, err := exactKey(v.Version); err != nil || k != want {
 			continue
 		}
 		seen = true
@@ -99,20 +116,10 @@ func (c *Core) seenAt(ctx context.Context, typ, version string, names ...string)
 			latest = v.Published
 		}
 	}
-	if !seen {
-		// A version the upstream listed at a pull, with no time and no file stored, such as one blocked with
-		// publish-time-missing.
-		if seen, err = c.st.VersionSighted(ctx, typ, want, names...); err != nil {
-			return time.Time{}, err
-		}
+	if !whole.IsZero() {
+		return whole, seen
 	}
-	switch {
-	case !seen:
-		return time.Time{}, ErrNotSeen
-	case !whole.IsZero():
-		return whole, nil
-	}
-	return latest, nil
+	return latest, seen
 }
 
 // TokenUsers returns the users who created or rotated the token id or any token of its rotation chain. A request

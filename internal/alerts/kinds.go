@@ -69,6 +69,12 @@ var kinds = map[string]kind{
 	"feed-record-skipped": {Warning, NodeScope, true, "feed", false, false,
 		"The malware feed names a record id in the form of a mirror token, and the record is left out. Check " +
 			"the feed.update entry, then ack."},
+	"malware-release": {Warning, ClusterScope, true, "access", false, false,
+		"A version that the malware feed reports was released and is served until the release ends. Another " +
+			"security admin or admin checks the release, then acks."},
+	"malware-release-voided": {Warning, ClusterScope, true, "access", false, false,
+		"A new malware feed report ended a release, and the version is blocked again. Check the new report, " +
+			"then release the version again or leave it blocked, and ack."},
 	"own-approval": {Warning, ClusterScope, true, "access", false, false,
 		"An exemption was approved by the user it is for. Another security admin or admin checks it, then acks."},
 	"feed-update-failed": {Warning, NodeScope, false, "feed", false, false,
