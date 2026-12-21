@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -29,6 +30,19 @@ const (
 	JobFailed  = "failed"
 )
 
+// The reasons of a failed job. Each is a fixed text: the cause of a failure is in the log of the node, never in an
+// answer.
+const (
+	// JobTimeLimit: the job ran longer than the time limit of its kind.
+	JobTimeLimit = "time-limit"
+	// JobStopped: the node stopped while the job ran.
+	JobStopped = "node-stopping"
+	// JobDatabase: the database could not be read. Every job reads the database, so this is any other error.
+	JobDatabase = "database-unavailable"
+	// JobInternal: the job hit a bug and panicked.
+	JobInternal = "internal"
+)
+
 // Job is the state of a job on the node that runs it. It is node state.
 type Job struct {
 	ID         string
@@ -37,9 +51,24 @@ type Job struct {
 	StartedAt  time.Time
 	StartedBy  string
 	FinishedAt time.Time
+	// Reason is one of the reasons of a failed job; set when the state is failed.
+	Reason string
 	// Result is what the job found; set when the state is done.
 	Result any
+	// progress is what the job counted so far, such as the entries a chain check checked.
+	progress *atomic.Int64
 }
+
+// Progress is what the job counted so far.
+func (j Job) Progress() int64 {
+	if j.progress == nil {
+		return 0
+	}
+	return j.progress.Load()
+}
+
+// jobFunc is the work of a job. It counts its progress in progress and ends when ctx ends.
+type jobFunc func(ctx context.Context, progress *atomic.Int64) (any, error)
 
 // jobs runs at most one job of a kind at a time and keeps each finished one for jobKeep.
 type jobs struct {
@@ -67,10 +96,9 @@ func errJobRunning(path string) error {
 			"start another"}
 }
 
-// start runs fn as a job of kind for the actor by. A job of the same kind that still runs gets job-running; path
-// turns its id into the path of its result.
-func (j *jobs) start(kind, by string, path func(id string) string, fn func(ctx context.Context) (any, error)) (Job,
-	error) {
+// start runs fn as a job of kind for the actor by, for at most limit. A job of the same kind that still runs gets
+// job-running; path turns its id into the path of its result.
+func (j *jobs) start(kind, by string, limit time.Duration, path func(id string) string, fn jobFunc) (Job, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if id, ok := j.running[kind]; ok {
@@ -83,18 +111,21 @@ func (j *jobs) start(kind, by string, path func(id string) string, fn func(ctx c
 	id := rand.Text()
 	now := j.now()
 	j.prune(now)
-	job := &Job{ID: id, Kind: kind, State: JobRunning, StartedAt: now.UTC(), StartedBy: by}
+	job := &Job{ID: id, Kind: kind, State: JobRunning, StartedAt: now.UTC(), StartedBy: by,
+		progress: &atomic.Int64{}}
 	j.byID[id] = job
 	j.order = append(j.order, id)
 	j.running[kind] = id
 	j.wg.Go(func() {
-		result, err := j.run(fn)
+		ctx, cancel := context.WithTimeout(j.ctx, limit)
+		defer cancel()
+		result, err := j.run(ctx, fn, job.progress)
 		j.mu.Lock()
 		defer j.mu.Unlock()
 		delete(j.running, kind)
 		job.FinishedAt = j.now().UTC()
 		if err != nil {
-			job.State = JobFailed
+			job.State, job.Reason = JobFailed, j.reason(ctx, err)
 			return
 		}
 		job.State, job.Result = JobDone, result
@@ -102,17 +133,30 @@ func (j *jobs) start(kind, by string, path func(id string) string, fn func(ctx c
 	return *job, nil
 }
 
+// reason returns the reason of a job that failed with err and ran with ctx.
+func (j *jobs) reason(ctx context.Context, err error) string {
+	switch {
+	case errors.Is(err, errJobPanic):
+		return JobInternal
+	case j.ctx.Err() != nil:
+		return JobStopped
+	case ctx.Err() != nil:
+		return JobTimeLimit
+	}
+	return JobDatabase
+}
+
 // run calls fn and turns a panic into a failed job: a job runs outside any request, so nothing else would recover
 // it, and a panic would stop the node. Only the stack is logged; the panic value may hold text from a client or
 // an upstream.
-func (j *jobs) run(fn func(ctx context.Context) (any, error)) (result any, err error) {
+func (j *jobs) run(ctx context.Context, fn jobFunc, progress *atomic.Int64) (result any, err error) {
 	defer func() {
 		if recover() != nil {
 			j.log.Error("an API job panicked; it is marked failed", "stack", string(debug.Stack()))
 			result, err = nil, errJobPanic
 		}
 	}()
-	return fn(j.ctx)
+	return fn(ctx, progress)
 }
 
 // errJobPanic is the error of a job that panicked.

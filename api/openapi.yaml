@@ -4773,8 +4773,12 @@ components:
           $ref: "#/components/schemas/NodeId"
         state:
           type: string
-          description: "failed: the database could not be read; the check found nothing about the chain."
+          description: "failed: the check ended before its end and found nothing about the chain; reason says why."
           enum: ["running", "done", "failed"]
+        reason:
+          type: string
+          description: "Present when the state is failed. time-limit: the check ran longer than one hour; check a shorter range. node-stopping: the node stopped. database-unavailable: the database could not be read. internal: a bug; the log of the node has the details."
+          enum: ["time-limit", "node-stopping", "database-unavailable", "internal"]
         started_at:
           $ref: "#/components/schemas/Time"
         started_by:
@@ -4784,7 +4788,7 @@ components:
         checked:
           type: integer
           minimum: 0
-          description: "Entries checked so far."
+          description: "Entries checked so far; while the state is running, it grows."
         report:
           description: "Present when the state is done."
           $ref: "#/components/schemas/AuditVerifyReport"

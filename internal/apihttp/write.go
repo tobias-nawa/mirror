@@ -81,6 +81,8 @@ type Answer struct {
 	Body        any
 	Raw         []byte
 	ContentType string
+	// Location is the path of a resource that the call created, such as a job, for the Location header.
+	Location string
 }
 
 // Call is one call of an operation: its id for the log, its time limit, and how an error becomes a problem.
@@ -108,6 +110,9 @@ func Serve(w http.ResponseWriter, r *http.Request, c Call, fn func(ctx context.C
 		}
 		WriteProblem(w, p)
 		return
+	}
+	if res.Location != "" {
+		w.Header().Set("Location", res.Location)
 	}
 	if res.Raw != nil {
 		w.Header().Set("Content-Type", res.ContentType)

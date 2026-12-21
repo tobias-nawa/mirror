@@ -164,11 +164,11 @@ func TestAnswersMatchSchema(t *testing.T) {
 		for _, c := range []struct {
 			token string
 			want  int
-		}{{tok, http.StatusOK}, {"", http.StatusUnauthorized}} {
+		}{{tok, successStatus(op)}, {"", http.StatusUnauthorized}} {
 			if c.want == http.StatusUnauthorized && op.security == nil {
 				continue
 			}
-			w := send(h, op.method, e.target(t, r.pattern), c.token)
+			w := e.call(t, h, r, c.token)
 			if w.Code != c.want {
 				t.Errorf("%s: %d, want %d: %s", r.op, w.Code, c.want, w.Body)
 				continue
@@ -177,7 +177,8 @@ func TestAnswersMatchSchema(t *testing.T) {
 				t.Errorf("%s: %v", r.op, err)
 			}
 		}
-		w := send(h, op.method, e.target(t, r.pattern)+"?unknown=1", tok)
+		w := sendBody(h, op.method, e.target(t, r.pattern)+"?unknown=1", tok, writeBodies[r.op],
+			"Content-Type", "application/json")
 		if err := s.checkAnswer(op, w.Code, w.Header().Get("Content-Type"), w.Body.Bytes()); err != nil ||
 			w.Code != http.StatusBadRequest {
 			t.Errorf("%s with an unknown parameter: %d, %v", r.op, w.Code, err)
@@ -223,13 +224,13 @@ func TestScopesOfEveryOperation(t *testing.T) {
 		}
 		switch {
 		case op.security == nil:
-			if w := send(h, op.method, e.target(t, r.pattern), ""); w.Code != http.StatusOK {
+			if w := e.call(t, h, r, ""); w.Code != successStatus(op) {
 				t.Errorf("%s is public, but answers %d without a token", r.op, w.Code)
 			}
 			continue
 		case len(op.security[0]) == 0:
 			// An API token has at least one scope; metrics.read is one that no operation of the API needs.
-			if w := send(h, op.method, e.target(t, r.pattern), e.token(t, r.op+"-any", auth.MetricsRead)); w.Code != http.StatusOK {
+			if w := e.call(t, h, r, e.token(t, r.op+"-any", auth.MetricsRead)); w.Code != successStatus(op) {
 				t.Errorf("%s needs any token, but answers %d to a token with metrics.read", r.op, w.Code)
 			}
 			if w := send(h, op.method, e.target(t, r.pattern), e.pullToken(t)); w.Code != http.StatusUnauthorized {
@@ -252,7 +253,7 @@ func TestScopesOfEveryOperation(t *testing.T) {
 			for _, sc := range l {
 				scopes = append(scopes, auth.Scope(sc))
 			}
-			if w := send(h, op.method, e.target(t, r.pattern), e.token(t, r.op+"-ok", scopes...)); w.Code != http.StatusOK {
+			if w := e.call(t, h, r, e.token(t, r.op+"-ok", scopes...)); w.Code != successStatus(op) {
 				t.Errorf("%s with %v: %d %s", r.op, l, w.Code, w.Body)
 			}
 		}
@@ -300,7 +301,7 @@ func TestNoSecretInAnswers(t *testing.T) {
 		if r.adminPort {
 			h = e.admin
 		}
-		body := send(h, r.method, e.target(t, r.pattern), tok).Body.String()
+		body := e.call(t, h, r, tok).Body.String()
 		for _, sec := range e.secrets {
 			if strings.Contains(body, sec) {
 				t.Errorf("%s returns a secret", r.op)

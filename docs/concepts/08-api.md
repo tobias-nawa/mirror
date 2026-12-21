@@ -4,11 +4,12 @@ The rules for the user API and the admin API: which port serves which route, ver
 lists, changes, and limits. The schema of both APIs is [`api/openapi.yaml`](../../api/openapi.yaml)
 ([decision 0010](../decisions/0010-admin-api-versioning.md)).
 
-Built: the steps every route shares (authentication, scopes, problem details, limits, the checks of the query and the
-cursor, jobs) and the operations `getMe`, `getCaCertificate`, `getStatus`, `listUsers`, `getUser`, `listTokens`,
-`getToken`, `listAuditEntries`, and `getAuditEntry`. The contract tests 1 to 6, 11, and 14
-run against the routes that exist and list the operations of the schema that are not built yet. Every other operation
-is planned. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
+Built: the steps every route shares (authentication, scopes, problem details, limits, the checks of the query, the
+cursor, and the request body, jobs) and the operations `getMe`, `getCaCertificate`, `getStatus`, `listUsers`,
+`getUser`, `listTokens`, `getToken`, `listAuditEntries`, `getAuditEntry`, `verifyAuditChain`, and
+`getAuditVerification`. The contract tests 1 to 6, 11, 13, and 14 run against the routes that exist and list the
+operations of the schema that are not built yet; test 7 runs against every built operation that takes `If-Match`, and
+none is built yet. Every other operation is planned. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
 `docs/concepts/05-roles-and-auth.md`, reason codes in `docs/concepts/04-policy-model.md`, and config keys in
 `docs/use/config-reference.md`.
 
@@ -118,6 +119,7 @@ The package endpoints follow the protocol of each package type and are not part 
 |---|---|
 | Body of a request | `application/json`, UTF-8; a `PATCH` takes `application/merge-patch+json` ([RFC 7396](https://www.rfc-editor.org/rfc/rfc7396)), where `null` removes a value from the database. Another type gets 415 |
 | Unknown field, a member name twice, a value of another type | 400: nothing is converted, as in the config file (`docs/concepts/07-configuration.md`). A misspelled field would otherwise leave a value unchanged without a message |
+| `null`, a number outside the range of a float64, half of an escaped UTF-16 surrogate pair (`"\ud800"`) in an `application/json` body | 400, with the JSON pointer of the value where it has one. The decoder would leave the field unchanged, fail without naming the member, or store U+FFFD in place of the text the client sent |
 | Unknown query parameter, or one parameter twice | 400. A misspelled filter would otherwise return every entry |
 | Field names | the config key, where one exists: `upstream_private_host`, `cooldown`, `expires`. A setting is named by its full path, such as `types.npm.policy.cooldown` |
 | Text a person writes | a reason, an owner, a note: 1 to 4096 bytes of UTF-8 without a control character and without a token, the rule of the audit log (`internal/safetext`). A text the audit log would refuse is refused before anything changes |
@@ -291,7 +293,7 @@ A call that reads more than a call time limit allows runs as a job on the node t
 
 | Job | Start | Result | At once |
 |---|---|---|---|
-| Chain check of the audit log | `verifyAuditChain`: 202 with `Location` | `getAuditVerification`: state, entries checked so far, and the report; kept for 24 hours | one per node; another start gets 409 `job-running` with the path of the running check |
+| Chain check of the audit log | `verifyAuditChain`: 202 with `Location` | `getAuditVerification`: state, entries checked so far, the report, or the reason of a failure; kept for 24 hours | one per node; another start gets 409 `job-running` with the path of the running check; one hour at most, then it fails with `time-limit` |
 | Export of the audit log | `exportAuditEntries`: the answer streams the lines | the answer itself | 2 per node and 1 per token; another gets 429 `rate-limited` |
 
 A job is node state of the node that runs it, and the answer names that node. A script behind a load balancer reads
@@ -403,7 +405,7 @@ The four new kinds come with the migration that adds them to the table `audit_ki
 | Time to read the headers, the whole request | 10 seconds, 60 seconds | `internal/server` |
 | Time for one API call | 30 seconds, then 503 `unavailable`; the export of the audit log has the 30 minutes of the write timeout of `internal/server` | fixed |
 | Versions in one `checkVersions` call | 500; the call counts as one request per 100 versions, rounded up | fixed |
-| Jobs | one chain check per node; 2 exports per node and 1 per token | fixed ([jobs](#jobs)) |
+| Jobs | one chain check per node, for at most one hour; 2 exports per node and 1 per token | fixed ([jobs](#jobs)) |
 | Page size | 1 to 500, 100 by default; the store reads at most 1000 audit entries at once | fixed; `internal/store` |
 | Export of the audit log | 1,000,000 entries; more get 400 and nothing is written | `ExportLimit` in `internal/audit` |
 | Text a person writes | 4096 bytes | `MaxReason` in `internal/safetext` |

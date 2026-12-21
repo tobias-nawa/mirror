@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -152,4 +153,15 @@ func TestHashRecordWritesAtomic(t *testing.T) {
 		}
 		return err
 	})
+}
+
+// TestVerifyAuditCounts: the count of checked entries reaches the reader of progress, and ends at Checked.
+func TestVerifyAuditCounts(t *testing.T) {
+	s := newStore(t)
+	mixedAudit(t, s)
+	var progress atomic.Int64
+	c, err := s.VerifyAuditCounting(context.Background(), AuditFilter{}, nil, &progress)
+	if err != nil || c.Checked != 6 || progress.Load() != c.Checked {
+		t.Errorf("%+v, %d, %v", c, progress.Load(), err)
+	}
 }
