@@ -1,13 +1,14 @@
 # login
 
-The login page of each web UI: a local account, OIDC, and on the admin port the break-glass admin. Planned design.
+The login page of each web UI: a local account, OIDC, and on the admin port the break-glass admin. The local
+form, the break-glass form, and the lines below exist; OIDC is planned.
 
 | | |
 |---|---|
 | Web UI | user web UI, user port 5477, and admin web UI, admin port 4477; each port has its own page and its own session ([sessions](../concepts/05-roles-and-auth.md#sessions)) |
 | Role | everyone before the login. The admin port lets in a security admin or an admin only |
 | Flow | [1](../concepts/02-user-flows.md#1-first-start-and-setup), step 9; [3](../concepts/02-user-flows.md#3-connect-a-client); [4](../concepts/02-user-flows.md#4-a-version-is-blocked), step 3 |
-| Path | `/login`; every page without a valid session of this port leads here and back after the login |
+| Path | `/login`; every page without a valid session of this port leads here and back after the login: the session check passes the path as `next`, and the login goes back to it only when it is a local path ([languages](../concepts/13-languages.md#a-users-choice) has the rule) |
 | Width | web screen, 100 columns at most |
 
 ## Normal, admin port
@@ -172,7 +173,7 @@ mirror admin
 | Empty | OIDC only when `auth.local_accounts = false`; local accounts only without `oidc.issuer` |
 | Error | a `!` line above the form; nothing about whether the user name exists |
 | From the config file | the plain HTTP line names the key and the file; the form has no settings |
-| Setup mode | user port: `Setup not done`; admin port: every path leads to [setup-wizard](setup-wizard.md) |
+| Setup mode | user port: `Setup not done`; admin port: every path leads to [setup-wizard](setup-wizard.md). Until the wizard exists (issue #31), every path of the admin port but the static files shows `Setup not done` with status 503 |
 
 The language of the page follows the browser header `Accept-Language`; a user's choice applies after the login.
 
@@ -206,3 +207,7 @@ The language of the page follows the browser header `Accept-Language`; a user's 
 | `login.session-idle` | <minutes> min without a request |
 | `login.session-age` | <hours> h after the login |
 | `login.session-forced` | ended by an admin |
+| `login.unknown-role` | the role of this account is unknown to this version of mirror; ask an admin |
+| `login.address-locked` | too many failed logins from this address; retry later |
+| `login.unavailable` | mirror cannot check the login now; retry later |
+| `login.form-unreadable` | the login form cannot be read |

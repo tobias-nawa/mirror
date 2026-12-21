@@ -89,6 +89,15 @@ func TestConfigReloadPorts(t *testing.T) {
 	write("\n[user]\napi = false\n")
 	mustReload(t, path, "--yes")
 	r.want(me, "", http.StatusNotFound, "")
+	login := r.url("user", "/login")
+	r.want(login, "", http.StatusOK, "no account exists yet")
+	// The web UI of the user port off: no route of it is left, and the API answers again.
+	write("\n[user]\nweb_ui = false\n")
+	mustReload(t, path, "--yes")
+	r.want(login, "", http.StatusNotFound, "")
+	if status, _ := r.get(me, ""); status == http.StatusNotFound {
+		t.Error("the user API is off after the reload that turned the web UI off")
+	}
 	// The user port off, then on again.
 	write("\n[user]\nweb_ui = false\napi = false\n")
 	mustReload(t, path, "--yes")
@@ -110,8 +119,8 @@ func TestConfigReloadPorts(t *testing.T) {
 		r.want(repo, "", http.StatusOK, "")
 		r.want(r.url("user", "/livez"), "", http.StatusOK, "")
 	}
-	if got := len(reloadEntries(t, r)); got != 3 {
-		t.Errorf("%d config.reload entries, want 3", got)
+	if got := len(reloadEntries(t, r)); got != 4 {
+		t.Errorf("%d config.reload entries, want 4", got)
 	}
 }
 
