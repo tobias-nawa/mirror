@@ -161,7 +161,7 @@ func FuzzReadJSON(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, body string) {
 		var got sample
-		if err := decodeJSON([]byte(body), &got); err != nil {
+		if err := decodeJSON([]byte(body), &got, nil); err != nil {
 			var be *BodyError
 			if !errors.As(err, &be) || be.Code != CodeInvalidRequest {
 				t.Fatalf("%q: %v", body, err)
@@ -177,8 +177,82 @@ func FuzzReadJSON(f *testing.F) {
 		if string(a) != string(b) {
 			t.Errorf("%q decodes to %s, encoding/json to %s", body, a, b)
 		}
-		if err := checkMembers([]byte(body)); err != nil {
+		if err := checkMembers([]byte(body), nil); err != nil {
 			t.Errorf("%q passed with %v", body, err)
+		}
+	})
+}
+
+// TestReadMergePatchNulls: a null member at the top of a merge patch is named and changes nothing in dst; a null
+// below the top, an unknown member that is null, and every check of ReadJSON still refuse the body.
+func TestReadMergePatchNulls(t *testing.T) {
+	const patch = "application/merge-patch+json"
+	cases := []struct {
+		body, nulls, pointer string
+		ok                   bool
+	}{
+		{body: `{"name":null,"count":2}`, nulls: "name", ok: true},
+		{body: `{"inner":null,"list":null}`, nulls: "inner list", ok: true},
+		{body: `{"name":"a"}`, ok: true},
+		{body: `{"inner":{"name":null}}`, pointer: "/inner/name"},
+		{body: `{"list":[null]}`, pointer: "/list/0"},
+		{body: `{"zz":null}`, pointer: "/zz"},
+		{body: `{"name":null,"name":null}`, pointer: "/name"},
+		{body: `null`},
+	}
+	for _, c := range cases {
+		dst := sample{Name: "kept", Inner: &sample{}}
+		nulls, err := ReadMergePatchNulls(jsonRequest(c.body, patch), &dst)
+		if c.ok {
+			if err != nil || strings.Join(nulls, " ") != c.nulls {
+				t.Errorf("%s: %q, %v", c.body, nulls, err)
+			}
+			if strings.Contains(c.nulls, "name") && dst.Name != "kept" {
+				t.Errorf("%s: a null member changed the field to %q", c.body, dst.Name)
+			}
+			continue
+		}
+		var be *BodyError
+		if !errors.As(err, &be) || be.Code != CodeInvalidRequest || be.Pointer != c.pointer {
+			t.Errorf("%s: %v, want invalid-request at %q", c.body, err, c.pointer)
+		}
+	}
+	var be *BodyError
+	if _, err := ReadMergePatchNulls(jsonRequest(`{}`, "application/json"), &sample{}); !errors.As(err, &be) ||
+		be.Code != CodeUnsupportedMediaType {
+		t.Errorf("a body of application/json: %v", err)
+	}
+}
+
+// FuzzReadMergePatchNulls decodes any merge patch without a panic. A body it accepts is one JSON object that
+// encoding/json decodes the same way, and each name it returns is a member of the top whose value is null.
+func FuzzReadMergePatchNulls(f *testing.F) {
+	for _, s := range []string{`{"name":null}`, `{"inner":{"name":null}}`, `{"list":[null]}`, `{"zz":null}`,
+		`{"name":null,"name":"a"}`, `{"count":null,"inner":null}`, `[null]`, `{"name":"\ud800"}`} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, body string) {
+		var got sample
+		nulls := []string{}
+		if err := decodeJSON([]byte(body), &got, &nulls); err != nil {
+			var be *BodyError
+			if !errors.As(err, &be) || be.Code != CodeInvalidRequest {
+				t.Fatalf("%q: %v", body, err)
+			}
+			return
+		}
+		var std sample
+		if err := json.Unmarshal([]byte(body), &std); err != nil {
+			t.Fatalf("%q is accepted, but encoding/json refuses it: %v", body, err)
+		}
+		var top map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(body), &top); err != nil {
+			t.Fatalf("%q is accepted and is no object: %v", body, err)
+		}
+		for _, name := range nulls {
+			if string(top[name]) != "null" {
+				t.Errorf("%q: %s is named null, but its value is %s", body, name, top[name])
+			}
 		}
 	})
 }

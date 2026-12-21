@@ -10,9 +10,12 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/hostapi"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
 	"github.com/tobias-nawa/mirror/internal/service"
@@ -26,13 +29,17 @@ type hostOps struct {
 	api      *service.API
 	accounts *auth.Manager
 	st       *store.Store
+	alerts   *alerts.Alerts
+	audit    *audit.Log
+	settings func() *config.Settings
 	log      *slog.Logger
 }
 
 var _ hostapi.HostOps = hostOps{}
 
 func (n *node) hostOps() hostOps {
-	return hostOps{api: n.api, accounts: n.accounts, st: n.st, log: n.log}
+	return hostOps{api: n.api, accounts: n.accounts, st: n.st, alerts: n.alerts, audit: n.audit, settings: n.settings,
+		log: n.log}
 }
 
 // The longest values of the filters of an export, as the audit log stores them (api/openapi.yaml: MirrorName,
@@ -229,4 +236,232 @@ func checkSessionRef(ref string) *hostcall.Error {
 			"shows")
 	}
 	return nil
+}
+
+// alertPage is the number of alerts that ListAlerts reads at a time.
+const alertPage = 100
+
+func (o hostOps) ListAlerts(ctx context.Context, by hostcall.Caller, emit func(hostcall.AlertInfo) error) *hostcall.Error {
+	if _, _, cerr := localAuditActor(by); cerr != nil {
+		return cerr
+	}
+	var c alerts.Cursor
+	for {
+		page, more, err := o.alerts.List(ctx, alerts.Filter{State: store.AlertActive}, c, alertPage)
+		if err != nil {
+			return o.failed(hostcall.CallAlertList, err)
+		}
+		for _, v := range page {
+			if err := emit(alertInfo(v)); err != nil {
+				// The connection is gone, so nobody reads an answer.
+				o.log.Info("the client left during a call", "category", "local-socket", "call", hostcall.CallAlertList)
+				return &hostcall.Error{Code: hostcall.CodeInternal, Message: "the client left"}
+			}
+		}
+		if !more {
+			return nil
+		}
+		c = alerts.CursorOf(page[len(page)-1])
+	}
+}
+
+// alertInfo is the item of an alert. It has no field for who acknowledged or the note.
+func alertInfo(v alerts.View) hostcall.AlertInfo {
+	s := v.Subject
+	return hostcall.AlertInfo{ID: v.ID, Kind: v.Kind, Severity: string(v.Severity), Scope: string(v.Scope),
+		Node: v.Node, NeedsAck: v.NeedsAck, Count: v.Count, RaisedAt: v.RaisedAt.UTC(), LastSeenAt: v.LastSeenAt.UTC(),
+		Message: v.Message, Subject: hostcall.AlertSubject{Mirror: s.Mirror, Type: s.Type, Package: s.Package,
+			Version: s.Version, File: s.File, Port: s.Port, Certificate: s.Certificate, Setting: s.Setting,
+			Token: s.Token, Node: s.Node, Value: s.Value, Limit: s.Limit, Refused: s.Refused}}
+}
+
+// AckAlerts acknowledges alerts with the operator of the host as the person (decision 0051): the note is
+// required, and an alert that the operator's own action caused is refused, as for a person in the admin web UI.
+func (o hostOps) AckAlerts(ctx context.Context, by hostcall.Caller, args hostcall.AlertAckArgs) ([]hostcall.AlertAcked,
+	*hostcall.Error) {
+	_, notes, cerr := localAuditActor(by)
+	if cerr != nil {
+		return nil, cerr
+	}
+	if len(args.IDs) == 0 || len(args.IDs) > alerts.MaxAcknowledge {
+		return nil, invalid(fmt.Sprintf("give 1 to %d alert ids, as mirror alert list shows", alerts.MaxAcknowledge))
+	}
+	for _, id := range args.IDs {
+		if !alerts.ValidID(id) {
+			// The value is not repeated: it may be a token pasted by mistake.
+			return nil, invalid("an alert id is not valid: it has 24 digits 0-9 and a-f, as mirror alert list shows")
+		}
+	}
+	who, err := alerts.Operator(by.Name, by.ID, notes)
+	if err != nil {
+		return nil, invalid("mirror cannot name the account of the caller")
+	}
+	out, err := o.alerts.Acknowledge(ctx, who, args.IDs, args.Note)
+	if errors.Is(err, alerts.ErrNote) {
+		return nil, invalid("--note: " + alerts.ErrNote.Error())
+	}
+	if err != nil {
+		return nil, o.failed(hostcall.CallAlertAck, err)
+	}
+	list := make([]hostcall.AlertAcked, len(out))
+	for i, r := range out {
+		list[i] = hostcall.AlertAcked{ID: r.ID, Reason: ackReason(r.Err)}
+	}
+	return list, nil
+}
+
+// ackReason is the reason of an outcome of an acknowledgment, empty for an alert that was acknowledged.
+func ackReason(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, alerts.ErrOwnAction):
+		return hostcall.AckOwnAction
+	case errors.Is(err, alerts.ErrEnded):
+		return hostcall.AckEnded
+	case errors.Is(err, alerts.ErrMeasured):
+		return hostcall.AckMeasured
+	}
+	return hostcall.AckNotFound
+}
+
+// ShowCache returns the use of the cache of this node against the limits in force: the whole cache first, then each
+// mirror of the config and each mirror whose uses outlive its config, by name.
+func (o hostOps) ShowCache(ctx context.Context, by hostcall.Caller, args hostcall.CacheShowArgs) ([]hostcall.CacheUse,
+	*hostcall.Error) {
+	if _, _, cerr := localAuditActor(by); cerr != nil {
+		return nil, cerr
+	}
+	s := o.settings()
+	use, err := o.st.CacheUse(ctx)
+	if err != nil {
+		return nil, o.failed(hostcall.CallCacheShow, err)
+	}
+	items, ok := cacheItems(s, use, args.Mirror)
+	if !ok {
+		// The name is not repeated: the caller typed it, and the list of mirrors is in the config file.
+		return nil, invalid("no mirror of the config and no blob in the cache has this name")
+	}
+	return items, nil
+}
+
+// cacheItems are the items of ShowCache for one mirror, or for all when mirror is empty. A mirror that the config
+// lost still has its item while blobs of it are in the cache, as in the full list; for a name that neither knows it
+// returns false.
+func cacheItems(s *config.Settings, use store.CacheUse, mirror string) ([]hostcall.CacheUse, bool) {
+	if mirror != "" {
+		_, configured := s.Mirrors[mirror]
+		u, used := use.Mirrors[mirror]
+		return []hostcall.CacheUse{mirrorUse(s, mirror, u)}, configured || used
+	}
+	out := []hostcall.CacheUse{{Mode: s.Cache.Mode, Blobs: use.Blobs, Bytes: use.Bytes,
+		MaxSize: sizeOf(s.Cache.MaxSize), MinFreeDisk: percentOf(s.Cache.MinFreeDisk)}}
+	names := slices.Collect(maps.Keys(s.Mirrors))
+	for name := range use.Mirrors {
+		if _, ok := s.Mirrors[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		out = append(out, mirrorUse(s, name, use.Mirrors[name]))
+	}
+	return out, true
+}
+
+// mirrorUse is the item of one mirror. cache.mode and cache.max_size of a mirror fall back to the global level;
+// max_size stays 0 without the mirror's own value, because the global value covers the whole cache.
+func mirrorUse(s *config.Settings, name string, u store.MirrorCacheUse) hostcall.CacheUse {
+	out := hostcall.CacheUse{Mirror: name, Mode: "removed", Blobs: u.Blobs, Bytes: u.Bytes}
+	mc, ok := s.Mirrors[name]
+	if !ok {
+		return out
+	}
+	out.Mode, out.MaxSize = s.Cache.Mode, sizeOf(mc.Cache.MaxSize)
+	if mc.Cache.Mode != "" {
+		out.Mode = mc.Cache.Mode
+	}
+	return out
+}
+
+func sizeOf(v *config.Size) int64 {
+	if v == nil {
+		return 0
+	}
+	return int64(*v)
+}
+
+func percentOf(v *config.Percent) int {
+	if v == nil {
+		return 0
+	}
+	return int(*v)
+}
+
+// The bounds of `mirror blocked list`. Starting values: 7 days covers a week of builds; 90 days is the longest time
+// that an operator asks about before an export of the audit log is the better tool; 10,000 versions is more than a
+// terminal shows.
+const (
+	blockedSince    = 7 * 24 * time.Hour
+	blockedMaxSince = 90 * 24 * time.Hour
+	maxBlocked      = 10000
+)
+
+// ListBlocked emits the latest package.block entry of each mirror, package, and version since args.Since, the newest
+// first. The database groups the entries, so the repeats of a version cost no read here.
+func (o hostOps) ListBlocked(ctx context.Context, by hostcall.Caller, args hostcall.BlockedListArgs,
+	emit func(hostcall.BlockedInfo) error) *hostcall.Error {
+	if _, _, cerr := localAuditActor(by); cerr != nil {
+		return cerr
+	}
+	f, cerr := blockedFilter(args, time.Now().UTC())
+	if cerr != nil {
+		return cerr
+	}
+	// One more than the bound tells that the list is longer.
+	list, err := o.audit.Latest(ctx, f, maxBlocked+1)
+	if err != nil {
+		return o.failed(hostcall.CallBlockedList, err)
+	}
+	for i, e := range list {
+		if i == maxBlocked {
+			return invalid(fmt.Sprintf("more than %d versions were blocked in this time; give a later --since, "+
+				"--mirror, or --package", maxBlocked))
+		}
+		if err := emit(hostcall.BlockedInfo{Time: e.Time.UTC(), Mirror: e.Mirror, Package: e.Package,
+			Version: e.Version, Code: e.Code}); err != nil {
+			o.log.Info("the client left during a call", "category", "local-socket", "call", hostcall.CallBlockedList)
+			return &hostcall.Error{Code: hostcall.CodeInternal, Message: "the client left"}
+		}
+	}
+	return nil
+}
+
+// blockedFilter checks the arguments of ListBlocked and turns them into a filter of the audit log. The server
+// resolves --since against its own clock, so "90d" is always the full 90 days. A message never repeats a value: it
+// may be a token pasted by mistake.
+func blockedFilter(args hostcall.BlockedListArgs, now time.Time) (audit.Filter, *hostcall.Error) {
+	if err := checkArgUpTo("--mirror", args.Mirror, maxMirrorArg); err != nil {
+		return audit.Filter{}, err
+	}
+	if err := checkArgUpTo("--package", args.Package, maxPackageArg); err != nil {
+		return audit.Filter{}, err
+	}
+	f := audit.Filter{Kind: audit.PackageBlock, Mirror: args.Mirror, Package: args.Package,
+		From: now.Add(-blockedSince)}
+	if args.Since != "" {
+		from, err := flagTime("--since", args.Since, now)
+		if err != nil {
+			return audit.Filter{}, invalid(err.Error())
+		}
+		f.From = *from
+	}
+	switch {
+	case f.From.After(now):
+		return audit.Filter{}, invalid("--since is in the future; give a time before now or a duration such as 7d")
+	case f.From.Before(now.Add(-blockedMaxSince)):
+		return audit.Filter{}, invalid("--since is at most 90 days back; mirror audit export --kind package.block " +
+			"reads a longer time")
+	}
+	return f, nil
 }
