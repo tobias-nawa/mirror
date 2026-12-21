@@ -4,14 +4,18 @@
 package service
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
@@ -118,7 +122,7 @@ func TestNew(t *testing.T) {
 		{"no settings", func(o *Options) { o.Settings = nil }},
 		{"no auth", func(o *Options) { o.Auth = nil }},
 		{"no client", func(o *Options) { o.Upstreams = nil }},
-		{"unknown type", func(o *Options) { o.Settings.Mirrors["main"].Type = "rpm" }},
+		{"unknown type", func(o *Options) { o.Settings.Mirrors["main"].Type = "apt" }},
 		{"bad upstream", func(o *Options) { o.Settings.Mirrors["main"].Upstream = "ftp://x/" }},
 		{"user info", func(o *Options) { o.Settings.Mirrors["main"].Upstream = "https://u:p@x/" }},
 		{"no repository URL", func(o *Options) { o.Settings.Repository.PublicURL, o.Settings.TLS.Names = "", nil }},
@@ -143,15 +147,15 @@ func TestCheckPolicies(t *testing.T) {
 	s := config.Defaults()
 	s.Mirrors["b-go"] = &config.Mirror{Type: "go"}
 	s.Mirrors["b-go"].Policy.Deny = []config.Rule{{Package: "github.com/!burnt!sushi/toml", Reason: "r"}}
-	s.Mirrors["a-rpm"] = &config.Mirror{Type: "rpm"}
+	s.Mirrors["a-apt"] = &config.Mirror{Type: "apt"}
 	s.Mirrors["c-npm"] = &config.Mirror{Type: "npm"}
 	s.Mirrors["c-npm"].Policy.Allow = []config.Rule{{Package: "left-pad", Reason: "r"}}
 	err := CheckPolicies(s)
-	if err == nil || !strings.HasPrefix(err.Error(), "mirror a-rpm: mirror has no adapter") ||
+	if err == nil || !strings.HasPrefix(err.Error(), "mirror a-apt: mirror has no adapter") ||
 		!strings.Contains(err.Error(), "\nmirror b-go: the policy does not merge") || strings.Contains(err.Error(), "c-npm") {
 		t.Errorf("CheckPolicies: %v", err)
 	}
-	delete(s.Mirrors, "a-rpm")
+	delete(s.Mirrors, "a-apt")
 	delete(s.Mirrors, "b-go")
 	if err := CheckPolicies(s); err != nil {
 		t.Errorf("a file that starts: %v", err)
@@ -356,6 +360,82 @@ func TestFetcher(t *testing.T) {
 			t.Errorf("Get with %v = %v, want code %s", tt.err, err, tt.code)
 		}
 	}
+}
+
+func gzipped(b []byte) []byte {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	_, _ = zw.Write(b)
+	_ = zw.Close()
+	return buf.Bytes()
+}
+
+// TestFetcherDecoded: GetDecoded returns the content of a plain or gzip index within the limit, and an error with
+// a code for any other.
+func TestFetcherDecoded(t *testing.T) {
+	up := newUpstream(t)
+	up.set("/root/list.gz", upDoc{body: gzipped([]byte("<metadata/>"))})
+	up.set("/root/list", upDoc{body: []byte("<metadata/>")})
+	up.set("/root/bomb.gz", upDoc{body: gzipped(make([]byte, 1<<20))})
+	up.set("/root/broken.gz", upDoc{body: []byte("not gzip at all")})
+	up.set("/root/cut.gz", upDoc{body: gzipped([]byte("<metadata/>"))[:15]})
+	base, _ := url.Parse(up.URL + "/root/")
+	f := fetcher{base: base, doer: up.Client()}
+	ctx := context.Background()
+	for src, enc := range map[string]string{"list.gz": "gzip", "list": "plain"} {
+		r, err := f.GetDecoded(ctx, src, enc, 11)
+		if err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		b, err := io.ReadAll(r)
+		if err != nil || string(b) != "<metadata/>" || r.Close() != nil {
+			t.Errorf("%s = %q, %v", src, b, err)
+		}
+	}
+	tests := []struct {
+		src, enc, code, msg string
+	}{
+		{"list", "plain", ecosystem.CodeSizeLimit, ""},
+		{"bomb.gz", "gzip", ecosystem.CodeSizeLimit, ""},
+		{"broken.gz", "gzip", ecosystem.CodeUpstreamUnavailable, "the compressed index cannot be read"},
+		{"cut.gz", "gzip", ecosystem.CodeUpstreamUnavailable, ""},
+		{"list.zst", "zstd", ecosystem.CodeFormatUnsupported, "with zstd"},
+		{"list.xz", "xz", ecosystem.CodeFormatUnsupported, "with xz"},
+		{"list.lz4", "lz4", ecosystem.CodeFormatUnsupported, "a format"},
+	}
+	for _, tt := range tests {
+		err := readDecoded(f, tt.src, tt.enc, 10)
+		var ee *ecosystem.Error
+		if !errors.As(err, &ee) || ee.Code != tt.code || !strings.Contains(ee.Msg, tt.msg) {
+			t.Errorf("%s: %v, want code %s", tt.src, err, tt.code)
+		}
+	}
+	if err := readDecoded(f, "missing.gz", "gzip", 10); !errors.Is(err, ecosystem.ErrNotFound) {
+		t.Errorf("missing: %v", err)
+	}
+	// A failure of the upstream while the body is read keeps its code.
+	for read, code := range map[error]string{&upstream.TooLargeError{Limit: 1}: ecosystem.CodeSizeLimit,
+		errors.New("reset"): ecosystem.CodeUpstreamUnavailable} {
+		f := fetcher{base: base, doer: doerFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Header: http.Header{},
+				Body: io.NopCloser(io.MultiReader(strings.NewReader("ab"), iotest.ErrReader(read)))}, nil
+		})}
+		var ee *ecosystem.Error
+		if err := readDecoded(f, "x", "plain", 10); !errors.As(err, &ee) || ee.Code != code {
+			t.Errorf("read error %v: %v, want code %s", read, err, code)
+		}
+	}
+}
+
+// readDecoded reads src through GetDecoded and returns the first error.
+func readDecoded(f fetcher, src, enc string, max int64) error {
+	r, err := f.GetDecoded(context.Background(), src, enc, max)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	_, err = io.ReadAll(r)
+	return err
 }
 
 func TestReason(t *testing.T) {

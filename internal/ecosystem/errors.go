@@ -15,6 +15,7 @@ const (
 	CodeNotFound            = "not-found"
 	CodeSizeLimit           = "size-limit"
 	CodeUpstreamUnavailable = "upstream-unavailable"
+	CodeFormatUnsupported   = "format-unsupported"
 )
 
 // ErrNotFound is the error a Fetcher wraps when the upstream does not have the document.

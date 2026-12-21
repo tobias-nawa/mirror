@@ -21,7 +21,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `blob` | the storage folder (`storage.dir`): files named by the sha256 of their content, temporary file, hash, rename, check before every read, eviction, quarantine | take a file name or a path from a caller |
 | `upstream` | every outbound connection, to upstreams, the feed, and the OIDC provider: the SSRF-safe HTTP client, HTTPS and public addresses only unless an admin named the exact host (`mirrors.<name>.upstream_private_host`, `oidc.private_host`; [decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)), address check on each connection and redirect, size and time limits, attaching upstream credentials | parse package metadata, or send a credential to a host other than the one it belongs to |
 | `archive` | reading inside an upstream archive and decompressing upstream data: in memory, as a stream, with fixed limits on the number of entries, the size of one entry, the total size after decompression, and the time ([decision 0021](../decisions/0021-archives-read-in-memory.md)) | write a file, build a path or a command from an entry name, hand what it read to a client |
-| `version` | the version rules of the package types: the PEP 440 key and normal form of PyPI, the SemVer key of npm, the canonical version of Go modules | do I/O, import a package of mirror |
+| `version` | the version rules of the package types: the PEP 440 key and normal form of PyPI, the SemVer key of npm, the canonical version of Go modules, the `epoch:version-release` key of RPM | do I/O, import a package of mirror |
 | `policy` | the decision for one version: serve or block, with the reason | do I/O, read the clock, import a package of mirror other than `version` |
 | `ecosystem` | the adapter interface and the types of a package request | know a single package type |
 | `ecosystem/<type>` | one adapter each: `gomod`, `pypi`, `npm`, `oci`, `cargo`, `maven`, `nuget` | open a connection, write a file, decide policy |
@@ -190,6 +190,10 @@ type Fetcher interface {
 }
 ```
 
+An adapter that needs more asks for an interface of its own, which the core's fetcher also implements. The adapters
+of `ecosystem/distro` use `distro.DecodingFetcher`: `GetDecoded` fetches a compressed index and returns its content
+through `archive`, with a limit on the unpacked size.
+
 What the core does with the answers:
 
 - It decides for every `Version` through `policy`. An adapter never sees a decision, only `hidden`.
@@ -213,7 +217,8 @@ What the core does with the answers:
 | `Hashes` | one tarball; algorithm and hash from `dist.integrity` | one package file, hash from the index (`SHA256` in an APT `Packages` entry) |
 
 APT and RPM indexes are compressed: the core decompresses them through `archive` before the adapter parses them.
-Whether `repodata/repomd.xml` is signed is not verified here.
+The RPM adapter reads gzip and uncompressed package lists and refuses the others with `format-unsupported`; mirror
+passes `repomd.xml.asc` through, and the client checks it ([decision 0082](../decisions/0082-rpm-repositories.md)).
 
 ## Three servers in one binary
 
@@ -483,4 +488,4 @@ The package request runs in `service`, and the audit log is a table in the datab
 | Decision | Options | Decided by |
 |---|---|---|
 | Name constraints on the CA certificate | (a) limit the CA to the names of this mirror; (b) no limit | issue #101, after a test with the real clients: a client that rejects the constraint cannot connect |
-| Decoders for xz and zstd, for APT and RPM indexes | (a) a dependency for each; (b) own decoders; (c) only upstreams that also offer gzip | the concepts of the RPM and APT adapters. (c) needs no new code, but the Debian format tells servers to offer only xz. |
+| Decoders for xz and zstd, for APT and RPM indexes | (a) a dependency for each; (b) own decoders; (c) only upstreams that also offer gzip | the concepts of the RPM and APT adapters. (c) needs no new code, but the Debian format tells servers to offer only xz. Until then the RPM adapter is (c) ([decision 0082](../decisions/0082-rpm-repositories.md)). |

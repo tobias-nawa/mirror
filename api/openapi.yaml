@@ -3224,6 +3224,7 @@ components:
         - "size-limit"
         - "download-mismatch"
         - "download-invalid"
+        - "format-unsupported"
         - "blob-damaged"
         - "quarantined"
         - "storage-full"

@@ -1,0 +1,78 @@
+# 0082: An RPM mirror serves the tree below its upstream and checks each package against its repository
+
+## Context
+
+An RPM repository is a folder with `repodata/repomd.xml`. That file names the package list (`primary.xml`, mostly
+compressed) with its checksum, and the package list names each package file with its checksum
+([createrepo_c(8)](https://github.com/rpm-software-management/createrepo_c/blob/master/doc/createrepo_c.8.in)).
+dnf reads `repomd.xml`, then the package list, then the packages under the `baseurl` of the repository
+([dnf5.conf(5)](https://dnf5.readthedocs.io/en/latest/dnf5.conf.5.html)).
+
+A distribution publishes many repositories under one tree: one per release, architecture, and kind (`os`,
+`updates`, `everything`). The repositories differ in what they sign and how they compress (read on 2026-12-21):
+
+| Repository | `repomd.xml.asc` | Package list |
+|---|---|---|
+| Fedora 44 | none; dnf checks `repomd.xml` against a metalink | zstd and zchunk |
+| Rocky Linux 9, AlmaLinux 10 | yes | gzip |
+| openSUSE Tumbleweed | yes | zstd, with sha512 |
+| EPEL 9 | none | xz |
+
+The standard library of Go reads gzip only ([package compress](https://pkg.go.dev/compress)); xz and zstd are an
+open decision of [the architecture](../concepts/06-architecture.md#open-decisions).
+
+Alternatives considered:
+
+- One mirror per repository. Fedora alone needs several per release, and every new release needs a config change.
+- Rewriting `repomd.xml` and the package list to leave out blocked packages. That breaks `repomd.xml.asc`.
+- Serving a package that no package list names, by its file name. The file name is upstream text, and no checksum
+  would bind the bytes.
+
+## Decision
+
+Decision: an RPM mirror serves the tree below its upstream URL, passes the repository metadata through unchanged,
+and serves a package file only when the package list of the nearest repository above it names the file with a
+sha256 or sha512 checksum, because that keeps the signature of the metadata valid, needs one mirror per upstream
+tree, and binds every served byte to a checksum mirror fetched itself from the configured upstream.
+
+| Part | Rule |
+|---|---|
+| Path | `/rpm/<mirror>/<path below the upstream URL>`; a path is at most 1,024 bytes and 32 segments, printable ASCII without spaces, `\`, `?`, `#`, and without empty, `.`, or `..` segments |
+| Metadata | `repodata/repomd.xml`, `repomd.xml.asc`, and `repomd.xml.key` go out byte for byte; `repomd.xml` must parse and is at most 1 MiB |
+| Files in `repodata/` | the package `repodata`, the checksum from `repomd.xml` of the same folder as its version; a file that `repomd.xml` does not list is blocked with `hash-missing` |
+| Package files | a path that ends in `.rpm`; mirror looks for `repodata/repomd.xml` in the folder of the file and up to 3 folders above it, nearest first. A folder whose upstream answers 404 is skipped and remembered for 10 minutes; any other failure ends the search with its code |
+| Package list | the one `repomd.xml` names as `primary`; its unpacked content must match the `open-checksum`, or for an uncompressed list the `checksum` |
+| Name and version | the name of the package, and `epoch:version-release` with epoch 0 when the list has none; the policy rules of the RPM type check both |
+| Not listed | a package that no package list names, that two entries name, or whose location has `xml:base`, gets no hash and is blocked with `hash-missing`; mirror does not fetch it |
+| Cooldown | none ([decision 0005](0005-default-cooldown.md)) |
+| Compression | gzip and uncompressed lists are read. zstd, xz, bzip2, and zchunk are refused with `format-unsupported` until the decoder decision |
+
+Limits on the package list, all starting values: 1 GiB unpacked, 300,000 packages, 1 MiB between two `<` (one
+text or one tag), and the metadata time limit of the core. mirror reads each package list once per checksum and
+keeps the parsed lists in memory up to 600,000 packages in total, the least recently used first out. It also keeps
+the last 4 lists of each repository, so a client that read `repomd.xml` just before the upstream changed it still
+gets its packages.
+
+What the client still checks: the checksum of every file against the metadata it read, the size of each package, and
+with `pkg_gpgcheck` the signature of each package; with `repo_gpgcheck` the signature of `repomd.xml`.
+
+A repository without `repomd.xml.asc`, such as Fedora, is trusted through mirror: the client with a `baseurl` on
+mirror trusts the HTTPS connection to mirror, and mirror trusts its HTTPS fetch from the configured upstream. dnf
+does not read the metalink then.
+
+## Consequences
+
+- Rocky Linux and AlmaLinux work now. Fedora, openSUSE, and EPEL are refused with `format-unsupported` until zstd and
+  xz can be read.
+- A private namespace of the RPM type blocks the package file. The repository metadata is fetched anyway, because
+  its path names no package.
+- No metadata cache yet ([#30](https://github.com/tobias-nawa/mirror/issues/30)): every package request fetches
+  `repomd.xml` of its repository again.
+- The client snippet sets `zchunk=False`: mirror serves no partial content, and dnf asks for zchunk metadata in
+  ranges.
+- Follow-up: decoders for zstd and xz, a metalink check inside mirror for repositories without a signature, zchunk
+  with HTTP ranges, and a snapshot of the metadata of an earlier day.
+
+## Status
+
+Accepted.
