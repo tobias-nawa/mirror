@@ -23,7 +23,7 @@ import (
 
 func TestFillFailure(t *testing.T) {
 	e := newEnv(t, "pypi", nil)
-	r := &request{c: e.core, m: e.core.mirrors["main"], a: e.adapter}
+	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter}
 	done, cancel := context.WithCancel(context.Background())
 	cancel()
 	tests := []struct {

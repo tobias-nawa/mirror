@@ -24,8 +24,10 @@ type mirror struct {
 	upstream *url.URL
 	doer     Doer
 	policy   *policy.Policy
-	// entries adds the deny and allow entries of the database to policy.
-	entries *entries.Mirror
+	// entries adds the deny and allow entries of the database to policy, unless fileOnly
+	// (database.ignore_settings) makes the config file the whole truth.
+	entries  *entries.Mirror
+	fileOnly bool
 	// anonymous is mirrors.<name>.pull_without_token.
 	anonymous bool
 	// credentials is true for an upstream that needs credentials: decision 0042 trusts the first download of a
@@ -115,6 +117,7 @@ func buildMirror(s *config.Settings, name string, mc *config.Mirror, doer Doer) 
 	u.RawPath, u.RawQuery, u.Fragment = "", "", ""
 	return &mirror{
 		name: name, typ: mc.Type, upstream: u, doer: doer, policy: p, entries: entries.NewMirror(name, mc.Type, p),
+		fileOnly:    s.Database.IgnoreSettings,
 		anonymous:   mc.PullWithoutToken,
 		credentials: mc.UpstreamAuth != "" && mc.UpstreamAuth != "none",
 		private:     normalizeNamespaces(ts.PrivateNamespaces, rules.Normalize),
@@ -254,7 +257,7 @@ func (m *mirror) inPrivateNamespace(pkg string) bool {
 // read. An entry that the policy cannot take gives a nil policy, which blocks every version with
 // policy-unavailable: a request is never decided on a part of the policy. An error means the entries cannot be read.
 func (c *Core) policyOf(ctx context.Context, m *mirror) (*policy.Policy, error) {
-	if c.fileOnly {
+	if m.fileOnly {
 		return m.policy, nil
 	}
 	p, _, err := m.entries.Policy(ctx, c.st, func(bad *entries.BadEntry) {

@@ -247,9 +247,12 @@ func validName(s string, prefix bool) bool {
 	return validPackageName(base) && !strings.Contains(base, "*")
 }
 
-func (l *loader) warnName(pos Pos, name string) {
+// asciiName refuses a package name with a character outside ASCII: no package type that mirror serves takes one,
+// and a look-alike letter matches no real package, so a name that blocks or opens nothing fails instead.
+func (l *loader) asciiName(pos Pos, name string) {
 	if !isASCII(name) {
-		l.warn(pos, "the package name has a character outside ASCII. A look-alike letter matches no real package.")
+		l.add(&Error{File: l.file, Pos: pos, Msg: "the package name has a character outside ASCII. No package " +
+			"type takes one, and a look-alike letter matches no real package. Write the name as the client sends it."})
 	}
 }
 

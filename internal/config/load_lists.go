@@ -80,7 +80,7 @@ func (r tbl) packageName() string {
 	if name != "" && !validName(name, false) {
 		r.fail("package", "must be one exact package name, without spaces and without *.")
 	}
-	r.l.warnName(r.t.Pos(), name)
+	r.l.asciiName(r.t.Pos(), name)
 	return name
 }
 

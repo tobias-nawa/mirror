@@ -116,7 +116,7 @@ func (r *request) fillFailure(ctx context.Context, err error) outcome {
 	case errors.Is(err, blob.ErrTooLarge), errors.As(err, &tooLarge):
 		return fail(ecosystem.CodeSizeLimit, fmt.Sprintf("the file is larger than the size limit of %d bytes",
 			r.m.maxArtifact))
-	case diskFull(err):
+	case blob.DiskFull(err):
 		return fail(codeStorageFull, msgStorage)
 	case ctx.Err() != nil:
 		return fail(ecosystem.CodeUpstreamUnavailable, "the download did not end in time; retry later")

@@ -6,12 +6,11 @@ package feed
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -101,8 +100,11 @@ type Options struct {
 // Feed reads the malware feed into the database and answers whether a version is reported. It is safe for
 // concurrent use.
 type Feed struct {
+	// opts are the options of New. Client, Types, MaxAge, MaxArchiveSize, and MaxChanged are read from tune, which
+	// a reload replaces.
 	opts   Options
-	types  []string // the types of Options.Types that have an OSV ecosystem, sorted
+	tune   atomic.Pointer[tuning]
+	kick   chan struct{}
 	update sync.Mutex
 	mu     sync.RWMutex
 	readAt map[string]time.Time // by package type
@@ -137,23 +139,15 @@ func New(ctx context.Context, opts Options) (*Feed, error) {
 	if err := removeArchives(opts.TempDir); err != nil {
 		return nil, err
 	}
-	f := &Feed{opts: opts, readAt: map[string]time.Time{}}
-	for _, typ := range opts.Types {
-		if _, ok := directories[typ]; ok && !slices.Contains(f.types, typ) {
-			f.types = append(f.types, typ)
-		}
+	f := &Feed{opts: opts, readAt: map[string]time.Time{}, kick: make(chan struct{}, 1)}
+	t := newTuning(Settings{Client: opts.Client, Types: opts.Types, MaxAge: opts.MaxAge,
+		MaxArchiveSize: opts.MaxArchiveSize, MaxChanged: opts.MaxChanged})
+	readAt, err := f.readTimes(ctx, t.types)
+	if err != nil {
+		return nil, err
 	}
-	slices.Sort(f.types)
-	for _, typ := range f.types {
-		src, err := opts.Store.FeedSource(ctx, directories[typ])
-		if errors.Is(err, store.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("feed: %w", err)
-		}
-		f.readAt[typ] = src.ReadAt
-	}
+	f.readAt = readAt
+	f.tune.Store(t)
 	return f, nil
 }
 
@@ -175,6 +169,9 @@ func (f *Feed) Run(ctx context.Context) {
 			t.Stop()
 			return
 		case <-t.C:
+		case <-f.kick:
+			// A reload added a package type, which has no data until it is read.
+			t.Stop()
 		}
 	}
 }
@@ -187,7 +184,7 @@ func (f *Feed) Update(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, f.opts.UpdateTimeout)
 	defer cancel()
 	var errs []error
-	for _, typ := range f.types {
+	for _, typ := range f.tuned().types {
 		if err := f.updateType(ctx, typ); err != nil {
 			// The error text can hold text from the export, so the log leaves it out; the feed.update audit log
 			// entry has it.
@@ -204,13 +201,14 @@ func (f *Feed) Update(ctx context.Context) error {
 // time while any type has none: a node is ready only when every type it serves has current data. With no type that
 // has an OSV ecosystem it returns the current time, as Lookup answers for such a type.
 func (f *Feed) LastRead(context.Context) (time.Time, error) {
-	if len(f.types) == 0 {
+	types := f.tuned().types
+	if len(types) == 0 {
 		return f.opts.Now(), nil
 	}
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	var oldest time.Time
-	for _, typ := range f.types {
+	for _, typ := range types {
 		t := f.readAt[typ]
 		if t.IsZero() {
 			return time.Time{}, nil

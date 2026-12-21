@@ -46,6 +46,7 @@ func TestLoadLists(t *testing.T) {
 		{"version range", ex("version", `">=1.0"`), "exemptions.version must be one exact version"},
 		{"version pattern", ex("version", `"1.*"`), "exemptions.version must be one exact version"},
 		{"package prefix", ex("package", `"undici*"`), "exemptions.package must be one exact package name"},
+		{"package outside ASCII", ex("package", `"und\u0456ci"`), "the package name has a character outside ASCII."},
 		{"date only", ex("expires", `"2026-12-07"`), `exemptions.expires must be a time with a zone`},
 		{"toml date", ex("expires", "2026-12-07T00:00:00Z"), "dates and times are not supported."},
 		{"expires integer", ex("expires", "1"), "expires is an integer and must be a string."},

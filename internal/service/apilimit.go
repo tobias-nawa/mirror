@@ -89,6 +89,16 @@ func (l *rateLimiter) take(key string, n int, now time.Time) int {
 	return retrySeconds(time.Duration((need - b.tokens) / l.rate * float64(time.Second)))
 }
 
+// setRate changes the rate and the burst. A bucket keeps its tokens up to the new burst.
+func (l *rateLimiter) setRate(perSecond float64, burst int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.rate, l.burst = perSecond, float64(burst)
+	for _, b := range l.m {
+		b.tokens = math.Min(b.tokens, l.burst)
+	}
+}
+
 // prune drops the buckets that are full again: they hold nothing a new bucket would not.
 func (l *rateLimiter) prune(now time.Time) {
 	for k, b := range l.m {

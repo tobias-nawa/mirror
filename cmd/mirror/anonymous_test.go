@@ -90,7 +90,7 @@ func TestServeWritesNoOpenerWithoutTheSetting(t *testing.T) {
 func TestOpenCoreRefusesAnOpenerItCannotRecord(t *testing.T) {
 	n := openNode(t)
 	// A reason with the form of a token cannot enter the audit log, so the start stops.
-	n.settings.Mirrors["npmjs"] = &config.Mirror{Type: "npm", Upstream: "https://registry.example/",
+	n.settings().Mirrors["npmjs"] = &config.Mirror{Type: "npm", Upstream: "https://registry.example/",
 		PullWithoutToken: true, PullWithoutTokenReason: "mirror_" + "pull_x", PullWithoutTokenOwner: "bob"}
 	err := n.openCore(startOptions{feed: notListed{}})
 	if err == nil || !strings.Contains(err.Error(), "mirrors.npmjs.pull_without_token") {
@@ -194,7 +194,7 @@ func auditEveryOpener(t *testing.T) (*config.Settings, map[string]audit.Entry, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.settings = s
+	n.live = config.NewLive(s)
 	ctx := context.Background()
 	log, err := audit.New(ctx, n.st, n.nodeID)
 	if err != nil {
@@ -278,11 +278,11 @@ func TestAuditOpenersRaisesDefaultOpened(t *testing.T) {
 
 func TestAuditOpenersWritesAllOrNothing(t *testing.T) {
 	n := openNode(t)
-	n.settings.Repository.TLS = config.TLSOff
+	n.settings().Repository.TLS = config.TLSOff
 	// The second entry cannot enter the audit log, so the first one is not written either.
-	n.settings.Policy.ApproveOwnRequest = new(true)
-	n.settings.Policy.ApproveOwnRequestReason = "line one\nline two"
-	n.settings.Policy.ApproveOwnRequestOwner = "alice"
+	n.settings().Policy.ApproveOwnRequest = new(true)
+	n.settings().Policy.ApproveOwnRequestReason = "line one\nline two"
+	n.settings().Policy.ApproveOwnRequestOwner = "alice"
 	ctx := context.Background()
 	log, err := audit.New(ctx, n.st, n.nodeID)
 	if err != nil {

@@ -154,7 +154,7 @@ func TestArchiveWithRecordsTheListLeavesOut(t *testing.T) {
 	loadNPM(e)
 	e.mustUpdate()
 	e.advance(time.Hour)
-	e.feed.opts.MaxChanged = 2
+	e.feed.retune(func(t *tuning) { t.maxChanged = 2 })
 	for _, id := range []string{"MAL-2025-4", "MAL-2025-5", "MAL-2025-6", "MAL-2025-7", "MAL-2025-8"} {
 		e.bucket.put("npm", id, t3, "npm", "n"+id, `"versions":["1.0.0"]`)
 	}

@@ -3,8 +3,8 @@
 How the people who run the machine operate mirror on that machine: the commands, the terminal UI, and the local socket
 through which both reach the running mirror.
 
-Planned design: today `mirror serve`, `mirror config`, `mirror version`, `mirror status`, `mirror token`, and the
-local socket exist; the other commands and the terminal UI do not. The terms are defined in
+Planned design: today `mirror serve`, `mirror config` with `reload`, `mirror version`, `mirror status`,
+`mirror token`, and the local socket exist; the other commands and the terminal UI do not. The terms are defined in
 `docs/concepts/01-overview.md`. Screens are in `docs/screens/` (see [Screens](#screens)).
 
 ## Who does what
@@ -292,7 +292,9 @@ cluster port. The calls of this page add four kinds, each with a migration: `bac
   upstream) has its control characters replaced by `?` before it is written to a terminal. `--json` escapes them as
   JSON does.
 - An action that destroys something or stops serving asks for confirmation on a terminal and needs `--yes` without
-  one. The question names the effect: `restore backup 2026-12-18T03:00 over mirror.db? y/N`.
+  one. The question names the effect: `restore backup 2026-12-18T03:00 over mirror.db? y/N`. A reload asks only when
+  it stops serving something: it lists each stop on stderr, then asks `Reload? [y/N]`. The call names the stops that
+  the operator confirmed, and the server refuses a reload that stops more.
 - No command prints a secret, except the one command that creates it, once (`docs/concepts/05-roles-and-auth.md`).
 - A command that needs the running mirror and gets no answer changes nothing. It never opens the database instead
   ([decision 0034](../decisions/0034-local-socket-for-commands.md)).

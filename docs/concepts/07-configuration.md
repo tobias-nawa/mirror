@@ -3,7 +3,8 @@
 How mirror gets its settings from a config file, the database, and the admin web UI, and how to run it without a
 web UI.
 
-Planned design: the binary only prints its version today. The file is a strict subset of TOML
+Planned design, in part built: `mirror config init`, `check`, `show`, and `reload` exist; the settings in the
+database and the admin web UI do not. The file is a strict subset of TOML
 ([The format of the file](#the-format-of-the-file)). Every key is in the
 [config reference](../use/config-reference.md).
 
@@ -143,10 +144,14 @@ mirror.toml:33:17: oidc.client_secret must be a reference (file: or env:). Move 
 
 The last message does not repeat the value: a pasted password must not reach the terminal or the log.
 
-A package name with a character outside ASCII is reported as a warning, by `mirror config check`, at the start, and
-at a reload: a look-alike letter would match no real package. In a deny or an allow entry it is an error, and so is a
-name that the rules of the package type refuse (`docs/concepts/04-policy-model.md`, "Entries and exemptions"): an
+A package name with a character outside ASCII is an error, in `mirror config check`, at the start, and at a reload: a
+look-alike letter would match no real package, and no package type takes one. So is a name in a deny or an allow
+entry that the rules of the package type refuse (`docs/concepts/04-policy-model.md`, "Entries and exemptions"): an
 entry that names no package fails instead of blocking nothing.
+
+`mirror config check` opens no database. The deny and allow entries that the API stored are checked at the start and
+at a reload: a mirror whose package type differs from the type its entries were added for stops the start, and a
+reload refuses it with exit code 1 and the ids of the entries.
 
 Every port uses TLS without any setting, with a certificate from the CA of mirror
 ([decision 0019](../decisions/0019-tls-on-by-default.md)). Plain HTTP is never a fallback: a port with `tls = "off"`
@@ -172,15 +177,17 @@ SHA-256 fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 
 ## Reload
 
-`mirror config reload` applies a changed file to the running mirror. Only four keys need a restart; the
+`mirror config reload` applies a changed file to the running mirror. Only seven keys need a restart; the
 [reference](../use/config-reference.md#how-a-change-takes-effect) says for every key how a change takes effect.
 
 | Step | What happens |
 |---|---|
-| 1 | The command runs every check of the start on the file. With a finding it stops here. |
-| 2 | The command asks the running mirror through the local socket ([decision 0034](../decisions/0034-local-socket-for-commands.md)). The running mirror reads the file, runs the same checks, and reads the `file:` secrets and the TLS files again. |
-| 3 | It opens every new listener, then puts all changes in force together, then closes the listeners that are gone. Agreed settings take the same path as a change from the admin API. A request that is being answered finishes with the old settings. |
-| 4 | It writes one audit log entry with the keys that changed, their old and new values without secrets, and the operating system user of the caller where the system reports it. |
+| 1 | The command runs the checks of the start that read only the file. With a finding it stops here. |
+| 2 | The command asks the running mirror through the local socket ([decision 0034](../decisions/0034-local-socket-for-commands.md)). The running mirror opens the file once, by its path with symbolic links resolved, and runs every check of the start with the rights of the service: the key file, the TLS files, and the secrets. |
+| 3 | A reload that stops serving something runs only confirmed: the command lists what stops and asks on a terminal, or takes `--yes`. |
+| 4 | The running mirror opens every new listener. |
+| 5 | It writes the audit log entries: one with the keys that changed, their old and new values without secrets, and the operating system user of the caller where the system reports it; and one for each setting that the reload opens, as a start writes it into `config.start`. |
+| 6 | It puts all changes in force together, then closes the listeners that are gone. Agreed settings take the same path as a change from the admin API. A request that is being answered finishes with the old settings. |
 
 | Case | Result |
 |---|---|
@@ -190,13 +197,23 @@ SHA-256 fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 | mirror is not running | The command says so. Exit code 5. |
 | The caller may not open the socket | The command says so and names the group. Exit code 1. |
 | The running mirror was started with another file | The command names both paths, with symbolic links resolved, and nothing changes. Exit code 1. |
+| A mirror has another package type than deny or allow entries of the database that were added on it | Nothing changes. The finding names the ids of the entries to remove first. Exit code 1. |
 | The file is unchanged | `reloaded <path>: no change`, exit code 0. |
+| The reload stops serving something, and nobody confirmed it | Nothing changes. Without a terminal and without `--yes`, exit code 1, and the message names `--yes`. |
 
 - `mirror config reload --check` answers whether the running mirror can reload the file. It runs steps 1 and 2 and
   stops: nothing is put in force, no listener is opened, and no audit log entry is written. The exit code is 0 if a
   reload would work, 1 for a finding, 3 if the file is valid and a key that needs a restart has another value, and 5
   if mirror is not running. A
   port that is in use shows only at the reload itself.
+- These stop serving something: a port that closes or moves to other addresses or another port, `web_ui` or `api`
+  that turns off, a mirror that is removed or serves another package type, a package type that no mirror serves any
+  more, and `auth.local_accounts` that turns off. `--check` lists them under `would stop serving:`.
+- A reload reads the files that keys name again. A renewed certificate or CA file shows as the key with
+  `(content)` and its SHA-256 fingerprints, old and new. A private key or a secret file shows only
+  `content changed`.
+- A reload that changes the value, the mirror, the package, the version, or the end of a setting that opens a strict
+  default counts as opening it: an audit log entry and the alert `default-opened`, as at a start.
 - An `env:` reference is read from the environment of the running process, which a reload cannot change. A new value
   of the variable needs a restart; a `file:` reference is read again at every reload.
 - There is no signal for a reload: a signal cannot return the findings to the caller, and Windows has none. A service
@@ -305,7 +322,7 @@ the same socket ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)
 |---|---|---|---|
 | `mirror config init [--output <path>]` | Writes the commented default file with mode 0600. Without `--output` it writes to stdout. Exit 1 if the path exists; it never overwrites. | the path it wrote | a secret or a value of this machine; the file is the same everywhere |
 | `mirror config check [--skip-secrets]` | Runs every check of the start, including reading the secret references. Opens no port and no database, and contacts no upstream. `--skip-secrets` checks only the form of the references, for a machine that does not hold the secrets. | `ok: <path>, version 1, <n> mirrors`, or the findings; warnings keep exit code 0: an expired exemption or release, and a dry run whose end has passed | a secret, also not in a finding |
-| `mirror config reload` | Applies a changed file to the running mirror, as [Reload](#reload) says. | `reloaded <path>: <n> keys changed`, then one line per key | a secret, also not as an old or new value |
+| `mirror config reload [--yes]` | Applies a changed file to the running mirror, as [Reload](#reload) says. Asks first when the reload stops serving something; `--yes` skips the question. | `reloaded <path>: <n> keys changed`, then one line per key, then `stopped serving:` and one line per stop | a secret, also not as an old or new value |
 | `mirror config reload --check` | Asks the running mirror whether it can reload the file, and changes nothing. Exit 0: a reload would work. Exit 1: a finding. Exit 3: the file is valid, and a restart is needed. Exit 5: mirror is not running. | `can reload <path>: <n> keys would change`, then one line per key; or `restart needed`, then one line per key that needs it | a secret, also not as an old or new value |
 | `mirror config ca` | Prints where the CA certificate is. Exit 1 if no CA exists yet. | the path of the CA certificate and its SHA-256 fingerprint | the CA key or its content |
 | `mirror config show` | Prints the effective value of every setting from the file, the database, and the defaults. | one line per key: its path, its value, and `default`, `file`, or `database`; the output is a list, not a config file | a secret: it prints the reference, or `(set in the database)`; no user, token, or key file content |

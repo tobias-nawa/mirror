@@ -84,7 +84,7 @@ func (f *Feed) refresh(ctx context.Context, res *Result) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if first || len(changed) > f.opts.MaxChanged {
+	if first || len(changed) > f.tuned().maxChanged {
 		res.Archive = true
 		if err := f.loadArchive(ctx, res, list); err != nil {
 			return "", err
@@ -92,7 +92,7 @@ func (f *Feed) refresh(ctx context.Context, res *Result) (string, error) {
 		if changed, gone, err = f.compare(ctx, dir, list); err != nil {
 			return "", err
 		}
-		if len(changed) > f.opts.MaxChanged {
+		if len(changed) > f.tuned().maxChanged {
 			return "", fmt.Errorf("feed: the archive of %s lacks %d records of its list", dir, len(changed))
 		}
 	}
@@ -283,7 +283,7 @@ func (f *Feed) get(ctx context.Context, dir, name, since string) (*http.Response
 	if since != "" {
 		req.Header.Set("If-Modified-Since", since)
 	}
-	return f.opts.Client.Do(req)
+	return f.tuned().client.Do(req)
 }
 
 // capReader returns errTooLarge once more than left bytes were read.

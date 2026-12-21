@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/hostapi"
@@ -35,8 +34,8 @@ var _ hostapi.TokenOps = tokenOps{}
 
 func (n *node) tokenOps() tokenOps {
 	return tokenOps{accounts: n.accounts, st: n.st, log: n.log, mirror: func(name string) bool {
-		// TODO(#218): read the settings under the reload guard once a reload can replace them.
-		_, ok := n.settings.Mirrors[name]
+		// The settings in force at the call: a reload that runs at the same time replaces them as a whole.
+		_, ok := n.settings().Mirrors[name]
 		return ok
 	}}
 }
@@ -44,13 +43,15 @@ func (n *node) tokenOps() tokenOps {
 // localActor returns the operator of the host as auth and the audit log name it: local:<name>, or local:<id> when
 // the name is unknown or breaks the text rules of the audit log, with the id and the process id as notes.
 func localActor(c hostcall.Caller) (auth.Actor, *hostcall.Error) {
-	if c.ID == "" || (c.IDKind != "uid" && c.IDKind != "sid") {
-		return auth.Actor{}, &hostcall.Error{Code: hostcall.CodeCallerUnknown,
-			Message: "mirror cannot read the account of the caller, so nothing runs"}
+	a, notes, cerr := localAuditActor(c)
+	if cerr != nil {
+		return auth.Actor{}, cerr
 	}
-	name := strings.TrimPrefix(audit.Local(c.Name, c.ID).String(), "local:")
-	notes := []auth.Note{{Name: c.IDKind, Value: c.ID}, {Name: "pid", Value: strconv.Itoa(c.PID)}}
-	return auth.LocalActor(name).From(auth.Origin{Notes: notes}), nil
+	origin := auth.Origin{}
+	for _, n := range notes {
+		origin.Notes = append(origin.Notes, auth.Note{Name: n.Name, Value: n.Value})
+	}
+	return auth.LocalActor(strings.TrimPrefix(a.String(), "local:")).From(origin), nil
 }
 
 func (o tokenOps) CreateToken(ctx context.Context, by hostcall.Caller,

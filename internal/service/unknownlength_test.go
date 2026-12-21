@@ -22,7 +22,7 @@ func TestUnknownLengthIsNamed(t *testing.T) {
 	e := newEnv(t, "pypi", nil)
 	var logged bytes.Buffer
 	e.core.logger = slog.New(slog.NewTextHandler(&logged, nil))
-	m := *e.core.mirrors["main"]
+	m := *e.core.state.Load().mirrors["main"]
 	m.doer = doerFunc(func(*http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("text from the upstream: %w", upstream.ErrUnknownLength)
 	})

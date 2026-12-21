@@ -39,7 +39,7 @@ func TestPortHandler(t *testing.T) {
 
 func TestOpenAPIRefusesABadRate(t *testing.T) {
 	n := openNode(t)
-	n.settings.API.RateLimit = 0
+	n.settings().API.RateLimit = 0
 	if err := n.openCore(startOptions{}); err == nil || !strings.Contains(err.Error(), "api.rate_limit") {
 		t.Errorf("rate 0: %v", err)
 	}

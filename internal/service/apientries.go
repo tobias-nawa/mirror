@@ -69,11 +69,11 @@ func specOf(list EntryList) entrySpec {
 func EntryPath(list EntryList, id string) string { return specOf(list).path + id }
 
 // dbView is an entry of the database as the API shows it, with whether it decides now.
-func (a *API) dbView(e store.PolicyEntry) EntryView { return entries.DBView(e, a.settings) }
+func (a *API) dbView(e store.PolicyEntry) EntryView { return entries.DBView(e, a.settings.Load()) }
 
 // fileEntries returns the entries of list in the config file.
 func (a *API) fileEntries(list EntryList) []entries.FileEntry {
-	return entries.FromFile(a.settings, list)
+	return entries.FromFile(a.settings.Load(), list)
 }
 
 // entryKey is what two entries of one list share when they decide the same: the level, the scope, the name in its
@@ -109,7 +109,7 @@ func (a *API) checkEntry(list EntryList, req EntryRequest) (newEntry, error) {
 	case (req.Type == "") == (req.Mirror == ""):
 		return newEntry{}, invalid("/type", "name exactly one of type and mirror")
 	case req.Mirror != "":
-		mc := a.settings.Mirrors[req.Mirror]
+		mc := a.settings.Load().Mirrors[req.Mirror]
 		if mc == nil {
 			return newEntry{}, invalid("/mirror", "no mirror of this name exists; check the name")
 		}
@@ -197,7 +197,7 @@ func (a *API) CreateEntry(ctx context.Context, who APICaller, list EntryList, bo
 	if err != nil {
 		return EntryView{}, err
 	}
-	if a.settings.Database.IgnoreSettings {
+	if a.settings.Load().Database.IgnoreSettings {
 		return EntryView{}, errIgnored
 	}
 	for _, f := range a.fileEntries(list) {
@@ -275,7 +275,7 @@ func (a *API) DeleteEntry(ctx context.Context, who APICaller, list EntryList, ra
 		return NewProblem(ProblemSetInFile, "the entry is in the config file, so it is read only; remove it "+
 			"from the file and reload it")
 	}
-	if a.settings.Database.IgnoreSettings {
+	if a.settings.Load().Database.IgnoreSettings {
 		return errIgnored
 	}
 	return a.change(ctx, func(tx *store.Agreed) error {

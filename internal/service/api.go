@@ -60,7 +60,6 @@ type API struct {
 	st       *store.Store
 	accounts Accounts
 	log      *audit.Log
-	settings *config.Settings
 	ready    func() bool
 	node     string
 	version  string
@@ -68,6 +67,8 @@ type API struct {
 	now      func() time.Time
 	logger   *slog.Logger
 	started  time.Time
+	// settings is the config in force; a reload replaces it.
+	settings atomic.Pointer[config.Settings]
 
 	rate       *rateLimiter
 	statusRate *rateLimiter
@@ -91,12 +92,13 @@ func NewAPI(opts APIOptions) (*API, error) {
 		return nil, errors.New("service: the API needs the node id")
 	}
 	rate := opts.Settings.API.RateLimit
-	if rate < 1 || rate > 1000 {
-		return nil, errors.New("service: api.rate_limit must be from 1 to 1000")
+	if err := checkRate(rate); err != nil {
+		return nil, err
 	}
-	a := &API{st: opts.Store, accounts: opts.Accounts, log: opts.Audit, settings: opts.Settings,
+	a := &API{st: opts.Store, accounts: opts.Accounts, log: opts.Audit,
 		ready: opts.Ready, node: opts.NodeID, version: opts.Version, caCert: opts.CACertificate, now: opts.Now,
 		logger: opts.Logger}
+	a.settings.Store(opts.Settings)
 	if a.now == nil {
 		a.now = time.Now
 	}
@@ -152,4 +154,26 @@ func (a *API) change(ctx context.Context, fn func(*store.Agreed) error) error {
 	a.logger.Error("an API change failed", "cause", "database write")
 	return NewProblem(ProblemInternal, "mirror cannot store the change now, and nothing changed; the log of the "+
 		"node has the details")
+}
+
+// PrepareReload checks the API settings of s and returns the function that puts them in force: api.rate_limit
+// counts from the next request, and a bucket that holds more than the new burst is cut to it. The deny and allow
+// entries of the API read the mirrors and database.ignore_settings of s from the next call.
+func (a *API) PrepareReload(s *config.Settings) (commit func(), err error) {
+	rate := s.API.RateLimit
+	if err := checkRate(rate); err != nil {
+		return nil, err
+	}
+	return func() {
+		a.rate.setRate(float64(rate), burstFactor*rate)
+		a.settings.Store(s)
+	}, nil
+}
+
+// checkRate applies the range of api.rate_limit in the config reference.
+func checkRate(rate int) error {
+	if rate < 1 || rate > 1000 {
+		return errors.New("service: api.rate_limit must be from 1 to 1000")
+	}
+	return nil
 }

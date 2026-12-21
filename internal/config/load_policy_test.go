@@ -86,6 +86,8 @@ func TestLoadTypesAndCache(t *testing.T) {
 		{"namespace twice", "[types.npm]\nprivate_namespaces = [\"a*\", \"a*\"]", "private_namespaces names an entry twice"},
 		{"namespace star", "[types.npm]\nprivate_namespaces = [\"*\"]", "types.npm.private_namespaces must hold package"},
 		{"namespace with space", "[types.npm]\nprivate_namespaces = [\"a b\"]", "private_namespaces must hold"},
+		{"namespace outside ASCII", "[types.npm]\nprivate_namespaces = [\"@\u0435xample/*\"]",
+			"the package name has a character outside ASCII."},
 		{"cache key at type level", "[types.npm.cache]\nmode = \"keep\"",
 			"m.toml:3:8: types.npm.cache.mode is not allowed at this level."},
 		{"global key at mirror level", npmMirror + "[mirrors.m.cache]\nmin_free_disk = \"5%\"",

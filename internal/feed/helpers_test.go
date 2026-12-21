@@ -40,3 +40,10 @@ func ranges(typ string, events ...string) string {
 func repeat(item string, n int) string {
 	return strings.TrimSuffix(strings.Repeat(item+",", n), ",")
 }
+
+// retune changes the settings in force of f, as a reload does.
+func (f *Feed) retune(edit func(*tuning)) {
+	t := *f.tuned()
+	edit(&t)
+	f.tune.Store(&t)
+}

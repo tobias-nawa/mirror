@@ -428,10 +428,10 @@ func TestEntryBlocksFromTheNextRequest(t *testing.T) {
 	x.file("2.0", "cooldown-active", http.StatusForbidden)
 	x.add(AllowList, EntryRequest{Type: "pypi", Package: "demo", Version: "2.0", Reason: "urgent fix"})
 	x.file("2.0", "", http.StatusOK)
-	x.core.fileOnly = true
+	x.core.state.Load().mirrors["main"].fileOnly = true
 	x.add(DenyList, EntryRequest{Type: "pypi", Package: "demo", Reason: "every version"})
 	x.file("1.0", "", http.StatusOK)
-	x.core.fileOnly = false
+	x.core.state.Load().mirrors["main"].fileOnly = false
 	x.file("1.0", "deny-list", http.StatusForbidden)
 }
 

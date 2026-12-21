@@ -27,7 +27,7 @@ type feedRunner struct {
 // openFeed builds the malware feed of the configured mirrors on the database. opts.feedClient and opts.feedURL
 // replace the client and the address of the OSV export in tests.
 func (n *node) openFeed(log *audit.Log, opts startOptions) (*feed.Feed, error) {
-	s := n.settings
+	s := n.settings()
 	dir := filepath.Join(filepath.Dir(n.paths.database), feedTempDir)
 	if err := ensureFolder(dir); err != nil {
 		return nil, fmt.Errorf("the temp folder of the malware feed: %w", err)

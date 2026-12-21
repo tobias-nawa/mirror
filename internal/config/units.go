@@ -241,7 +241,7 @@ func validVersion(s string) bool {
 }
 
 // isASCII reports whether s has no character outside ASCII. A look-alike letter in a package name would make a deny
-// entry block nothing, so such a name gets a warning.
+// entry block nothing, so such a name is refused.
 func isASCII(s string) bool {
 	return strings.IndexFunc(s, func(r rune) bool { return r > unicode.MaxASCII }) < 0
 }

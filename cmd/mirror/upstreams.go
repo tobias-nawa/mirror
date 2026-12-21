@@ -46,9 +46,6 @@ const (
 	upstreamMaxRedirects = 10
 )
 
-// maxCAFile bounds upstream_ca_file. A few CA certificates in PEM have some KiB.
-const maxCAFile = 1 << 20
-
 // newAdapters returns one adapter of every package type that the core has rules for, each with the name and version
 // rules of the policy, so a policy entry and a request meet one rule. sums is the reader of the Go checksum database;
 // without it no Go module file has a hash, and the core blocks it with hash-missing.
@@ -154,7 +151,7 @@ func mainTarget(mc *config.Mirror) (upstream.Target, error) {
 		t.Port = uint16(n)
 	}
 	if mc.UpstreamCAFile != "" {
-		pem, err := readLimited(mc.UpstreamCAFile, maxCAFile, false)
+		pem, err := readLimited(mc.UpstreamCAFile, config.MaxCertFile, false)
 		if err != nil {
 			return upstream.Target{}, fmt.Errorf("upstream_ca_file: %w", err)
 		}

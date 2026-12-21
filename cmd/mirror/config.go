@@ -35,6 +35,8 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 		return configCheck(args[1:], stdout, stderr)
 	case "show":
 		return configShow(args[1:], stdout, stderr)
+	case "reload":
+		return configReload(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		configUsage(stdout)
 		return exitOK
@@ -51,6 +53,9 @@ Commands:
   init [--output <path>]                 write the commented default config file; without --output to stdout
   check [--config <path>] [--skip-secrets]  check the config file, start nothing
   show [--config <path>]                 print every setting in force, with "file" or "default"
+  reload [--config <path>] [--check] [--yes]
+                                         apply a changed file to the running mirror; --check changes nothing;
+                                         asks first when the reload stops serving something, --yes skips the question
 
 The file is --config or, without it, the environment variable MIRROR_CONFIG.
 `)
