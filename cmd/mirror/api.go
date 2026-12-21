@@ -1,0 +1,68 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/tobias-nawa/mirror/internal/adminapi"
+	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/service/admin"
+	"github.com/tobias-nawa/mirror/internal/service/user"
+	"github.com/tobias-nawa/mirror/internal/userapi"
+)
+
+// openAPI builds the API part of the core and the handlers of the user port and the admin port.
+func (n *node) openAPI(log *audit.Log) error {
+	var caPEM []byte
+	if n.ca != nil {
+		caPEM = n.ca.CertificatePEM()
+	}
+	api, err := service.NewAPI(service.APIOptions{Store: n.st, Accounts: n.accounts, Audit: log,
+		Settings: n.settings, Ready: n.core.Ready, NodeID: n.nodeID, Version: version, CACertificate: caPEM,
+		Logger: n.log})
+	if err != nil {
+		return err
+	}
+	n.api = api
+	s := n.settings
+	n.user = portHandler(s.User.API, userAPI(api, n.log))
+	n.admin = portHandler(s.Admin.API, adminAPI(api, n.log))
+	return nil
+}
+
+// userAPI is the router of /api/ on the user port: the user API.
+func userAPI(api *service.API, log *slog.Logger) http.Handler {
+	ops := user.New(api)
+	return userapi.Handler(userapi.Routes(ops, userapi.Options{Port: user.UserPort, Logger: log}), log)
+}
+
+// adminAPI is the router of /api/ on the admin port: the user API and the admin API, so that a script needs one
+// address for everything its scopes allow (docs/concepts/08-api.md, "Ports and paths").
+func adminAPI(api *service.API, log *slog.Logger) http.Handler {
+	routes := adminapi.Routes(admin.New(api), adminapi.Options{Logger: log})
+	routes = append(routes, userapi.Routes(user.New(api), userapi.Options{Port: user.AdminPort, Logger: log})...)
+	return adminapi.Handler(routes, log)
+}
+
+// portHandler is the handler of the user port or the admin port: /api/ goes to the API when the API of the port is
+// on, and every other path to the web UI. Without the API, /api/ answers 404 like every path of the web UI, which is
+// not built yet. State-changing cross-origin requests to the web UI are refused already, as it will need
+// (docs/concepts/05-roles-and-auth.md, "Sessions").
+//
+// TODO(#30): the routes of userweb and adminweb.
+func portHandler(apiOn bool, api http.Handler) http.Handler {
+	// The API has its own cross-origin check, which answers with problem details.
+	web := http.NewCrossOriginProtection().Handler(http.NotFoundHandler())
+	return withClientAddress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if apiOn && strings.HasPrefix(r.URL.Path, "/api/") {
+			api.ServeHTTP(w, r)
+			return
+		}
+		web.ServeHTTP(w, r)
+	}))
+}

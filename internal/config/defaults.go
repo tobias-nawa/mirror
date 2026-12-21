@@ -69,6 +69,7 @@ func Defaults() *Settings {
 		Log:        Log{Level: "info", Format: "text"},
 		Metrics:    Metrics{Port: 20477, Addresses: slices.Clone(loopback)},
 		Host:       Host{Service: "mirror"},
+		API:        API{RateLimit: 20},
 		Policy: Policy{
 			Cooldown:            ptr(defaultCooldown),
 			DryRun:              ptr(false),
