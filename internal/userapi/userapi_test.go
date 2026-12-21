@@ -27,6 +27,7 @@ type fakeCore struct {
 	cred                             user.Credentials
 	cancel                           context.CancelFunc
 	ex                               exFake
+	pk                               pkFake
 	mirrorErr                        error
 	mirrorName                       string
 }

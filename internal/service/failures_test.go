@@ -22,8 +22,11 @@ import (
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/archive"
+	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
+	"github.com/tobias-nawa/mirror/internal/store"
 	"github.com/tobias-nawa/mirror/internal/upstream"
 )
 
@@ -165,6 +168,34 @@ func TestEntriesOnABrokenDatabase(t *testing.T) {
 	}
 	if _, err := x.api.GetEntry(ctx, x.read, DenyList, "1"); codeOf(err) != ProblemInternal {
 		t.Errorf("get: %v", err)
+	}
+}
+
+func TestAppendReadAudit(t *testing.T) {
+	var logs bytes.Buffer
+	x := newAPITest(t, true, func(o *APIOptions) { o.Logger = slog.New(slog.NewTextHandler(&logs, nil)) })
+	ctx := addrCtx("192.0.2.1")
+	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "q", Port: auth.AdminPort,
+		Scopes: []auth.Scope{auth.QuarantineRead}})
+	for _, port := range []APIPort{AdminAPIPort, UserAPIPort} {
+		who, err := x.api.Authenticate(ctx, bearer(port, tok))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := x.api.AppendReadAudit(ctx, who, audit.Event{Kind: audit.QuarantineDownload,
+			Notes: []audit.Note{{Name: "sha256", Value: strings.Repeat("a", 64)}}}); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := x.st.AuditEntries(ctx, store.AuditFilter{}, store.AuditPage{Limit: 1})
+		if err != nil || len(rows) != 1 || rows[0].Kind != string(audit.QuarantineDownload) ||
+			rows[0].Port != string(port) || rows[0].Address != "192.0.2.1" {
+			t.Errorf("%s: %+v, %v", port, rows, err)
+		}
+	}
+	who, _ := x.api.Authenticate(ctx, bearer(AdminAPIPort, tok))
+	if err := x.api.AppendReadAudit(ctx, who, audit.Event{Kind: audit.PackageServe}); codeOf(err) !=
+		ProblemAuditUnavailable || !strings.Contains(logs.String(), "cannot write its audit log entry") {
+		t.Errorf("an entry the log refuses: %v", err)
 	}
 }
 

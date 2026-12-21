@@ -60,6 +60,8 @@ const (
 	UserEnable           Kind = "user.enable"
 	UserLanguage         Kind = "user.language"
 	UserPassword         Kind = "user.password"
+	// MalwareReleaseRemove is the removal of a release through the admin API (migration 14).
+	MalwareReleaseRemove Kind = "malware.release-remove"
 )
 
 var kinds = []Kind{
@@ -67,9 +69,9 @@ var kinds = []Kind{
 	ConfigReload, ConfigStart,
 	ExemptionApprove, ExemptionAsk, ExemptionGrant, ExemptionReject, ExemptionRevoke, ExemptionShorten,
 	ExemptionWithdraw, FeedUpdate,
-	Login, LoginFail, Logout, MalwareMark, MalwareRelease, MirrorAdd, MirrorChange, MirrorRemove, NamespaceAdd,
-	NamespaceRemove, PackageBlock,
-	PackageFirstDownload, PackageServe, PolicyAllow, PolicyAllowRemove, PolicyDeny, PolicyDenyRemove,
+	Login, LoginFail, Logout, MalwareMark, MalwareRelease, MalwareReleaseRemove, MirrorAdd, MirrorChange, MirrorRemove,
+	NamespaceAdd, NamespaceRemove, PackageBlock, PackageFirstDownload, PackageServe, PolicyAllow, PolicyAllowRemove,
+	PolicyDeny, PolicyDenyRemove,
 	PublishTimeChange, QuarantineDelete, QuarantineDownload, SessionEnd, SettingChange, TokenCreate, TokenRevoke,
 	TokenRotate, UserChange, UserCreate, UserDisable, UserEnable, UserLanguage, UserPassword,
 }
@@ -95,9 +97,11 @@ func ChangeKinds() []Kind {
 	})
 }
 
-// packageKinds name a package on a mirror, so their entries need both.
-var packageKinds = []Kind{PackageBlock, PackageFirstDownload, PackageServe, PublishTimeChange, QuarantineDownload,
-	MalwareRelease, ExemptionApprove, ExemptionAsk, ExemptionGrant, ExemptionReject, ExemptionRevoke,
+// packageKinds name a package on a mirror, so their entries need both. A quarantined file belongs to no one mirror,
+// so quarantine.download and quarantine.delete name the package where a quarantine mark gives one, and the file by
+// its sha256 always.
+var packageKinds = []Kind{PackageBlock, PackageFirstDownload, PackageServe, PublishTimeChange, MalwareRelease,
+	MalwareReleaseRemove, ExemptionApprove, ExemptionAsk, ExemptionGrant, ExemptionReject, ExemptionRevoke,
 	ExemptionShorten, ExemptionWithdraw}
 
 // Port is where a request came in.

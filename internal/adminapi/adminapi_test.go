@@ -34,6 +34,7 @@ type fakeCore struct {
 	entries            entryFake
 	alerts             admin.AlertPage
 	ex                 exFake
+	st                 stFake
 	set                setFake
 	mi                 miFake
 }

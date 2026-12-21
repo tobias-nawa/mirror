@@ -80,7 +80,8 @@ type Decision struct {
 	// WouldBlock is the code of the block that dry run did not apply. The audit log records it. It is empty unless
 	// dry run changed the result of check 8 or 9.
 	WouldBlock Code
-	// Alert is true when the decision raises an alert: a hash that differs from the hash record.
+	// Alert is true when the decision raises an alert: a hash that differs from the hash record, or a new feed
+	// report that ended a release of the version (the alert malware-release-voided).
 	Alert bool
 	// Quarantine is true when the cached files of the version go to quarantine: the feed reports it as malware.
 	Quarantine bool
@@ -138,6 +139,9 @@ type Feed struct {
 	Status FeedStatus
 	// ReadAt is the time of the last feed read. The zero time means the feed was never read.
 	ReadAt time.Time
+	// Reports are the ids of the records that list the version now. A release of the database counts only while
+	// each of them is one that the release answered.
+	Reports []string
 }
 
 // HashState is the result of comparing the hashes of the version. The caller compares; the zero value is unknown and

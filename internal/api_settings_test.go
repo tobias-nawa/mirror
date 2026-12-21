@@ -16,14 +16,18 @@ import (
 	"github.com/tobias-nawa/mirror/internal/service"
 )
 
-// contractFile is the config file of the contract tests: the defaults with the mirror npm-main, and with
-// policy.approve_own_request on, as the tokens of the tests are all alice's, so every approval is her own.
+// contractFile is the config file of the contract tests: the defaults with the mirror npm-main, with
+// policy.approve_own_request on, as the tokens of the tests are all alice's, so every approval is her own, and with
+// policy.allow_malware_release on.
 const contractFile = `version = 1
 
 [policy]
 approve_own_request = true
 approve_own_request_reason = "the contract tests approve their own requests"
 approve_own_request_owner = "alice"
+allow_malware_release = true
+allow_malware_release_reason = "the contract tests release reported versions"
+allow_malware_release_owner = "alice"
 
 [mirrors.npm-main]
 type = "npm"

@@ -249,8 +249,8 @@ func fillMirror(ctx context.Context, a *Agreed, name, sha string) error {
 		return err
 	}
 	for _, q := range []string{
-		"INSERT INTO malware_releases (mirror, package, version, owner, reason, expires_at, released_by, " +
-			"released_at) VALUES (?, 'p', '1', 'o', 'r', 2, 'token:t', 1)",
+		"INSERT INTO malware_releases (mirror, type, package, version, owner, reason, expires_at, released_by, " +
+			"released_at, reports) VALUES (?, 'npm', 'p', '1', 'o', 'r', 2, 'token:t', 1, '[\"MAL-1\"]')",
 		"INSERT INTO pins (mirror, type, package, pinned_by, pinned_at) VALUES (?, 'npm', 'p', 'token:t', 1)",
 		"INSERT OR IGNORE INTO blobs (sha256, size, state, stored_at) VALUES ('" + sha + "', 1, 'present', 1)",
 		"INSERT INTO blob_uses (mirror, sha256, used_since, last_served_at) VALUES (?, '" + sha + "', 1, 1)",

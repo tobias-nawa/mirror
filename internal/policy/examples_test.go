@@ -179,7 +179,7 @@ func exampleInput(t testing.TB, e example) Input {
 		t.Fatalf("Merge: %v", err)
 	}
 	feed := e.feed
-	if feed == (Feed{}) {
+	if feed.Status == FeedUnknown && feed.ReadAt.IsZero() && feed.Reports == nil {
 		feed = Feed{Status: FeedNotListed, ReadAt: exampleFeedAt}
 	}
 	return Input{Now: exampleNow, Confirmation: selfConfirmed, Policy: p, Feed: feed, Version: e.version}

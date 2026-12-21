@@ -20,6 +20,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
+	"github.com/tobias-nawa/mirror/internal/policy"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -213,4 +214,93 @@ func TestCheckAndSendFailures(t *testing.T) {
 		t.Errorf("a record of other bytes: %+v, %v", fl, err)
 	}
 	_ = f.Close()
+}
+
+// stubDecider decides by decide and is nothing more than a Decider, so the API falls back for the rest.
+type stubDecider struct {
+	decide func(version string) (policy.Decision, error)
+}
+
+func (d stubDecider) StoredDecision(_ context.Context, _, _, _, version string) (policy.Decision, error) {
+	return d.decide(version)
+}
+
+func TestDecideAllFallback(t *testing.T) {
+	disk := errors.New("disk")
+	x := newAPITest(t, true, func(o *APIOptions) {
+		o.Decider = stubDecider{func(v string) (policy.Decision, error) {
+			switch v {
+			case "gone":
+				return policy.Decision{}, ErrNotSeen
+			case "broken":
+				return policy.Decision{}, disk
+			}
+			return policy.Decision{Action: policy.ActionServe, Code: policy.CodeOK}, nil
+		}}
+	})
+	ctx := context.Background()
+	got, err := x.api.DecideAll(ctx, "m", "p", "p", []string{"1", "gone"})
+	if err != nil || len(got) != 2 || got[0].Code != policy.CodeOK || got[1].Code != CodeNotSeen ||
+		got[1].Action != policy.ActionBlock {
+		t.Errorf("DecideAll = %+v, %v", got, err)
+	}
+	if _, err := x.api.DecideAll(ctx, "m", "p", "p", []string{"1", "broken"}); !errors.Is(err, disk) {
+		t.Errorf("a failed decision: %v", err)
+	}
+	if f, reports, err := x.api.FeedReports(ctx, "m", "p", "1"); err != nil || f.Status != policy.FeedUnknown ||
+		reports != nil {
+		t.Errorf("FeedReports without a Reporter: %+v %v %v", f, reports, err)
+	}
+	if x.api.InPrivateNamespace("m", "p") {
+		t.Error("a name is private without a PrivateNamer")
+	}
+	if x.api.NodeID() != "node-1" || x.api.Blobs() != nil {
+		t.Errorf("NodeID %q, Blobs %v", x.api.NodeID(), x.api.Blobs())
+	}
+}
+
+func TestDecisionMessage(t *testing.T) {
+	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		d    policy.Decision
+		want string
+	}{
+		{policy.Decision{Action: policy.ActionServe, Code: policy.CodeOK}, "served npm package a 1.0.0 (ok)."},
+		{policy.Decision{Action: policy.ActionBlock, Code: CodeNotSeen}, "mirror holds no record of npm package a " +
+			"1.0.0 (version-not-seen); a client that asks for it starts a fetch."},
+		{policy.Decision{Action: policy.ActionBlock, Code: policy.CodeDenyList}, "blocked npm package a 1.0.0 " +
+			"(deny-list): an admin put it on the deny list. Use another version, or ask an admin."},
+	} {
+		if got := DecisionMessage("npm", "a", "1.0.0", now, c.d, now); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.d.Code, got, c.want)
+		}
+	}
+}
+
+// fullDecider is a Decider with every optional part.
+type fullDecider struct{ stubDecider }
+
+func (fullDecider) StoredDecisions(context.Context, string, string, string, []string) ([]policy.Decision, error) {
+	return []policy.Decision{{Code: policy.CodeExemption}}, nil
+}
+
+func (fullDecider) FeedReports(context.Context, string, string, string) (policy.Feed, []string, error) {
+	return policy.Feed{Status: policy.FeedListed}, []string{"MAL-1"}, nil
+}
+
+func (fullDecider) InPrivateNamespace(_, pkg string) bool { return pkg == "corp" }
+
+func TestAPIAsksTheDecider(t *testing.T) {
+	x := newAPITest(t, true, func(o *APIOptions) { o.Decider = fullDecider{} })
+	ctx := context.Background()
+	if got, err := x.api.DecideAll(ctx, "m", "p", "p", []string{"1"}); err != nil || got[0].Code != policy.CodeExemption {
+		t.Errorf("DecideAll = %+v, %v", got, err)
+	}
+	if f, reports, err := x.api.FeedReports(ctx, "m", "p", "1"); err != nil || f.Status != policy.FeedListed ||
+		len(reports) != 1 {
+		t.Errorf("FeedReports = %+v %v %v", f, reports, err)
+	}
+	if !x.api.InPrivateNamespace("m", "corp") || x.api.InPrivateNamespace("m", "open") {
+		t.Error("InPrivateNamespace")
+	}
 }

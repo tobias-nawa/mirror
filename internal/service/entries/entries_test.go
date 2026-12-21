@@ -23,6 +23,19 @@ type fakeSource struct {
 	// exemptions are the exemptions of every mirror; exErr fails their read.
 	exemptions []store.Exemption
 	exErr      error
+	// releases are the releases of every mirror; relErr fails their read.
+	releases []store.MalwareRelease
+	relErr   error
+}
+
+func (f *fakeSource) MalwareReleases(_ context.Context, mirror string) ([]store.MalwareRelease, error) {
+	var out []store.MalwareRelease
+	for _, r := range f.releases {
+		if r.Mirror == mirror {
+			out = append(out, r)
+		}
+	}
+	return out, f.relErr
 }
 
 func (f *fakeSource) Exemptions(_ context.Context, mirror string) ([]store.Exemption, error) {
@@ -250,5 +263,60 @@ func TestPolicyExemptions(t *testing.T) {
 	src.exErr = errors.New("disk")
 	if _, _, err := NewMirror("npm-main", "npm", npmPolicy(t)).Policy(ctx, src, entryAt, nil); err == nil {
 		t.Error("a failed read of the exemptions gave a policy")
+	}
+}
+
+// TestPolicyReleases: an active release of the mirror lets its version through while the feed lists it and the
+// policy allows releases; one that ended, one of another mirror, and one of another package type decide nothing;
+// one that the rules refuse blocks the mirror and names its id; a failed read is no policy. A release counts only
+// for the reports it names.
+func TestPolicyReleases(t *testing.T) {
+	ctx := context.Background()
+	rel := func(id int64, mirror, typ, version string, expires time.Time) store.MalwareRelease {
+		return store.MalwareRelease{ID: id, Mirror: mirror, Type: typ, Package: "evil", Version: version, Owner: "o",
+			Reason: "r", Expires: expires, Reports: []string{"MAL-1"}}
+	}
+	later := entryAt.Add(time.Hour)
+	r, _ := RulesOf("npm")
+	week := 7 * 24 * time.Hour
+	file, err := policy.Merge(policy.Layers{Global: policy.Global{Cooldown: &week, AllowMalwareRelease: true},
+		Type: policy.TypeLayer{Kind: r.Kind, Normalize: r.Normalize, DenyKey: r.DenyKey, ExactKey: r.ExactKey}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &fakeSource{changes: 1, releases: []store.MalwareRelease{rel(1, "npm-main", "npm", "1.0.0", later),
+		rel(2, "npm-main", "npm", "1.0.1", entryAt), rel(3, "other", "npm", "1.0.2", later),
+		rel(4, "npm-main", "pypi", "1.0.3", later)},
+		exemptions: []store.Exemption{{ID: 9, Mirror: "npm-main", Type: "npm", Package: "evil", Version: "1.0.4",
+			Owner: "o", Reason: "r", Expires: later}}}
+	p, bad, err := NewMirror("npm-main", "npm", file).Policy(ctx, src, entryAt, nil)
+	if err != nil || bad != nil {
+		t.Fatalf("Policy: %v %v", bad, err)
+	}
+	decide := func(version string, reports ...string) policy.Code {
+		return policy.Decide(policy.Input{Now: entryAt, Confirmation: policy.Confirmation{Held: true,
+			MaxAge: time.Minute}, Policy: p, Feed: policy.Feed{Status: policy.FeedListed, ReadAt: entryAt,
+			Reports: reports}, Version: policy.Version{Package: "evil", Version: version,
+			Published: entryAt.Add(-30 * 24 * time.Hour), PublishedKnown: true, Hash: policy.HashFirstSeen}}).Code
+	}
+	for version, want := range map[string]policy.Code{"1.0.0": policy.CodeMalwareRelease,
+		"1.0.1": policy.CodeMalware, "1.0.2": policy.CodeMalware, "1.0.3": policy.CodeMalware,
+		"1.0.4": policy.CodeMalware} {
+		if got := decide(version, "MAL-1"); got != want {
+			t.Errorf("%s: %s, want %s", version, got, want)
+		}
+	}
+	if got := decide("1.0.0", "MAL-1", "MAL-9"); got != policy.CodeMalware {
+		t.Errorf("a new report: %s, want %s", got, policy.CodeMalware)
+	}
+	src.releases = append(src.releases, rel(5, "npm-main", "npm", "^1", later))
+	src.changes++
+	if _, bad, _ := NewMirror("npm-main", "npm", file).Policy(ctx, src, entryAt, nil); bad == nil ||
+		bad.Error() != "malware release 5 does not fit the rules of its package type" {
+		t.Errorf("a bad release: %v", bad)
+	}
+	src.relErr = errors.New("disk")
+	if _, _, err := NewMirror("npm-main", "npm", file).Policy(ctx, src, entryAt, nil); err == nil {
+		t.Error("a failed read of the releases gave a policy")
 	}
 }

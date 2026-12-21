@@ -337,8 +337,8 @@ paths:
     get:
       operationId: listPackages
       tags: ["user-api"]
-      summary: "Packages the mirror has metadata for"
-      description: "Only what mirror stored. No upstream is asked."
+      summary: "Packages the mirror fetched a file of"
+      description: "Only what mirror stored. No upstream is asked. A package is listed on the mirror that uses a stored file of it; metadata and hash records belong to the package type and do not name a mirror, so a package of another mirror of the same type is not listed here."
       security:
         - apiToken: ["packages.read"]
       parameters:
@@ -2249,6 +2249,7 @@ paths:
       tags: ["admin-api"]
       x-mirror-audit-kind: "quarantine.delete"
       summary: "Delete a quarantined file on every node"
+      description: "Removes the quarantine mark for the cluster; each node deletes its own copy when it next sees the mark gone. The node that answers, as a single node does, deletes its copy at once, in the same change as the audit log entry: when it cannot, nothing is deleted and the answer is internal. The ETag is compared in that change. The hash record stays."
       servers:
         - url: "https://localhost:4477"
       security:
@@ -2285,7 +2286,7 @@ paths:
       tags: ["admin-api"]
       x-mirror-audit-kind: "quarantine.download"
       summary: "Download a quarantined file for analysis"
-      description: "The bytes as stored, after their hash was checked. Content-Disposition is attachment with the sha256 as the file name. The download is written to the audit log."
+      description: "The bytes as stored, after their hash was checked. Content-Disposition is attachment with the sha256 as the file name, and Content-Security-Policy is sandbox. The download is written to the audit log before the first byte. The call time limit of the API does not apply; the download has the 30 minutes of the write timeout. At most 2 downloads run at once on a node; another gets rate-limited with Retry-After."
       servers:
         - url: "https://localhost:4477"
       security:
@@ -2296,6 +2297,10 @@ paths:
           headers:
             Content-Disposition:
               description: "attachment; filename=<sha256>"
+              schema:
+                type: string
+            Content-Security-Policy:
+              description: "sandbox"
               schema:
                 type: string
           content:
@@ -4578,6 +4583,7 @@ components:
         - "exemption.grant"
         - "exemption.reject"
         - "exemption.revoke"
+        - "exemption.shorten"
         - "exemption.withdraw"
         - "feed.update"
         - "login"
@@ -4585,9 +4591,12 @@ components:
         - "logout"
         - "malware.mark"
         - "malware.release"
+        - "malware.release-remove"
         - "mirror.add"
         - "mirror.change"
         - "mirror.remove"
+        - "namespace.add"
+        - "namespace.remove"
         - "package.block"
         - "package.first-download"
         - "package.serve"
@@ -4607,6 +4616,7 @@ components:
         - "user.create"
         - "user.disable"
         - "user.enable"
+        - "user.language"
         - "user.password"
 
     ActorText:

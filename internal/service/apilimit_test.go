@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/tobias-nawa/mirror/internal/auth"
 )
 
 func TestRetrySeconds(t *testing.T) {
@@ -184,5 +186,65 @@ func TestLockoutAllLocked(t *testing.T) {
 	}
 	if l.locked(first.Next(), now) == 0 {
 		t.Error("the second lock was dropped")
+	}
+}
+
+func TestChargeAndCursor(t *testing.T) {
+	x := newAPITest(t, true, func(o *APIOptions) { o.Settings.API.RateLimit = 1 })
+	ctx := addrCtx("192.0.2.1")
+	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "check", Port: auth.AdminPort,
+		Scopes: []auth.Scope{auth.PackagesRead}})
+	who, err := x.api.Authenticate(ctx, bearer(AdminAPIPort, tok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := x.api.Charge(who, 0); err != nil {
+		t.Errorf("no charge: %v", err)
+	}
+	if err := x.api.Charge(who, 4); err != nil {
+		t.Errorf("the burst: %v", err)
+	}
+	if err := x.api.Charge(who, 1); codeOf(err) != ProblemRateLimited {
+		t.Errorf("over the burst: %v", err)
+	}
+	q, err := ParseQuery("", "limit", "cursor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := q.Page(MaxPageSize, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := p.Position(); ok {
+		t.Error("a first page has a position")
+	}
+	q, _ = ParseQuery("cursor="+p.Cursor("k", "i"), "limit", "cursor")
+	next, err := q.Page(MaxPageSize, "b")
+	if key, id, ok := next.Position(); err != nil || !ok || key != "k" || id != "i" {
+		t.Errorf("Position = %q %q %v, %v", key, id, ok, err)
+	}
+}
+
+// TestEnterDownload: 2 downloads of quarantined files run at once on a node; a third is rate-limited until one
+// leaves, and leaving twice frees one place only.
+func TestEnterDownload(t *testing.T) {
+	x := newAPITest(t, true, nil)
+	first, err := x.api.EnterDownload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.api.EnterDownload(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.api.EnterDownload(); codeOf(err) != ProblemRateLimited || AsProblem(err).RetryAfter <= 0 {
+		t.Errorf("a third download: %v", err)
+	}
+	first()
+	first()
+	if _, err := x.api.EnterDownload(); err != nil {
+		t.Errorf("after one left: %v", err)
+	}
+	if _, err := x.api.EnterDownload(); codeOf(err) != ProblemRateLimited {
+		t.Errorf("a leave counted twice: %v", err)
 	}
 }

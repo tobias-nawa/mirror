@@ -63,10 +63,10 @@ func (r *request) blocked(ctx context.Context, s subject, d policy.Decision, not
 	kind := ""
 	switch {
 	case d.Alert && r.c.alerts != nil:
-		// The alert hash-mismatch commits with the block; the entry holds the hashes.
-		kind = string(d.Code)
+		// The alert commits with the block; the entry holds the hashes or the reports.
+		kind = alertOf(d)
 	case d.Alert:
-		r.hashAlertLine(s, d.Code)
+		r.alertLine(s, d)
 	}
 	if d.Code != codeFileHostRefused {
 		notes = append(notes, audit.Note{Name: "check", Value: strconv.Itoa(d.Check)})
@@ -78,7 +78,7 @@ func (r *request) blocked(ctx context.Context, s subject, d policy.Decision, not
 		if kind != "" {
 			// The alert did not commit with the entry: the line says it now, and a raise of its own stores it, or
 			// holds it in memory until the database answers.
-			r.hashAlertLine(s, d.Code)
+			r.alertLine(s, d)
 			_ = r.c.alerts.Raise(context.WithoutCancel(ctx), alerts.Event{Kind: kind, Subject: r.alertSubject(s.pkg,
 				s.version, s.file)})
 		}
@@ -87,10 +87,26 @@ func (r *request) blocked(ctx context.Context, s subject, d policy.Decision, not
 	return refuse(r.req, string(d.Code), r.message(s, d))
 }
 
-// hashAlertLine logs the alert of the block d of s, a file that differs from its hash record.
-func (r *request) hashAlertLine(s subject, code policy.Code) {
-	r.c.logger.Error("alert: a file differs from its hash record", "alert", string(code), "mirror", r.m.name,
-		"package", logText(s.pkg), "version", logText(s.version), "file", logText(s.file))
+// alertVoided is the alert of a release that a new feed report ended (docs/concepts/12-alerts-and-metrics.md).
+const alertVoided = "malware-release-voided"
+
+// alertOf is the kind of the alert that the block d raises: a malware block raises one only when a new report
+// ended a release, every other alert is named by its code.
+func alertOf(d policy.Decision) string {
+	if d.Code == policy.CodeMalware {
+		return alertVoided
+	}
+	return string(d.Code)
+}
+
+// alertLine logs the alert of the block d of s.
+func (r *request) alertLine(s subject, d policy.Decision) {
+	msg := "alert: a file differs from its hash record"
+	if alertOf(d) == alertVoided {
+		msg = "alert: a new malware feed report ended a release"
+	}
+	r.c.logger.Error(msg, "alert", alertOf(d), "mirror", r.m.name, "package", logText(s.pkg),
+		"version", logText(s.version), "file", logText(s.file))
 }
 
 // blockNewest answers a metadata request whose every version is hidden with the block of the newest one: the one
