@@ -63,23 +63,28 @@ func pageQuery(rawQuery string) (string, bool) {
 	return strings.Join(parts, "&"), true
 }
 
-// nextPage reads the Link header of a tag list answer of the upstream: a link with rel="next" to the tag list of
-// the same repository. It returns the query of that link, checked and rebuilt like a query of a client, so the
-// client asks mirror for the next page and never the upstream. Any other header names no next page.
+// nextPage reads the Link header of a tag list answer of the upstream: the link with rel="next" to the tag list of
+// the same repository, among the links the header lists, separated by "," (RFC 8288, section 3). It returns the
+// query of that link, checked and rebuilt like a query of a client, so the client asks mirror for the next page and
+// never the upstream. A header without such a link, or with a next link that fails a check, names no next page.
 func nextPage(link string, t target) string {
-	target, params, ok := strings.Cut(link, ";")
-	target = strings.TrimSpace(target)
-	if !ok || !strings.HasPrefix(target, "<") || !strings.HasSuffix(target, ">") || !relNext(params) {
-		return ""
+	for _, one := range strings.Split(link, ",") {
+		ref, params, ok := strings.Cut(one, ";")
+		ref = strings.TrimSpace(ref)
+		if ok && strings.HasPrefix(ref, "<") && strings.HasSuffix(ref, ">") && relNext(params) {
+			return nextQuery(ref[1:len(ref)-1], t)
+		}
 	}
-	u, err := url.Parse(target[1 : len(target)-1])
+	return ""
+}
+
+// nextQuery returns the checked query of ref, a link to the tag list of t, or "" for any other link.
+func nextQuery(ref string, t target) string {
+	u, err := url.Parse(ref)
 	if err != nil || !strings.HasSuffix(u.Path, "/v2/"+t.repo+"/"+endTags) || u.RawQuery == "" {
 		return ""
 	}
-	q, ok := pageQuery(u.RawQuery)
-	if !ok {
-		return ""
-	}
+	q, _ := pageQuery(u.RawQuery)
 	return q
 }
 

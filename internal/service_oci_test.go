@@ -108,17 +108,21 @@ func TestOCITagMove(t *testing.T) {
 	wantTag(t, e, "3", a)
 }
 
-// TestOCITagPolicy: an exemption on the tag accepts a move at once, and a deny entry on the tag blocks it.
+// TestOCITagPolicy: an exemption on the new digest accepts a move to it at once, never a later move to other
+// content, and a deny entry on the tag blocks it.
 func TestOCITagPolicy(t *testing.T) {
 	e := newOCI(t, func(s *config.Settings) {
-		s.Exemptions = []config.Exemption{{Mirror: "main", Package: repo, Version: "3", Owner: "alice",
-			Reason: "the fix of the base image", Expires: e2eNow.Add(24 * time.Hour)}}
+		s.Exemptions = []config.Exemption{{Mirror: "main", Package: repo, Version: ociDigest(ociManifest("b")),
+			Owner: "alice", Reason: "the fix of the base image", Expires: e2eNow.Add(24 * time.Hour)}}
 		s.Mirrors["main"].Policy.Deny = []config.Rule{{Package: repo, Version: "edge", Reason: "unstable"}}
 	})
 	a, b := ociManifest("a"), ociManifest("b")
 	pushTag(e.up, "3", a)
 	wantTag(t, e, "3", a)
 	pushTag(e.up, "3", b)
+	wantTag(t, e, "3", b)
+	c := ociManifest("c")
+	pushTag(e.up, "3", c)
 	wantTag(t, e, "3", b)
 	pushTag(e.up, "edge", a)
 	if status, _, body := pull(t, e, repo+"/manifests/edge"); status != http.StatusForbidden ||
@@ -166,3 +170,48 @@ func containsAll(s string, parts ...string) bool {
 	}
 	return true
 }
+
+// TestOCITagWaits: a second move during the wait starts it again, a package level sets the cooldown of its
+// repository, and dry run serves a move at once.
+func TestOCITagWaits(t *testing.T) {
+	e := newOCI(t, nil)
+	a, b, c := ociManifest("a"), ociManifest("b"), ociManifest("c")
+	pushTag(e.up, "3", a)
+	wantTag(t, e, "3", a)
+	pushTag(e.up, "3", b)
+	wantTag(t, e, "3", a)
+	e.later.Store(int64(2 * 24 * time.Hour))
+	pushTag(e.up, "3", c)
+	wantTag(t, e, "3", a)
+	e.later.Store(int64(cooldown + time.Hour))
+	wantTag(t, e, "3", a)
+	e.later.Store(int64(2*24*time.Hour + cooldown))
+	wantTag(t, e, "3", c)
+
+	day := 24 * time.Hour
+	week := newOCI(t, func(s *config.Settings) {
+		s.Mirrors["main"].Packages = map[string]*config.Policy{repo: {Cooldown: &cooldownWeek}}
+	})
+	pushTag(week.up, "3", a)
+	wantTag(t, week, "3", a)
+	pushTag(week.up, "3", b)
+	wantTag(t, week, "3", a)
+	week.later.Store(int64(cooldown))
+	wantTag(t, week, "3", a)
+	week.later.Store(int64(7 * day))
+	wantTag(t, week, "3", b)
+
+	dry := newOCI(t, func(s *config.Settings) {
+		on, until := true, config.DryRunEnd{Time: e2eNow.Add(24 * time.Hour)}
+		s.Mirrors["main"].Policy.DryRun, s.Mirrors["main"].Policy.DryRunUntil = &on, &until
+	})
+	pushTag(dry.up, "3", a)
+	wantTag(t, dry, "3", a)
+	pushTag(dry.up, "3", b)
+	wantTag(t, dry, "3", b)
+	if !dry.auditHas(audit.TagMove, "dry-run", repo) {
+		t.Error("no tag.move entry for the move served under dry run")
+	}
+}
+
+var cooldownWeek = 7 * 24 * time.Hour

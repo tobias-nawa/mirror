@@ -317,6 +317,7 @@ func TestTagDigest(t *testing.T) {
 		"INSERT OR REPLACE INTO oci_tag_digests (mirror, repository, tag, served_digest, first_seen_at) " +
 			"VALUES ('hub', 'library/alpine', '3', '" + db + "', 1)": "never replaced",
 		"UPDATE oci_tag_digests SET first_seen_at = 1": "keeps its name",
+		"DELETE FROM oci_tag_digests":                  "never deleted",
 	} {
 		err := s.WriteAgreed(ctx, func(a *Agreed) error {
 			_, err := a.tx.ExecContext(ctx, stmt)

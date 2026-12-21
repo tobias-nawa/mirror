@@ -33,9 +33,11 @@ as for a new version of any other package type.
 - A pull by digest is never delayed: its bytes are checked against the digest.
 - A tag mirror sees for the first time is served at once: there is no earlier digest to hold.
 - Each move writes an audit log entry. The alert `tag-moved` has the severity `info` and folds into one alert per
-  mirror and day, so tags that move often, such as those of official images, do not flood the alerts.
-- An admin accepts a move before the end of the cooldown with an exemption on the tag, under the rules of every
-  other exemption.
+  mirror until a person acknowledges it, so tags that move often, such as those of official images, do not flood
+  the alerts.
+- An admin accepts a move before the end of the cooldown with an exemption on the new digest, under the rules of
+  every other exemption. An exemption on the tag would accept any digest the upstream names while it is in force,
+  also a later move to other content.
 
 ## Consequences
 

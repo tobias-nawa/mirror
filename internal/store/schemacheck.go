@@ -98,6 +98,7 @@ var guardTriggers = [][2]string{
 	{"user_languages_never_deleted", "user_languages"},
 	{"oci_tag_digests_never_replaced", "oci_tag_digests"},
 	{"oci_tag_digests_fixed", "oci_tag_digests"},
+	{"oci_tag_digests_never_deleted", "oci_tag_digests"},
 }
 
 // checkGuards refuses a database in which a trigger of guardTriggers is missing, sits on another table, or has

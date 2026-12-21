@@ -35,16 +35,19 @@ func TestPageQuery(t *testing.T) {
 func TestNextPage(t *testing.T) {
 	tg := target{repo: "library/a", end: endTags}
 	for link, want := range map[string]string{
-		`</v2/library/a/tags/list?n=2&last=b>; rel="next"`:                      "n=2&last=b",
-		`<https://r.example/v2/library/a/tags/list?last=b>; type="x"; rel=next`: "last=b",
-		`</v2/library/a/tags/list?n=2&last=b>; rel="prev"`:                      "",
-		`</v2/library/a/tags/list?n=2&last=b>`:                                  "",
-		`</v2/other/tags/list?n=2>; rel="next"`:                                 "",
-		`</v2/library/a/tags/list>; rel="next"`:                                 "",
-		`</v2/library/a/tags/list?n=2&x=1>; rel="next"`:                         "",
-		`/v2/library/a/tags/list?n=2; rel="next"`:                               "",
-		`<%zz>; rel="next"`:                                                     "",
-		"":                                                                      "",
+		`</v2/library/a/tags/list?n=2&last=b>; rel="next"`:                                            "n=2&last=b",
+		`<https://r.example/v2/library/a/tags/list?last=b>; type="x"; rel=next`:                       "last=b",
+		`</v2/library/a/tags/list?n=2&last=b>; rel="prev"`:                                            "",
+		`</v2/library/a/tags/list?n=2&last=b>`:                                                        "",
+		`</v2/other/tags/list?n=2>; rel="next"`:                                                       "",
+		`</v2/library/a/tags/list>; rel="next"`:                                                       "",
+		`</v2/library/a/tags/list?n=2&x=1>; rel="next"`:                                               "",
+		`/v2/library/a/tags/list?n=2; rel="next"`:                                                     "",
+		`<%zz>; rel="next"`:                                                                           "",
+		`</v2/library/a/tags/list?n=2>; type="x"`:                                                     "",
+		`</v2/library/a/tags/list?n=1>; rel="prev", </v2/library/a/tags/list?n=2&last=c>; rel="next"`: "n=2&last=c",
+		`</v2/other/tags/list?n=1>; rel="next", </v2/library/a/tags/list?n=2>; rel="next"`:            "",
+		"": "",
 	} {
 		if got := nextPage(link, tg); got != want {
 			t.Errorf("nextPage(%q) = %q, want %q", link, got, want)

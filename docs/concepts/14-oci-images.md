@@ -73,12 +73,16 @@ mirror records the digest of a tag when it first sees the tag and serves it
 2. Until the new digest has been seen for the cooldown (`policy.cooldown`, 3 days by default), the tag answers with
    the digest it served before. A pull of the new digest by digest is served at once: the client names the content.
 3. After the cooldown, the tag answers with the new digest.
-4. An exemption on the tag, approved under the rules of every exemption, ends the wait early.
-5. When the upstream points the tag back to the digest it serves, nothing waits any more; a later move starts the
-   wait again.
+4. An exemption on the new digest, approved under the rules of every exemption, ends the wait early. An exemption
+   names the digest, not the tag, so it never accepts a later move to other content.
+5. With dry run on, a move is served at once, and stays served after the dry run ends.
+6. When the upstream points the tag back to the digest it serves, nothing waits any more. A move to a third digest
+   during the wait starts it again.
 
-A tag that mirror sees for the first time is served at once. The alerts of one mirror and one day fold into one, so
-the tags of official images that move every day do not flood the alerts.
+Each move writes the audit log entry `tag.move` with the code `tag-moved` when mirror first sees it, and a second
+one when the tag serves the new digest, with the reason as its code: `ok` after the cooldown, `exemption`, or
+`dry-run`. A tag that mirror sees for the first time is served at once. The alerts of one mirror fold into one until
+a person acknowledges it, so the tags of official images that move every day do not flood the alerts.
 
 ## Upstreams that ask for a token
 

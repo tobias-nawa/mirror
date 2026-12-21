@@ -136,13 +136,14 @@ func writeOCIUnauthenticated(w http.ResponseWriter, r *http.Request) {
 	writeBody(w, r, http.StatusUnauthorized, "application/json", []byte(ociUnauthorized))
 }
 
-// validDigest reports whether d is "sha256:" and 64 lower-case hex digits, the only digest mirror checks.
 // validNext reports whether next is a query of the next page that goes into a Link header as it is: not empty, and
 // only letters, digits, and the characters "._-=&", which need no escaping in a URL or a header.
 func validNext(next string) bool {
-	return next != "" && strings.Trim(next, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-=&") == ""
+	const safe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-=&"
+	return next != "" && strings.Trim(next, safe) == ""
 }
 
+// validDigest reports whether d is "sha256:" and 64 lower-case hex digits, the only digest mirror checks.
 func validDigest(d string) bool {
 	hex, ok := strings.CutPrefix(d, "sha256:")
 	if !ok || len(hex) != 64 {

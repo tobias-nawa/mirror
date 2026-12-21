@@ -6,6 +6,7 @@ package policy
 import (
 	"errors"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -29,8 +30,12 @@ func NormalizeOCI(name string) (string, error) {
 	return name, nil
 }
 
-// TagExempt reports whether an exemption on the tag of the OCI repository pkg is in force at now. It accepts a
-// move of the tag before the end of its cooldown (decision 0081). It is false for every type but OCI.
-func (p *Policy) TagExempt(pkg, tag string, now time.Time) bool {
-	return p.kind == TypeOCI && p.exempt(pkg, tag, now)
+// TagExempt reports whether an exemption on digest of the OCI repository pkg is in force at now. It accepts a move
+// of a tag to that digest before the end of its cooldown (decision 0081). An exemption on a tag does not count: it
+// would accept any digest the upstream names while it is in force. It is false for every type but OCI.
+func (p *Policy) TagExempt(pkg, digest string, now time.Time) bool {
+	return p.kind == TypeOCI && strings.HasPrefix(digest, "sha256:") && p.exempt(pkg, digest, now)
 }
+
+// DryRunActive reports whether dry run is on at now. A moved OCI tag then serves the new digest at once.
+func (p *Policy) DryRunActive(now time.Time) bool { return p.dryRunActive(now) }

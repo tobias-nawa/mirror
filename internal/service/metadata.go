@@ -128,12 +128,17 @@ func taggedDigest(md ecosystem.Metadata) (string, bool) {
 
 // tagDigest returns the digest that tag of repo serves when the upstream names upstream. A tag seen for the first
 // time serves upstream; a moved tag serves its recorded digest until the new one has been seen for the cooldown, or
-// an exemption on the tag accepts it (decision 0081). Only a change is written.
+// an exemption on the new digest accepts it (decision 0081). Only a change opens a write: a tag that waits for its
+// cooldown is answered from the read.
 func (r *request) tagDigest(ctx context.Context, repo, tag, upstream string) (string, error) {
 	cur, err := r.c.st.TagDigest(ctx, r.m.name, repo, tag)
 	switch {
-	case err == nil && cur.Served == upstream && cur.Moved == "":
+	case err == nil && cur.Moved == "" && upstream == cur.Served:
 		return upstream, nil
+	case err == nil && cur.Moved != "" && upstream == cur.Moved:
+		if _, accepted := r.moveAccepted(cur); !accepted {
+			return cur.Served, nil
+		}
 	case err != nil && !errors.Is(err, store.ErrNotFound):
 		return "", err
 	}
@@ -176,13 +181,16 @@ func (r *request) moveTag(ctx context.Context, a *store.Agreed, key store.TagDig
 		// A known move: its first sight stays.
 	default:
 		next.Moved, next.MovedSeen = upstream, r.now
-		c, err := r.recordMove(ctx, a, cur, upstream)
+		c, err := r.recordMove(ctx, a, cur, upstream, codeTagMoved)
 		if err != nil {
 			return "", nil, err
 		}
 		changes = append(changes, c)
 	}
-	if next.Moved != "" && r.moveAccepted(next) {
+	if code, accepted := r.moveAccepted(next); accepted {
+		if _, err := r.recordMove(ctx, a, next, next.Moved, string(code)); err != nil {
+			return "", nil, err
+		}
 		next.Served, next.Moved, next.MovedSeen = next.Moved, "", time.Time{}
 	}
 	if next != cur {
@@ -193,26 +201,36 @@ func (r *request) moveTag(ctx context.Context, a *store.Agreed, key store.TagDig
 	return next.Served, changes, nil
 }
 
-// moveAccepted reports whether the moved digest of t is served: it has been seen for the cooldown, the cooldown is
-// 0 (dry run), or an exemption on the tag is in force.
-func (r *request) moveAccepted(t store.TagDigest) bool {
-	wait := r.pol.TagCooldown(t.Repository, r.now)
-	return !r.now.Before(t.MovedSeen.Add(wait)) || r.pol.TagExempt(t.Repository, t.Tag, r.now)
+// moveAccepted reports whether the moved digest of t is served now, with the reason: an exemption on that digest,
+// dry run, which turns the wait off, or the cooldown, which has passed since its first sight. An exemption names
+// the digest, never the tag, so it cannot accept a later move to other content.
+func (r *request) moveAccepted(t store.TagDigest) (policy.Code, bool) {
+	switch {
+	case t.Moved == "":
+		return "", false
+	case r.pol.TagExempt(t.Repository, t.Moved, r.now):
+		return policy.CodeExemption, true
+	case r.pol.DryRunActive(r.now):
+		return policy.CodeDryRun, true
+	}
+	return policy.CodeOK, !r.now.Before(t.MovedSeen.Add(r.pol.TagCooldown(t.Repository, r.now)))
 }
 
-// recordMove writes the audit log entry tag.move with both digests and raises the alert tag-moved, whose subject
-// names the mirror only, so the moves of one mirror fold into one alert.
-func (r *request) recordMove(ctx context.Context, a *store.Agreed, cur store.TagDigest,
-	upstream string) (alerts.Change, error) {
-	if r.c.alerts == nil {
+// recordMove writes an audit log entry tag.move of the tag t with the digest it serves and the one the upstream
+// names. The code tag-moved marks the first sight of a move and raises the alert tag-moved, whose subject names the
+// mirror only, so the moves of one mirror fold into one alert. Any other code is the reason the moved digest is
+// served from now on.
+func (r *request) recordMove(ctx context.Context, a *store.Agreed, t store.TagDigest, upstream,
+	code string) (alerts.Change, error) {
+	if r.c.alerts == nil && code == codeTagMoved {
 		r.c.logger.Warn("alert: an OCI tag points to another digest", "alert", codeTagMoved, "mirror", r.m.name)
 	}
-	entry, err := r.c.log.Append(ctx, a.AuditLog(), r.event(audit.TagMove, subject{pkg: cur.Repository,
-		version: cur.Tag}, codeTagMoved, []audit.Note{
-		{Name: "served", Value: cur.Served},
+	entry, err := r.c.log.Append(ctx, a.AuditLog(), r.event(audit.TagMove, subject{pkg: t.Repository,
+		version: t.Tag}, code, []audit.Note{
+		{Name: "served", Value: t.Served},
 		{Name: "upstream", Value: upstream},
 	}))
-	if err != nil || r.c.alerts == nil {
+	if err != nil || r.c.alerts == nil || code != codeTagMoved {
 		return alerts.Change{}, err
 	}
 	return r.c.alerts.RaiseIn(ctx, a.AuditLog(), alerts.Event{Kind: codeTagMoved,

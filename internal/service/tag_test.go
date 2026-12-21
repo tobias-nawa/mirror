@@ -72,17 +72,18 @@ func (a *tagAdapter) ByDigest(req ecosystem.Request, digest string) (ecosystem.R
 	return a.Parse(http.MethodGet, "digest/"+req.Package+"@"+digest, "")
 }
 
-// tagEnv is an OCI mirror with the tag adapter and the manifests manifestA and manifestB.
+// tagEnv is an OCI mirror with the tag adapter and the manifests manifestA, manifestB, and manifestC.
 func tagEnv(t *testing.T, configure func(*config.Settings)) (*env, *tagAdapter) {
 	e := newEnv(t, "oci", configure)
-	for _, m := range []string{manifestA, manifestB} {
+	for _, m := range []string{manifestA, manifestB, manifestC} {
 		e.up.set("/manifests/"+digestOf(m), upDoc{body: []byte(m)})
 	}
 	return e, &tagAdapter{fakeAdapter: e.adapter}
 }
 
 // manifestA and manifestB are manifests of the fake adapter, whose bytes are their media type.
-var manifestA, manifestB = ecosystem.ManifestMediaTypes[0], ecosystem.ManifestMediaTypes[1]
+var manifestA, manifestB, manifestC = ecosystem.ManifestMediaTypes[0], ecosystem.ManifestMediaTypes[1],
+	ecosystem.ManifestMediaTypes[2]
 
 func digestOf(s string) string {
 	sum := sha256.Sum256([]byte(s))
@@ -108,19 +109,19 @@ func pullTag(t *testing.T, e *env, a ecosystem.Adapter, tag string) string {
 }
 
 // TestTagMoves: a tag keeps its first digest while a move waits, a known move writes no second entry, a move back
-// ends the wait, and an exemption on the tag accepts a move at once.
+// ends the wait, and an exemption on the new digest accepts a move at once, with an entry of its own.
 func TestTagMoves(t *testing.T) {
 	e, a := tagEnv(t, func(s *config.Settings) {
-		s.Exemptions = []config.Exemption{{Mirror: "main", Package: "pkg", Version: "free", Owner: "alice",
-			Reason: "r", Expires: testNow.Add(time.Hour)}}
+		s.Exemptions = []config.Exemption{{Mirror: "main", Package: "pkg", Version: digestOf(manifestB),
+			Owner: "alice", Reason: "r", Expires: testNow.Add(time.Hour)}}
 	})
 	da, db := digestOf(manifestA), digestOf(manifestB)
-	for _, tag := range []string{"held", "free"} {
+	for tag, to := range map[string]string{"held": manifestC, "free": manifestB} {
 		pointTag(e, tag, manifestA)
 		if got := pullTag(t, e, a, tag); got != da {
 			t.Fatalf("%s at first sight: %s", tag, got)
 		}
-		pointTag(e, tag, manifestB)
+		pointTag(e, tag, to)
 	}
 	for i := 0; i < 2; i++ {
 		if got := pullTag(t, e, a, "held"); got != da {
@@ -130,14 +131,13 @@ func TestTagMoves(t *testing.T) {
 	if got := pullTag(t, e, a, "free"); got != db {
 		t.Errorf("exempt tag after the move: %s", got)
 	}
-	moves := 0
+	moves, accepted := 0, 0
 	for _, k := range e.kinds() {
-		if k == "tag.move tag-moved" {
-			moves++
-		}
+		moves += btoi(k == "tag.move tag-moved")
+		accepted += btoi(k == "tag.move exemption")
 	}
-	if moves != 2 {
-		t.Errorf("%d tag.move entries, want one per move: %v", moves, e.kinds())
+	if moves != 2 || accepted != 1 {
+		t.Errorf("%d moves and %d accepted, want 2 and 1: %v", moves, accepted, e.kinds())
 	}
 	pointTag(e, "held", manifestA)
 	pullTag(t, e, a, "held")
@@ -224,4 +224,11 @@ func TestPageQuery(t *testing.T) {
 			t.Errorf("query %q: %+v", query, ans)
 		}
 	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

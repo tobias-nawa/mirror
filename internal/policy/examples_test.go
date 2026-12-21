@@ -72,7 +72,7 @@ func goType() TypeLayer {
 
 // ociTag stands in for the version key of OCI, which its adapter brings: a tag as the distribution specification
 // defines it (https://github.com/opencontainers/distribution-spec/blob/main/spec.md#pulling-manifests).
-var ociTag = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$`)
+var ociTag = regexp.MustCompile(`^(?:[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}|sha256:[0-9a-f]{64})$`)
 
 func ociType() TypeLayer {
 	key := func(v string) (string, error) {

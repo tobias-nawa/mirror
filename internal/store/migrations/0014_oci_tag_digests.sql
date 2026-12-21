@@ -35,4 +35,10 @@ BEGIN
     SELECT RAISE(ABORT, 'a tag keeps its name, its first sight, and the first sight of its moved digest');
 END;
 
+-- A deleted row would make the next pull a first sight, which is served at once.
+CREATE TRIGGER oci_tag_digests_never_deleted BEFORE DELETE ON oci_tag_digests
+BEGIN
+    SELECT RAISE(ABORT, 'a tag digest is never deleted');
+END;
+
 INSERT INTO audit_kinds (kind) VALUES ('tag.move');
