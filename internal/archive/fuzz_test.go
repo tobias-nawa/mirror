@@ -100,7 +100,7 @@ func FuzzGzipReader(f *testing.F) {
 
 func FuzzGoZipHash(f *testing.F) {
 	for _, m := range goModules() {
-		addSeed(f, readGoTestdata(f, m.file+".zip"))
+		addSeed(f, goModuleZip(f, m.file))
 	}
 	const p = "example.com/m@v1.0.0/"
 	addSeed(f, buildZip(f, zdir(p), zfile(p+"go.mod", "module example.com/m\n"), zfile(p+"sub/a.go", "package sub\n")))
