@@ -65,6 +65,7 @@ func (o *Ops) Create(ctx context.Context, who service.APICaller, body func(*Crea
 		return ConfigView{}, err
 	}
 	var out ConfigView
+	var notes []audit.Note
 	err = o.api.ChangeMirrors(ctx, func(cur *config.Settings) (*config.Settings, error) {
 		switch {
 		case cur.Database.IgnoreSettings:
@@ -79,13 +80,30 @@ func (o *Ops) Create(ctx context.Context, who service.APICaller, body func(*Crea
 		next := withMirrors(cur)
 		next.Mirrors[name] = m
 		out = configView(next, name, m)
+		notes = takesDefaultPaths(cur, name, m)
 		return next, nil
 	}, func() error {
 		return o.api.Change(ctx, func(tx *store.Agreed) error {
-			return o.store(ctx, tx, who, change{kind: audit.MirrorAdd, name: name, next: k})
+			return o.store(ctx, tx, who, change{kind: audit.MirrorAdd, name: name, next: k, notes: notes})
 		})
 	})
+	if err == nil && len(notes) > 0 {
+		o.api.Logger().Warn("a new OCI mirror takes over from the default mirror the paths below /v2/ that start "+
+			"with its name", "mirror", name)
+	}
 	return out, err
+}
+
+// takesDefaultPaths returns the note of a new OCI mirror name while types.oci.default_mirror is set: a path below
+// /v2/ whose first segment is name went to the default mirror as a repository, such as /v2/library/alpine/..., and
+// goes to the new mirror from now on, since a mirror name wins (decision 0079). The audit log entry names the
+// default mirror whose paths it takes.
+func takesDefaultPaths(cur *config.Settings, name string, m *config.Mirror) []audit.Note {
+	ts := cur.Types["oci"]
+	if m.Type != "oci" || ts == nil || ts.DefaultMirror == "" || ts.DefaultMirror == name {
+		return nil
+	}
+	return []audit.Note{{Name: "takes_paths_of_default_mirror", Value: ts.DefaultMirror}}
 }
 
 // checkCreate checks a request of createMirror before anything else is read: the secret, the scopes of the tables,

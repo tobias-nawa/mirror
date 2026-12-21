@@ -190,3 +190,28 @@ func TestCreateOverEntriesOfAnotherType(t *testing.T) {
 		t.Errorf("another name: %v", err)
 	}
 }
+
+// TestTakesDefaultPaths: a new OCI mirror names in its audit log entry the default mirror whose paths of its name
+// it takes over (decision 0079).
+func TestTakesDefaultPaths(t *testing.T) {
+	oci := &config.Mirror{Type: "oci"}
+	for _, c := range []struct {
+		name, def string
+		m         *config.Mirror
+		want      bool
+	}{
+		{"library", "docker-hub", oci, true},
+		{"library", "", oci, false},
+		{"docker-hub", "docker-hub", oci, false},
+		{"library", "docker-hub", &config.Mirror{Type: "npm"}, false},
+	} {
+		s := config.Defaults()
+		if c.def != "" {
+			s.Types = map[string]*config.TypeSettings{"oci": {DefaultMirror: c.def}}
+		}
+		got := takesDefaultPaths(s, c.name, c.m)
+		if (len(got) == 1 && got[0].Value == c.def) != c.want {
+			t.Errorf("%s with default %q: %+v", c.name, c.def, got)
+		}
+	}
+}

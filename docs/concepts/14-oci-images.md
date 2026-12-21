@@ -27,7 +27,12 @@ repository port ([decision 0079](../decisions/0079-oci-mirrors-under-v2.md)). Th
   the reason code of mirror in the message.
 - `types.oci.default_mirror` names the OCI mirror of a client that knows only a host, such as the Docker daemon. It
   is empty by default. When it is set, a path whose first segment is no OCI mirror goes to it with the whole path as
-  the repository. A mirror name wins over a repository of the same first segment.
+  the repository. A mirror name wins over a repository of the same first segment. So a new OCI mirror named like
+  the first segment of such a repository, such as `library`, takes those paths over from the default mirror: the
+  audit log entry of its creation names the default mirror in the note `takes_paths_of_default_mirror`, and mirror
+  logs a warning.
+- Without a valid token, every path below `/v2/` answers `401` with the Basic challenge, also one that names no
+  mirror, so the answer lists no mirror names. Only a caller with a valid token gets `404` for such a path.
 
 ## A pull in the policy model
 
@@ -81,7 +86,9 @@ the operator lists in `mirrors.<name>.upstream_token_servers`, over `https`. Any
 
 - A token server gets no credential by default: mirror asks it for an anonymous token. It gets one only when the
   config names a credential for that token server explicitly. The credentials of the upstream never go to it on
-  their own, because the token server is another host.
+  their own, also when the token server is on the host of the upstream.
+- mirror asks only for the scope `repository:<repository>:pull` of the repository it fetches. A challenge that asks
+  for another repository, another action, or several scopes fails closed with `upstream-unavailable`.
 - The token goes only to the host of the upstream, and never along a redirect to another host, such as a file host.
 - A token is kept in memory per repository until it expires, for at most an hour, and is never written to a log.
 
