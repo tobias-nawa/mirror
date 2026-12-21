@@ -1,0 +1,137 @@
+/* The layout of docs/screens/README.md: a header of two lines, then the content, at most 100 columns wide. */
+:root {
+  --text: #1b1f24;
+  --muted: #59636e;
+  --danger: #b3261e;
+  --primary: #0b57d0;
+  --line: #d0d7de;
+  --back: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e6edf3;
+    --muted: #9198a1;
+    --danger: #ff7b72;
+    --primary: #4d9bff;
+    --line: #3d444d;
+    --back: #0d1117;
+  }
+}
+
+html {
+  color: var(--text);
+  background: var(--back);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+body {
+  max-width: 100ch;
+  margin: 0 auto;
+  padding: 0 1ch;
+}
+
+header {
+  border-bottom: 1px solid var(--line);
+  padding: 0.5em 0;
+}
+
+.bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+a {
+  color: var(--primary);
+}
+
+.brand {
+  color: var(--text);
+  font-weight: bold;
+  text-decoration: none;
+}
+
+nav a {
+  margin-right: 2ch;
+}
+
+nav a[aria-current="page"] {
+  color: var(--text);
+  font-weight: bold;
+  text-decoration: none;
+}
+
+.menu summary {
+  cursor: pointer;
+}
+
+.menu form {
+  position: absolute;
+  margin-top: 0.25em;
+  padding: 0.5em 1ch;
+  border: 1px solid var(--line);
+  background: var(--back);
+}
+
+.role {
+  margin-left: 1ch;
+}
+
+h1 {
+  font-size: 1em;
+  margin: 1.5em 0 1em;
+}
+
+.line {
+  margin: 0.5em 0;
+}
+
+.label {
+  display: inline-block;
+  min-width: 16ch;
+}
+
+.danger {
+  color: var(--danger);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.next::after {
+  content: " >";
+}
+
+form.login .field {
+  margin: 0.5em 0;
+}
+
+form.login .actions {
+  margin: 1em 0 1em 16ch;
+}
+
+input {
+  font: inherit;
+  width: 28ch;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+button.primary {
+  color: #ffffff;
+  background: var(--primary);
+  border: 1px solid var(--primary);
+  padding: 0.2em 2ch;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}

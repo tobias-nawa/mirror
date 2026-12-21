@@ -24,6 +24,7 @@ const (
 	KindUserDisable      = "user.disable"
 	KindUserEnable       = "user.enable"
 	KindUserSignInChange = "user.password"
+	KindUserLanguage     = "user.language"
 	KindTokenCreate      = "token.create"
 	KindTokenRotate      = "token.rotate"
 	KindTokenRevoke      = "token.revoke"
@@ -36,7 +37,7 @@ const (
 // RecordKinds returns every kind that the Manager writes.
 func RecordKinds() []string {
 	return []string{KindUserCreate, KindUserChange, KindUserDisable, KindUserEnable, KindUserSignInChange,
-		KindTokenCreate, KindTokenRotate, KindTokenRevoke, KindLogin, KindLoginFail, KindLogout, KindSessionEnd}
+		KindUserLanguage, KindTokenCreate, KindTokenRotate, KindTokenRevoke, KindLogin, KindLoginFail, KindLogout, KindSessionEnd}
 }
 
 // Record is the audit log entry of one write of the Manager, or of a login that failed. It holds no secret: a
