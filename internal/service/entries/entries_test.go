@@ -205,8 +205,8 @@ func TestKey(t *testing.T) {
 	if _, _, err := Key(r, store.DenyEntries, store.LevelType, "pypi", policy.Entry{Package: "-x", Reason: "r"}); err == nil {
 		t.Error("a name PyPI refuses has a key")
 	}
-	if _, ok := RulesOf("oci"); ok {
-		t.Error("oci has rules but no adapter")
+	if _, ok := RulesOf("rpm"); ok {
+		t.Error("rpm has rules but no adapter")
 	}
 }
 

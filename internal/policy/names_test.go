@@ -77,6 +77,11 @@ func TestNormalizers(t *testing.T) {
 		{"Cargo refuses a slash", NormalizeCargo, "a/b", "", errCargoName},
 		{"Cargo refuses a non-ASCII letter", NormalizeCargo, "caf\u00e9", "", errCargoName},
 		{"Cargo underscore inside", NormalizeCargo, "Tokio_a", "tokio-a", nil},
+		{"OCI keeps a path", NormalizeOCI, "library/alpine", "library/alpine", nil},
+		{"OCI keeps separators", NormalizeOCI, "a.b__c--d/e_f", "a.b__c--d/e_f", nil},
+		{"OCI refuses upper case", NormalizeOCI, "Library/alpine", "", errOCIName},
+		{"OCI refuses an empty component", NormalizeOCI, "a//b", "", errOCIName},
+		{"OCI refuses 256 characters", NormalizeOCI, strings.Repeat("a", 256), "", errOCIName},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

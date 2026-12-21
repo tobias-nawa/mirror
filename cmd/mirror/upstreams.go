@@ -25,6 +25,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/ecosystem/maven"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/npm"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/nuget"
+	"github.com/tobias-nawa/mirror/internal/ecosystem/oci"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/pypi"
 	"github.com/tobias-nawa/mirror/internal/gosumdb"
 	"github.com/tobias-nawa/mirror/internal/policy"
@@ -64,7 +65,7 @@ func newAdapters(sums gomod.Sums) ([]ecosystem.Adapter, error) {
 		return nil, err
 	}
 	gm := gomod.New(gomod.Options{Sums: sums})
-	return []ecosystem.Adapter{gm, npm.New(), py, cg, mv, ng}, nil
+	return []ecosystem.Adapter{gm, npm.New(), py, cg, mv, ng, oci.New()}, nil
 }
 
 // newSums returns the reader of the Go checksum database on the database of the node (decision 0042); alert raises

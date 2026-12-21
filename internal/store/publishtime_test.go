@@ -259,3 +259,71 @@ func TestVersionSightGuards(t *testing.T) {
 		t.Error("a package with too many sights took one more")
 	}
 }
+
+// TestTagDigest: a tag digest is stored, read in and outside a transaction, and moved; the schema keeps the first
+// sights and refuses a digest that is not sha256.
+func TestTagDigest(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	put := func(td TagDigest) error {
+		return s.WriteAgreed(ctx, func(a *Agreed) error { return a.PutTagDigest(ctx, td) })
+	}
+	da, db := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
+	first := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	td := TagDigest{Mirror: "hub", Repository: "library/alpine", Tag: "3", Served: da, FirstSeen: first}
+	if _, err := s.TagDigest(ctx, "hub", "library/alpine", "3"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("before the put: %v", err)
+	}
+	if err := put(td); err != nil {
+		t.Fatal(err)
+	}
+	moved := td
+	moved.Moved, moved.MovedSeen = db, first.Add(time.Hour)
+	if err := put(moved); err != nil {
+		t.Fatal(err)
+	}
+	var inTx TagDigest
+	err := s.WriteAgreed(ctx, func(a *Agreed) error {
+		var err error
+		inTx, err = a.TagDigest(ctx, "hub", "library/alpine", "3")
+		return err
+	})
+	if got, rerr := s.TagDigest(ctx, "hub", "library/alpine", "3"); rerr != nil || err != nil || got != moved ||
+		inTx != moved {
+		t.Fatalf("read %+v and %+v, %v %v; want %+v", got, inTx, rerr, err, moved)
+	}
+	for name, bad := range map[string]TagDigest{
+		"no tag":                    {Mirror: "hub", Repository: "r", Served: da, FirstSeen: first},
+		"moved without first sight": {Mirror: "hub", Repository: "r", Tag: "1", Served: da, Moved: db, FirstSeen: first},
+		"far time": {Mirror: "hub", Repository: "r", Tag: "1", Served: da,
+			FirstSeen: first.AddDate(9000, 0, 0)},
+		"no sha256": {Mirror: "hub", Repository: "r", Tag: "1", Served: "md5:x", FirstSeen: first},
+		"moved first sight changed": func() TagDigest {
+			m := moved
+			m.MovedSeen = first.Add(2 * time.Hour)
+			return m
+		}(),
+		"moved to the served digest": func() TagDigest {
+			m := moved
+			m.Moved = da
+			return m
+		}(),
+	} {
+		if err := put(bad); err == nil {
+			t.Errorf("%s: stored", name)
+		}
+	}
+	for stmt, want := range map[string]string{
+		"INSERT OR REPLACE INTO oci_tag_digests (mirror, repository, tag, served_digest, first_seen_at) " +
+			"VALUES ('hub', 'library/alpine', '3', '" + db + "', 1)": "never replaced",
+		"UPDATE oci_tag_digests SET first_seen_at = 1": "keeps its name",
+	} {
+		err := s.WriteAgreed(ctx, func(a *Agreed) error {
+			_, err := a.tx.ExecContext(ctx, stmt)
+			return err
+		})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", stmt, err)
+		}
+	}
+}

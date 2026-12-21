@@ -409,3 +409,22 @@ func TestTagCooldown(t *testing.T) {
 		t.Errorf("npm: %v", err)
 	}
 }
+
+// TestTagExempt: an exemption on a tag of an OCI mirror is in force until it expires, and only on OCI.
+func TestTagExempt(t *testing.T) {
+	l := exampleLayers("oci-main")
+	l.Mirror.Exemptions = []Grant{{Package: "library/alpine", Version: "3", Owner: "alice", Reason: "fix",
+		Expires: exampleNow.Add(time.Hour)}}
+	p, err := Merge(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.TagExempt("library/alpine", "3", exampleNow) || p.TagExempt("library/alpine", "4", exampleNow) ||
+		p.TagExempt("library/alpine", "3", exampleNow.Add(time.Hour)) {
+		t.Error("the exemption on the tag")
+	}
+	npm, err := Merge(exampleLayers("npm-main"))
+	if err != nil || npm.TagExempt("left-pad", "1.0.0", exampleNow) {
+		t.Errorf("npm: %v", err)
+	}
+}

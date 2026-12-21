@@ -17,12 +17,15 @@ repository port ([decision 0079](../decisions/0079-oci-mirrors-under-v2.md)). Th
 | `/v2/` | GET, HEAD | `200` for a valid token; `401` with `WWW-Authenticate: Basic realm="mirror"` otherwise |
 | `/v2/<mirror>/<repository>/manifests/<tag or digest>` | GET, HEAD | the manifest, with `Content-Type` and `Docker-Content-Digest` |
 | `/v2/<mirror>/<repository>/blobs/<digest>` | GET, HEAD | the blob, with `Docker-Content-Digest` |
-| `/v2/<mirror>/<repository>/tags/list` | GET | the tag list of the upstream |
+| `/v2/<mirror>/<repository>/tags/list` | GET | the tag list of the upstream, a page at a time with `n` and `last` |
 | `/v2/<mirror>/<repository>/referrers/<digest>` | GET | the referrers of the digest, such as signatures and attestations |
 
 - Only pulls exist: a push, a delete, and `/v2/_catalog` answer `405` or `404`.
 - The repository name and the tag follow the grammar of the specification. A digest is `sha256:` and 64 lower-case
   hex digits; another algorithm is refused, because mirror cannot check it.
+- A tag list takes `n`, a number from 1 to 10000, and `last`, a tag; any other query is refused. When the upstream
+  names a next page in its `Link` header, mirror sends a `Link` header with the same `n` and `last` on the path of
+  the request, so the client asks mirror for the next page, never the upstream.
 - An error answers with the error body of the specification, `{"errors": [{"code": ..., "message": ...}]}`, with
   the reason code of mirror in the message.
 - `types.oci.default_mirror` names the OCI mirror of a client that knows only a host, such as the Docker daemon. It
@@ -41,7 +44,7 @@ publish time, so the walk ends after check 4.
 - A manifest by tag is metadata. mirror asks the upstream which digest the tag points to with a `HEAD` request,
   which Docker Hub does not count as a pull ([usage and limits](https://docs.docker.com/docker-hub/usage/pulls/)),
   decides which digest the tag serves (see below), and then serves the manifest of that digest from the cache or by
-  digest from the upstream.
+  digest from the upstream. The policy decides the tag as a version first, so a deny entry on a tag blocks it.
 - The media type of a manifest comes from its `mediaType` field. An OCI image manifest, an OCI image index, a Docker
   image manifest (schema 2), and a Docker manifest list are served; any other media type is refused. For a tag, the
   `Content-Type` of the `HEAD` answer must be one of these types, or the tag is refused. For a manifest by digest, the
@@ -66,6 +69,8 @@ mirror records the digest of a tag when it first sees the tag and serves it
    the digest it served before. A pull of the new digest by digest is served at once: the client names the content.
 3. After the cooldown, the tag answers with the new digest.
 4. An exemption on the tag, approved under the rules of every exemption, ends the wait early.
+5. When the upstream points the tag back to the digest it serves, nothing waits any more; a later move starts the
+   wait again.
 
 A tag that mirror sees for the first time is served at once. The alerts of one mirror and one day fold into one, so
 the tags of official images that move every day do not flood the alerts.

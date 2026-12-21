@@ -80,8 +80,8 @@ func TestCreateRefuses(t *testing.T) {
 			service.ProblemInvalidRequest, "/upstream"},
 		"short cooldown": {f.admin, npm("x", Keys{"policy.cooldown": "1d"}), service.ProblemInvalidRequest,
 			"/policy/cooldown"},
-		"no adapter": {f.admin, CreateRequest{Name: "x", Keys: Keys{"type": "oci",
-			"upstream": "https://registry-1.docker.io/"}}, service.ProblemInvalidRequest, "/type"},
+		"no adapter": {f.admin, CreateRequest{Name: "x", Keys: Keys{"type": "rpm",
+			"upstream": "https://rpm.example.org/"}}, service.ProblemInvalidRequest, "/type"},
 		"ca without host": {f.admin, npm("x", Keys{"upstream_ca_pem": "-----BEGIN CERTIFICATE-----"}),
 			service.ProblemInvalidRequest, "/upstream_ca_pem"},
 		"unknown key": {f.admin, npm("x", Keys{"upstream_ca_file": "/etc/ca.pem"}), service.ProblemInvalidRequest,
@@ -188,5 +188,15 @@ func TestCreateOverEntriesOfAnotherType(t *testing.T) {
 	}
 	if _, err := f.ops.Create(f.ctx, f.admin, body(npm("y", nil))); err != nil {
 		t.Errorf("another name: %v", err)
+	}
+}
+
+// TestPathOf: an OCI mirror is below /v2/, every other below its package type.
+func TestPathOf(t *testing.T) {
+	if got := pathOf(&config.Mirror{Type: "oci"}, "hub"); got != "/v2/hub/" {
+		t.Errorf("oci: %q", got)
+	}
+	if got := pathOf(&config.Mirror{Type: "npm"}, "npmjs"); got != "/npm/npmjs/" {
+		t.Errorf("npm: %q", got)
 	}
 }

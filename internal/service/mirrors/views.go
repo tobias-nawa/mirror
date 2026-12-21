@@ -117,8 +117,14 @@ type ConfigView struct {
 	ETag                      string                    `json:"etag,omitempty"`
 }
 
-// pathOf is the path of a mirror on the repository port.
-func pathOf(m *config.Mirror, name string) string { return "/" + m.Type + "/" + name + "/" }
+// pathOf is the path of a mirror on the repository port. An OCI client starts at /v2/, so an OCI mirror is below it
+// (decision 0079).
+func pathOf(m *config.Mirror, name string) string {
+	if m.Type == "oci" {
+		return "/v2/" + name + "/"
+	}
+	return "/" + m.Type + "/" + name + "/"
+}
 
 // view returns the mirror name of s as a client sees it.
 func (o *Ops) view(s *config.Settings, name string, m *config.Mirror) View {

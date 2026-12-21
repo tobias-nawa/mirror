@@ -82,6 +82,10 @@ var kinds = map[string]kind{
 	"local-socket-unavailable": {Warning, NodeScope, false, "access", false, false,
 		"The local socket stopped until the next start; the ports keep serving. Restart mirror to use the " +
 			"commands."},
+	// The subject of tag-moved names the mirror only, so the moves of one mirror fold into one alert.
+	"tag-moved": {Info, ClusterScope, true, "integrity", false, false,
+		"An OCI tag points to another digest; the tag keeps its recorded digest for the cooldown. Check the " +
+			"tag.move entries, then ack."},
 	// The node logs default-opened itself, with the key of the setting, which comes from the config file.
 	"default-opened": {Info, ClusterScope, false, "access", false, true,
 		"A setting that opens a strict default is in force."},

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -68,6 +69,7 @@ type world interface {
 type upAnswer struct {
 	body    []byte
 	modTime time.Time
+	header  http.Header
 }
 
 // fakeUpstream serves the documents a world wrote and counts the requests: a GET by its path, any other method as
@@ -105,6 +107,9 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 		}
 		if !d.modTime.IsZero() {
 			w.Header().Set("Last-Modified", d.modTime.UTC().Format(http.TimeFormat))
+		}
+		for k, v := range d.header {
+			w.Header()[k] = v
 		}
 		_, _ = w.Write(d.body)
 	}))
@@ -164,13 +169,15 @@ type e2e struct {
 	accounts *auth.Manager
 	log      *audit.Log
 	settings *config.Settings
+	// later moves the clock of the core forward from e2eNow.
+	later atomic.Int64
 }
 
-// e2eFeed lists no version, read an hour ago.
-type e2eFeed struct{}
+// e2eFeed lists no version, read an hour before the clock of the core, which later moves forward.
+type e2eFeed struct{ later *atomic.Int64 }
 
-func (e2eFeed) Lookup(context.Context, string, string, string) (policy.Feed, error) {
-	return policy.Feed{Status: policy.FeedNotListed, ReadAt: e2eNow.Add(-time.Hour)}, nil
+func (f e2eFeed) Lookup(context.Context, string, string, string) (policy.Feed, error) {
+	return policy.Feed{Status: policy.FeedNotListed, ReadAt: e2eNow.Add(time.Duration(f.later.Load()) - time.Hour)}, nil
 }
 
 func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings)) *e2e {
@@ -233,8 +240,9 @@ func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings))
 	e.token = tk.Secret.Reveal()
 	core, err := service.New(service.Options{Settings: s, Store: st, Blobs: bs, Audit: log,
 		Auth: service.NewTokens(accounts),
-		Feed: e2eFeed{}, Upstreams: map[string]service.Doer{"main": e.up.anyHost()},
-		Now: func() time.Time { return e2eNow }, Logger: slog.New(slog.DiscardHandler)})
+		Feed: e2eFeed{&e.later}, Upstreams: map[string]service.Doer{"main": e.up.anyHost()},
+		Now:    func() time.Time { return e2eNow.Add(time.Duration(e.later.Load())) },
+		Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4599,6 +4599,7 @@ components:
         - "quarantine.download"
         - "session.end"
         - "setting.change"
+        - "tag.move"
         - "token.create"
         - "token.revoke"
         - "token.rotate"

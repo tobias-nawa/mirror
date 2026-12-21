@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"slices"
 	"strings"
 
@@ -37,7 +38,7 @@ func (a *Adapter) Metadata(ctx context.Context, f ecosystem.Fetcher, req ecosyst
 	case req.Kind == ecosystem.KindFile:
 		return digestMetadata(t), nil
 	case t.end == endTags:
-		return tagList(ctx, f, t)
+		return tagList(ctx, f, t, req.Query)
 	case t.end == endReferrers:
 		return referrers(ctx, f, t)
 	}
@@ -98,11 +99,27 @@ func tagDigest(ctx context.Context, f ecosystem.Fetcher, t target) (string, erro
 	return digestPrefix + hex.EncodeToString(sum[:]), nil
 }
 
-// tagList reads the tag list and checks that it is one. It names no version: the list goes out unchanged, and a
-// tag is decided when it is pulled. The list is the first page only: the path carries no n or last parameter, and
-// the Link header of the upstream is not passed on. TODO(#36): pass the pagination of the specification through.
-func tagList(ctx context.Context, f ecosystem.Fetcher, t target) (ecosystem.Metadata, error) {
-	raw, err := read(ctx, f, source(t), "application/json", maxTagList, "the tag list")
+// tagList reads a page of the tag list and checks that it is one. It names no version: the list goes out unchanged,
+// and a tag is decided when it is pulled. The next page the upstream names goes to the client as a query of the
+// path of mirror.
+func tagList(ctx context.Context, f ecosystem.Fetcher, t target, query string) (ecosystem.Metadata, error) {
+	src := source(t)
+	if query != "" {
+		src += "?" + query
+	}
+	var rc io.ReadCloser
+	var link string
+	var err error
+	if lf, ok := f.(ecosystem.LinkFetcher); ok {
+		rc, link, err = lf.GetLink(ctx, src, "application/json")
+	} else {
+		rc, err = f.Get(ctx, src, "application/json")
+	}
+	if err != nil {
+		return ecosystem.Metadata{}, err
+	}
+	defer rc.Close()
+	raw, err := ecosystem.ReadAll(rc, maxTagList, "the tag list")
 	if err != nil {
 		return ecosystem.Metadata{}, err
 	}
@@ -114,7 +131,7 @@ func tagList(ctx context.Context, f ecosystem.Fetcher, t target) (ecosystem.Meta
 		return ecosystem.Metadata{}, ecosystem.Errorf(ecosystem.CodeUpstreamUnavailable, "the upstream sent a tag "+
 			"list that is not valid JSON")
 	}
-	return ecosystem.Metadata{Raw: raw}, nil
+	return ecosystem.Metadata{Raw: raw, Next: nextPage(link, t)}, nil
 }
 
 // referrers reads the referrers of a digest. The core sends them as an OCI image index, so a body that is not one

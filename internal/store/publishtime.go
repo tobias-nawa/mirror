@@ -215,3 +215,87 @@ func (s *Store) VersionSighted(ctx context.Context, typ, version string, names .
 	}
 	return n > 0, nil
 }
+
+// TagDigest is the digest an OCI tag serves on a mirror and the digest the upstream moved it to (decision 0081).
+type TagDigest struct {
+	Mirror, Repository, Tag string
+	// Served is the digest the tag serves, "sha256:" and 64 hex digits.
+	Served string
+	// Moved is the digest the upstream named last when it differs from Served; empty otherwise.
+	Moved string
+	// MovedSeen is the first time mirror saw the tag point to Moved; zero when Moved is empty. It never changes
+	// while Moved stays.
+	MovedSeen time.Time
+	// FirstSeen is the first time mirror saw the tag. It never changes.
+	FirstSeen time.Time
+}
+
+func (t TagDigest) check() error {
+	switch {
+	case t.Mirror == "" || t.Repository == "" || t.Tag == "" || t.Served == "":
+		return errors.New("a tag digest needs a mirror, a repository, a tag, and a served digest")
+	case t.FirstSeen.IsZero() || (t.Moved == "") != t.MovedSeen.IsZero():
+		return errors.New("a tag digest needs its first sight, and the first sight of a moved digest with it")
+	}
+	return errors.Join(checkTime("the first sight of the tag", t.FirstSeen),
+		checkTime("the first sight of the moved digest", t.MovedSeen))
+}
+
+// TagDigest returns the stored digest of the tag, or an error that wraps ErrNotFound.
+func (s *Store) TagDigest(ctx context.Context, mirror, repository, tag string) (TagDigest, error) {
+	return tagDigest(ctx, s.db, mirror, repository, tag)
+}
+
+// TagDigest returns the stored digest of the tag as this transaction sees it, or an error that wraps ErrNotFound.
+func (a *Agreed) TagDigest(ctx context.Context, mirror, repository, tag string) (TagDigest, error) {
+	return tagDigest(ctx, a.tx, mirror, repository, tag)
+}
+
+func tagDigest(ctx context.Context, q querier, mirror, repository, tag string) (TagDigest, error) {
+	t := TagDigest{Mirror: mirror, Repository: repository, Tag: tag}
+	var moved sql.NullString
+	var movedSeen sql.NullInt64
+	var firstSeen int64
+	err := q.QueryRowContext(ctx, `SELECT served_digest, moved_digest, moved_seen_at, first_seen_at
+		FROM oci_tag_digests WHERE mirror = ? AND repository = ? AND tag = ?`,
+		mirror, repository, tag).Scan(&t.Served, &moved, &movedSeen, &firstSeen)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return TagDigest{}, fmt.Errorf("the digest of a tag: %w", ErrNotFound)
+	case err != nil:
+		return TagDigest{}, fmt.Errorf("read the digest of a tag: %w", err)
+	}
+	t.FirstSeen = fromMicros(firstSeen)
+	if moved.Valid && movedSeen.Valid {
+		t.Moved, t.MovedSeen = moved.String, fromMicros(movedSeen.Int64)
+	}
+	return t, nil
+}
+
+// PutTagDigest stores t: a new tag, or the served and the moved digest of a stored one. The schema refuses a
+// changed first sight, and a changed first sight of a moved digest that stays.
+func (a *Agreed) PutTagDigest(ctx context.Context, t TagDigest) error {
+	if err := t.check(); err != nil {
+		return err
+	}
+	var moved, movedSeen any
+	if t.Moved != "" {
+		moved, movedSeen = t.Moved, micros(t.MovedSeen)
+	}
+	res, err := a.tx.ExecContext(ctx, `UPDATE oci_tag_digests SET served_digest = ?, moved_digest = ?,
+		moved_seen_at = ? WHERE mirror = ? AND repository = ? AND tag = ?`,
+		t.Served, moved, movedSeen, t.Mirror, t.Repository, t.Tag)
+	if err != nil {
+		return fmt.Errorf("store the digest of a tag: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 1 {
+		return err
+	}
+	_, err = a.tx.ExecContext(ctx, `INSERT INTO oci_tag_digests (mirror, repository, tag, served_digest,
+		moved_digest, moved_seen_at, first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		t.Mirror, t.Repository, t.Tag, t.Served, moved, movedSeen, micros(t.FirstSeen))
+	if err != nil {
+		return fmt.Errorf("store the digest of a tag: %w", err)
+	}
+	return nil
+}

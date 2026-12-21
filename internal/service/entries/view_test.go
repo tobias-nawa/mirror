@@ -17,8 +17,8 @@ func viewSettings() *config.Settings {
 	s := config.Defaults()
 	s.Mirrors["npm-main"] = &config.Mirror{Type: "npm"}
 	s.Mirrors["npm-main"].Policy.Allow = []config.Rule{{Package: "left-pad", Version: "1.3.0", Reason: "fix"}}
-	s.Mirrors["oci-main"] = &config.Mirror{Type: "oci"}
-	s.Mirrors["oci-main"].Policy.Deny = []config.Rule{{Package: "library/x", Reason: "r"}}
+	s.Mirrors["rpm-main"] = &config.Mirror{Type: "rpm"}
+	s.Mirrors["rpm-main"].Policy.Deny = []config.Rule{{Package: "x", Reason: "r"}}
 	s.Types["pypi"] = &config.TypeSettings{Policy: config.Policy{Deny: []config.Rule{{Package: "Evil_Pkg",
 		Version: "v1.0", Reason: "typosquat"}}}}
 	s.Types["npm"] = nil
@@ -91,8 +91,8 @@ func TestFromFile(t *testing.T) {
 				t.Errorf("pypi entry: %+v %q", f, f.Key)
 			}
 		default:
-			if f.View.Mirror != "oci-main" || f.Key != "" || f.View.Package != "library/x" {
-				t.Errorf("oci entry: %+v", f)
+			if f.View.Mirror != "rpm-main" || f.Key != "" || f.View.Package != "x" {
+				t.Errorf("rpm entry: %+v", f)
 			}
 		}
 	}

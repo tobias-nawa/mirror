@@ -32,7 +32,7 @@ func newEntriesTest(t *testing.T) *entriesTest {
 	s := config.Defaults()
 	s.Mirrors["npm-main"] = &config.Mirror{Type: "npm", Upstream: "https://registry.npmjs.org"}
 	s.Mirrors["npm-main"].Policy.Allow = []config.Rule{{Package: "left-pad", Version: "1.3.0", Reason: "file allow"}}
-	s.Mirrors["oci-main"] = &config.Mirror{Type: "oci", Upstream: "https://registry-1.docker.io"}
+	s.Mirrors["rpm-main"] = &config.Mirror{Type: "rpm", Upstream: "https://rpm.example.org/"}
 	s.Types["pypi"] = &config.TypeSettings{Policy: config.Policy{Deny: []config.Rule{{Package: "Evil_Pkg",
 		Version: "v1.0", Reason: "file deny"}}}}
 	s.Types["npm"] = nil
@@ -134,9 +134,9 @@ func TestCreateEntryRefuses(t *testing.T) {
 		{"neither type nor mirror", DenyList, EntryRequest{Package: "a", Reason: "r"}, ProblemInvalidRequest, "/type"},
 		{"both", DenyList, EntryRequest{Type: "npm", Mirror: "npm-main", Package: "a", Reason: "r"},
 			ProblemInvalidRequest, "/type"},
-		{"type without an adapter", DenyList, EntryRequest{Type: "oci", Package: "a", Reason: "r"},
+		{"type without an adapter", DenyList, EntryRequest{Type: "rpm", Package: "a", Reason: "r"},
 			ProblemInvalidRequest, "/type"},
-		{"mirror without an adapter", DenyList, EntryRequest{Mirror: "oci-main", Package: "a", Reason: "r"},
+		{"mirror without an adapter", DenyList, EntryRequest{Mirror: "rpm-main", Package: "a", Reason: "r"},
 			ProblemInvalidRequest, "/type"},
 		{"unknown mirror", DenyList, EntryRequest{Mirror: "nope", Package: "a", Reason: "r"}, ProblemInvalidRequest,
 			"/mirror"},

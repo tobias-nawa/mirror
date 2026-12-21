@@ -39,6 +39,7 @@ var byType = map[string]Rules{
 	"cargo": {policy.TypeCargo, policy.NormalizeCargo, version.SemVerKey, version.SemVerKey},
 	"maven": {policy.TypeWithCooldown, policy.NormalizeMaven, version.MavenKey, version.MavenExact},
 	"nuget": {policy.TypeWithCooldown, policy.NormalizeNuGet, version.NuGetKey, version.NuGetKey},
+	"oci":   {policy.TypeOCI, policy.NormalizeOCI, version.OCIKey, version.OCIKey},
 }
 
 // RulesOf returns the rules of the package type typ; false when no adapter serves it.

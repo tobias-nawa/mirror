@@ -49,6 +49,20 @@ func (f fetcher) Get(ctx context.Context, source, accept string) (io.ReadCloser,
 	return resp.Body, nil
 }
 
+// GetLink is Get, and returns the Link header of the answer when it has one value of at most MaxHeadValue bytes.
+// The header is input of the upstream: the adapter checks it before any part of it reaches a client.
+func (f fetcher) GetLink(ctx context.Context, source, accept string) (io.ReadCloser, string, error) {
+	resp, err := f.do(ctx, http.MethodGet, source, accept)
+	if err != nil {
+		return nil, "", err
+	}
+	link := ""
+	if v := resp.Header.Values("Link"); len(v) == 1 && len(v[0]) <= ecosystem.MaxHeadValue {
+		link = v[0]
+	}
+	return resp.Body, link, nil
+}
+
 // ModTime returns the Last-Modified time of a 200 answer to a HEAD request for source, or zero when the answer has
 // none that parses (RFC 9110, section 8.8.2). The Maven adapter reads the publish time of a file this way.
 func (f fetcher) ModTime(ctx context.Context, source string) (time.Time, error) {

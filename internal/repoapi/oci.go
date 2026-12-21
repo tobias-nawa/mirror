@@ -73,6 +73,9 @@ func (h *handler) serveOCI(w http.ResponseWriter, r *http.Request, escaped strin
 		return
 	case ans.Outcome == OutcomeServe && validDigest(ans.Digest):
 		w.Header().Set("Docker-Content-Digest", ans.Digest)
+	case ans.Outcome == OutcomeServe && validNext(ans.Next):
+		// The next page is on the path the client asked, so a client follows it through the same mirror.
+		w.Header().Set("Link", "<"+escaped+"?"+ans.Next+`>; rel="next"`)
 	}
 	h.write(w, r, req, ans)
 }
@@ -119,6 +122,12 @@ func writeOCIUnauthenticated(w http.ResponseWriter, r *http.Request) {
 }
 
 // validDigest reports whether d is "sha256:" and 64 lower-case hex digits, the only digest mirror checks.
+// validNext reports whether next is a query of the next page that goes into a Link header as it is: not empty, and
+// only letters, digits, and the characters "._-=&", which need no escaping in a URL or a header.
+func validNext(next string) bool {
+	return next != "" && strings.Trim(next, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-=&") == ""
+}
+
 func validDigest(d string) bool {
 	hex, ok := strings.CutPrefix(d, "sha256:")
 	if !ok || len(hex) != 64 {

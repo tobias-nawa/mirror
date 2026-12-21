@@ -203,7 +203,7 @@ func (c *Core) Serve(ctx context.Context, req ecosystem.Pull) ecosystem.Answer {
 	if ans, ok := c.permit(ctx, who, m); !ok {
 		return ans
 	}
-	parsed, err := req.Adapter.Parse(req.Method, req.Path, req.Accept)
+	parsed, err := parse(req)
 	if err != nil {
 		return refuseError(ecosystem.Request{}, err, ecosystem.CodeNotFound)
 	}
@@ -230,6 +230,16 @@ func (c *Core) Serve(ctx context.Context, req ecosystem.Pull) ecosystem.Answer {
 		return r.file(ctx)
 	}
 	return refuse(parsed, ecosystem.CodeNotFound, "the path names no metadata and no file")
+}
+
+// parse asks the adapter for the request of req. The query of the URL reaches only a Pager, which checks it; every
+// other adapter never sees it.
+func parse(req ecosystem.Pull) (ecosystem.Request, error) {
+	parsed, err := req.Adapter.Parse(req.Method, req.Path, req.Accept)
+	if p, ok := req.Adapter.(ecosystem.Pager); ok && err == nil {
+		parsed.Query, err = p.PageQuery(parsed, req.RawQuery)
+	}
+	return parsed, err
 }
 
 // confirmation is the confirmation of a single node, which confirms itself (decision 0037).

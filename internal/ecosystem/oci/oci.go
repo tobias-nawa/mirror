@@ -43,6 +43,7 @@ var (
 	_ ecosystem.FileHoster    = (*Adapter)(nil)
 	_ ecosystem.TokenRealmer  = (*Adapter)(nil)
 	_ ecosystem.ManifestTyper = (*Adapter)(nil)
+	_ ecosystem.Tagger        = (*Adapter)(nil)
 )
 
 // New returns the adapter.
@@ -84,4 +85,16 @@ func (a *Adapter) TokenRealms(host string) []string {
 		return []string{"auth.docker.io"}
 	}
 	return nil
+}
+
+// ByDigest returns the request of the manifest with digest in the repository of req, the request of a tag. The
+// core asks for it when the tag serves another digest than the upstream names now (decision 0081).
+func (a *Adapter) ByDigest(req ecosystem.Request, digest string) (ecosystem.Request, error) {
+	if !isDigest(digest) {
+		return ecosystem.Request{}, ecosystem.Errorf(ecosystem.CodeNotFound, "the digest is not sha256 and 64 "+
+			"lower-case hex digits")
+	}
+	out, err := a.Parse("GET", req.Package+"/"+endManifests+"/"+digest, "")
+	out.AnonymousPull, out.Private = req.AnonymousPull, req.Private
+	return out, err
 }

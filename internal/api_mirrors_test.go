@@ -78,7 +78,7 @@ func TestMirrorRules(t *testing.T) {
 			"invalid-request", "/name"},
 		{"POST", "/api/v1/mirrors", `{"name":"x-1","type":"npm","upstream":"http://registry.npmjs.org/"}`, 400,
 			"invalid-request", "/upstream"},
-		{"POST", "/api/v1/mirrors", `{"name":"x-1","type":"oci","upstream":"https://registry-1.docker.io/"}`, 400,
+		{"POST", "/api/v1/mirrors", `{"name":"x-1","type":"rpm","upstream":"https://rpm.example.org/"}`, 400,
 			"invalid-request", "/type"},
 		{"PATCH", "/api/v1/mirrors/npm-main/config", `{"upstream":"https://b.example/"}`, 409, "set-in-file", ""},
 		{"DELETE", "/api/v1/mirrors/npm-main/config", "", 409, "set-in-file", ""},

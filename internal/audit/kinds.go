@@ -49,6 +49,7 @@ const (
 	QuarantineDownload   Kind = "quarantine.download"
 	SessionEnd           Kind = "session.end"
 	SettingChange        Kind = "setting.change"
+	TagMove              Kind = "tag.move"
 	TokenCreate          Kind = "token.create"
 	TokenRevoke          Kind = "token.revoke"
 	TokenRotate          Kind = "token.rotate"
@@ -67,8 +68,8 @@ var kinds = []Kind{
 	ExemptionWithdraw, FeedUpdate,
 	Login, LoginFail, Logout, MalwareMark, MalwareRelease, MirrorAdd, MirrorChange, MirrorRemove, PackageBlock,
 	PackageFirstDownload, PackageServe, PolicyAllow, PolicyAllowRemove, PolicyDeny, PolicyDenyRemove,
-	PublishTimeChange, QuarantineDelete, QuarantineDownload, SessionEnd, SettingChange, TokenCreate, TokenRevoke,
-	TokenRotate, UserChange, UserCreate, UserDisable, UserEnable, UserLanguage, UserPassword,
+	PublishTimeChange, QuarantineDelete, QuarantineDownload, SessionEnd, SettingChange, TagMove, TokenCreate,
+	TokenRevoke, TokenRotate, UserChange, UserCreate, UserDisable, UserEnable, UserLanguage, UserPassword,
 }
 
 // Kinds returns every kind, in order.
@@ -94,6 +95,7 @@ func ChangeKinds() []Kind {
 
 // packageKinds name a package on a mirror, so their entries need both.
 var packageKinds = []Kind{PackageBlock, PackageFirstDownload, PackageServe, PublishTimeChange, QuarantineDownload,
+	TagMove,
 	MalwareRelease, ExemptionApprove, ExemptionAsk, ExemptionGrant, ExemptionReject, ExemptionRevoke,
 	ExemptionShorten, ExemptionWithdraw}
 

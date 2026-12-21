@@ -51,7 +51,7 @@ func TestServeRefusesToStart(t *testing.T) {
 		{name: "database without key", prep: func(t *testing.T, root string) {
 			writeAt(t, filepath.Join(root, "data", "db", "mirror.db"), "")
 		}, want: "database.key_file: the database exists"},
-		{name: "package type without adapter", extra: "\n[mirrors.images]\ntype = \"oci\"\n" +
+		{name: "package type without adapter", extra: "\n[mirrors.images]\ntype = \"rpm\"\n" +
 			"upstream = \"https://registry.example/\"\n", want: "no adapter for package type"},
 		{name: "damaged node id", prep: func(t *testing.T, root string) {
 			writeAt(t, filepath.Join(root, "data", "db", nodeIDFile), "Not An Id\n")

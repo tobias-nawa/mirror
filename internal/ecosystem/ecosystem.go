@@ -81,6 +81,8 @@ type Request struct {
 	// that serves several media types sets it to the media type of the answer, which the core sends as the
 	// Content-Type, for a file as well as for metadata.
 	Form string
+	// Query is the query of a request of a Pager, in the form PageQuery returned; empty for every other adapter.
+	Query string
 	// AnonymousPull is true when the mirror serves pulls without a token (mirrors.<name>.pull_without_token). The
 	// core sets it after Parse; Parse leaves it false. An adapter whose client must be told to send a token reads
 	// it. The core checks the token on every request either way.
@@ -96,6 +98,9 @@ type Request struct {
 type Metadata struct {
 	Raw      []byte    // the upstream document, byte for byte
 	Versions []Version // every version the document lists
+	// Next is the query of the next page of a document that comes in pages, as the adapter checked and rebuilt it
+	// from the answer of the upstream; empty for the last page and for every other document.
+	Next string
 }
 
 // Version is one version of a package with its publish time and its files.

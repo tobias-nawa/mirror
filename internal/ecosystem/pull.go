@@ -60,6 +60,9 @@ type Answer struct {
 	// Digest is the sha256 of Body in the form "sha256:<64 hex digits>", for a file that the core checked. The OCI
 	// routes send it as Docker-Content-Digest (OCI distribution specification); the other routes leave it out.
 	Digest string
+	// Next is the query of the next page, from Metadata.Next. The OCI routes send it in a Link header that points
+	// to the path of the request (OCI distribution specification, "Listing Tags"); the other routes leave it out.
+	Next string
 
 	// Parsed is the request that Adapter.Parse returned, for OutcomeRefuse; the zero value when the core did not
 	// parse the path.
