@@ -61,6 +61,7 @@ func TestUpdateRefuses(t *testing.T) {
 		"no scope":       {f.reader, "x", []string{tag}, PatchRequest{Set: Keys{"upstream": "https://a.example/"}}, service.ProblemForbidden, ""},
 		"secret":         {f.admin, "x", []string{tag}, PatchRequest{Secret: &secret}, service.ProblemInvalidRequest, "/upstream_secret"},
 		"empty":          {f.admin, "x", []string{tag}, PatchRequest{}, service.ProblemInvalidRequest, ""},
+		"no change":      {f.admin, "x", []string{tag}, PatchRequest{Set: Keys{"upstream": "https://registry.npmjs.org/"}, Null: []string{"upstream_user"}}, service.ProblemInvalidRequest, ""},
 		"null upstream":  {f.admin, "x", []string{tag}, PatchRequest{Null: []string{"upstream"}}, service.ProblemInvalidRequest, "/upstream"},
 		"bad text":       {f.admin, "x", []string{tag}, PatchRequest{Set: Keys{"upstream_user": "a\nb"}}, service.ProblemInvalidRequest, "/upstream_user"},
 		"no if-match":    {f.admin, "x", nil, PatchRequest{Set: Keys{"upstream": "https://a.example/"}}, service.ProblemPreconditionRequired, ""},

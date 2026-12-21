@@ -43,7 +43,7 @@ func TestEffective(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := Effective(f.ctx, f.st, file)
-	if err != nil || !reflect.DeepEqual(res.Left, []string{"broken", "number", "short"}) ||
+	if err != nil || !reflect.DeepEqual(leftNames(t, res.Left), []string{"broken", "number", "short"}) ||
 		!reflect.DeepEqual(res.Taken, []string{"npm-main"}) {
 		t.Fatalf("result %+v, %v", res, err)
 	}
@@ -98,6 +98,19 @@ func TestDecodeValue(t *testing.T) {
 	}
 	if _, err := fromRows("x", []store.Setting{{Key: "mirrors.y.type", Value: `"npm"`}}); err == nil {
 		t.Error("a row of another mirror")
+	}
+	// Only the keys that a request sets load; any other row fails closed, and the error does not repeat it.
+	for _, key := range []string{"upstream_secret", "upstream_ca_file", "policy.approve_own_request", "cache.x",
+		"policy.cooldown.x", "types.npm.policy.cooldown", "x"} {
+		_, err := fromRows("x", []store.Setting{{Key: "mirrors.x." + key, Value: `"v"`}})
+		if err == nil || strings.Contains(err.Error(), key) {
+			t.Errorf("%s: %v", key, err)
+		}
+	}
+	for _, key := range []string{"upstream_ca_pem", "policy.cooldown", "cache.mode", "pull_without_token_owner"} {
+		if _, err := fromRows("x", []store.Setting{{Key: "mirrors.x." + key, Value: `"v"`}}); err != nil {
+			t.Errorf("%s: %v", key, err)
+		}
 	}
 	if equal(Keys{"a": "1"}, Keys{"b": "1"}) || equal(Keys{"a": "1"}, Keys{"a": "2"}) || equal(Keys{}, Keys{"a": "1"}) {
 		t.Error("equal")
@@ -324,4 +337,117 @@ func TestUpstreamState(t *testing.T) {
 			t.Errorf("%+v: %+v %v", c.fetch, v.UpstreamState, err)
 		}
 	}
+}
+
+// TestLoadComparesTheCacheInForce: a mirror whose max_artifact_size is larger than the max_size in force is
+// refused, as the file refuses it.
+func TestLoadComparesTheCacheInForce(t *testing.T) {
+	cur, err := config.Load("mirror.toml", []byte(fileText+"\n[cache]\nmax_size = \"1GiB\"\nmax_artifact_size = \"512MiB\"\n"+
+		"\n[types.go.cache]\nmax_artifact_size = \"256MiB\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := Keys{"type": "npm", "upstream": "https://a.example/", "cache.max_artifact_size": "2GiB"}
+	if _, err := load(cur, "x", k); pointer(err) != "/cache/max_artifact_size" {
+		t.Errorf("larger than max_size: %v at %q", err, pointer(err))
+	}
+	k["cache.max_artifact_size"] = "768MiB"
+	if _, err := load(cur, "x", k); err != nil {
+		t.Errorf("within max_size: %v", err)
+	}
+}
+
+// namespaceFile has the private namespace @acme/* of npm, which the mirror npm-main of the file serves.
+const namespaceFile = `version = 1
+
+[types.npm]
+private_namespaces = ["@acme/*"]
+
+[mirrors.npm-main]
+type = "npm"
+upstream = "https://npm.internal.example/"
+upstream_private_host = "npm.internal.example"
+upstream_private_host_reason = "lab"
+upstream_private_host_owner = "bob"
+
+[mirrors.npm-main.policy]
+serve_private_namespaces = ["@acme/*"]
+serve_private_namespaces_reason = "internal packages"
+serve_private_namespaces_owner = "bob"
+`
+
+// TestOneMirrorPerNamespace: no mirror of the API serves a private namespace that another mirror serves, from the
+// file or the API, at a change and at the start.
+func TestOneMirrorPerNamespace(t *testing.T) {
+	cur, err := config.Load("mirror.toml", []byte(namespaceFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := Keys{"type": "npm", "upstream": "https://b.internal.example/", "upstream_private_host": "b.internal.example",
+		"upstream_private_host_reason": "lab", "upstream_private_host_owner": "bob",
+		"policy.serve_private_namespaces": []string{"@acme/*"}, "policy.serve_private_namespaces_reason": "r",
+		"policy.serve_private_namespaces_owner": "o"}
+	if _, err := checked(cur, "b", k); pointer(err) != "/policy/serve_private_namespaces" ||
+		!strings.Contains(err.Error(), "npm-main") {
+		t.Errorf("against the file: %v", err)
+	}
+	// Two mirrors of the API.
+	free := withMirrors(cur)
+	delete(free.Mirrors, "npm-main")
+	m, err := checked(free, "b", k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	free.Mirrors["b"] = m
+	if _, err := checked(free, "c", k); pointer(err) != "/policy/serve_private_namespaces" {
+		t.Errorf("against the API: %v", err)
+	}
+	// The same mirror keeps its namespace on a change.
+	if _, err := checked(free, "b", k); err != nil {
+		t.Errorf("a change of b: %v", err)
+	}
+	checkNamespaceAtStart(t, cur, k)
+}
+
+// checkNamespaceAtStart: at the start, a mirror of the database whose namespace another mirror serves is left out
+// with the reason.
+func checkNamespaceAtStart(t *testing.T, cur *config.Settings, k Keys) {
+	t.Helper()
+	f := newFixture(t)
+	for _, name := range []string{"b", "c"} {
+		rows := k.rows(name, "token:t", start)
+		if err := f.st.WriteAgreed(f.ctx, func(a *store.Agreed) error {
+			for _, r := range rows {
+				if err := a.SetSetting(f.ctx, r); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := Effective(f.ctx, f.st, cur)
+	if err != nil || len(res.Left) != 2 || !strings.Contains(res.Left[0].Reason, "serves too") {
+		t.Fatalf("start: %+v %v", res.Left, err)
+	}
+	file := withMirrors(cur)
+	delete(file.Mirrors, "npm-main")
+	res, err = Effective(f.ctx, f.st, file)
+	if err != nil || len(res.Left) != 1 || res.Left[0].Name != "c" || res.Settings.Mirrors["b"] == nil {
+		t.Fatalf("start without the file mirror: %+v %v", res.Left, err)
+	}
+}
+
+// leftNames returns the names of the mirrors left out, and checks that each has a reason without a value.
+func leftNames(t *testing.T, left []Left) []string {
+	t.Helper()
+	var out []string
+	for _, l := range left {
+		out = append(out, l.Name)
+		if l.Reason == "" || strings.Contains(l.Reason, "https://") {
+			t.Errorf("reason of %s: %q", l.Name, l.Reason)
+		}
+	}
+	return out
 }

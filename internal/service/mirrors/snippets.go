@@ -3,7 +3,10 @@
 
 package mirrors
 
-import "strings"
+import (
+	"encoding/xml"
+	"strings"
+)
 
 // The snippets of each package client, as docs/screens/client-setup.md shows them with their sources: the address
 // of the mirror, a placeholder for the token, and the CA of mirror where the client reads a file for it. A client
@@ -66,9 +69,9 @@ func netrc(client string, in snippetInput) []Snippet {
 }
 
 func goSnippets(in snippetInput) []Snippet {
-	text := []string{"go env -w GOPROXY=" + strings.TrimSuffix(in.url, "/")}
-	if len(in.private) > 0 {
-		text = append(text, "go env -w GONOSUMDB="+strings.Join(in.private, ","))
+	text := []string{"go env -w " + shQuote("GOPROXY="+strings.TrimSuffix(in.url, "/"))}
+	if ns := modulePatterns(in.private); len(ns) > 0 {
+		text = append(text, "go env -w "+shQuote("GONOSUMDB="+strings.Join(ns, ",")))
 	}
 	return append([]Snippet{{Client: "go", File: "shell", Content: lines(text...)}}, netrc("go", in)...)
 }
@@ -91,7 +94,7 @@ func tokenVariable(client, name string, in snippetInput) []Snippet {
 	if !in.token {
 		return nil
 	}
-	return []Snippet{{Client: client, File: "shell", Content: lines("export " + name + "=" + tokenHolder)}}
+	return []Snippet{{Client: client, File: "shell", Content: lines("export " + name + "=" + shQuote(tokenHolder))}}
 }
 
 func pypiSnippets(in snippetInput) []Snippet {
@@ -103,10 +106,10 @@ func pypiSnippets(in snippetInput) []Snippet {
 }
 
 func cargoSnippets(in snippetInput) []Snippet {
-	text := []string{"[registries.mirror]", `index = "sparse+` + in.url + `"`, "", "[source.crates-io]",
+	text := []string{"[registries.mirror]", "index = " + tomlString("sparse+"+in.url), "", "[source.crates-io]",
 		`replace-with = "mirror"`}
 	if in.ca {
-		text = append(text, "", "[http]", `cainfo = "`+caHolder+`"`)
+		text = append(text, "", "[http]", "cainfo = "+tomlString(caHolder))
 	}
 	return append([]Snippet{{Client: "cargo", File: "config.toml", Content: lines(text...)}},
 		tokenVariable("cargo", "CARGO_REGISTRIES_MIRROR_TOKEN", in)...)
@@ -114,7 +117,7 @@ func cargoSnippets(in snippetInput) []Snippet {
 
 func nugetSnippets(in snippetInput) []Snippet {
 	text := []string{`<?xml version="1.0" encoding="utf-8"?>`, "<configuration>", "  <packageSources>",
-		"    <clear />", `    <add key="mirror" value="` + in.url + `index.json" />`, "  </packageSources>"}
+		"    <clear />", `    <add key="mirror" value="` + xmlText(in.url+"index.json") + `" />`, "  </packageSources>"}
 	if in.token {
 		text = append(text, "  <packageSourceCredentials>", "    <mirror>",
 			`      <add key="Username" value="token" />`, `      <add key="ClearTextPassword" value="%MIRROR_TOKEN%" />`,
@@ -127,7 +130,7 @@ func nugetSnippets(in snippetInput) []Snippet {
 
 func mavenSnippets(in snippetInput) []Snippet {
 	text := []string{"<settings>", "  <mirrors>", "    <mirror>", "      <id>mirror</id>",
-		"      <mirrorOf>*</mirrorOf>", "      <url>" + in.url + "</url>", "    </mirror>", "  </mirrors>"}
+		"      <mirrorOf>*</mirrorOf>", "      <url>" + xmlText(in.url) + "</url>", "    </mirror>", "  </mirrors>"}
 	if in.token {
 		text = append(text, "  <servers>", "    <server>", "      <id>mirror</id>", "      <username>token</username>",
 			"      <password>${env.MIRROR_TOKEN}</password>", "    </server>", "  </servers>")
@@ -136,14 +139,37 @@ func mavenSnippets(in snippetInput) []Snippet {
 	out := []Snippet{{Client: "maven", File: "settings.xml", Content: lines(text...)}}
 	var shell []string
 	if in.token {
-		shell = append(shell, "export MIRROR_TOKEN="+tokenHolder)
+		shell = append(shell, "export MIRROR_TOKEN="+shQuote(tokenHolder))
 	}
 	if in.ca {
-		shell = append(shell, "keytool -importcert -alias mirror-ca -file "+caHolder+" -keystore mirror-trust.jks",
-			`export MAVEN_OPTS="-Djavax.net.ssl.trustStore=<path of mirror-trust.jks>"`)
+		shell = append(shell, "keytool -importcert -alias mirror-ca -file "+shQuote(caHolder)+
+			" -keystore mirror-trust.jks", "export MAVEN_OPTS="+shQuote("-Djavax.net.ssl.trustStore=<path of mirror-trust.jks>"))
 	}
 	if len(shell) > 0 {
 		out = append(out, Snippet{Client: "maven", File: "shell", Content: lines(shell...)})
 	}
 	return out
+}
+
+// shQuote quotes s for a POSIX shell: in single quotes nothing is expanded, and a single quote is closed, escaped,
+// and opened again. No text of the address can then run a command in the shell of the user.
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// modulePatterns returns the namespaces that are module path patterns of GONOSUMDB: letters, digits, and . _ ~ / * +
+// -. Any other is left out; a comma would split it in two (https://go.dev/ref/mod#environment-variables).
+func modulePatterns(ns []string) []string {
+	var out []string
+	for _, n := range ns {
+		if n != "" && strings.Trim(n, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~/*+-") == "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// xmlText escapes s for the text or an attribute of an XML file.
+func xmlText(s string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
 }

@@ -40,6 +40,18 @@ var (
 	cacheKeys = []string{"mode", "max_size", "max_unused", "max_artifact_size", "metadata_ttl", "stale_if_down"}
 )
 
+// known reports whether key is one that a request sets: a key of topKeys, policy. with a key of policyKeys, or cache.
+// with a key of cacheKeys. A row with any other key fails closed: the mirror is not loaded.
+func known(key string) bool {
+	if leaf, ok := strings.CutPrefix(key, "policy."); ok {
+		return slices.Contains(policyKeys, leaf)
+	}
+	if leaf, ok := strings.CutPrefix(key, "cache."); ok {
+		return slices.Contains(cacheKeys, leaf)
+	}
+	return slices.Contains(topKeys, key)
+}
+
 // prefix is the start of the key of every setting of the mirror name.
 func prefix(name string) string { return "mirrors." + name + "." }
 
@@ -51,6 +63,11 @@ func fromRows(name string, rows []store.Setting) (Keys, error) {
 		k, ok := strings.CutPrefix(r.Key, prefix(name))
 		if !ok || k == "" {
 			return nil, errors.New("a setting is not a key of the mirror")
+		}
+		if !known(k) {
+			// The key is not repeated: a row that no build writes is data of unknown origin.
+			return nil, errors.New("a setting of the mirror is no key of a mirror, its policy table, or its " +
+				"cache table")
 		}
 		v, err := decodeValue(r.Value)
 		if err != nil {

@@ -342,6 +342,32 @@ reach it answers 503 `node-unreachable`. On a single node nothing is forwarded.
   `database.ignore_settings`, on a mirror the config does not hold, or on a mirror of another package type.
 - A new mirror takes its `policy` and `cache` tables in the same request, so it starts with them. Later changes to
   them go through the settings.
+- A mirror of the API passes the checks of a mirror of the file, against the settings in force: the cooldown and
+  the cache sizes of the levels above it, and one mirror for each private namespace, from the file or the database.
+  `createMirror` over deny or allow entries of another package type, left by an earlier mirror of that name, gets
+  `wrong-state` with the ids of the entries. An `updateMirror` that changes no value gets `invalid-request` and
+  writes no entry.
+- `deleteMirror` removes, in the same transaction, what belongs to the mirror alone
+  ([A removed mirror](09-storage-and-cache.md#a-removed-mirror)). A pull token limited to that mirror alone is
+  revoked with it ([pull tokens](05-roles-and-auth.md)).
+
+### The test request
+
+`createMirror`, and `updateMirror` when it changes the upstream or how mirror reaches it, send one request through
+the SSRF-safe client before anything is stored. It runs offline in the tests against a fake upstream. Any status of
+500 or above fails it with `upstream-check-failed`; so does an answer that the rule of its package type does not
+allow. No text of the answer is shown.
+
+| Type | Request | Passes when |
+|---|---|---|
+| npm | `GET -/ping` | 200 |
+| PyPI | `GET` of the upstream, the simple index | 200 with `text/html` or `application/vnd.pypi.simple.*` ([PEP 691](https://peps.python.org/pep-0691/)) |
+| Cargo | `GET config.json` | 200 with a JSON object that has `dl` ([registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html)) |
+| NuGet | `GET` of the upstream, the service index | 200 with a JSON object that has `resources` ([service index](https://learn.microsoft.com/nuget/api/service-index)) |
+| Go modules | `GET golang.org/x/mod/@v/list` | 200, 404, or 410, with `text/plain`; a proxy answers the version list in plain text, and 404 or 410 for a module it does not serve ([GOPROXY protocol](https://go.dev/ref/mod#goproxy-protocol)) |
+| Maven | `HEAD junit/junit/maven-metadata.xml` | 200 or 404, with any content type but `text/html` ([repository metadata](https://maven.apache.org/repositories/metadata.html)) |
+
+A package type without a row has no test request yet, and its mirror cannot be added through the API.
 
 ### Audit log entries
 
@@ -352,7 +378,7 @@ The schema names its kind in `x-mirror-audit-kind`; `none` marks a `POST` that c
 |---|---|---|
 | `createMirror` | `mirror.add` | |
 | `updateMirror` | `mirror.change` | |
-| `deleteMirror` | `mirror.remove` | |
+| `deleteMirror` | `mirror.remove` | the notes count the removed rows of each kind and list up to 50 ids each; one `token.revoke` entry for each pull token the removal revoked, with the note `mirror_removed` |
 | `createMyExemptionRequest` | `exemption.ask` | |
 | `withdrawMyExemptionRequest` | `exemption.withdraw` | |
 | `approveExemptionRequest` | `exemption.approve` | |

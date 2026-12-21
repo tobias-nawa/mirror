@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,10 +30,10 @@ func (n *node) withDatabaseMirrors(ctx context.Context, file *config.Settings) (
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, name := range res.Left {
-		// The name matches MirrorName of api/openapi.yaml, so it holds no line break.
+	for _, l := range res.Left {
+		// The name matches MirrorName of api/openapi.yaml; the reason names keys and never their values.
 		n.log.Warn("a mirror of the database does not pass the checks of the config file and is not served; "+
-			"change it through the admin API", "mirror", name)
+			"change it through the admin API", "mirror", l.Name, "reason", l.Reason)
 	}
 	return res.Settings, res.Taken, nil
 }
@@ -131,8 +132,8 @@ func (n *node) testAndRecord(ctx context.Context, name string, c service.Doer, m
 func testUpstream(ctx context.Context, c service.Doer, m *config.Mirror) error {
 	ctx, cancel := context.WithTimeout(ctx, upstreamTestTimeout)
 	defer cancel()
-	path, check := testOf(m.Type)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(m.Upstream, "/")+"/"+path, nil)
+	probe := testOf(m.Type)
+	req, err := http.NewRequestWithContext(ctx, probe.method, strings.TrimSuffix(m.Upstream, "/")+"/"+probe.path, nil)
 	if err != nil {
 		return errUpstreamUnavailable
 	}
@@ -144,7 +145,7 @@ func testUpstream(ctx context.Context, c service.Doer, m *config.Mirror) error {
 	if resp.StatusCode >= http.StatusInternalServerError {
 		return checkFailed("the upstream answered with a server error")
 	}
-	return check(resp)
+	return probe.check(resp)
 }
 
 // checkFailed is the answer for an upstream that answers, but not as its package type does.
@@ -153,27 +154,69 @@ func checkFailed(detail string) error {
 		"nothing was saved")
 }
 
-// testOf returns the path of the test request of a package type, below the upstream, and the check of its answer.
-func testOf(typ string) (string, func(*http.Response) error) {
+// testProbe is the test request of a package type: the method, the path below the upstream, and the check of the
+// answer (docs/concepts/08-api.md, "The test request").
+type testProbe struct {
+	method, path string
+	check        func(*http.Response) error
+}
+
+// testOf returns the test request of a package type. Each one is a request that the protocol of the type defines
+// for every server of it, public or private.
+func testOf(typ string) testProbe {
 	switch typ {
 	case "npm":
 		// GET /-/ping answers 200 on the npm registry and on registries that follow it (npm ping).
-		return "-/ping", isOK
+		return testProbe{http.MethodGet, "-/ping", isOK}
 	case "pypi":
 		// The upstream is the simple index (PEP 503, PEP 691): HTML or JSON of the simple API.
-		return "", simpleIndex
+		return testProbe{http.MethodGet, "", simpleIndex}
 	case "cargo":
 		// The root of a sparse index holds config.json with dl
 		// (https://doc.rust-lang.org/cargo/reference/registry-index.html).
-		return "config.json", jsonWith("dl")
+		return testProbe{http.MethodGet, "config.json", jsonWith("dl")}
 	case "nuget":
 		// The upstream is the service index, with resources (https://learn.microsoft.com/nuget/api/service-index).
-		return "", jsonWith("resources")
+		return testProbe{http.MethodGet, "", jsonWith("resources")}
+	case "go":
+		// The list of versions of a module (https://go.dev/ref/mod#goproxy-protocol): a proxy answers it in plain
+		// text, or 404 or 410 for a module it does not serve.
+		return testProbe{http.MethodGet, goProbe + "/@v/list", answers(contentIs("text/plain"),
+			http.StatusOK, http.StatusNotFound, http.StatusGone)}
+	case "maven":
+		// The metadata of an artifact (https://maven.apache.org/repositories/metadata.html): a repository answers
+		// it, or 404 when it does not hold the artifact, and never with a page of HTML.
+		return testProbe{http.MethodHead, mavenProbe, answers(contentIsNot("text/html"), http.StatusOK,
+			http.StatusNotFound)}
 	}
-	// A module proxy and a Maven repository have no document at their root: any answer that is not a server
-	// error shows that the address is served.
-	return "", func(*http.Response) error { return nil }
+	return testProbe{http.MethodGet, "", func(*http.Response) error {
+		return checkFailed("mirror has no test request for this package type")
+	}}
 }
+
+// goProbe and mavenProbe are the module and the metadata that the test request asks for. Any proxy answers either
+// one, whether it holds it or not.
+const (
+	goProbe    = "golang.org/x/mod"
+	mavenProbe = "junit/junit/maven-metadata.xml"
+)
+
+// answers returns a check for one of the statuses and a content type that typeOK accepts.
+func answers(typeOK func(string) bool, statuses ...int) func(*http.Response) error {
+	return func(resp *http.Response) error {
+		if !slices.Contains(statuses, resp.StatusCode) {
+			return checkFailed("the upstream answered with a status that its protocol does not use here")
+		}
+		mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if !typeOK(mt) {
+			return checkFailed("the upstream answered with a content type that its protocol does not use here")
+		}
+		return nil
+	}
+}
+
+func contentIs(want string) func(string) bool    { return func(mt string) bool { return mt == want } }
+func contentIsNot(html string) func(string) bool { return func(mt string) bool { return mt != html } }
 
 func isOK(resp *http.Response) error {
 	if resp.StatusCode != http.StatusOK {

@@ -49,7 +49,7 @@ var guardTriggers = [][2]string{
 	{"token_mirrors_fit", "token_mirrors"},
 	{"token_mirrors_at_creation", "token_mirrors"},
 	{"token_mirrors_fixed", "token_mirrors"},
-	{"token_mirrors_never_deleted", "token_mirrors"},
+	{"token_mirrors_never_unlimited", "token_mirrors"},
 	{"tokens_rotation_final", "tokens"},
 	{"tokens_not_rotated_at_creation", "tokens"},
 	{"tokens_not_break_glass", "tokens"},

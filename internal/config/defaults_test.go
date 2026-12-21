@@ -4,6 +4,7 @@
 package config
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -337,5 +338,24 @@ func checkLoopbackPort(t *testing.T, ln Listener, port string) {
 		if !a.IsLoopback() {
 			t.Errorf("port %s listens on %v, not on loopback", port, a)
 		}
+	}
+}
+
+// TestDatabaseWarnings: a mirror that the admin API added gets the warnings of a mirror of the file, without a line.
+func TestDatabaseWarnings(t *testing.T) {
+	s := Defaults()
+	s.Repository.Addresses = []netip.Addr{netip.IPv6Unspecified()}
+	s.Mirrors = map[string]*Mirror{
+		"db":   {Type: "npm", Database: true, UpstreamPlainHTTP: true, PullWithoutToken: true},
+		"file": {Type: "npm", UpstreamPlainHTTP: true},
+	}
+	got := s.Warnings(time.Now())
+	if len(got) != 2 || got[0].File != "database" || !strings.Contains(got[0].Msg, "mirror db reaches") ||
+		!strings.Contains(got[1].Msg, "mirror db serves pulls without a token") {
+		t.Fatalf("warnings %v", got)
+	}
+	s.Repository.Addresses = []netip.Addr{netip.IPv6Loopback()}
+	if got := s.DatabaseWarnings(); len(got) != 1 {
+		t.Errorf("on loopback: %v", got)
 	}
 }

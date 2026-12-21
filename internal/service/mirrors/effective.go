@@ -14,6 +14,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -24,10 +25,17 @@ import (
 // Result is the settings of the file with the mirrors of the database (see Effective).
 type Result struct {
 	Settings *config.Settings
-	// Left names the mirrors of the database that no longer pass the checks of the file, such as after the file made
-	// the cooldown of their package type longer: they are not served until an admin fixes them. Taken names the
-	// mirrors of the database whose name the file now defines. Each name matches MirrorName of api/openapi.yaml.
-	Left, Taken []string
+	// Left are the mirrors of the database that no longer pass the checks of the file, such as after the file made
+	// the cooldown of their package type longer, or that serve a private namespace that the file gave another
+	// mirror: they are not served until an admin fixes them. Taken names the mirrors of the database whose name the
+	// file now defines. Each name matches MirrorName of api/openapi.yaml.
+	Left  []Left
+	Taken []string
+}
+
+// Left is a mirror of the database that is not served, and why. The reason repeats no value of the database.
+type Left struct {
+	Name, Reason string
 }
 
 // Effective returns file with the mirrors of the database added, for the start and each reload: file is the
@@ -50,16 +58,9 @@ func Effective(ctx context.Context, st *store.Store, file *config.Settings) (Res
 			out.Taken = append(out.Taken, name)
 			continue
 		}
-		k, err := fromRows(name, byName[name])
-		if err == nil {
-			err = keysOK(k)
-		}
-		var m *config.Mirror
-		if err == nil {
-			m, err = checked(out.Settings, name, k)
-		}
+		m, err := loadRows(out.Settings, name, byName[name])
 		if err != nil {
-			out.Left = append(out.Left, name)
+			out.Left = append(out.Left, Left{Name: name, Reason: reasonOf(err)})
 			continue
 		}
 		out.Settings.Mirrors[name] = m
@@ -92,6 +93,28 @@ func Drop(ctx context.Context, st *store.Store, log *audit.Log, now time.Time, n
 		}
 	}
 	return nil
+}
+
+// loadRows loads the mirror name from its rows below the settings cur, which hold the mirrors already in force.
+func loadRows(cur *config.Settings, name string, rows []store.Setting) (*config.Mirror, error) {
+	k, err := fromRows(name, rows)
+	if err == nil {
+		err = keysOK(k)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return checked(cur, name, k)
+}
+
+// reasonOf is the reason of a mirror that is left out: the detail of a problem, which names keys and never their
+// values, or the text of an error of the rows.
+func reasonOf(err error) string {
+	var p *service.Problem
+	if errors.As(err, &p) {
+		return p.Detail
+	}
+	return err.Error()
 }
 
 // groupRows groups the settings under "mirrors." by the name of their mirror. A key without a name after the prefix

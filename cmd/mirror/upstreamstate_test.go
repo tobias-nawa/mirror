@@ -82,7 +82,7 @@ func TestTestAndRecord(t *testing.T) {
 	if _, sent := n.health.get("g"); sent {
 		t.Error("a failed test request is recorded")
 	}
-	if err := n.testAndRecord(context.Background(), "g", &answer{status: 404}, m); err != nil {
+	if err := n.testAndRecord(context.Background(), "g", &answer{status: 404, contentType: "text/plain"}, m); err != nil {
 		t.Fatal(err)
 	}
 	if f, sent := n.health.get("g"); !sent || !f.OK {

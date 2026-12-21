@@ -6,12 +6,14 @@ package mirrors
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 func TestCreate(t *testing.T) {
@@ -163,5 +165,27 @@ func TestCAIsAuditedAsItsHash(t *testing.T) {
 	}
 	if v, _ := f.ops.Config(f.ctx, f.admin, "x"); !strings.HasPrefix(v.UpstreamCAPEM, "-----BEGIN CERTIFICATE") {
 		t.Errorf("the CA in the view: %q", v.UpstreamCAPEM)
+	}
+}
+
+// TestCreateOverEntriesOfAnotherType: a new mirror whose name has deny entries of another package type, left from a
+// mirror of that name, is refused with wrong-state, and the answer names the entry.
+func TestCreateOverEntriesOfAnotherType(t *testing.T) {
+	f := newFixture(t)
+	var id int64
+	if err := f.st.WriteAgreed(f.ctx, func(a *store.Agreed) error {
+		e, err := a.AddPolicyEntry(f.ctx, store.DenyEntries, store.PolicyEntry{Level: store.LevelMirror, Scope: "x",
+			Type: "pypi", Package: "requests", Reason: "r", CreatedBy: "token:t", CreatedAt: start})
+		id = e.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.ops.Create(f.ctx, f.admin, body(npm("x", nil)))
+	if code(err) != service.ProblemWrongState || !strings.Contains(err.Error(), fmt.Sprintf("deny entry %d on mirror x", id)) {
+		t.Errorf("create: %v", err)
+	}
+	if _, err := f.ops.Create(f.ctx, f.admin, body(npm("y", nil))); err != nil {
+		t.Errorf("another name: %v", err)
 	}
 }

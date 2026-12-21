@@ -38,7 +38,7 @@ CA         e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855     
   cafile=<path of ca.crt>
 
 Shell                                                                                    [ Copy ]
-  export MIRROR_TOKEN=<token>
+  export MIRROR_TOKEN='<token>'
 ```
 
 ## Reader
@@ -106,14 +106,16 @@ repository port 6477. `<path of ca.crt>` is where the user saved the file of `Do
 ### Go modules
 
 ```sh
-go env -w GOPROXY=https://mirror.example.org:6477/go/go-main
-go env -w GONOSUMDB=example.com/corp/*   # only with a private namespace on this mirror
+go env -w 'GOPROXY=https://mirror.example.org:6477/go/go-main'
+go env -w 'GONOSUMDB=example.com/corp/*'   # only with a private namespace on this mirror
 ```
 
 `GONOSUMDB` names the private namespaces of the mirror and nothing else: every other module is checked by `go`
 against sum.golang.org, and mirror checks the same records. A module in a private namespace is not in the checksum
 database; mirror keeps the hash of its first download and blocks any later change. Without a private namespace the
-line is not in the snippet. The snippet does not use `GOPRIVATE`: it is also the default of `GONOPROXY`, and `go`
+line is not in the snippet. A namespace with a character outside a module path pattern (letters, digits, and
+`. _ ~ / * + -`) is left out. Every value of a shell line is in single quotes, so no character of an address runs
+a command. The snippet does not use `GOPRIVATE`: it is also the default of `GONOPROXY`, and `go`
 then fetches those modules directly, past mirror ([Go 1.13 release notes](https://go.dev/doc/go1.13#modules)).
 
 `~/.netrc`, on Windows `%USERPROFILE%\_netrc`. The `go` command looks the entry up by host and port when the URL has
@@ -143,7 +145,7 @@ cafile=<path of ca.crt>
 ```
 
 ```sh
-export MIRROR_TOKEN=<token>
+export MIRROR_TOKEN='<token>'
 ```
 
 ### PyPI
@@ -174,7 +176,7 @@ cainfo = "<path of ca.crt>"
 ```
 
 ```sh
-export CARGO_REGISTRIES_MIRROR_TOKEN=<token>
+export CARGO_REGISTRIES_MIRROR_TOKEN='<token>'
 ```
 
 cargo sends the token as the whole value of the `Authorization` header. The repository port accepts that bare value
@@ -202,7 +204,7 @@ when it has the mirror token format, as well as `Bearer <token>` and HTTP Basic
 ```
 
 ```sh
-export MIRROR_TOKEN=<token>
+export MIRROR_TOKEN='<token>'
 ```
 
 CA: add `ca.crt` to the certificate store of the system.
@@ -231,9 +233,9 @@ The Maven adapter is planned. `~/.m2/settings.xml`:
 ```
 
 ```sh
-export MIRROR_TOKEN=<token>
-keytool -importcert -alias mirror-ca -file <path of ca.crt> -keystore mirror-trust.jks
-export MAVEN_OPTS="-Djavax.net.ssl.trustStore=<path of mirror-trust.jks>"
+export MIRROR_TOKEN='<token>'
+keytool -importcert -alias mirror-ca -file '<path of ca.crt>' -keystore mirror-trust.jks
+export MAVEN_OPTS='-Djavax.net.ssl.trustStore=<path of mirror-trust.jks>'
 ```
 
 ## Sources of the snippets

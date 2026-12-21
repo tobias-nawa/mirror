@@ -251,6 +251,9 @@ func (n *node) openCore(opts startOptions) error {
 		return err
 	}
 	n.live.Store(s)
+	for _, w := range s.DatabaseWarnings() {
+		n.log.Warn("database setting warning", "finding", w.Error())
+	}
 	n.dropTaken(ctx, log, taken)
 	if err := n.auditOpeners(ctx, log); err != nil {
 		return err

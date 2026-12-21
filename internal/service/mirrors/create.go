@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
@@ -54,6 +56,9 @@ func (o *Ops) Create(ctx context.Context, who service.APICaller, body func(*Crea
 	name, k := req.Name, req.Keys
 	m, err := checked(o.api.Settings(), name, k)
 	if err != nil {
+		return ConfigView{}, err
+	}
+	if err := o.api.CheckNewMirrorType(ctx, name, m.Type); err != nil {
 		return ConfigView{}, err
 	}
 	if err := o.api.CheckMirrorUpstream(ctx, name, m); err != nil {
@@ -154,6 +159,9 @@ func checked(cur *config.Settings, name string, k Keys) (*config.Mirror, error) 
 	if err != nil {
 		return nil, err
 	}
+	if err := servedOnce(cur, name, m); err != nil {
+		return nil, err
+	}
 	probe := withMirrors(cur)
 	probe.Mirrors = map[string]*config.Mirror{name: m}
 	if err := service.CheckPolicies(probe); err != nil {
@@ -163,11 +171,31 @@ func checked(cur *config.Settings, name string, k Keys) (*config.Mirror, error) 
 	return m, nil
 }
 
-// change is a change of the keys of the mirror name from old to next, with the kind of its audit log entry.
+// change is a change of the keys of the mirror name from old to next, with the kind of its audit log entry and the
+// notes of the entry, such as what a removal took with the mirror.
 type change struct {
 	kind      audit.Kind
 	name      string
 	old, next Keys
+	notes     []audit.Note
+}
+
+// servedOnce refuses a private namespace that another mirror of cur of the same package type serves, from the file
+// or the database: one mirror serves a namespace, so its packages never come from another upstream (decision 0029).
+func servedOnce(cur *config.Settings, name string, m *config.Mirror) error {
+	for _, other := range slices.Sorted(maps.Keys(cur.Mirrors)) {
+		o := cur.Mirrors[other]
+		if other == name || o.Type != m.Type {
+			continue
+		}
+		for _, ns := range m.Policy.ServePrivateNamespaces {
+			if slices.Contains(o.Policy.ServePrivateNamespaces, ns) {
+				return service.Invalid("/policy/serve_private_namespaces", "names a namespace that the mirror "+
+					other+" serves too. One mirror serves a namespace; remove the entry from one of them")
+			}
+		}
+	}
+	return nil
 }
 
 // store writes the keys next of the mirror name in place of old, with the audit log entry of kind: mirror.add
@@ -201,7 +229,7 @@ func (o *Ops) store(ctx context.Context, tx *store.Agreed, who service.APICaller
 		}
 	}
 	return o.api.AppendAudit(ctx, tx, who, audit.Event{Kind: kind, Mirror: name, Reason: next.text("policy.reason"),
-		Changes: changes(name, old, next)})
+		Changes: changes(name, old, next), Notes: c.notes})
 }
 
 var errChanged = service.NewProblem(service.ProblemPreconditionFailed, "the mirror changed since it was read; read "+

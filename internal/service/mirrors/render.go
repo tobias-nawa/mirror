@@ -6,6 +6,7 @@ package mirrors
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,12 +49,17 @@ func render(cur *config.Settings, name string, k Keys) *document {
 	d := &document{}
 	d.line("version = 1", "")
 	writeLevel(d, "policy", cur.Policy)
-	if ts := cur.Types[k.text("type")]; ts != nil {
-		if len(ts.PrivateNamespaces) > 0 {
-			d.line("[types."+k.text("type")+"]", "")
-			d.line("private_namespaces = "+tomlValue(ts.PrivateNamespaces), "")
+	writeCache(d, "cache", cur.Cache, true)
+	for _, t := range slices.Sorted(maps.Keys(cur.Types)) {
+		ts := cur.Types[t]
+		if t == k.text("type") {
+			if len(ts.PrivateNamespaces) > 0 {
+				d.line("[types."+t+"]", "")
+				d.line("private_namespaces = "+tomlValue(ts.PrivateNamespaces), "")
+			}
+			writeLevel(d, "types."+t+".policy", ts.Policy)
 		}
-		writeLevel(d, "types."+k.text("type")+".policy", ts.Policy)
+		writeCache(d, "types."+t+".cache", ts.Cache, false)
 	}
 	tables := map[string][]string{}
 	for _, key := range k.sorted() {
@@ -86,6 +92,25 @@ func render(cur *config.Settings, name string, k Keys) *document {
 		}
 	}
 	return d
+}
+
+// writeCache writes the sizes of the cache of a level above the mirror that the check of max_size compares: the
+// mirror inherits them, and every package type is checked against the global max_size. global adds max_size.
+func writeCache(d *document, header string, c config.Cache, global bool) {
+	var lines []string
+	if global && c.MaxSize != nil {
+		lines = append(lines, "max_size = "+tomlValue(c.MaxSize.String()))
+	}
+	if c.MaxArtifactSize != nil {
+		lines = append(lines, "max_artifact_size = "+tomlValue(c.MaxArtifactSize.String()))
+	}
+	if len(lines) == 0 {
+		return
+	}
+	d.line("["+header+"]", "")
+	for _, l := range lines {
+		d.line(l, "")
+	}
 }
 
 // writeLevel writes the cooldown of a level above the mirror and its reason, when the level sets one.

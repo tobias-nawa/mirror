@@ -109,6 +109,11 @@ func (o *Ops) Update(ctx context.Context, who service.APICaller, name string, if
 		return ConfigView{}, err
 	}
 	next := patched(t.keys, req)
+	if equal(t.keys, next) {
+		// A change without a change would write an audit log entry that names none.
+		return ConfigView{}, service.Invalid("", "the patch changes nothing: every key already has this value; "+
+			"send the keys to change")
+	}
 	m, err := checked(o.api.Settings(), name, next)
 	if err != nil {
 		return ConfigView{}, err
@@ -183,8 +188,6 @@ func (o *Ops) Delete(ctx context.Context, who service.APICaller, name string, if
 		delete(s.Mirrors, name)
 		return s, nil
 	}, func() error {
-		return o.api.Change(ctx, func(tx *store.Agreed) error {
-			return o.store(ctx, tx, who, change{kind: audit.MirrorRemove, name: name, old: t.keys})
-		})
+		return o.api.Change(ctx, func(tx *store.Agreed) error { return o.remove(ctx, tx, who, t) })
 	})
 }

@@ -190,3 +190,119 @@ func TestSettingsUnderAClosedStore(t *testing.T) {
 		t.Error("SettingsUnder on a closed store: no error")
 	}
 }
+
+// fillMirror writes one row of each kind that belongs to the mirror name, and returns the ids of the entries.
+func fillMirror(ctx context.Context, a *Agreed, name, sha string) error {
+	for _, list := range []EntryList{DenyEntries, AllowEntries} {
+		if _, err := a.AddPolicyEntry(ctx, list, PolicyEntry{Level: LevelMirror, Scope: name, Type: "npm",
+			Package: "left-pad", Reason: "r", CreatedBy: "token:t", CreatedAt: grantAt}); err != nil {
+			return err
+		}
+	}
+	e := sampleExemption("1.0.0")
+	e.Mirror = name
+	if _, err := a.AddExemption(ctx, e); err != nil {
+		return err
+	}
+	r := sampleRequest("2.0.0")
+	r.Mirror = name
+	if _, err := a.AddExemptionRequest(ctx, r); err != nil {
+		return err
+	}
+	for _, q := range []string{
+		"INSERT INTO malware_releases (mirror, package, version, owner, reason, expires_at, released_by, " +
+			"released_at) VALUES (?, 'p', '1', 'o', 'r', 2, 'token:t', 1)",
+		"INSERT INTO pins (mirror, package, pinned_by, pinned_at) VALUES (?, 'p', 'token:t', 1)",
+		"INSERT OR IGNORE INTO blobs (sha256, size, state, stored_at) VALUES ('" + sha + "', 1, 'present', 1)",
+		"INSERT INTO blob_uses (mirror, sha256, used_since, last_served_at) VALUES (?, '" + sha + "', 1, 1)",
+	} {
+		args := []any{name}
+		if strings.Contains(q, "INTO blobs") {
+			args = nil
+		}
+		if _, err := a.tx.ExecContext(ctx, q, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// TestRemoveMirror: the removal takes every row of the mirror and nothing of another, closes the open request,
+// and revokes a pull token only when the mirror was its last.
+func TestRemoveMirror(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	sha := strings.Repeat("ab", 32)
+	only, both, done := sampleToken("only", 0, "pull", "pull"), sampleToken("both", 0, "pull", "pull"),
+		sampleToken("done", 0, "pull", "pull")
+	only.Mirrors, both.Mirrors, done.Mirrors = []string{"gone"}, []string{"gone", "kept"}, []string{"gone"}
+	before := s.EntryChanges()
+	var r MirrorRemoval
+	err := write(s, func(ctx context.Context, a *Agreed) error {
+		for _, tk := range []Token{only, both, done} {
+			if err := a.CreateToken(ctx, tk); err != nil {
+				return err
+			}
+		}
+		err := errors.Join(a.RevokeToken(ctx, "done", created.Add(time.Hour)), fillMirror(ctx, a, "gone", sha),
+			fillMirror(ctx, a, "kept", sha))
+		if err == nil {
+			r, err = a.RemoveMirror(ctx, "gone", "token:t", grantAt.Add(time.Hour))
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.DenyEntries) != 1 || len(r.AllowEntries) != 1 || len(r.Exemptions) != 1 || len(r.ClosedRequests) != 1 ||
+		len(r.MalwareReleases) != 1 || len(r.Pins) != 1 || r.BlobUses != 1 || r.TokenLimits != 3 ||
+		!reflect.DeepEqual(r.RevokedTokens, []string{"only"}) {
+		t.Errorf("removal %+v", r)
+	}
+	if s.EntryChanges() <= before {
+		t.Error("the removal of entries did not count as a change of the policy")
+	}
+	checkRemoved(t, s, ctx)
+	err = write(s, func(ctx context.Context, a *Agreed) error {
+		_, err := a.RemoveMirror(ctx, "kept", "token:t", time.Time{}.AddDate(-1, 0, 0))
+		return err
+	})
+	if err == nil {
+		t.Error("a removal without a time passed")
+	}
+}
+
+// checkRemoved checks the rows that TestRemoveMirror leaves: those of kept, and the tokens.
+func checkRemoved(t *testing.T, s *Store, ctx context.Context) {
+	t.Helper()
+	for _, c := range []struct {
+		query string
+		want  int
+	}{
+		{"SELECT count(*) FROM deny_entries WHERE scope = 'kept'", 1},
+		{"SELECT count(*) FROM deny_entries WHERE scope = 'gone'", 0},
+		{"SELECT count(*) FROM exemptions", 1},
+		{"SELECT count(*) FROM exemption_requests WHERE state = 'closed' AND mirror = 'gone'", 1},
+		{"SELECT count(*) FROM exemption_requests WHERE state = 'open'", 1},
+		{"SELECT count(*) FROM malware_releases", 1},
+		{"SELECT count(*) FROM pins", 1},
+		{"SELECT count(*) FROM blob_uses", 1},
+		{"SELECT count(*) FROM token_mirrors", 1},
+	} {
+		var n int
+		if err := s.db.writable.QueryRowContext(ctx, c.query).Scan(&n); err != nil || n != c.want {
+			t.Errorf("%s = %d, %v; want %d", c.query, n, err, c.want)
+		}
+	}
+	for id, revoked := range map[string]bool{"only": true, "both": false, "done": true} {
+		tk, err := s.Token(ctx, id)
+		if err != nil || tk.RevokedAt.IsZero() == revoked {
+			t.Errorf("token %s: revoked at %v, %v", id, tk.RevokedAt, err)
+		}
+	}
+	// The schema keeps the last limit of a token that works.
+	if _, err := s.db.writable.Exec("DELETE FROM token_mirrors WHERE token_id = 'both'"); err == nil ||
+		!strings.Contains(err.Error(), "last mirror") {
+		t.Errorf("the last limit of a working token went: %v", err)
+	}
+}

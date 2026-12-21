@@ -26,11 +26,11 @@ type answer struct {
 	contentType string
 	body        string
 	err         error
-	url         string
+	url, method string
 }
 
 func (a *answer) Do(req *http.Request) (*http.Response, error) {
-	a.url = req.URL.String()
+	a.url, a.method = req.URL.String(), req.Method
 	if a.err != nil {
 		return nil, a.err
 	}
@@ -68,8 +68,19 @@ func TestTestUpstream(t *testing.T) {
 		{"cargo", "https://index.example/", answer{status: 200, body: `<html>`}, "", failed},
 		{"nuget", "https://n.example/v3/index.json", answer{status: 200, body: `{"version":"3","resources":[]}`},
 			"https://n.example/v3/index.json/", ""},
-		{"go", "https://proxy.example/", answer{status: 404}, "https://proxy.example/", ""},
+		{"go", "https://proxy.example/", answer{status: 200, contentType: "text/plain; charset=utf-8"},
+			"https://proxy.example/golang.org/x/mod/@v/list", ""},
+		{"go", "https://proxy.example/", answer{status: 404, contentType: "text/plain"}, "", ""},
+		{"go", "https://proxy.example/", answer{status: 410, contentType: "text/plain"}, "", ""},
+		{"go", "https://proxy.example/", answer{status: 200, contentType: "text/html"}, "", failed},
+		{"go", "https://proxy.example/", answer{status: 403, contentType: "text/plain"}, "", failed},
+		{"maven", "https://m.example/maven2/", answer{status: 200, contentType: "text/xml"},
+			"https://m.example/maven2/junit/junit/maven-metadata.xml", ""},
+		{"maven", "https://m.example/maven2/", answer{status: 404}, "", ""},
+		{"maven", "https://m.example/maven2/", answer{status: 200, contentType: "text/html"}, "", failed},
+		{"maven", "https://m.example/maven2/", answer{status: 401, contentType: "text/xml"}, "", failed},
 		{"maven", "https://m.example/maven2/", answer{status: 500}, "", failed},
+		{"oci", "https://r.example/", answer{status: 200}, "", failed},
 	} {
 		a := c.a
 		err := testUpstream(context.Background(), &a, &config.Mirror{Type: c.typ, Upstream: c.upstream})
@@ -79,6 +90,11 @@ func TestTestUpstream(t *testing.T) {
 		if err != nil && strings.Contains(err.Error(), "html") {
 			t.Errorf("the error repeats the answer: %v", err)
 		}
+	}
+	head := &answer{status: 404}
+	if err := testUpstream(context.Background(), head, &config.Mirror{Type: "maven", Upstream: "https://m.example/"}); err != nil ||
+		head.method != http.MethodHead {
+		t.Errorf("maven: %v with %s", err, head.method)
 	}
 	bad := &config.Mirror{Type: "npm", Upstream: "https://r.example/\x7f"}
 	if err := testUpstream(context.Background(), &answer{status: 200}, bad); problemCode(err) != unavailable {

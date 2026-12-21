@@ -141,7 +141,7 @@ func TestMirrorLifecycle(t *testing.T) {
 	w := send(e.user, http.MethodGet, "/api/v1/mirrors/"+name+"/client-setup", tok)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `registry=https://localhost:`) ||
 		!strings.Contains(w.Body.String(), `/npm/`+name+`/`) ||
-		!strings.Contains(w.Body.String(), `export MIRROR_TOKEN=\u003ctoken\u003e`) {
+		!strings.Contains(w.Body.String(), `export MIRROR_TOKEN='\u003ctoken\u003e'`) {
 		t.Errorf("client setup: %d %s", w.Code, w.Body)
 	}
 	if w := send(e.user, http.MethodGet, cfg, tok); w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
