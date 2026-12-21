@@ -10,3 +10,9 @@ path = "**"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "Tobias Nawa and mirror contributors"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "internal/auth/common-passwords.txt"
+precedence = "override"
+SPDX-FileCopyrightText = "2018 Daniel Miessler"
+SPDX-License-Identifier = "MIT"
