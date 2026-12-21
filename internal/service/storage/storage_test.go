@@ -211,3 +211,63 @@ func TestListBlobUses(t *testing.T) {
 		t.Errorf("a closed database: %v", err)
 	}
 }
+
+// forged returns a cursor of the list with binding at the position key, id: one that the list did not make.
+func forged(t *testing.T, binding, key, id string) string {
+	t.Helper()
+	q, err := service.ParseQuery("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := q.Page(service.MaxPageSize, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return page.Cursor(key, id)
+}
+
+// TestForgedCursors: a cursor with the binding of the list but a position the list never makes is
+// invalid-request.
+func TestForgedCursors(t *testing.T) {
+	f := newFixture(t)
+	sum := f.cached("npm-main", []byte("shared"), start)
+	uses := "blob-uses|" + sum
+	for _, c := range []struct{ name, key, id string }{
+		{"id not a number", "npm-main", "x"}, {"id zero", "npm-main", "0"}, {"bad mirror", "Bad", "1"},
+	} {
+		raw := "cursor=" + forged(t, uses, c.key, c.id)
+		if _, err := f.ops.ListBlobUses(f.ctx, f.admin, sum, f.query(raw, BlobUseParams)); code(err) !=
+			service.ProblemInvalidRequest {
+			t.Errorf("uses, %s: %v", c.name, err)
+		}
+	}
+	list := strings.Join([]string{"quarantine", "", "", "", "-quarantined_at"}, "|")
+	for _, c := range []struct{ name, key, id string }{
+		{"time not a number", "x", sum}, {"time below zero", "-1", sum}, {"id not a sha256", "1", "x"},
+	} {
+		raw := "cursor=" + forged(t, list, c.key, c.id)
+		if _, err := f.ops.ListQuarantined(f.ctx, f.admin, f.query(raw, QuarantineParams)); code(err) !=
+			service.ProblemInvalidRequest {
+			t.Errorf("quarantine, %s: %v", c.name, err)
+		}
+	}
+}
+
+// TestQuarantineMirrorFilter: the filter by mirror finds a file whose blob more mirrors use than a file lists.
+func TestQuarantineMirrorFilter(t *testing.T) {
+	f := newFixture(t)
+	data := []byte("popular")
+	sum := f.quarantined("popular", data)
+	if err := f.st.PutBlob(f.ctx, sum, int64(len(data)), start); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 101 {
+		if err := f.st.PutBlobUse(f.ctx, fmt.Sprintf("m%03d", i), sum, start, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := f.ops.ListQuarantined(f.ctx, f.admin, f.query("mirror=m100", QuarantineParams))
+	if err != nil || len(p.Items) != 1 || p.Items[0].SHA256 != sum || len(p.Items[0].Mirrors) != 100 {
+		t.Errorf("the 101st mirror: %+v, %v", p, err)
+	}
+}

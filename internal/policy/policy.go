@@ -138,6 +138,9 @@ type Feed struct {
 	Status FeedStatus
 	// ReadAt is the time of the last feed read. The zero time means the feed was never read.
 	ReadAt time.Time
+	// Reports are the ids of the records that list the version now. A release of the database counts only while
+	// each of them is one that the release answered.
+	Reports []string
 }
 
 // HashState is the result of comparing the hashes of the version. The caller compares; the zero value is unknown and

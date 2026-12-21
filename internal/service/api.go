@@ -83,8 +83,10 @@ type API struct {
 	statusGate *gate
 	// exportNode and exportToken count the exports of the audit log that run, on the node and per token.
 	exportNode, exportToken *gate
-	lock                    *lockout
-	jobs                    *jobs
+	// downloads counts the downloads of files in quarantine that run on the node.
+	downloads *gate
+	lock      *lockout
+	jobs      *jobs
 	// verifyLimit is the time limit of a chain check; tests make it short.
 	verifyLimit time.Duration
 	// maxEntries is the most entries of one list on one scope (store.MaxEntriesPerScope); tests make it small.
@@ -123,6 +125,7 @@ func NewAPI(opts APIOptions) (*API, error) {
 	a.statusRate = newRateLimiter(statusPerMinute/60.0, statusPerMinute)
 	a.statusGate = newGate(statusAtOnce)
 	a.exportNode, a.exportToken = newGate(exportsPerNode), newGate(exportsPerToken)
+	a.downloads = newGate(downloadsPerNode)
 	a.lock = newLockout()
 	a.jobs = newJobs(a.now, a.logger)
 	a.verifyLimit = verifyLimit

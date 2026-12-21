@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -70,23 +71,53 @@ func cacheStore(t *testing.T) *Store {
 
 func TestPackages(t *testing.T) {
 	s := cacheStore(t)
-	got, err := s.Packages(context.Background(), "npm")
-	want := []StoredPackage{{"axios", time.UnixMicro(20).UTC()}, {"left-pad", time.UnixMicro(30).UTC()},
-		{"vite", time.UnixMicro(3).UTC()}}
+	ctx := context.Background()
+	got, err := s.Packages(ctx, "npm", "vite", "left-pad", "gone")
+	want := []StoredPackage{{"left-pad", time.UnixMicro(30).UTC()}, {"vite", time.UnixMicro(3).UTC()}}
 	if err != nil || fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("Packages = %v, %v; want %v", got, err, want)
 	}
-	if got, err := s.Packages(context.Background(), "npm", "vite", "left-pad", "gone"); err != nil || len(got) != 2 ||
-		got[0].Name != "left-pad" {
-		t.Errorf("two packages: %v, %v", got, err)
+	if got, err := s.Packages(ctx, "npm"); err != nil || len(got) != 0 {
+		t.Errorf("no names: %v, %v", got, err)
 	}
-	if got, err := s.Packages(context.Background(), "pypi"); err != nil || len(got) != 0 {
-		t.Errorf("packages of pypi: %v, %v", got, err)
+}
+
+// TestMirrorPackages: a mirror lists the packages whose files it uses, not every package of its type, and the
+// database pages the list by name or by time.
+func TestMirrorPackages(t *testing.T) {
+	s := cacheStore(t)
+	ctx := context.Background()
+	list := func(q PackageQuery) string {
+		t.Helper()
+		got, err := s.MirrorPackages(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, p := range got {
+			names = append(names, fmt.Sprintf("%s@%d", p.Name, p.LastSeen.UnixMicro()))
+		}
+		return strings.Join(names, " ")
 	}
-	defer func(n int) { maxPackages = n }(maxPackages)
-	maxPackages = 2
-	if _, err := s.Packages(context.Background(), "npm"); !errors.Is(err, ErrTooMany) {
-		t.Errorf("too many packages: %v", err)
+	main := PackageQuery{Mirror: "npm-main", Type: "npm", Limit: 9}
+	first, _ := s.MirrorPackages(ctx, PackageQuery{Mirror: "npm-main", Type: "npm", Limit: 1})
+	for name, c := range map[string]struct {
+		q    PackageQuery
+		want string
+	}{
+		"by name":        {main, "left-pad@30 vite@3"},
+		"other mirror":   {PackageQuery{Mirror: "npm-other", Type: "npm", Limit: 9}, "left-pad@30"},
+		"other type":     {PackageQuery{Mirror: "npm-main", Type: "pypi", Limit: 9}, ""},
+		"prefix":         {PackageQuery{Mirror: "npm-main", Type: "npm", Prefix: "vi", Limit: 9}, "vite@3"},
+		"name down":      {PackageQuery{Mirror: "npm-main", Type: "npm", Desc: true, Limit: 9}, "vite@3 left-pad@30"},
+		"by time":        {PackageQuery{Mirror: "npm-main", Type: "npm", ByFetched: true, Limit: 9}, "vite@3 left-pad@30"},
+		"after by name":  {PackageQuery{Mirror: "npm-main", Type: "npm", AfterID: first[0].ID, Limit: 9}, "vite@3"},
+		"after by time":  {PackageQuery{Mirror: "npm-main", Type: "npm", ByFetched: true, AfterKey: 3, AfterID: 3, Limit: 9}, "left-pad@30"},
+		"unknown cursor": {PackageQuery{Mirror: "npm-main", Type: "npm", AfterID: 999, Limit: 9}, ""},
+	} {
+		if got := list(c.q); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
 	}
 }
 
@@ -165,15 +196,17 @@ func TestBlobs(t *testing.T) {
 func TestBlobUses(t *testing.T) {
 	s := cacheStore(t)
 	ctx := context.Background()
-	got, err := s.BlobUses(ctx, sumA)
+	got, err := s.BlobUses(ctx, BlobUseQuery{SHA256: sumA, Limit: 9})
 	if err != nil || len(got) != 2 || got[0].Mirror != "npm-main" || !got[0].Pinned || got[1].Pinned ||
-		got[0].File != "left-pad-1.3.0.tgz" {
-		t.Errorf("BlobUses = %+v, %v", got, err)
+		got[0].File != "left-pad-1.3.0.tgz" || got[1].Mirror != "npm-other" {
+		t.Fatalf("BlobUses = %+v, %v", got, err)
 	}
-	defer func(n int) { maxBlobUses = n }(maxBlobUses)
-	maxBlobUses = 1
-	if _, err := s.BlobUses(ctx, sumA); !errors.Is(err, ErrTooMany) {
-		t.Errorf("too many uses: %v", err)
+	next, err := s.BlobUses(ctx, BlobUseQuery{SHA256: sumA, AfterMirror: got[0].Mirror, AfterID: got[0].ID, Limit: 9})
+	if err != nil || len(next) != 1 || next[0].Mirror != "npm-other" {
+		t.Errorf("the page after the first use: %+v, %v", next, err)
+	}
+	if one, err := s.BlobUses(ctx, BlobUseQuery{SHA256: sumA, Limit: 1}); err != nil || len(one) != 1 {
+		t.Errorf("a page of one: %+v, %v", one, err)
 	}
 }
 
@@ -262,50 +295,26 @@ func TestRemoveQuarantined(t *testing.T) {
 	}
 }
 
-func TestQuarantineMirrorsCapped(t *testing.T) {
-	s := cacheStore(t)
-	ctx := context.Background()
-	var values []string
-	for i := range maxQuarantineMirrors + 1 {
-		values = append(values, fmt.Sprintf("('m%03d', '%s', 1, 0)", i, sumD))
-	}
-	exec(t, s, "INSERT INTO blob_uses VALUES "+strings.Join(values, ", "))
-	if err := s.PutQuarantineFile(ctx, QuarantineFile{SHA256: sumD, Cause: CauseMalware,
-		MovedAt: time.UnixMicro(1)}); err != nil {
-		t.Fatal(err)
-	}
-	f, err := s.QuarantinedFile(ctx, sumD)
-	if err != nil || len(f.Mirrors) != maxQuarantineMirrors || !f.More {
-		t.Errorf("QuarantinedFile: %d mirrors, more %v, %v", len(f.Mirrors), f.More, err)
-	}
-	if err := s.PutQuarantineFile(ctx, QuarantineFile{SHA256: sumA, Cause: CauseMalware,
-		MovedAt: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}); err == nil {
-		t.Error("a move in the year 10000 was stored")
-	}
-	if err := s.PutQuarantineFile(ctx, QuarantineFile{SHA256: "x", Cause: CauseMalware,
-		MovedAt: time.UnixMicro(1)}); err == nil {
-		t.Error("a file with a bad name was stored")
-	}
-}
-
 // TestCacheReadsFail: each read reports a database that fails.
 func TestCacheReadsFail(t *testing.T) {
 	s := cacheStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	reads := map[string]func() error{
-		"Packages":           func() error { _, err := s.Packages(ctx, "npm"); return err },
+		"Packages":           func() error { _, err := s.Packages(ctx, "npm", "x"); return err },
+		"MirrorPackages":     func() error { _, err := s.MirrorPackages(ctx, PackageQuery{Limit: 1}); return err },
+		"QuarantinedPage":    func() error { _, err := s.QuarantinedPage(ctx, QuarantineQuery{Limit: 1}); return err },
 		"VersionSights":      func() error { _, err := s.VersionSights(ctx, "npm", "x"); return err },
 		"PackageHashRecords": func() error { _, err := s.PackageHashRecords(ctx, "npm", "x"); return err },
 		"FileStates":         func() error { _, err := s.FileStates(ctx, "m", []string{sumA}); return err },
 		"Blobs":              func() error { _, err := s.Blobs(ctx, BlobQuery{Limit: 1}); return err },
 		"BlobOf":             func() error { _, err := s.BlobOf(ctx, sumA); return err },
-		"BlobUses":           func() error { _, err := s.BlobUses(ctx, sumA); return err },
+		"BlobUses":           func() error { _, err := s.BlobUses(ctx, BlobUseQuery{SHA256: sumA, Limit: 1}); return err },
 		"CacheUses":          func() error { _, _, _, err := s.CacheUses(ctx); return err },
 		"mirrorUses":         func() error { _, err := s.mirrorUses(ctx); return err },
 		"QuarantinedFiles":   func() error { _, err := s.QuarantinedFiles(ctx); return err },
 		"quarantineMirrors": func() error {
-			return s.quarantineMirrors(ctx, []Quarantined{{QuarantineFile: QuarantineFile{SHA256: sumA}}})
+			return quarantineMirrors(ctx, s.db, []Quarantined{{QuarantineFile: QuarantineFile{SHA256: sumA}}})
 		},
 		"MalwareReleases": func() error { _, err := s.MalwareReleases(ctx, ""); return err },
 		"MalwareRelease":  func() error { _, err := s.MalwareRelease(ctx, 1); return err },
@@ -327,7 +336,7 @@ var releasedAt = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 func sampleRelease(version string) MalwareRelease {
 	return MalwareRelease{Mirror: "npm-main", Type: "npm", Package: "evil", Version: version, Owner: "security",
 		Reason: "false positive", Expires: releasedAt.Add(24 * time.Hour), ReleasedBy: "user:1",
-		ReleasedAt: releasedAt}
+		ReleasedAt: releasedAt, Reports: []string{"MAL-1", "MAL-2"}}
 }
 
 // checkRemoved checks that the release id is gone and cannot be removed again.
@@ -362,11 +371,11 @@ func TestMalwareReleases(t *testing.T) {
 	if err != nil || s.EntryChanges() != before+2 {
 		t.Fatalf("add: %v, count %d", err, s.EntryChanges())
 	}
-	if got, err := s.MalwareRelease(ctx, first.ID); err != nil || got != first {
+	if got, err := s.MalwareRelease(ctx, first.ID); err != nil || !reflect.DeepEqual(got, first) {
 		t.Errorf("MalwareRelease = %+v, %v; want %+v", got, err, first)
 	}
 	err = write(s, func(ctx context.Context, a *Agreed) error {
-		if got, err := a.MalwareRelease(ctx, second.ID); err != nil || got != second {
+		if got, err := a.MalwareRelease(ctx, second.ID); err != nil || !reflect.DeepEqual(got, second) {
 			t.Errorf("in a transaction: %+v, %v", got, err)
 		}
 		if list, err := a.MalwareReleases(ctx, "npm-main"); err != nil || len(list) != 2 {
@@ -396,6 +405,10 @@ func TestMalwareReleaseRefusals(t *testing.T) {
 		"year 10000":   func(r *MalwareRelease) { r.Expires = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC) },
 		"made in 0":    func(r *MalwareRelease) { r.ReleasedAt = time.Time{}.Add(-time.Hour) },
 		"prefix":       func(r *MalwareRelease) { r.Package = "evil*" },
+		"no reports":   func(r *MalwareRelease) { r.Reports = nil },
+		"101 reports":  func(r *MalwareRelease) { r.Reports = make([]string, MaxReleaseReports+1) },
+		"empty id":     func(r *MalwareRelease) { r.Reports = []string{""} },
+		"long id":      func(r *MalwareRelease) { r.Reports = []string{strings.Repeat("M", 65)} },
 	}
 	for name, change := range cases {
 		r := sampleRelease("1.0.0")
@@ -440,5 +453,32 @@ func TestPutBlob(t *testing.T) {
 		if err == nil {
 			t.Errorf("%s: stored", name)
 		}
+	}
+}
+
+// TestQuarantinedFileInATransaction: a change reads the file it removes in its own transaction, with the same
+// answer as a read outside it.
+func TestQuarantinedFileInATransaction(t *testing.T) {
+	s := quarantineStore(t)
+	ctx := context.Background()
+	want, err := s.QuarantinedFile(ctx, sumA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = write(s, func(ctx context.Context, a *Agreed) error {
+		got, err := a.QuarantinedFile(ctx, sumA)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("in a transaction: %+v, %v; want %+v", got, err, want)
+		}
+		if err := a.RemoveQuarantined(ctx, sumA); err != nil {
+			return err
+		}
+		if _, err := a.QuarantinedFile(ctx, sumA); !errors.Is(err, ErrNotFound) {
+			t.Errorf("after the removal in the transaction: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

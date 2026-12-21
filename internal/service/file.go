@@ -6,6 +6,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 
 	"github.com/tobias-nawa/mirror/internal/archive"
@@ -74,7 +75,7 @@ func (r *request) serveFile(ctx context.Context, vf *versionFacts, ff *fileFacts
 		if ans, ok := r.quarantined(err, ff.record, d); !ok {
 			return ans
 		}
-		if !r.refetch(err, d.subject) {
+		if !r.refetch(ctx, err, d.subject) {
 			return refuse(r.req, codeBlobDamaged, msgBlobDamaged)
 		}
 	}
@@ -155,10 +156,11 @@ func recordDigest(rec store.HashRecord) blob.Digest {
 }
 
 // refetch reports whether a blob that failed to open is fetched again: a missing one, and a damaged one, which the
-// blob store moved to quarantine (docs/concepts/09-storage-and-cache.md, "On a mismatch").
+// blob store moved to quarantine and which is recorded there with the cause blob-damaged
+// (docs/concepts/09-storage-and-cache.md, "On a mismatch").
 //
 // TODO(#30): record the blob as absent in the database. TODO(#109): the alert blob-damaged.
-func (r *request) refetch(err error, s subject) bool {
+func (r *request) refetch(ctx context.Context, err error, s subject) bool {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		r.c.logger.Warn("a stored file is missing; mirror fetches it again", "mirror", r.m.name,
@@ -167,6 +169,11 @@ func (r *request) refetch(err error, s subject) bool {
 	case errors.Is(err, blob.ErrMismatch):
 		r.c.logger.Warn("alert: a stored file is damaged; mirror fetches it again", "alert", codeBlobDamaged,
 			"mirror", r.m.name, "package", logText(s.pkg), "version", logText(s.version), "error", logErr(err))
+		var me *blob.MismatchError
+		if errors.As(err, &me) {
+			_ = r.c.RecordScrubFinding(ctx, blob.Finding{Area: me.Area, Digest: me.Want, Found: me.Found,
+				Quarantined: me.Quarantined})
+		}
 		return true
 	}
 	r.c.logger.Error("a stored file cannot be opened", "mirror", r.m.name, "error", logErr(err))
@@ -211,4 +218,24 @@ func (r *request) failed(ctx context.Context, s subject, f *failure) ecosystem.A
 	d := policy.Decision{Action: policy.ActionBlock, Code: policy.Code(f.code), Check: 4,
 		Alert: f.code == codeHashMismatch}
 	return r.blocked(ctx, s, d, f.notes...)
+}
+
+// RecordScrubFinding records a blob that the blob store moved to quarantine because its bytes no longer match its
+// name, found by a read or by the scrub, so that listQuarantinedFiles shows it with the cause blob-damaged, the
+// expected sha256, and the sha256 of the bytes found. Any other finding records nothing. A failed record is logged
+// with a fixed text and returned: the scrub stops its pass on it. It is the Visit of blob.ScrubOptions for the part
+// that the database holds.
+//
+// TODO(#248): run the scrub as a background job per cache.scrub_interval and cache.scrub_rate, with this as its Visit.
+func (c *Core) RecordScrubFinding(ctx context.Context, f blob.Finding) error {
+	if !f.Quarantined || f.Area != blob.AreaBlobs || f.Found.IsZero() {
+		return nil
+	}
+	err := c.st.PutQuarantineFile(ctx, store.QuarantineFile{SHA256: f.Found.String(), Cause: store.CauseBlobDamaged,
+		Expected: f.Digest.String(), MovedAt: c.now().UTC()})
+	if err != nil {
+		c.logger.Error("a damaged file in quarantine cannot be recorded", "cause", "database write")
+		return fmt.Errorf("record a damaged blob: %w", err)
+	}
+	return nil
 }

@@ -5,6 +5,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"net/http"
 	"os"
@@ -324,6 +326,16 @@ func TestDamagedBlobFetchedAgain(t *testing.T) {
 	if body != "abc" {
 		t.Errorf("body = %q, want the verified bytes", body)
 	}
+	// The damaged bytes are in quarantine, recorded with the cause and both hashes, so the admin API lists them.
+	q, err := e.st.QuarantinedFile(context.Background(), digestOf("xyz"))
+	if err != nil || q.Cause != store.CauseBlobDamaged || q.Expected != digestOf("abc") {
+		t.Errorf("the record of the damaged file: %+v, %v", q.QuarantineFile, err)
+	}
+}
+
+func digestOf(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
 
 // TestGoFirstDownload checks decision 0042: a Go module in a private namespace has no stated hash, and its first

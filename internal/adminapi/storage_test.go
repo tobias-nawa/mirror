@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/service/admin"
 )
@@ -24,6 +25,8 @@ type stFake struct {
 	release admin.ReleaseView
 	req     admin.ReleaseRequest
 	stream  func(io.Writer) error
+	// limit is the time left to the call of the last download, from its context.
+	limit time.Duration
 }
 
 func (f *fakeCore) Storage(context.Context, admin.Caller) (admin.StorageView, error) {
@@ -54,8 +57,11 @@ func (f *fakeCore) DeleteQuarantined(_ context.Context, _ admin.Caller, sum stri
 	return f.readErr
 }
 
-func (f *fakeCore) QuarantinedContent(_ context.Context, _ admin.Caller, sum string) (admin.Download, error) {
+func (f *fakeCore) QuarantinedContent(ctx context.Context, _ admin.Caller, sum string) (admin.Download, error) {
 	f.st.args = append(f.st.args, sum)
+	if d, ok := ctx.Deadline(); ok {
+		f.st.limit = time.Until(d)
+	}
 	return admin.Download{Name: sum, Size: 5, Write: f.st.stream}, f.readErr
 }
 
@@ -116,18 +122,26 @@ func TestStorageRoutes(t *testing.T) {
 	}
 }
 
-// TestQuarantineContentIsADownload: the bytes leave as an attachment named by the sha256, with nosniff, so that no
-// browser shows or runs them.
+// TestQuarantineContentIsADownload: the bytes leave as an attachment named by the sha256, with nosniff and in a
+// sandbox, so that no browser shows or runs them.
 func TestQuarantineContentIsADownload(t *testing.T) {
 	f := &fakeCore{st: stFake{stream: func(w io.Writer) error { _, err := io.WriteString(w, "bytes"); return err }}}
 	h := Handler(Routes(f, Options{}), nil)
 	sum := strings.Repeat("b", 64)
 	w := serve(h, "GET", "/api/v1/quarantine/"+sum+"/content")
-	hd := w.Header()
-	if w.Code != 200 || w.Body.String() != "bytes" || hd.Get("Content-Type") != "application/octet-stream" ||
-		hd.Get("Content-Disposition") != "attachment; filename="+sum || hd.Get("Content-Length") != "5" ||
-		hd.Get("X-Content-Type-Options") != "nosniff" {
-		t.Errorf("%d %v %s", w.Code, hd, w.Body)
+	if w.Code != 200 || w.Body.String() != "bytes" {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	for name, want := range map[string]string{"Content-Type": "application/octet-stream",
+		"Content-Disposition": "attachment; filename=" + sum, "Content-Length": "5",
+		"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"} {
+		if got := w.Header().Get(name); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+	// A download can take as long as an export, not only the time limit of a call.
+	if f.st.limit <= admin.CallTimeout || f.st.limit > admin.ExportTimeout {
+		t.Errorf("the time limit of a download: %v", f.st.limit)
 	}
 	w = serve(h, "GET", "/api/v1/audit/export?since=2026-01-01T00:00:00Z")
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/jsonl" ||

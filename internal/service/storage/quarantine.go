@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"strconv"
 	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
@@ -36,9 +37,6 @@ type QuarantinedView struct {
 	// Present is node state (x-mirror-node-state), so the ETag leaves it out.
 	Present bool   `json:"present"`
 	ETag    string `json:"etag,omitempty"`
-
-	// movedAt is what a list sorts by.
-	movedAt int64
 }
 
 // etagOf is the strong entity tag of v: the first 32 hex digits of the sha256 of its JSON without etag and present
@@ -57,7 +55,7 @@ func etagOf(v QuarantinedView) string {
 func view(q store.Quarantined, present bool) QuarantinedView {
 	v := QuarantinedView{SHA256: q.SHA256, Cause: q.Cause, ExpectedSHA256: q.Expected, Type: q.Mark.Type,
 		Package: q.Mark.Package, Version: q.Mark.Version, Report: q.Mark.Report, Mirrors: q.Mirrors,
-		MirrorsTruncated: q.More, MovedAt: timeText(q.MovedAt), Present: present, movedAt: q.MovedAt.UnixMicro()}
+		MirrorsTruncated: q.More, MovedAt: timeText(q.MovedAt), Present: present}
 	if q.Size >= 0 {
 		size := q.Size
 		v.Size = &size
@@ -115,31 +113,28 @@ func (o *Ops) ListQuarantined(ctx context.Context, who service.APICaller, q serv
 	if err != nil {
 		return service.Page[QuarantinedView]{}, err
 	}
-	rows, err := o.api.Store().QuarantinedFiles(ctx)
+	_, desc := service.SortOf(sort)
+	qq := store.QuarantineQuery{Mirror: mirror, Package: pkg, Cause: cause, Desc: desc, Limit: page.Limit + 1}
+	if key, id, ok := page.Position(); ok {
+		n, perr := strconv.ParseInt(key, 10, 64)
+		if perr != nil || n < 0 || !shaPattern.MatchString(id) {
+			return service.Page[QuarantinedView]{}, errCursor
+		}
+		qq.AfterKey, qq.AfterID = n, id
+	}
+	rows, err := o.api.Store().QuarantinedPage(ctx, qq)
 	if err != nil {
 		return service.Page[QuarantinedView]{}, o.api.ReadFailed("the files in quarantine", err)
 	}
-	all := make([]service.Sorted[QuarantinedView], 0, len(rows))
-	for _, r := range rows {
-		if !service.Keep(pkg, r.Mark.Package) || !service.Keep(cause, r.Cause) ||
-			mirror != "" && !containsMirror(r.Mirrors, mirror) {
-			continue
-		}
-		v := view(r, o.present(r.SHA256))
-		all = append(all, service.Sorted[QuarantinedView]{Key: service.SortKeyNumber(max(v.movedAt, 0)),
-			ID: r.SHA256, Item: v})
+	out := service.Page[QuarantinedView]{Items: make([]QuarantinedView, 0, min(len(rows), page.Limit))}
+	for _, r := range rows[:min(len(rows), page.Limit)] {
+		out.Items = append(out.Items, view(r, o.present(r.SHA256)))
 	}
-	_, desc := service.SortOf(sort)
-	return service.PageOf(o.api, all, desc, page)
-}
-
-func containsMirror(list []string, name string) bool {
-	for _, m := range list {
-		if m == name {
-			return true
-		}
+	if len(rows) > page.Limit {
+		last := rows[page.Limit-1]
+		out.Next = page.Cursor(service.SortKeyNumber(max(last.MovedAt.UnixMicro(), 0)), last.SHA256)
 	}
-	return false
+	return out, nil
 }
 
 // GetQuarantined returns one file in quarantine with its ETag (getQuarantinedFile).
@@ -173,9 +168,10 @@ func event(kind audit.Kind, q store.Quarantined) audit.Event {
 		Notes: []audit.Note{{Name: "sha256", Value: q.SHA256}, {Name: "cause", Value: q.Cause}}}
 }
 
-// DeleteQuarantined removes a file from quarantine (deleteQuarantinedFile): its quarantine mark and the record that
-// this node keeps it, with the audit log entry in one transaction, and then the copy of this node. The hash record
-// stays. A copy that another node keeps is removed there by its own delete.
+// DeleteQuarantined removes a file from quarantine (deleteQuarantinedFile): its quarantine mark, which every node
+// follows, and the record and the copy of this node, with the audit log entry in one transaction. The ETag is
+// compared in the transaction, with the file as it is removed. The hash record stays. Another node removes its own
+// copy when it next sees the mark gone.
 func (o *Ops) DeleteQuarantined(ctx context.Context, who service.APICaller, sum string, ifMatch []string) error {
 	if err := o.api.Require(who, scopeQuarantineWrite); err != nil {
 		return err
@@ -184,44 +180,49 @@ func (o *Ops) DeleteQuarantined(ctx context.Context, who service.APICaller, sum 
 	if err != nil {
 		return err
 	}
-	q, err := o.find(ctx, sum)
-	if err != nil {
+	if _, err := o.find(ctx, sum); err != nil {
 		return err
 	}
-	if view(q, false).ETag != tag {
-		return service.NewProblem(service.ProblemPreconditionFailed, "the file changed since it was read; read "+
-			"it again and decide again")
+	if afterRead != nil {
+		afterRead()
 	}
-	err = o.api.Change(ctx, func(tx *store.Agreed) error {
+	return o.api.Change(ctx, func(tx *store.Agreed) error {
+		q, err := tx.QuarantinedFile(ctx, sum)
+		if err != nil {
+			return o.readFailed("the file in quarantine", errNoFile, err)
+		}
+		if view(q, false).ETag != tag {
+			return service.NewProblem(service.ProblemPreconditionFailed, "the file changed since it was read; "+
+				"read it again and decide again")
+		}
 		if err := tx.RemoveQuarantined(ctx, sum); err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return errNoFile
-			}
 			return err
 		}
 		if err := o.api.AppendAudit(ctx, tx, who, event(audit.QuarantineDelete, q)); err != nil {
 			return o.api.AuditUnavailable()
 		}
-		return nil
+		return o.removeCopy(sum)
 	})
-	if err != nil {
-		return err
-	}
-	o.removeCopy(sum)
-	return nil
 }
 
-// removeCopy deletes the copy of this node after the commit. A missing copy is no fault; another failure leaves a
-// file that no row names, which a later delete of the same file or the scrub finds.
-func (o *Ops) removeCopy(sum string) {
+// afterRead runs between the first read of a delete and its transaction; tests change the file there.
+var afterRead func()
+
+// removeCopy deletes the copy of this node, as the last step of the transaction of the delete: when the copy
+// cannot be removed, the transaction is rolled back, so the file stays listed and the delete can be tried again. A
+// missing copy is no fault.
+func (o *Ops) removeCopy(sum string) error {
 	blobs := o.api.Blobs()
 	d, err := blob.ParseDigest(sum)
 	if blobs == nil || err != nil {
-		return
+		return nil
 	}
 	if err := blobs.DeleteQuarantined(d); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		o.api.Logger().Error("a deleted file in quarantine is still on the disk", "cause", "file removal")
+		o.api.Logger().Error("a file in quarantine cannot be deleted from the disk", "cause", "file removal")
+		return service.NewProblem(service.ProblemInternal, "mirror cannot delete the copy of this node now; the "+
+			"file stays in quarantine; the log of the node has the details")
 	}
+	return nil
 }
 
 // Download is the content of a file in quarantine: Name is its sha256, the file name of the answer; Write copies
@@ -246,29 +247,46 @@ func (o *Ops) QuarantinedContent(ctx context.Context, who service.APICaller, sum
 	if err != nil {
 		return Download{}, err
 	}
-	blobs := o.api.Blobs()
-	d, err := blob.ParseDigest(sum)
-	if blobs == nil || err != nil {
-		return Download{}, errNoCopy
+	leave, err := o.api.EnterDownload()
+	if err != nil {
+		return Download{}, err
 	}
-	f, err := blobs.ExportQuarantined(ctx, d)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return Download{}, errNoCopy
-	case errors.Is(err, blob.ErrMismatch):
-		return Download{}, o.internal("a file in quarantine does not match its name")
-	case err != nil:
-		return Download{}, o.internal("a file in quarantine cannot be read")
+	f, err := o.openCopy(ctx, sum)
+	if err == nil {
+		err = o.api.AppendReadAudit(ctx, who, event(audit.QuarantineDownload, q))
+		if err != nil {
+			_ = f.Close()
+		}
 	}
-	if err := o.api.AppendReadAudit(ctx, who, event(audit.QuarantineDownload, q)); err != nil {
-		_ = f.Close()
+	if err != nil {
+		leave()
 		return Download{}, err
 	}
 	return Download{Name: sum, Size: f.Size(), Write: func(w io.Writer) error {
+		defer leave()
 		defer func() { _ = f.Close() }()
 		_, err := io.Copy(w, f)
 		return err
 	}}, nil
+}
+
+// openCopy opens the copy of this node of the file sum, after the check of its content against its name.
+func (o *Ops) openCopy(ctx context.Context, sum string) (*blob.File, error) {
+	blobs := o.api.Blobs()
+	d, err := blob.ParseDigest(sum)
+	if blobs == nil || err != nil {
+		return nil, errNoCopy
+	}
+	f, err := blobs.ExportQuarantined(ctx, d)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, errNoCopy
+	case errors.Is(err, blob.ErrMismatch):
+		return nil, o.internal("a file in quarantine does not match its name")
+	case err != nil:
+		return nil, o.internal("a file in quarantine cannot be read")
+	}
+	return f, nil
 }
 
 // hashID is the id of a text in a cursor: the text can be longer than a cursor holds.

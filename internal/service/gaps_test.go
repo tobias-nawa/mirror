@@ -15,6 +15,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/policy"
@@ -31,7 +32,7 @@ func TestBlockedWithoutDecision(t *testing.T) {
 	if got := r.blockNewest(context.Background(), nil); got.Code != codePolicyUnavailable {
 		t.Errorf("no blocks: %s", got.Code)
 	}
-	if r.refetch(errors.New("permission denied"), subject{}) {
+	if r.refetch(context.Background(), errors.New("permission denied"), subject{}) {
 		t.Error("a blob that cannot be opened for another reason is fetched again")
 	}
 }
@@ -439,5 +440,40 @@ func TestSightOfAVersion(t *testing.T) {
 	}
 	if _, err := x.core.StoredDecision(ctx, "main", "demo", "demo", "9.0"); !errors.Is(err, ErrNotSeen) {
 		t.Errorf("a version the upstream never listed: %v", err)
+	}
+}
+
+// TestRecordScrubFinding: only a blob that moved to quarantine because of a mismatch gets a record; a failed record
+// is an error with a fixed log line.
+func TestRecordScrubFinding(t *testing.T) {
+	e := newEnv(t, "pypi", nil)
+	ctx := context.Background()
+	want, _ := blob.ParseDigest(strings.Repeat("a", 64))
+	found, _ := blob.ParseDigest(strings.Repeat("b", 64))
+	for _, f := range []blob.Finding{
+		{Area: blob.AreaBlobs, Digest: want, Found: want},
+		{Area: blob.AreaBlobs, Digest: want, Found: found},
+		{Area: blob.AreaQuarantine, Digest: want, Found: found, Quarantined: true},
+		{Area: blob.AreaBlobs, Digest: want, Quarantined: true},
+	} {
+		if err := e.core.RecordScrubFinding(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if list, err := e.st.QuarantinedFiles(ctx); err != nil || len(list) != 0 {
+		t.Fatalf("a finding without a move was recorded: %+v, %v", list, err)
+	}
+	moved := blob.Finding{Area: blob.AreaBlobs, Digest: want, Found: found, Quarantined: true}
+	if err := e.core.RecordScrubFinding(ctx, moved); err != nil {
+		t.Fatal(err)
+	}
+	q, err := e.st.QuarantinedFile(ctx, found.String())
+	if err != nil || q.Cause != store.CauseBlobDamaged || q.Expected != want.String() || !q.MovedAt.Equal(testNow) {
+		t.Errorf("the record: %+v, %v", q.QuarantineFile, err)
+	}
+	done, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := e.core.RecordScrubFinding(done, moved); err == nil {
+		t.Error("a failed record is no error")
 	}
 }

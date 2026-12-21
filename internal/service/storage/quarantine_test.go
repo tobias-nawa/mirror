@@ -5,8 +5,10 @@ package storage
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/service"
@@ -192,7 +194,9 @@ func TestDeleteQuarantinedWithoutBlobs(t *testing.T) {
 	if _, err := ops.QuarantinedContent(f.ctx, f.admin, evil); code(err) != service.ProblemNotFound {
 		t.Errorf("download without blobs: %v", err)
 	}
-	ops.removeCopy("x")
+	if err := ops.removeCopy("x"); err != nil {
+		t.Errorf("removeCopy without blobs: %v", err)
+	}
 }
 
 // TestDeleteQuarantinedRace: a file that another call deleted between the read and the change is not-found.
@@ -208,14 +212,82 @@ func TestDeleteQuarantinedRace(t *testing.T) {
 	}
 }
 
-// TestRemoveCopyFails: a copy that cannot be removed is logged with a fixed text.
+// TestRemoveCopyFails: a copy that cannot be removed fails the delete, which changes nothing: the file stays in
+// quarantine and in the lists, no entry is written, and the log has a fixed text.
 func TestRemoveCopyFails(t *testing.T) {
 	f, evil, _, _ := quarantineFixture(t)
+	v, err := f.ops.GetQuarantined(f.ctx, f.admin, evil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := f.lastAudit()
 	_ = f.blobs.Close()
-	f.ops.removeCopy(evil)
-	if !strings.Contains(f.logs.String(), "still on the disk") || strings.Contains(f.logs.String(), evil) {
+	if err := f.ops.DeleteQuarantined(f.ctx, f.admin, evil, []string{v.ETag}); code(err) != service.ProblemInternal {
+		t.Errorf("delete: %v", err)
+	}
+	if !strings.Contains(f.logs.String(), "cannot be deleted from the disk") || strings.Contains(f.logs.String(), evil) {
 		t.Errorf("log: %s", f.logs.String())
 	}
+	if after, err := f.ops.GetQuarantined(f.ctx, f.admin, evil); err != nil || after.ETag != v.ETag {
+		t.Errorf("the file left the lists: %+v, %v", after, err)
+	}
+	if f.lastAudit().ID != before.ID {
+		t.Error("a failed delete wrote an audit log entry")
+	}
+}
+
+// TestDeleteQuarantinedChangedMeanwhile: the ETag is compared in the transaction of the delete, so a file that
+// changed after the first read is not deleted.
+func TestDeleteQuarantinedChangedMeanwhile(t *testing.T) {
+	f, evil, _, _ := quarantineFixture(t)
+	v, err := f.ops.GetQuarantined(f.ctx, f.admin, evil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterRead = func() {
+		if err := f.st.PutBlobUse(f.ctx, "pypi-main", evil, start, time.Time{}); err != nil {
+			t.Error(err)
+		}
+	}
+	defer func() { afterRead = nil }()
+	if err := f.ops.DeleteQuarantined(f.ctx, f.admin, evil, []string{v.ETag}); code(err) !=
+		service.ProblemPreconditionFailed {
+		t.Errorf("a file that changed: %v", err)
+	}
+	if _, err := f.ops.GetQuarantined(f.ctx, f.admin, evil); err != nil {
+		t.Errorf("the changed file was deleted: %v", err)
+	}
+}
+
+// TestDownloadsPerNode: at most 2 downloads run at once on a node; another is rate-limited until one ends, and a
+// download that fails before it starts leaves its place.
+func TestDownloadsPerNode(t *testing.T) {
+	f, evil, worse, _ := quarantineFixture(t)
+	first, err := f.ops.QuarantinedContent(f.ctx, f.admin, evil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ops.QuarantinedContent(f.ctx, f.admin, worse); code(err) != service.ProblemNotFound {
+		t.Fatalf("no copy: %v", err)
+	}
+	second, err := f.ops.QuarantinedContent(f.ctx, f.admin, evil)
+	if err != nil {
+		t.Fatalf("a failed download kept its place: %v", err)
+	}
+	_, err = f.ops.QuarantinedContent(f.ctx, f.admin, evil)
+	if p := service.AsProblem(err); p.Code != service.ProblemRateLimited || p.RetryAfter <= 0 {
+		t.Errorf("a third download: %+v", p)
+	}
+	if err := first.Write(io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	third, err := f.ops.QuarantinedContent(f.ctx, f.admin, evil)
+	if err != nil {
+		t.Errorf("after a download ended: %v", err)
+	} else {
+		_ = third.Write(io.Discard)
+	}
+	_ = second.Write(io.Discard)
 }
 
 func TestQuarantinedContent(t *testing.T) {

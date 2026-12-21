@@ -247,8 +247,7 @@ func (o *Ops) ListBlobs(ctx context.Context, who service.APICaller, q service.Qu
 	if key, id, ok := page.Position(); ok {
 		n, perr := strconv.ParseInt(key, 10, 64)
 		if perr != nil || n < 0 || !shaPattern.MatchString(id) {
-			return service.Page[BlobView]{}, service.Invalid("cursor", "the cursor is not a next_cursor of "+
-				"this list; start again without a cursor")
+			return service.Page[BlobView]{}, errCursor
 		}
 		bq.AfterKey, bq.AfterID = n, id
 	}
@@ -336,23 +335,36 @@ func (o *Ops) ListBlobUses(ctx context.Context, who service.APICaller, sha256 st
 	if err != nil {
 		return service.Page[BlobUseView]{}, err
 	}
+	bq := store.BlobUseQuery{SHA256: sha256, Limit: page.Limit + 1}
+	if key, id, ok := page.Position(); ok {
+		n, perr := strconv.ParseInt(id, 10, 64)
+		if perr != nil || n < 1 || !service.MirrorNamePattern.MatchString(key) {
+			return service.Page[BlobUseView]{}, errCursor
+		}
+		bq.AfterMirror, bq.AfterID = key, n
+	}
 	st := o.api.Store()
 	if _, err := st.BlobOf(ctx, sha256); err != nil {
 		return service.Page[BlobUseView]{}, o.readFailed("the blob", errNoBlob, err)
 	}
-	uses, err := st.BlobUses(ctx, sha256)
+	uses, err := st.BlobUses(ctx, bq)
 	if err != nil {
 		return service.Page[BlobUseView]{}, o.api.ReadFailed("the uses of the blob", err)
 	}
-	all := make([]service.Sorted[BlobUseView], 0, len(uses))
-	for _, u := range uses {
-		key := strings.Join([]string{u.Mirror, u.Package, u.Version, u.File}, "\x1f")
+	out := service.Page[BlobUseView]{Items: make([]BlobUseView, 0, min(len(uses), page.Limit))}
+	for _, u := range uses[:min(len(uses), page.Limit)] {
 		v := BlobUseView{Mirror: u.Mirror, Package: u.Package, Version: u.Version, File: u.File, Pinned: u.Pinned}
 		if u.LastServed.UnixMicro() != 0 {
 			v.LastServed = timeText(u.LastServed)
 		}
-		all = append(all, service.Sorted[BlobUseView]{Key: service.SortKey(strings.ReplaceAll(key, "\x1f", "/"),
-			time.Time{}), ID: hashID(key), Item: v})
+		out.Items = append(out.Items, v)
 	}
-	return service.PageOf(o.api, all, false, page)
+	if len(uses) > page.Limit {
+		last := uses[page.Limit-1]
+		out.Next = page.Cursor(last.Mirror, strconv.FormatInt(last.ID, 10))
+	}
+	return out, nil
 }
+
+var errCursor = service.Invalid("cursor", "the cursor is not a next_cursor of this list; start again without a "+
+	"cursor")

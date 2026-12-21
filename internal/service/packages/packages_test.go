@@ -4,10 +4,12 @@
 package packages
 
 import (
+	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/service"
 )
 
@@ -39,19 +41,62 @@ func names(p service.Page[PackageView], err error) string {
 	return strings.Join(out, " ")
 }
 
-func TestListPackages(t *testing.T) {
+// used records that the mirror uses the blob whose sha256 is the byte b, 32 times.
+func (f *fixture) used(mirror string, b byte) {
+	f.t.Helper()
+	sum := strings.Repeat(hex.EncodeToString([]byte{b}), 32)
+	if err := f.st.PutBlob(f.ctx, sum, 10, start); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.st.PutBlobUse(f.ctx, mirror, sum, start, time.Time{}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// listFixture is packagesFixture with a file of axios, the files of left-pad, @corp/tool, and axios used by
+// npm-main, and npm-other, a second mirror of npm, which uses only the file of axios.
+func listFixture(t *testing.T) *fixture {
 	f := packagesFixture(t)
-	for _, c := range []struct{ query, want string }{
-		{"", "@corp/tool axios left-pad"},
-		{"sort=-name", "left-pad axios @corp/tool"},
-		{"prefix=left", "left-pad"},
-		{"sort=metadata_fetched_at", "axios @corp/tool left-pad"},
-		{"sort=-metadata_fetched_at", "left-pad @corp/tool axios"},
-		{"limit=2", "@corp/tool axios next"},
+	f.record("npm", "axios", "1.0.0", "axios-1.0.0.tgz", 0xcc)
+	for _, b := range []byte{0xaa, 0xbb, 0xcc} {
+		f.used("npm-main", b)
+	}
+	f.used("npm-other", 0xcc)
+	f.set(func(s *config.Settings) {
+		s.Mirrors = map[string]*config.Mirror{"npm-main": {Type: "npm"}, "npm-other": {Type: "npm"},
+			"pypi-main": {Type: "pypi"}}
+	})
+	return f
+}
+
+// TestListPackages: a mirror lists the packages it fetched a file of, not every package of its type that the node
+// holds a record of; the database sorts and pages the list.
+func TestListPackages(t *testing.T) {
+	f := listFixture(t)
+	for _, c := range []struct{ mirror, query, want string }{
+		{"npm-main", "", "@corp/tool axios left-pad"},
+		{"npm-main", "sort=-name", "left-pad axios @corp/tool"},
+		{"npm-main", "prefix=left", "left-pad"},
+		{"npm-main", "sort=metadata_fetched_at", "@corp/tool axios left-pad"},
+		{"npm-main", "sort=-metadata_fetched_at", "left-pad axios @corp/tool"},
+		{"npm-main", "limit=2", "@corp/tool axios next"},
+		{"npm-other", "", "axios"},
+		{"pypi-main", "", ""},
 	} {
-		got := names(f.ops.ListPackages(f.ctx, f.reader, "npm-main", f.query(c.query, PackageListParams)))
+		got := names(f.ops.ListPackages(f.ctx, f.reader, c.mirror, f.query(c.query, PackageListParams)))
 		if got != c.want {
-			t.Errorf("%q: %s, want %s", c.query, got, c.want)
+			t.Errorf("%s %q: %s, want %s", c.mirror, c.query, got, c.want)
+		}
+	}
+	for _, sort := range []string{"", "&sort=-metadata_fetched_at"} {
+		p, err := f.ops.ListPackages(f.ctx, f.reader, "npm-main", f.query("limit=2"+sort, PackageListParams))
+		if err != nil || len(p.Items) != 2 || p.Next == "" {
+			t.Fatalf("first page %q: %+v, %v", sort, p, err)
+		}
+		next := f.query("limit=2"+sort+"&cursor="+p.Next, PackageListParams)
+		if got, want := names(f.ops.ListPackages(f.ctx, f.reader, "npm-main", next)), map[string]string{
+			"": "left-pad", "&sort=-metadata_fetched_at": "@corp/tool"}[sort]; got != want {
+			t.Errorf("second page %q: %s, want %s", sort, got, want)
 		}
 	}
 	p, err := f.ops.ListPackages(f.ctx, f.reader, "npm-main", f.query("limit=2", PackageListParams))
@@ -61,13 +106,40 @@ func TestListPackages(t *testing.T) {
 	if !p.Items[0].PrivateNamespace || p.Items[1].PrivateNamespace || p.Items[0].Type != "npm" {
 		t.Errorf("first page: %+v", p.Items)
 	}
-	next := f.query("limit=2&cursor="+p.Next, PackageListParams)
-	if got := names(f.ops.ListPackages(f.ctx, f.reader, "npm-main", next)); got != "left-pad" {
-		t.Errorf("second page: %s", got)
-	}
 	other := f.query("limit=2&sort=-name&cursor="+p.Next, PackageListParams)
 	if got := names(f.ops.ListPackages(f.ctx, f.reader, "npm-main", other)); got != "invalid-request" {
 		t.Errorf("a cursor of another sort: %s", got)
+	}
+}
+
+// TestPackageCursors: a cursor whose position the list did not make is invalid-request, never internal.
+func TestPackageCursors(t *testing.T) {
+	for _, c := range []struct {
+		byFetched bool
+		key, id   string
+	}{
+		{false, "", "x"}, {false, "", "0"}, {false, "1", "2"}, {true, "x", "2"}, {true, "-1", "2"},
+	} {
+		p, err := service.ParseQuery("", "cursor")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := p.Page(10, "b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := page.Cursor(c.key, c.id)
+		q, err := service.ParseQuery("cursor="+raw, "cursor", "limit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err = q.Page(10, "b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := after(page, c.byFetched); code(err) != "invalid-request" {
+			t.Errorf("%+v: %v", c, err)
+		}
 	}
 }
 

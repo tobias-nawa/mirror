@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
@@ -150,6 +151,21 @@ const (
 	exportsPerNode  = 2
 	exportsPerToken = 1
 )
+
+// downloadsPerNode is the most downloads of files in quarantine that run at once on a node
+// (docs/concepts/08-api.md, "Limits"): each holds a file open for up to the time limit of an export.
+const downloadsPerNode = 2
+
+// EnterDownload counts one more download of a file in quarantine on the node; the caller must call leave once when
+// the download ends. A node that runs downloadsPerNode already answers rate-limited.
+func (a *API) EnterDownload() (leave func(), err error) {
+	if !a.downloads.enter("") {
+		return nil, &Problem{Code: ProblemRateLimited, RetryAfter: 60,
+			Detail: "this node sends 2 files from quarantine already; wait for one to end"}
+	}
+	var once sync.Once
+	return func() { once.Do(func() { a.downloads.leave("") }) }, nil
+}
 
 // ExportTimeout is the time limit of the call exportAuditEntries: the write timeout of internal/server
 // (docs/concepts/08-api.md, "Limits").

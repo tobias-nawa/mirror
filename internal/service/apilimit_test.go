@@ -224,3 +224,27 @@ func TestChargeAndCursor(t *testing.T) {
 		t.Errorf("Position = %q %q %v, %v", key, id, ok, err)
 	}
 }
+
+// TestEnterDownload: 2 downloads of quarantined files run at once on a node; a third is rate-limited until one
+// leaves, and leaving twice frees one place only.
+func TestEnterDownload(t *testing.T) {
+	x := newAPITest(t, true, nil)
+	first, err := x.api.EnterDownload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.api.EnterDownload(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.api.EnterDownload(); codeOf(err) != ProblemRateLimited || AsProblem(err).RetryAfter <= 0 {
+		t.Errorf("a third download: %v", err)
+	}
+	first()
+	first()
+	if _, err := x.api.EnterDownload(); err != nil {
+		t.Errorf("after one left: %v", err)
+	}
+	if _, err := x.api.EnterDownload(); codeOf(err) != ProblemRateLimited {
+		t.Errorf("a leave counted twice: %v", err)
+	}
+}

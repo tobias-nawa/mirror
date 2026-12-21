@@ -130,3 +130,51 @@ func TestServeStream(t *testing.T) {
 	})
 	t.Error("no abort")
 }
+
+// failingWriter is a client that went away: every write fails.
+type failingWriter struct{ *httptest.ResponseRecorder }
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// TestStreamEnds: a client that goes away during a streamed answer is logged at Info, a source that fails at Error,
+// and both abort the connection; Sandbox sends the header of a sandbox.
+func TestStreamEnds(t *testing.T) {
+	for name, c := range map[string]struct {
+		w     http.ResponseWriter
+		fn    func(io.Writer) error
+		level string
+	}{
+		"client gone": {failingWriter{httptest.NewRecorder()}, func(w io.Writer) error {
+			_, err := io.Copy(w, strings.NewReader("abc"))
+			return err
+		}, "level=INFO"},
+		"source fails": {httptest.NewRecorder(), func(w io.Writer) error {
+			_, _ = w.Write([]byte("a"))
+			return errors.New("disk")
+		}, "level=ERROR"},
+	} {
+		var logBuf bytes.Buffer
+		call := testCall(slog.New(slog.NewTextHandler(&logBuf, nil)))
+		func() {
+			defer func() {
+				if r := recover(); r != http.ErrAbortHandler {
+					t.Errorf("%s: %v", name, r)
+				}
+			}()
+			Serve(c.w, httptest.NewRequest("GET", "/x", nil), call, func(context.Context) (Answer, error) {
+				return Answer{Status: 200, ContentType: "application/octet-stream", Stream: c.fn}, nil
+			})
+		}()
+		if !strings.Contains(logBuf.String(), c.level) || strings.Count(logBuf.String(), "\n") != 1 {
+			t.Errorf("%s: log %s", name, logBuf.String())
+		}
+	}
+	w := httptest.NewRecorder()
+	Serve(w, httptest.NewRequest("GET", "/x", nil), testCall(nil), func(context.Context) (Answer, error) {
+		return Answer{Status: 200, ContentType: "application/octet-stream", Sandbox: true,
+			Stream: func(w io.Writer) error { _, err := w.Write([]byte("a")); return err }}, nil
+	})
+	if w.Header().Get("Content-Security-Policy") != "sandbox" {
+		t.Errorf("sandbox: %v", w.Header())
+	}
+}

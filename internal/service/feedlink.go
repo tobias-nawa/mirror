@@ -33,9 +33,10 @@ func (l feedLink) Lookup(ctx context.Context, typ, pkg, version string) (policy.
 	return feedStatus(a), nil
 }
 
-// feedStatus is the answer of the feed as check 3 reads it.
+// feedStatus is the answer of the feed as check 3 reads it, with the ids of the records that list the version, so
+// that a release counts only for the reports it answered.
 func feedStatus(a feed.Answer) policy.Feed {
-	out := policy.Feed{ReadAt: a.ReadAt}
+	out := policy.Feed{ReadAt: a.ReadAt, Reports: slices.Clone(a.Reports)}
 	switch a.Status {
 	case feed.Reported, feed.NotEvaluated:
 		out.Status = policy.FeedListed

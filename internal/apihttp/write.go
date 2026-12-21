@@ -95,6 +95,9 @@ type Answer struct {
 	Disposition string
 	// Length is the Content-Length of a streamed body when it is known; 0 sends none.
 	Length int64
+	// Sandbox sends Content-Security-Policy: sandbox with a streamed body, so that a browser that opens it anyway
+	// runs no script of it and treats it as a page of no origin (https://www.w3.org/TR/CSP3/#directive-sandbox).
+	Sandbox bool
 }
 
 // Call is one call of an operation: its id for the log, its time limit, and how an error becomes a problem.
@@ -158,6 +161,9 @@ func stream(w http.ResponseWriter, r *http.Request, c Call, res Answer) {
 		if res.Length > 0 {
 			h.Set("Content-Length", strconv.FormatInt(res.Length, 10))
 		}
+		if res.Sandbox {
+			h.Set("Content-Security-Policy", "sandbox")
+		}
 		w.WriteHeader(res.Status)
 	}}
 	err := res.Stream(lw)
@@ -165,7 +171,12 @@ func stream(w http.ResponseWriter, r *http.Request, c Call, res Answer) {
 	case err == nil && !lw.opened:
 		lw.open()
 	case err != nil && lw.opened:
-		c.Log.Error("an API answer ended before its end", "operation", c.Operation)
+		// A client that goes away is no fault of the node; a source that fails is.
+		if lw.failed || r.Context().Err() != nil {
+			c.Log.Info("the client of an API answer went away before its end", "operation", c.Operation)
+		} else {
+			c.Log.Error("an API answer ended before its end", "operation", c.Operation)
+		}
 		// net/http closes the connection without the end of the body (https://pkg.go.dev/net/http#ErrAbortHandler).
 		panic(http.ErrAbortHandler)
 	case err != nil && r.Context().Err() == nil:
@@ -177,11 +188,12 @@ func stream(w http.ResponseWriter, r *http.Request, c Call, res Answer) {
 	}
 }
 
-// lazyWriter calls open before its first write.
+// lazyWriter calls open before its first write, and notes a write that failed: the client went away.
 type lazyWriter struct {
 	w      io.Writer
 	open   func()
 	opened bool
+	failed bool
 }
 
 func (l *lazyWriter) Write(p []byte) (int, error) {
@@ -189,7 +201,11 @@ func (l *lazyWriter) Write(p []byte) (int, error) {
 		l.opened = true
 		l.open()
 	}
-	return l.w.Write(p)
+	n, err := l.w.Write(p)
+	if err != nil {
+		l.failed = true
+	}
+	return n, err
 }
 
 // TimeText writes t in RFC 3339 in UTC with Z, or "" for the zero time, which omitempty leaves out.

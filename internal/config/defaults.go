@@ -77,6 +77,8 @@ func Defaults() *Settings {
 			ApproveOwnRequest:   ptr(false),
 			// Decision 0071.
 			ExemptionMaxLifetime: ptr(30 * day),
+			// Decision 0077.
+			MalwareReleaseMaxLifetime: ptr(7 * day),
 		},
 		Types:   map[string]*TypeSettings{},
 		Mirrors: map[string]*Mirror{},

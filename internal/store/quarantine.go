@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -149,25 +150,86 @@ type Quarantined struct {
 // maxQuarantineMirrors is the maxItems of QuarantinedFile.mirrors in api/openapi.yaml.
 const maxQuarantineMirrors = 100
 
+// ErrTooMany means a read found more rows than it reads at once; the caller narrows the read.
+var ErrTooMany = errors.New("more rows than one read takes")
+
 // maxQuarantined bounds the files that QuarantinedFiles reads.
 var maxQuarantined = 100000
 
-const quarantinedQuery = `SELECT k.sha256, ifnull(m.type, ''), ifnull(m.package, ''), ifnull(m.version, ''),
-	ifnull(m.report, ''), ifnull(m.marked_at, 0), ifnull(f.cause, ''), ifnull(f.expected_sha256, ''),
-	ifnull(f.moved_at, 0), ifnull(b.size, -1)
+// quarantinedBase holds every file with a quarantine mark or in quarantine/ of this node, with what the lists
+// compare: blob, the blob of the bytes; moved, the time of the move or else of the mark; and cause.
+const quarantinedBase = `SELECT k.sha256 AS sha256, ifnull(m.type, '') AS mtype, ifnull(m.package, '') AS mpackage,
+	ifnull(m.version, '') AS mversion, ifnull(m.report, '') AS report, ifnull(m.marked_at, 0) AS marked,
+	ifnull(f.cause, '') AS fcause, ifnull(f.expected_sha256, '') AS expected, ifnull(f.moved_at, 0) AS fmoved,
+	ifnull(b.size, -1) AS size, coalesce(f.expected_sha256, k.sha256) AS blob,
+	ifnull(coalesce(f.moved_at, m.marked_at), 0) AS moved,
+	CASE WHEN m.type IS NOT NULL THEN 'malware' ELSE f.cause END AS cause
 	FROM (SELECT sha256 FROM quarantine_marks UNION SELECT sha256 FROM quarantine_files) k
 	LEFT JOIN quarantine_marks m ON m.sha256 = k.sha256
 	LEFT JOIN quarantine_files f ON f.sha256 = k.sha256
 	LEFT JOIN blobs b ON b.sha256 = coalesce(f.expected_sha256, k.sha256)`
 
-// QuarantinedFiles returns every file with a quarantine mark or in quarantine/ of this node, ordered by sha256.
+const quarantinedQuery = `SELECT sha256, mtype, mpackage, mversion, report, marked, fcause, expected, fmoved, size
+	FROM (` + quarantinedBase + `)`
+
+// QuarantinedFiles returns every file with a quarantine mark or in quarantine/ of this node, ordered by sha256, or
+// ErrTooMany beyond maxQuarantined. The API lists them through QuarantinedPage.
 func (s *Store) QuarantinedFiles(ctx context.Context) ([]Quarantined, error) {
-	return s.quarantined(ctx, quarantinedQuery+" ORDER BY k.sha256 LIMIT ?", maxQuarantined+1)
+	out, err := s.quarantined(ctx, quarantinedQuery+" ORDER BY sha256 LIMIT ?", maxQuarantined+1)
+	if err == nil && len(out) > maxQuarantined {
+		return nil, fmt.Errorf("read the files in quarantine: %w", ErrTooMany)
+	}
+	return out, err
 }
 
-// QuarantinedFile returns the file sum of QuarantinedFiles, or an error that wraps ErrNotFound.
+// QuarantineQuery selects a page of the files in quarantine, ordered by the time of the move, then by sha256.
+type QuarantineQuery struct {
+	// Mirror keeps the files whose blob the mirror uses, Package those with a mark of the package, and Cause those
+	// of the cause; "" keeps every file.
+	Mirror, Package, Cause string
+	Desc                   bool
+	// AfterKey and AfterID are the time in microseconds and the sha256 of the last file of the page before; AfterID
+	// "" starts at the beginning.
+	AfterKey int64
+	AfterID  string
+	Limit    int
+}
+
+// QuarantinedPage returns one page of the files in quarantine.
+func (s *Store) QuarantinedPage(ctx context.Context, q QuarantineQuery) ([]Quarantined, error) {
+	where, args := []string{"1"}, []any{}
+	for _, f := range []struct{ cond, v string }{
+		{"EXISTS (SELECT 1 FROM blob_uses u WHERE u.sha256 = blob AND u.mirror = ?)", q.Mirror},
+		{"mpackage = ?", q.Package}, {"cause = ?", q.Cause}} {
+		if f.v != "" {
+			where, args = append(where, f.cond), append(args, f.v)
+		}
+	}
+	cmp, order := ">", "ASC"
+	if q.Desc {
+		cmp, order = "<", "DESC"
+	}
+	if q.AfterID != "" {
+		where, args = append(where, "(moved, sha256) "+cmp+" (?, ?)"), append(args, q.AfterKey, q.AfterID)
+	}
+	args = append(args, q.Limit)
+	return s.quarantined(ctx, `SELECT sha256, mtype, mpackage, mversion, report, marked, fcause, expected, fmoved,
+		size FROM (`+quarantinedBase+`) WHERE `+strings.Join(where, " AND ")+
+		" ORDER BY moved "+order+", sha256 "+order+" LIMIT ?", args...)
+}
+
+// QuarantinedFile returns one file of QuarantinedFiles, or an error that wraps ErrNotFound.
 func (s *Store) QuarantinedFile(ctx context.Context, sum string) (Quarantined, error) {
-	out, err := s.quarantined(ctx, quarantinedQuery+" WHERE k.sha256 = ?", sum)
+	return quarantinedFile(ctx, s.db, sum)
+}
+
+// QuarantinedFile is Store.QuarantinedFile in the transaction of a, so that a change compares what it removes.
+func (a *Agreed) QuarantinedFile(ctx context.Context, sum string) (Quarantined, error) {
+	return quarantinedFile(ctx, a.tx, sum)
+}
+
+func quarantinedFile(ctx context.Context, q queryer, sum string) (Quarantined, error) {
+	out, err := readQuarantined(ctx, q, quarantinedQuery+" WHERE sha256 = ?", sum)
 	switch {
 	case err != nil:
 		return Quarantined{}, err
@@ -178,7 +240,11 @@ func (s *Store) QuarantinedFile(ctx context.Context, sum string) (Quarantined, e
 }
 
 func (s *Store) quarantined(ctx context.Context, query string, args ...any) ([]Quarantined, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	return readQuarantined(ctx, s.db, query, args...)
+}
+
+func readQuarantined(ctx context.Context, db queryer, query string, args ...any) ([]Quarantined, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read the files in quarantine: %w", err)
 	}
@@ -207,29 +273,41 @@ func (s *Store) quarantined(ctx context.Context, query string, args ...any) ([]Q
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read the files in quarantine: %w", err)
 	}
-	if len(out) > maxQuarantined {
-		return nil, fmt.Errorf("read the files in quarantine: %w", ErrTooMany)
-	}
-	return out, s.quarantineMirrors(ctx, out)
+	return out, quarantineMirrors(ctx, db, out)
 }
 
-// quarantineMirrors fills the mirrors of each file: those that use the blob of its bytes, by name.
-func (s *Store) quarantineMirrors(ctx context.Context, files []Quarantined) error {
-	if len(files) == 0 {
-		return nil
-	}
+// quarantineMirrors fills the mirrors of each file of files: those that use the blob of its bytes, by name. It
+// reads the uses of at most mirrorBatch blobs at once, under the limit of parameters of one statement.
+func quarantineMirrors(ctx context.Context, db queryer, files []Quarantined) error {
 	at := make(map[string][]int, len(files))
+	var blobs []any
 	for i, f := range files {
 		blob := f.SHA256
 		if f.Expected != "" {
 			blob = f.Expected
 		}
+		if _, ok := at[blob]; !ok {
+			blobs = append(blobs, blob)
+		}
 		at[blob] = append(at[blob], i)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT u.sha256, u.mirror FROM blob_uses u WHERE u.sha256 IN
-		(SELECT coalesce(f.expected_sha256, k.sha256) FROM (SELECT sha256 FROM quarantine_marks
-			UNION SELECT sha256 FROM quarantine_files) k
-			LEFT JOIN quarantine_files f ON f.sha256 = k.sha256) ORDER BY u.sha256, u.mirror`)
+	for len(blobs) > 0 {
+		n := min(len(blobs), mirrorBatch)
+		if err := addMirrors(ctx, db, files, at, blobs[:n]); err != nil {
+			return err
+		}
+		blobs = blobs[n:]
+	}
+	return nil
+}
+
+// mirrorBatch is the number of blobs whose uses one statement reads.
+var mirrorBatch = 500
+
+func addMirrors(ctx context.Context, db queryer, files []Quarantined, at map[string][]int, blobs []any) error {
+	marks := strings.Repeat(", ?", len(blobs))[2:]
+	rows, err := db.QueryContext(ctx, `SELECT u.sha256, u.mirror FROM blob_uses u WHERE u.sha256 IN (`+marks+`)
+		ORDER BY u.sha256, u.mirror`, blobs...)
 	if err != nil {
 		return fmt.Errorf("read the mirrors of the files in quarantine: %w", err)
 	}

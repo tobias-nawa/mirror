@@ -19,11 +19,13 @@ const (
 )
 
 // storageRoutes are the routes of storage and quarantine, the releases of reported versions, and the export of the
-// audit log, whose time limit is the 30 minutes of the write timeout (docs/concepts/08-api.md, "Limits").
+// audit log. The export and the download of a file in quarantine send large bodies: their time limit is the 30
+// minutes of the write timeout (docs/concepts/08-api.md, "Limits").
 func (a *api) storageRoutes() []apihttp.Route {
-	export := a.route(http.MethodGet, "/api/v1/audit/export", "exportAuditEntries", admin.ExportParams,
+	export := a.longRoute(http.MethodGet, "/api/v1/audit/export", "exportAuditEntries", admin.ExportParams,
 		a.exportAudit)
-	export.Handler = a.handlerWithin(export.Operation, export.Params, admin.ExportTimeout, a.exportAudit)
+	content := a.longRoute(http.MethodGet, quarantinePath+"/{sha256}/content", "getQuarantinedFileContent", nil,
+		a.quarantinedContent)
 	return []apihttp.Route{
 		a.route(http.MethodGet, "/api/v1/storage", "getStorage", nil, a.storage),
 		a.route(http.MethodGet, blobsPath, "listBlobs", admin.BlobParams, a.listBlobs),
@@ -31,14 +33,20 @@ func (a *api) storageRoutes() []apihttp.Route {
 		a.route(http.MethodGet, quarantinePath, "listQuarantinedFiles", admin.QuarantineParams, a.listQuarantined),
 		a.route(http.MethodGet, quarantinePath+"/{sha256}", "getQuarantinedFile", nil, a.getQuarantined),
 		a.route(http.MethodDelete, quarantinePath+"/{sha256}", "deleteQuarantinedFile", nil, a.deleteQuarantined),
-		a.route(http.MethodGet, quarantinePath+"/{sha256}/content", "getQuarantinedFileContent", nil,
-			a.quarantinedContent),
+		content,
 		a.route(http.MethodGet, releasesPath, "listMalwareReleases", admin.ReleaseParams, a.listReleases),
 		a.route(http.MethodPost, releasesPath, "createMalwareRelease", nil, a.createRelease),
 		a.route(http.MethodGet, releasesPath+"/{id}", "getMalwareRelease", nil, a.getRelease),
 		a.route(http.MethodDelete, releasesPath+"/{id}", "deleteMalwareRelease", nil, a.deleteRelease),
 		export,
 	}
+}
+
+// longRoute is route with the time limit of an export in place of the time limit of a call.
+func (a *api) longRoute(method, pattern, op string, params []string, fn operation) apihttp.Route {
+	r := a.route(method, pattern, op, params, fn)
+	r.Handler = a.handlerWithin(op, params, admin.ExportTimeout, fn)
+	return r
 }
 
 // pageDTO is a page of a list whose items the core holds in the form of the schema.
@@ -104,14 +112,15 @@ func noContent(err error) (apihttp.Answer, error) {
 }
 
 // quarantinedContent sends a file in quarantine as it is, as a download named by its sha256: no name from the
-// upstream reaches a header, and the client never shows the bytes inline (docs/concepts/08-api.md, "Format").
+// upstream reaches a header, the client never shows the bytes inline, and a browser that opens them anyway runs them
+// in a sandbox (docs/concepts/08-api.md, "Format").
 func (a *api) quarantinedContent(ctx context.Context, c call) (apihttp.Answer, error) {
 	d, err := a.core.QuarantinedContent(ctx, c.who, c.r.PathValue("sha256"))
 	if err != nil {
 		return apihttp.Answer{}, err
 	}
 	return apihttp.Answer{Status: http.StatusOK, ContentType: "application/octet-stream", Stream: d.Write,
-		Length: d.Size, Disposition: "attachment; filename=" + d.Name}, nil
+		Length: d.Size, Disposition: "attachment; filename=" + d.Name, Sandbox: true}, nil
 }
 
 func (a *api) listReleases(ctx context.Context, c call) (apihttp.Answer, error) {

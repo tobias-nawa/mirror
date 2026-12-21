@@ -70,6 +70,9 @@ func TestFeedLink(t *testing.T) {
 			t.Errorf("Lookup(%s %s %s) = %+v, %v; want status %d", c.typ, c.pkg, c.version, got, err, c.want)
 		}
 	}
+	if got, _ := link.Lookup(ctx, "npm", "demo", "1.0.0"); !slices.Equal(got.Reports, []string{"MAL-1"}) {
+		t.Errorf("the reports of a listed version: %v", got.Reports)
+	}
 	if _, err := link.Lookup(ctx, "npm", "bad", "1.0.0"); err == nil {
 		t.Error("Lookup of a broken entry gave no error")
 	}

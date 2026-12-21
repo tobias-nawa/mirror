@@ -7,7 +7,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -17,13 +16,6 @@ import (
 // The reads of the admin API and the user API on what a node stored: the packages and versions it holds a record of,
 // and the blobs, their uses, and their sizes (docs/concepts/09-storage-and-cache.md). They write nothing.
 
-// ErrTooMany means a read found more rows than it reads at once; the caller narrows the read.
-var ErrTooMany = errors.New("more rows than one read takes")
-
-// maxPackages bounds the packages of one package type that Packages reads: a list beyond it fails instead of
-// showing a part as the whole.
-var maxPackages = 1_000_000
-
 // StoredPackage is a package that the node holds a record of: a publish time, a hash record, or a sight of one of its
 // versions. Name is the name as the store holds it; LastSeen is the latest time such a record was first written.
 type StoredPackage struct {
@@ -31,43 +23,101 @@ type StoredPackage struct {
 	LastSeen time.Time
 }
 
-// Packages returns every package of the package type typ that the node holds a record of, ordered by name; with
-// names, only those of them.
+// Packages returns those of names, packages of the package type typ, that the node holds a record of, ordered by
+// name. Without names it returns none: a list of every package goes through MirrorPackages, which the database pages.
 func (s *Store) Packages(ctx context.Context, typ string, names ...string) ([]StoredPackage, error) {
-	only, args := "", []any{typ, maxPackages + 1}
-	if len(names) > 0 {
-		// Numbered parameters, so each part of the union reads the same names.
-		marks := make([]string, len(names))
-		for i, n := range names {
-			marks[i] = "?" + strconv.Itoa(i+3)
-			args = append(args, n)
-		}
-		only = " AND package IN (" + strings.Join(marks, ", ") + ")"
+	if len(names) == 0 {
+		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT package, max(first_seen_at) FROM (
+	// Numbered parameters, so each part of the union reads the same names.
+	marks, args := make([]string, len(names)), []any{typ}
+	for i, n := range names {
+		marks[i] = "?" + strconv.Itoa(i+2)
+		args = append(args, n)
+	}
+	only := " AND package IN (" + strings.Join(marks, ", ") + ")"
+	rows, err := s.db.QueryContext(ctx, `SELECT package, max(first_seen_at), 0 FROM (
 		SELECT package, first_seen_at FROM publish_times WHERE type = ?1`+only+`
 		UNION ALL SELECT package, first_seen_at FROM hash_records WHERE type = ?1`+only+`
 		UNION ALL SELECT package, first_seen_at FROM version_sights WHERE type = ?1`+only+`)
-		GROUP BY package ORDER BY package LIMIT ?2`, args...)
+		GROUP BY package ORDER BY package`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read the packages of %s: %w", typ, err)
 	}
+	found, err := scanPackages(rows)
+	out := make([]StoredPackage, len(found))
+	for i, p := range found {
+		out[i] = p.StoredPackage
+	}
+	return out, err
+}
+
+// MirrorPackage is a package that a mirror fetched a file of, with ID, the rowid of one of its hash records, which
+// names its place in the list of MirrorPackages.
+type MirrorPackage struct {
+	StoredPackage
+	ID int64
+}
+
+// PackageQuery selects a page of the packages of one mirror.
+type PackageQuery struct {
+	// Mirror and Type name the mirror and its package type; Prefix keeps the names that start with it, byte by byte.
+	Mirror, Type, Prefix string
+	// ByFetched sorts by LastSeen, otherwise by name; Desc sorts descending. Ties go by name.
+	ByFetched, Desc bool
+	// AfterID is the ID of the last package of the page before, and AfterKey its LastSeen in microseconds when the
+	// list sorts by it; AfterID 0 starts at the beginning.
+	AfterKey, AfterID int64
+	Limit             int
+}
+
+// MirrorPackages returns one page of the packages that the mirror fetched a file of: those with a hash record whose
+// blob the mirror uses. Hash records, publish times, and sights belong to the package type and not to one mirror,
+// so they alone do not tell which mirror fetched a package.
+func (s *Store) MirrorPackages(ctx context.Context, q PackageQuery) ([]MirrorPackage, error) {
+	key, cmp, order := "name", ">", "ASC"
+	if q.ByFetched {
+		key = "seen"
+	}
+	if q.Desc {
+		cmp, order = "<", "DESC"
+	}
+	page := ""
+	if q.AfterID != 0 {
+		page = " WHERE (" + key + ", name) " + cmp + " (?5, (SELECT package FROM hash_records WHERE rowid = ?4))"
+		if !q.ByFetched {
+			page = " WHERE name " + cmp + " (SELECT package FROM hash_records WHERE rowid = ?4)"
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT name, seen, rid FROM (SELECT g.name AS name, g.rid AS rid, max(
+		ifnull((SELECT max(first_seen_at) FROM publish_times WHERE type = ?1 AND package = g.name), 0),
+		ifnull((SELECT max(first_seen_at) FROM hash_records WHERE type = ?1 AND package = g.name), 0),
+		ifnull((SELECT max(first_seen_at) FROM version_sights WHERE type = ?1 AND package = g.name), 0)) AS seen
+		FROM (SELECT h.package AS name, min(h.rowid) AS rid FROM blob_uses u
+			JOIN hash_records h ON h.sha256 = u.sha256 AND h.type = ?1
+			WHERE u.mirror = ?2 AND h.package >= ?3 AND substr(h.package, 1, length(?3)) = ?3
+			GROUP BY h.package) g)`+page+" ORDER BY "+key+" "+order+", name "+order+" LIMIT ?6",
+		q.Type, q.Mirror, q.Prefix, q.AfterID, q.AfterKey, q.Limit)
+	if err != nil {
+		return nil, fmt.Errorf("read the packages of the mirror %s: %w", q.Mirror, err)
+	}
+	return scanPackages(rows)
+}
+
+func scanPackages(rows *sql.Rows) ([]MirrorPackage, error) {
 	defer rows.Close()
-	var out []StoredPackage
+	var out []MirrorPackage
 	for rows.Next() {
-		var p StoredPackage
+		var p MirrorPackage
 		var seen int64
-		if err := rows.Scan(&p.Name, &seen); err != nil {
-			return nil, fmt.Errorf("read the packages of %s: %w", typ, err)
+		if err := rows.Scan(&p.Name, &seen, &p.ID); err != nil {
+			return nil, fmt.Errorf("read the packages: %w", err)
 		}
 		p.LastSeen = fromMicros(seen)
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read the packages of %s: %w", typ, err)
-	}
-	if len(out) > maxPackages {
-		return nil, fmt.Errorf("read the packages of %s: %w", typ, ErrTooMany)
+		return nil, fmt.Errorf("read the packages: %w", err)
 	}
 	return out, nil
 }
@@ -296,37 +346,47 @@ type BlobUse struct {
 	Mirror, Package, Version, File string
 	LastServed                     time.Time
 	Pinned                         bool
+	ID                             int64
 }
 
-// maxBlobUses bounds the uses BlobUses reads: a blob is used by the mirrors of a node, each for a few files.
-var maxBlobUses = 100000
+// BlobUseQuery selects a page of the uses of the blob SHA256, ordered by mirror, package, version, and file.
+type BlobUseQuery struct {
+	SHA256 string
+	// AfterMirror and AfterID are the mirror and the ID of the last use of the page before; AfterID 0 starts at the
+	// beginning.
+	AfterMirror string
+	AfterID     int64
+	Limit       int
+}
 
-// BlobUses returns the files of mirrors that use the blob sum, ordered by mirror, package, version, and file.
-func (s *Store) BlobUses(ctx context.Context, sum string) ([]BlobUse, error) {
+// BlobUses returns one page of the files of mirrors that use a blob. ID of a use is the rowid of its hash record.
+func (s *Store) BlobUses(ctx context.Context, q BlobUseQuery) ([]BlobUse, error) {
+	page := ""
+	if q.AfterID != 0 {
+		page = ` AND (u.mirror, h.package, h.version, h.file, h.type) >
+			(SELECT ?2, package, version, file, type FROM hash_records WHERE rowid = ?3)`
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT u.mirror, h.package, h.version, h.file, u.last_served_at,
 		EXISTS (SELECT 1 FROM pins p WHERE p.mirror = u.mirror AND p.package = h.package
-			AND (p.version IS NULL OR p.version = h.version))
-		`+blobUseFiles+` WHERE u.sha256 = ? ORDER BY u.mirror, h.package, h.version, h.file LIMIT ?`,
-		sum, maxBlobUses+1)
+			AND (p.version IS NULL OR p.version = h.version)), h.rowid
+		`+blobUseFiles+` WHERE u.sha256 = ?1`+page+` ORDER BY u.mirror, h.package, h.version, h.file, h.type
+		LIMIT ?4`, q.SHA256, q.AfterMirror, q.AfterID, q.Limit)
 	if err != nil {
-		return nil, fmt.Errorf("read the uses of the blob %s: %w", sum, err)
+		return nil, fmt.Errorf("read the uses of the blob %s: %w", q.SHA256, err)
 	}
 	defer rows.Close()
 	var out []BlobUse
 	for rows.Next() {
 		var u BlobUse
 		var served int64
-		if err := rows.Scan(&u.Mirror, &u.Package, &u.Version, &u.File, &served, &u.Pinned); err != nil {
-			return nil, fmt.Errorf("read the uses of the blob %s: %w", sum, err)
+		if err := rows.Scan(&u.Mirror, &u.Package, &u.Version, &u.File, &served, &u.Pinned, &u.ID); err != nil {
+			return nil, fmt.Errorf("read the uses of the blob %s: %w", q.SHA256, err)
 		}
 		u.LastServed = fromMicros(served)
 		out = append(out, u)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read the uses of the blob %s: %w", sum, err)
-	}
-	if len(out) > maxBlobUses {
-		return nil, fmt.Errorf("read the uses of the blob %s: %w", sum, ErrTooMany)
+		return nil, fmt.Errorf("read the uses of the blob %s: %w", q.SHA256, err)
 	}
 	return out, nil
 }

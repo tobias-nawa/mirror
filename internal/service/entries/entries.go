@@ -227,7 +227,7 @@ func (m *Mirror) releases(ctx context.Context, src Source, now time.Time) ([]pol
 			continue
 		}
 		grants = append(grants, policy.Grant{Package: r.Package, Version: r.Version, Owner: r.Owner,
-			Reason: r.Reason, Expires: r.Expires})
+			Reason: r.Reason, Expires: r.Expires, Reports: r.Reports})
 		kept = append(kept, r)
 	}
 	return grants, kept, nil
