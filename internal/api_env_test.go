@@ -24,6 +24,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/apihttp"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/repoapi"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/service/admin"
@@ -191,6 +192,7 @@ func (s *schema) op(id string) schemaOp {
 // them.
 type apiEnv struct {
 	st       *store.Store
+	blobs    *blob.Store
 	accounts *auth.Manager
 	api      *service.API
 	userRT   []apihttp.Route
@@ -239,15 +241,20 @@ func newAPIEnv(t *testing.T, withUser bool) *apiEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bs, err := blob.Open(filepath.Join(dir, "storage"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bs.Close() })
 	api, err := service.NewAPI(service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: contractSettings(),
-		Decider: inCooldown{}, Ready: func() bool { return true }, NodeID: "node-1", Version: "1.0.0",
+		Decider: inCooldown{}, Blobs: bs, Ready: func() bool { return true }, NodeID: "node-1", Version: "1.0.0",
 		CACertificate: []byte("-----BEGIN CERTIFICATE-----\nMA==\n-----END CERTIFICATE-----\n"),
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = api.Close(context.Background()) })
-	e := &apiEnv{st: st, accounts: m, api: api}
+	e := &apiEnv{st: st, blobs: bs, accounts: m, api: api}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	e.userRT = userapi.Routes(user.New(api), userapi.Options{Port: user.UserPort, Logger: quiet})
 	e.adminRT = adminapi.Routes(admin.New(api), adminapi.Options{Logger: quiet})
@@ -325,7 +332,9 @@ func (e *apiEnv) token(t *testing.T, name string, scopes ...auth.Scope) string {
 	if e.alice != nil {
 		by = auth.PersonActor(*e.alice).From(auth.Origin{Port: auth.AdminPort,
 			Address: netip.MustParseAddr("192.0.2.1")})
-		machine = !slices.Contains(scopes, auth.ExemptionsApprove) && !slices.Contains(scopes, auth.ExemptionsRequest)
+		machine = !slices.ContainsFunc(scopes, func(s auth.Scope) bool {
+			return s == auth.ExemptionsApprove || s == auth.ExemptionsRequest || s == auth.PackagesRelease
+		})
 	}
 	tk, err := e.accounts.CreateToken(context.Background(), by, auth.TokenRequest{
 		Kind: auth.APIToken, Name: name, Machine: machine, Scopes: scopes, Port: auth.AdminPort})
@@ -391,6 +400,9 @@ func (e *apiEnv) target(t *testing.T, pattern string) string {
 	}
 	if id := e.exemptionTarget(t, pattern); id != "" {
 		return strings.Replace(pattern, "{id}", id, 1)
+	}
+	if target := e.inventoryTarget(t, pattern); target != "" {
+		return target
 	}
 	ctx := context.Background()
 	users, err := e.st.Users(ctx)

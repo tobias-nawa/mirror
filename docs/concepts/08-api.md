@@ -8,7 +8,12 @@ Built: the steps every route shares (authentication, scopes, problem details, li
 cursor, and the request body, jobs, `ETag` and `If-Match`) and the operations `getMe`, `getCaCertificate`,
 `getStatus`, `listUsers`, `getUser`, `listTokens`, `getToken`, `listAuditEntries`, `getAuditEntry`,
 `verifyAuditChain`, `getAuditVerification`, and the deny and allow entries (`listDenyEntries`, `createDenyEntry`,
-`getDenyEntry`, `deleteDenyEntry`, and the same four of the allow entries). The contract tests 1 to 7, 11, 13, and
+`getDenyEntry`, `deleteDenyEntry`, and the same four of the allow entries), the exemptions and the requests for
+them, the reads of packages and versions (`listPackages`, `getPackage`, `listVersions`, `getVersion`,
+`checkVersions`), storage and quarantine (`getStorage`, `listBlobs`, `listBlobUses`, `listQuarantinedFiles`,
+`getQuarantinedFile`, `getQuarantinedFileContent`, `deleteQuarantinedFile`), the releases of reported versions
+(`listMalwareReleases`, `getMalwareRelease`, `createMalwareRelease`, `deleteMalwareRelease`), and
+`exportAuditEntries`. The contract tests 1 to 7, 11, 13, and
 14 run against the routes that exist and list the operations of the schema that are not built yet. Every other
 operation is planned. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
 `docs/concepts/05-roles-and-auth.md`, reason codes in `docs/concepts/04-policy-model.md`, and config keys in
