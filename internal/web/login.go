@@ -5,6 +5,7 @@ package web
 
 import (
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -127,6 +128,12 @@ func (s *Site) oidcStep(step func(w http.ResponseWriter, r *http.Request) LoginR
 		res := step(w, r)
 		switch res.Code {
 		case LoginRedirect:
+			// The address comes from the discovery document of the provider: only https leaves this page.
+			if u, err := url.Parse(res.Location); err != nil || u.Scheme != "https" || u.Host == "" {
+				s.o.Logger.Error("the OIDC login cannot start: the provider gave no https address", "admin", s.o.Admin)
+				Plain(w, http.StatusInternalServerError, "mirror cannot start the OIDC login")
+				return
+			}
 			s.forward(w, r, Forward{Provider: true, Href: res.Location})
 		case LoginOK:
 			next, ok := s.o.LocalPath(res.Next)
