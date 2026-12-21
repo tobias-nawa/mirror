@@ -15,10 +15,15 @@ const (
 	CodeNotFound            = "not-found"
 	CodeSizeLimit           = "size-limit"
 	CodeUpstreamUnavailable = "upstream-unavailable"
+	CodeFormatUnsupported   = "format-unsupported"
 )
 
 // ErrNotFound is the error a Fetcher wraps when the upstream does not have the document.
 var ErrNotFound = errors.New("the upstream does not have this document")
+
+// ErrIndexFull is the error an adapter wraps when the indexes it keeps in memory reach the limit of the package type
+// (types.<type>.max_list_bytes) and a new one does not fit. The core raises an alert for it.
+var ErrIndexFull = errors.New("the package lists in memory reach their limit")
 
 // ErrHidden is the error Render returns when every version that the answer could name is hidden.
 var ErrHidden = errors.New("every version this answer could name is hidden")

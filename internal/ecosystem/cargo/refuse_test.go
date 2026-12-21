@@ -20,6 +20,7 @@ func TestRefuseStatus(t *testing.T) {
 		{"size-limit", 502},
 		{"download-mismatch", 502},
 		{"download-invalid", 502},
+		{"format-unsupported", 502},
 		{"no-quorum", 503},
 		{"policy-unavailable", 503},
 		{"feed-unavailable", 503},

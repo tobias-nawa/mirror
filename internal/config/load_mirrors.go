@@ -85,12 +85,13 @@ func (l *loader) loadTypes(root tbl) {
 		if !ok {
 			continue
 		}
-		keys := []string{"private_namespaces", "policy", "cache"}
+		keys := []string{"private_namespaces", "policy", "cache", "max_list_bytes"}
 		if name == "oci" {
 			keys = append(keys, "default_mirror")
 		}
 		tr.keys(keys...)
 		ts := l.s.Types[name]
+		l.loadMaxListed(tr, name, ts)
 		if v, ok := tr.list("private_namespaces"); ok {
 			ts.PrivateNamespaces = tr.namespaces(v)
 		}
@@ -100,6 +101,25 @@ func (l *loader) loadTypes(root tbl) {
 		l.loadPolicyTable(tr, "policy", level{kind: levelType, typ: name, above: *l.s.Policy.Cooldown}, &ts.Policy)
 		l.loadCacheTable(tr, "cache", levelType, &ts.Cache)
 	}
+}
+
+// loadMaxListed reads types.<type>.max_list_bytes, which only a type that keeps package lists in memory has.
+func (l *loader) loadMaxListed(r tbl, typ string, ts *TypeSettings) {
+	const key = "max_list_bytes"
+	if !r.t.Has(key) {
+		return
+	}
+	if !slices.Contains(listedTypes, typ) {
+		r.fail(key, "is a key of the package types %s only.", strings.Join(listedTypes, ", "))
+		return
+	}
+	var z *Size
+	r.size(key, minListBytes, &z)
+	if z != nil && *z > maxListBytes {
+		r.fail(key, "must be at most %q.", Size(maxListBytes).String())
+		return
+	}
+	ts.MaxListBytes = z
 }
 
 // namespaces checks types.<type>.private_namespaces: exact names or prefixes that end in "*", none twice.

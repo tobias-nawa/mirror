@@ -24,6 +24,7 @@ var refusalStatus = map[string]int{
 	"size-limit":           http.StatusBadGateway,
 	"download-mismatch":    http.StatusBadGateway,
 	"download-invalid":     http.StatusBadGateway,
+	"format-unsupported":   http.StatusBadGateway,
 	"no-quorum":            http.StatusServiceUnavailable,
 	"policy-unavailable":   http.StatusServiceUnavailable,
 	"feed-unavailable":     http.StatusServiceUnavailable,
@@ -86,7 +87,8 @@ func TestEveryCodeHasAStatus(t *testing.T) {
 		}
 	}
 	adapters := map[string]ecosystem.Adapter{"npm": npm.New(), "go": gomod.New(gomod.Options{}),
-		"pypi": newPyPI(t), "cargo": newCargo(t), "maven": newMaven(t), "nuget": newNuGet(t)}
+		"pypi": newPyPI(t), "cargo": newCargo(t), "maven": newMaven(t), "nuget": newNuGet(t),
+		"rpm": newRPM(t)}
 	req := ecosystem.Request{Kind: ecosystem.KindFile, Package: "demo", Version: "1.0.0", Path: "demo"}
 	for name, a := range adapters {
 		for _, c := range codes {

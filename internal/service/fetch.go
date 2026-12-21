@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/archive"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/policy"
 	"github.com/tobias-nawa/mirror/internal/upstream"
@@ -40,6 +41,8 @@ const userAgent = "mirror"
 type fetcher struct {
 	base *url.URL
 	doer Doer
+	// timeout bounds the decompression of GetDecoded; zero means DefaultMetadataTimeout.
+	timeout time.Duration
 }
 
 // Get fetches source and returns the body of a 200 answer. 404 and 410 are ecosystem.ErrNotFound; every other
@@ -88,6 +91,92 @@ func (f fetcher) Head(ctx context.Context, source, accept string) (ecosystem.Hea
 		h.ContentLength = resp.ContentLength
 	}
 	return h, nil
+}
+
+// GetDecoded fetches source and returns its content decompressed by internal/archive, at most maxOutput bytes. The
+// adapters of Linux distribution formats read a compressed index through it (distro.DecodingFetcher). encoding is
+// "plain" or "gzip"; for zstd, xz, and bzip2 it returns an error with the code format-unsupported.
+func (f fetcher) GetDecoded(ctx context.Context, source, encoding string, maxOutput int64) (io.ReadCloser, error) {
+	if encoding != "plain" && encoding != "gzip" {
+		msg := "the upstream compresses this index in a format mirror does not read yet"
+		if encoding == "zstd" || encoding == "xz" || encoding == "bzip2" {
+			msg = "the upstream compresses this index with " + encoding + ", which mirror does not read yet"
+		}
+		return nil, &ecosystem.Error{Code: ecosystem.CodeFormatUnsupported, Msg: msg}
+	}
+	timeout := f.timeout
+	if timeout <= 0 {
+		timeout = DefaultMetadataTimeout
+	}
+	// The timeout is a deadline of the context of the fetch, so it also ends a read that waits on the upstream; the
+	// clock check of archive runs only between reads.
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	body, err := f.Get(ctx, source, "")
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	lim := archive.Limits{MaxEntries: 1, MaxEntrySize: maxOutput, MaxTotalSize: maxOutput,
+		// A compressed stream is shorter than its content, except for a tiny one; 1 MiB covers the overhead.
+		MaxInputSize: maxOutput + 1<<20, MaxDuration: timeout}
+	r := io.Reader(io.LimitReader(body, maxOutput+1))
+	if encoding == "gzip" {
+		if r, err = archive.NewGzipReader(ctx, body, lim); err != nil {
+			_ = body.Close()
+			cancel()
+			return nil, decodeError(err)
+		}
+	}
+	return &decoded{r: r, c: body, cancel: cancel, max: maxOutput}, nil
+}
+
+// decoded is the content of a fetched index after decompression. It counts the bytes for the plain encoding, whose
+// reader has no limit of its own, and gives every error of internal/archive a code.
+type decoded struct {
+	r      io.Reader
+	c      io.Closer
+	cancel context.CancelFunc
+	n      int64
+	max    int64
+}
+
+func (d *decoded) Read(p []byte) (int, error) {
+	n, err := d.r.Read(p)
+	d.n += int64(n)
+	if d.n > d.max {
+		return 0, &ecosystem.Error{Code: ecosystem.CodeSizeLimit,
+			Msg: fmt.Sprintf("the unpacked index is larger than %d bytes", d.max)}
+	}
+	if err != nil && err != io.EOF {
+		return n, decodeError(err)
+	}
+	return n, err
+}
+
+func (d *decoded) Close() error {
+	defer d.cancel()
+	return d.c.Close()
+}
+
+// decodeError gives an error of a decompression its code: a limit of internal/archive is size-limit, a failure of
+// the upstream keeps the code fetchError gives it, and a broken stream is upstream-unavailable. The cause stays in
+// Err for the log.
+func decodeError(err error) error {
+	var le *archive.LimitError
+	var re *archive.RuleError
+	var ee *ecosystem.Error
+	var tooLarge *upstream.TooLargeError
+	switch {
+	case errors.As(err, &le):
+		return &ecosystem.Error{Code: ecosystem.CodeSizeLimit, Msg: "the unpacked index is larger than its limit",
+			Err: err}
+	case errors.As(err, &ee), errors.As(err, &tooLarge), errors.Is(err, context.DeadlineExceeded):
+		return fetchError(err)
+	case errors.As(err, &re):
+		return &ecosystem.Error{Code: ecosystem.CodeUpstreamUnavailable, Msg: "the compressed index cannot be read",
+			Err: err}
+	}
+	return fetchError(err)
 }
 
 func (f fetcher) do(ctx context.Context, method, source, accept string) (*http.Response, error) {

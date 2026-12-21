@@ -39,7 +39,12 @@ func (r *request) file(ctx context.Context) ecosystem.Answer {
 	vf := &facts[0]
 	ff := &vf.files[idx]
 	d := decision{r.decide(vf, ff), vf.subject(ff)}
-	r.recordSight(ctx, vf.v)
+	// Only metadata that states a hash for the file shows that the upstream lists the version. Without one, the
+	// name and version may be the adapter's reading of the client's path, and a sight would let any client create
+	// rows. A Go module whose hash its first download decides is listed by an upstream the operator trusts.
+	if len(ff.f.Hashes) > 0 || r.firstDownload(vf.v.Package) {
+		r.recordSight(ctx, vf.v)
+	}
 	if d.Quarantine {
 		r.quarantine(ctx, ff.record)
 	}

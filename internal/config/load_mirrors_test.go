@@ -226,3 +226,19 @@ func TestLoadOCI(t *testing.T) {
 			`the mirror name "blobs" is a word of the OCI routes`},
 	})
 }
+
+func TestLoadMaxListed(t *testing.T) {
+	runLoadCases(t, []loadCase{
+		{"list bytes of npm", "[types.npm]\nmax_list_bytes = \"1GiB\"",
+			"types.npm.max_list_bytes is a key of the package types rpm, apt, apk, pacman only."},
+		{"list bytes too few", "[types.rpm]\nmax_list_bytes = \"15MiB\"",
+			`types.rpm.max_list_bytes must be at least "16MiB".`},
+		{"list bytes too many", "[types.rpm]\nmax_list_bytes = \"17GiB\"",
+			`types.rpm.max_list_bytes must be at most "16GiB".`},
+		{"list bytes as a number", "[types.rpm]\nmax_list_bytes = 20000", "must be a string"},
+	})
+	s := mustLoad(t, "[types.apt]\nmax_list_bytes = \"16GiB\"\n")
+	if s.MaxListBytes("apt") != 16<<30 || s.MaxListBytes("rpm") != int64(DefaultMaxListBytes) {
+		t.Errorf("apt = %d, rpm = %d", s.MaxListBytes("apt"), s.MaxListBytes("rpm"))
+	}
+}

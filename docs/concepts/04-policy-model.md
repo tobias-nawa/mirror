@@ -299,6 +299,7 @@ exemption, and no dry run changes them.
 | `size-limit` | a response or a file is larger than its size limit | `docs/concepts/09-storage-and-cache.md` |
 | `download-mismatch` | the downloaded bytes differ from the hash in the upstream metadata; the bytes are discarded | `docs/concepts/09-storage-and-cache.md` |
 | `download-invalid` | the downloaded file is not a valid archive of its package type; the bytes are discarded. Also an OCI manifest whose media type mirror does not serve | `docs/concepts/09-storage-and-cache.md` |
+| `format-unsupported` | the upstream sends an index in a format that mirror cannot read or check, such as a package list of an RPM repository compressed with zstd or xz; no package that the index would name is served | [decision 0082](../decisions/0082-rpm-repositories.md) |
 | `blob-damaged` | the bytes of a stored file no longer match its hash; the file goes to quarantine, and mirror fetches it again | `docs/concepts/09-storage-and-cache.md` |
 | `quarantined` | the decision is serve, and the stored file is in quarantine | `docs/concepts/09-storage-and-cache.md` |
 | `storage-full` | the file cannot be written because the disk is full | `docs/concepts/09-storage-and-cache.md` |

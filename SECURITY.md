@@ -88,19 +88,25 @@ This is a one-maintainer project, so these times are the commitment and nothing 
 
 ## Verifying a release
 
-There is no release yet. Each release will carry `SHA256SUMS` and its SSH signature `SHA256SUMS.sig`, made with the
-release key ([decision 0080](docs/decisions/0080-install-scripts-check-a-signed-sha256sums.md)). The install scripts
-check both before they run anything. To check by hand, put the allowed_signers line of the release key, as it is in
-`scripts/install.sh`, into a file `allowed_signers`, then run:
+There is no release yet. Each release will carry `release-manifest`, signed by a release key, with the size and
+SHA-256 of every file, and `release-timestamp`, signed every day by the timestamp key, which names the newest manifest
+([updates](docs/concepts/15-updates.md#the-release-files)). The install scripts check both before they run
+anything. To check by hand, put the two allowed_signers lines of the release keys, as they are in
+`scripts/install.sh`, into a file `allowed_signers`, and the line of the timestamp key into `allowed_timestamp`, then
+run:
 
 ```sh
-ssh-keygen -Y verify -f allowed_signers -I mirror-release -n mirror-release -s SHA256SUMS.sig < SHA256SUMS
-sha256sum --check --ignore-missing SHA256SUMS
+ssh-keygen -Y verify -f allowed_signers -I mirror-release -n mirror-release -s release-manifest.sig < release-manifest
+ssh-keygen -Y verify -f allowed_timestamp -I mirror-release-timestamp -n mirror-release-timestamp \
+  -s release-timestamp.sig < release-timestamp
+sha256sum release-manifest
 ```
 
-The signature proves that the release key signed this list, not that it is the newest release. Whoever controls a
-download of `latest` can serve an older release with its valid signature. Name the version you want
-(`--version vX.Y.Z` for the install scripts) to rule that out.
+Compare the size and SHA-256 of the binary with its `file` line in `release-manifest`. The timestamp is current when
+its `expires` lies ahead, and it names this manifest when its `sequence` and `manifest` lines match the `sequence`
+of the manifest and the output of `sha256sum`. A manifest alone proves that a release key signed it, not that it is
+the newest release: whoever controls a download of `latest` can serve an older release with its valid signature. The
+timestamp closes that gap; a named version (`--version vX.Y.Z` for the install scripts) does not need it.
 
 ## Supported versions
 
