@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
@@ -171,34 +170,5 @@ func (e *apiEnv) changeAndRemove(t *testing.T, tok, name string) {
 	if err != nil || len(rows) != 2 || rows[0].Kind != "mirror.change" || rows[1].Kind != "mirror.remove" ||
 		rows[0].Mirror != name || !strings.Contains(string(rows[0].Details), "https://b.example/") {
 		t.Fatalf("audit: %v %+v", err, rows)
-	}
-}
-
-// TestUpdateMirrorScopes: the patch of updateMirror holds no key of the policy table, so it needs mirrors.write
-// before its body is read; policy.write alone gets forbidden for every patch, and a policy member is unknown.
-func TestUpdateMirrorScopes(t *testing.T) {
-	e := newAPIEnv(t, true)
-	target := "/api/v1/mirrors/" + e.mirrorTarget(t, "/api/v1/mirrors/{mirror}/config") + "/config"
-	patch := func(token, body string) *httptest.ResponseRecorder {
-		tag := send(e.admin, http.MethodGet, target, e.readToken(t)).Header().Get("ETag")
-		return sendBody(e.admin, http.MethodPatch, target, token, body, "Content-Type", "application/merge-patch+json",
-			"If-Match", tag)
-	}
-	policy := e.token(t, "policy", auth.PolicyWrite, auth.SettingsRead)
-	for name, body := range map[string]string{
-		"upstream": `{"upstream":"https://registry.npmjs.org/a/"}`,
-		"policy":   `{"policy":{"install_scripts":"block"}}`,
-		"mixed":    `{"upstream":"https://registry.npmjs.org/b/","policy":{"install_scripts":"block"}}`,
-	} {
-		if w := patch(policy, body); w.Code != http.StatusForbidden || problemCode(w.Body.Bytes()) != "forbidden" {
-			t.Errorf("%s with policy.write: %d %s", name, w.Code, w.Body)
-		}
-	}
-	both := e.token(t, "both", auth.MirrorsWrite, auth.PolicyWrite, auth.SettingsRead)
-	if w := patch(both, `{"policy":{"install_scripts":"flag"}}`); w.Code != http.StatusBadRequest {
-		t.Errorf("a policy member: %d %s", w.Code, w.Body)
-	}
-	if w := patch(both, `{"upstream":"https://registry.npmjs.org/c/"}`); w.Code != http.StatusOK {
-		t.Errorf("an upstream with both scopes: %d %s", w.Code, w.Body)
 	}
 }

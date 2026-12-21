@@ -5,6 +5,7 @@ package settings
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,10 +18,11 @@ import (
 )
 
 // change is a checked member of a patch: its key and its value as the config file writes it, or "" to remove the
-// value from the database.
+// value from the database. For a row of a mirror of the database, text is the value as JSON, as its rows hold it.
 type change struct {
 	key  config.Key
 	text string
+	row  bool
 }
 
 var errIgnored = service.NewProblem(service.ProblemSettingsIgnored, "database.ignore_settings is true, so the "+
@@ -60,10 +62,14 @@ func (o *Ops) Update(ctx context.Context, who service.APICaller, values []string
 			return st, err
 		}
 		for _, c := range changes {
+			to := st.Settings
+			if c.row {
+				to = st.MirrorRows
+			}
 			if c.text == "" {
-				delete(st.Settings, c.key.Path)
+				delete(to, c.key.Path)
 			} else {
-				st.Settings[c.key.Path] = c.text
+				to[c.key.Path] = c.text
 			}
 		}
 		return st, nil
@@ -132,24 +138,43 @@ func (o *Ops) check(who service.APICaller, m Member) (change, error) {
 		return change{}, service.NewProblem(service.ProblemSetInFile, k.Path+" is set in the config file, and "+
 			"the file wins; change the file and reload it")
 	}
-	if k.Names[0] == "mirrors" {
-		switch m := s.Mirrors[k.Names[1]]; {
-		case m == nil:
-			return change{}, service.Invalid(ptr, "no mirror of this name is in force; add it with createMirror")
-		case m.Database:
-			// The keys of a mirror of the database are its rows; one route changes them, with its checks.
-			return change{}, service.Invalid(ptr, "this mirror was added through the API; change its keys with "+
-				"updateMirror")
-		}
+	row, err := mirrorRow(s, k, ptr)
+	if err != nil {
+		return change{}, err
 	}
 	if m.Value == nil {
-		return change{key: k}, nil
+		return change{key: k, row: row}, nil
 	}
 	text, err := config.ValueText(k.Type, m.Value)
 	if err != nil {
 		return change{}, service.Invalid(ptr, err.Error())
 	}
-	return change{key: k, text: text}, nil
+	if row {
+		// A string, a bool, or a list of strings always marshals.
+		b, _ := json.Marshal(m.Value)
+		text = string(b)
+	}
+	return change{key: k, text: text, row: row}, nil
+}
+
+// mirrorRow checks a key of one mirror: the mirror is in force, and for a mirror of the database the key is one of
+// its policy or cache table. Those keys are rows of the mirror, and row is true for them; the reload path
+// (service.Applier) checks the mirror with them as a start does. Its other keys, such as the upstream, change only through updateMirror, with its
+// checks: one path changes each key (docs/concepts/08-api.md).
+func mirrorRow(s *config.Settings, k config.Key, ptr string) (row bool, err error) {
+	if k.Names[0] != "mirrors" {
+		return false, nil
+	}
+	switch m := s.Mirrors[k.Names[1]]; {
+	case m == nil:
+		return false, service.Invalid(ptr, "no mirror of this name is in force; add it with createMirror")
+	case !m.Database:
+		return false, nil
+	case k.Table() != "policy" && k.Table() != "cache":
+		return false, service.Invalid(ptr, "this mirror was added through the API; change its keys outside "+
+			"its policy and cache tables with updateMirror")
+	}
+	return true, nil
 }
 
 // refusedKey refuses a key that updateSettings cannot change: a start setting, a list merged by entry, a path, a
@@ -302,7 +327,7 @@ func (o *Ops) store(ctx context.Context, tx *store.Agreed, who service.APICaller
 	string, error) {
 	if c.text != "" {
 		return "", tx.SetSetting(ctx, store.Setting{Key: c.key.Path, Value: c.text, Reason: reason,
-			ChangedBy: audit.Token(who.TokenID()).String(), ChangedAt: o.api.Now(), MirrorType: typ})
+			ChangedBy: who.AuditActor().String(), ChangedAt: o.api.Now(), MirrorType: typ})
 	}
 	rows, err := tx.Settings(ctx)
 	if err != nil {

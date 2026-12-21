@@ -67,6 +67,7 @@ func newDetail() *detailFixture {
 			f.removed, f.ifMatch = append(f.removed, name), ifMatch
 			return f.err
 		},
+		settings: func() (admin.SettingsView, error) { return admin.SettingsView{ETag: `"s1"`}, nil },
 	}
 	return f
 }
@@ -141,6 +142,12 @@ func TestMirrorDetailConfigUnread(t *testing.T) {
 		"cannot read")
 	expect(t, "the form cannot be read", do(h, http.MethodGet, "/mirrors/npm-main/policy", nil),
 		http.StatusForbidden)
+	f = newDetail()
+	f.ops.mirrors.settings = func() (admin.SettingsView, error) {
+		return admin.SettingsView{}, admin.NewProblem(admin.ProblemForbidden, "settings.read")
+	}
+	expect(t, "the settings cannot be read", do(f.handler(t, "admin"), http.MethodGet, "/mirrors/npm-main/policy",
+		nil), http.StatusForbidden, "cannot read")
 }
 
 func TestMirrorPolicyForm(t *testing.T) {
@@ -151,7 +158,7 @@ func TestMirrorPolicyForm(t *testing.T) {
 		Level: "mirror"}
 	h := f.handler(t, "admin")
 	expect(t, "the form", do(h, http.MethodGet, "/mirrors/npm-main/policy", nil), http.StatusOK,
-		`name="etag" value="&#34;c1&#34;"`, `name="cooldown" value="12"`, `value="h" selected`,
+		`name="etag" value="&#34;s1&#34;"`, `name="cooldown" value="12"`, `value="h" selected`,
 		`value="until" checked`, `value="2026-12-31 00:00"`, `value="flag" selected`, ">npm-main<")
 	f.config.Policy["dry_run_until"] = admin.MirrorSetting{Value: "never", Source: "database", Level: "mirror"}
 	expect(t, "a dry run without an end", do(h, http.MethodGet, "/mirrors/npm-main/policy", nil), http.StatusOK,
@@ -226,8 +233,8 @@ func TestMirrorPolicyBackToDefault(t *testing.T) {
 	h := f.handler(t, "admin")
 	expect(t, "back to the levels above", do(h, http.MethodPost, "/mirrors/npm-main/policy",
 		withETag(url.Values{"cooldown": {""}, "dry_run": {"off"}, "install_scripts": {"flag"}})), http.StatusSeeOther)
-	want := []string{"policy.cooldown", "policy.dry_run_until", "policy.dry_run_until_reason",
-		"policy.dry_run_until_owner"}
+	want := []string{"policy.cooldown", "policy.dry_run_until", "policy.dry_run_until_owner",
+		"policy.dry_run_until_reason"}
 	if len(f.patches) != 1 || !slices.Equal(f.patches[0].Null, want) ||
 		!sameKeys(f.patches[0].Set, map[string]any{"policy.dry_run": false}) {
 		t.Errorf("the patch: %+v", f.patches)
@@ -236,8 +243,8 @@ func TestMirrorPolicyBackToDefault(t *testing.T) {
 	expect(t, "from never to a time", do(h, http.MethodPost, "/mirrors/npm-main/policy",
 		withETag(url.Values{"cooldown": {"1"}, "unit": {"d"}, "dry_run": {"until"}, "until": {"2027-01-31 00:00"},
 			"install_scripts": {"flag"}})), http.StatusSeeOther)
-	if len(f.patches) != 1 || !slices.Equal(f.patches[0].Null, []string{"policy.dry_run_until_reason",
-		"policy.dry_run_until_owner"}) || !sameKeys(f.patches[0].Set,
+	if len(f.patches) != 1 || !slices.Equal(f.patches[0].Null, []string{"policy.dry_run_until_owner",
+		"policy.dry_run_until_reason"}) || !sameKeys(f.patches[0].Set,
 		map[string]any{"policy.dry_run_until": "2027-01-31T00:00:00Z"}) {
 		t.Errorf("the patch: %+v", f.patches)
 	}
@@ -265,7 +272,7 @@ func TestMirrorPolicyRefused(t *testing.T) {
 	f.err = admin.NewProblem(admin.ProblemPreconditionFailed, "the mirror <changed>")
 	expect(t, "a stale ETag", do(h, http.MethodPost, "/mirrors/npm-main/policy", withETag(change)),
 		http.StatusPreconditionFailed, "not changed: <bdi>the mirror &lt;changed&gt;</bdi>", `value="1"`)
-	f.err = admin.NewProblem(admin.ProblemForbidden, "mirrors.write")
+	f.err = admin.NewProblem(admin.ProblemForbidden, "policy.write")
 	expect(t, "a security admin", do(f.handler(t, "security-admin"), http.MethodPost, "/mirrors/npm-main/policy",
 		withETag(change)), http.StatusForbidden, "not changed:")
 	f.err, f.acc.noCaller = nil, true

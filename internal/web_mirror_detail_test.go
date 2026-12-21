@@ -49,7 +49,7 @@ func TestWebMirrorDetail(t *testing.T) {
 	want(t, "the policy form", form, http.StatusOK, `name="cooldown"`)
 	tag := hidden(t, form.Body.String(), page+"/policy")
 	change := url.Values{"etag": {`"0000"`}, "cooldown": {"5"}, "unit": {"d"}, "dry_run": {"off"},
-		"install_scripts": {"flag"}}
+		"install_scripts": {"flag"}, "reason": {"a longer cooldown than the default"}}
 	want(t, "a stale ETag", post(e.admin, page+"/policy", alice, change), http.StatusPreconditionFailed,
 		"not changed:")
 	change.Set("etag", tag)

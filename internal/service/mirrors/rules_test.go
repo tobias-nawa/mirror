@@ -454,3 +454,36 @@ func leftNames(t *testing.T, left []Left) []string {
 	}
 	return out
 }
+
+// TestJoin: a change of the settings keeps the mirrors of the database in force with the change of their rows, and
+// refuses a change that would stop serving one of them.
+func TestJoin(t *testing.T) {
+	f := newFixture(t)
+	f.create(npm("good", nil))
+	old := f.api.Settings()
+	file, err := config.Load("mirror.toml", []byte(fileText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]string{"mirrors.good.type": `"npm"`, "mirrors.good.upstream": `"https://a.example/"`,
+		"mirrors.good.policy.cooldown": `"30d"`}
+	next, err := Join(old, file, rows)
+	if m := next.Mirrors["good"]; err != nil || m == nil || !m.Database || file.Mirrors["good"] != nil {
+		t.Fatalf("join: %v %v", next.Mirrors, err)
+	}
+	rows["mirrors.good.policy.cooldown"] = `"1d"`
+	if _, err := Join(old, file, rows); code(err) != service.ProblemInvalidRequest ||
+		!strings.Contains(err.Error(), "good") {
+		t.Errorf("a cooldown below the one of the type: %v", err)
+	}
+	// A mirror that was not in force stays out, as at a reload.
+	rows["mirrors.good.policy.cooldown"] = `"30d"`
+	rows["mirrors.other.type"] = `"npm"`
+	if next, err := Join(old, file, rows); err != nil || next.Mirrors["other"] != nil {
+		t.Errorf("a mirror not in force: %v", err)
+	}
+	file.Database.IgnoreSettings = true
+	if next, err := Join(old, file, rows); next != file || err != nil {
+		t.Errorf("ignored: %v", err)
+	}
+}

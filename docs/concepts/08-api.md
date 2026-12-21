@@ -336,10 +336,11 @@ reach it answers 503 `node-unreachable`. On a single node nothing is forwarded.
 - Settings are one object, `/api/v1/settings`, with one member per key, read with `GET` and changed with a merge
   patch. Every key needs the scope that owns its table: `policy.write` for a `policy` table at any level, `[feed]`,
   and `[update]`; `cache.write` for a `cache` table; `mirrors.write` for the keys of a mirror outside those two
-  tables, which `updateMirror` changes too. The keys of `[oidc]` and `[auth]` need `auth.write`, which no token holds,
-  so they change only in the admin web UI and the config file. Start settings of the node are read only. The answer
-  of `GET` gives every key its value, its source (`default`, `file`, or `database`), its kind (`node` or `agreed`),
-  and its class (`live`, `reload`, or `restart`, as `docs/use/config-reference.md` lists them).
+  tables, which `updateMirror` changes too, and only `updateMirror` for a mirror added through the API. The keys of
+  `[oidc]` and `[auth]` need `auth.write`, which no token holds, so they change only in the admin web UI and the
+  config file. Start settings of the node are read only. The answer of `GET` gives every key its value, its source
+  (`default`, `file`, or `database`), its kind (`node` or `agreed`), and its class (`live`, `reload`, or `restart`,
+  as `docs/use/config-reference.md` lists them).
 - The lists that are merged by entry (`docs/concepts/07-configuration.md`) are routes of their own: deny entries,
   allow entries, private namespaces, exemptions, releases of reported versions, and pins. An entry is added and
   removed, never edited, except the expiry of an exemption, which can only move earlier. An entry of the database

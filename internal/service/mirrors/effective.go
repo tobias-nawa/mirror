@@ -51,6 +51,32 @@ func Effective(ctx context.Context, st *store.Store, file *config.Settings) (Res
 	if err != nil {
 		return Result{}, fmt.Errorf("read the mirrors of the database: %w", err)
 	}
+	return effective(file, rows), nil
+}
+
+// Join adds the mirrors of the database in rows (config.Stored.MirrorRows) to loaded, the settings that a change of
+// the settings builds with config.LoadStored, so the change keeps them in force and checks a change of their
+// policy with the rules of the config file. A mirror of the database that is in force in old and does not pass the
+// checks of loaded refuses the change with its reason: the change would stop serving it.
+func Join(old, loaded *config.Settings, rows map[string]string) (*config.Settings, error) {
+	if loaded.Database.IgnoreSettings {
+		return loaded, nil
+	}
+	list := make([]store.Setting, 0, len(rows))
+	for _, key := range slices.Sorted(maps.Keys(rows)) {
+		list = append(list, store.Setting{Key: key, Value: rows[key]})
+	}
+	res := effective(loaded, list)
+	for _, l := range res.Left {
+		if m := old.Mirrors[l.Name]; m != nil && m.Database {
+			return nil, service.InvalidBody("the mirror " + l.Name + " would no longer pass the checks: " + l.Reason)
+		}
+	}
+	return res.Settings, nil
+}
+
+// effective returns file with the mirrors of the database in rows added.
+func effective(file *config.Settings, rows []store.Setting) Result {
 	out := Result{Settings: withMirrors(file)}
 	byName := groupRows(rows)
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
@@ -65,7 +91,7 @@ func Effective(ctx context.Context, st *store.Store, file *config.Settings) (Res
 		}
 		out.Settings.Mirrors[name] = m
 	}
-	return out, nil
+	return out
 }
 
 // Drop removes the rows of the mirrors names of the database, whose names the config file now defines, each with an

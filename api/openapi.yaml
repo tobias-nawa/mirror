@@ -189,7 +189,7 @@ paths:
       tags: ["admin-api"]
       x-mirror-audit-kind: "mirror.change"
       summary: "Change the keys of a mirror"
-      description: "A merge patch of the keys of mirrors.<name> outside its policy and cache tables. null removes the value from the database. A key from the config file gets set-in-file. Needs mirrors.write, checked before the body is read. The policy and cache of the mirror are changed through updateSettings; a key of the policy table needs policy.write, there and in the admin web UI, where Edit policy changes policy keys alone with policy.write and a change of both kinds needs mirrors.write and policy.write."
+      description: "A merge patch of the keys of mirrors.<name>. null removes the value from the database. A key from the config file gets set-in-file. The policy and cache of the mirror are changed through updateSettings."
       servers:
         - url: "https://localhost:4477"
       security:
@@ -1802,7 +1802,7 @@ paths:
       tags: ["admin-api"]
       x-mirror-audit-kind: "setting.change"
       summary: "Change agreed settings that the config file does not set"
-      description: "A merge patch with one member per key path; null removes the value from the database. Each key needs the scope of its table (docs/concepts/08-api.md, Changes). A key from the file gets set-in-file, a start setting start-setting, and every value settings-ignored while database.ignore_settings is true; a patch of null members only then removes rows, so a row that stops the start can go. A change that relaxes the policy, and a longer feed.max_age, needs policy.reason of the same level in the same patch, as a text that is not empty. A string or list entry that the audit log refuses gets invalid-request, and so does a patch that changes no value and removes no row: it writes no row and no entry. A key of a mirror added through the API gets invalid-request too; updateMirror changes it. Either every key changes or none."
+      description: "A merge patch with one member per key path; null removes the value from the database. Each key needs the scope of its table (docs/concepts/08-api.md, Changes). A key from the file gets set-in-file, a start setting start-setting, and every value settings-ignored while database.ignore_settings is true; a patch of null members only then removes rows, so a row that stops the start can go. A change that relaxes the policy, and a longer feed.max_age, needs policy.reason of the same level in the same patch, as a text that is not empty. A string or list entry that the audit log refuses gets invalid-request, and so does a patch that changes no value and removes no row: it writes no row and no entry. A key of a mirror added through the API outside its policy and cache tables gets invalid-request too; updateMirror changes it. Either every key changes or none."
       servers:
         - url: "https://localhost:4477"
       security:

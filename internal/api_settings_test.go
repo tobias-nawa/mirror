@@ -12,8 +12,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/service/mirrors"
 )
 
 // contractFile is the config file of the contract tests: the defaults with the mirror npm-main, and with
@@ -79,6 +81,9 @@ func (a *testApplier) Apply(ctx context.Context, stored func(context.Context) (c
 	if err != nil {
 		return err
 	}
+	if next, err = mirrors.Join(a.api.Settings(), next, st.MirrorRows); err != nil {
+		return err
+	}
 	commit, err := a.api.PrepareReload(next)
 	if err != nil {
 		return &service.Refused{Msg: err.Error()}
@@ -121,4 +126,44 @@ func TestSettingsETagIsTheHashOfTheAnswer(t *testing.T) {
 func hashOf(body string) string {
 	sum := sha256.Sum256([]byte(body))
 	return `"` + hex.EncodeToString(sum[:16]) + `"`
+}
+
+// TestPolicyOfAnAPIMirror: one path changes each key of a mirror added through the API. A security admin changes
+// its policy through updateSettings with policy.write and cannot change its upstream; an admin changes the upstream
+// through updateMirror. A change of the settings keeps the mirror in force.
+func TestPolicyOfAnAPIMirror(t *testing.T) {
+	e := newAPIEnv(t, true)
+	name := e.mirrorTarget(t, "/api/v1/mirrors/{mirror}/config")
+	config := "/api/v1/mirrors/" + name + "/config"
+	patch := func(target, token, body string) int {
+		tag := send(e.admin, http.MethodGet, target, e.readToken(t)).Header().Get("ETag")
+		w := sendBody(e.admin, http.MethodPatch, target, token, body, "Content-Type", "application/merge-patch+json",
+			"If-Match", tag)
+		return w.Code
+	}
+	security := e.token(t, "security", auth.PolicyWrite, auth.SettingsRead)
+	admin := e.token(t, "admin", auth.MirrorsWrite, auth.PolicyWrite, auth.SettingsRead)
+	for _, c := range []struct {
+		who, target, body string
+		want              int
+	}{
+		{security, "/api/v1/settings", `{"mirrors.` + name + `.policy.install_scripts":"block"}`, http.StatusOK},
+		{security, "/api/v1/settings", `{"mirrors.` + name + `.upstream":"https://registry.npmjs.org/a/"}`,
+			http.StatusForbidden},
+		{security, config, `{"upstream":"https://registry.npmjs.org/a/"}`, http.StatusForbidden},
+		{admin, "/api/v1/settings", `{"mirrors.` + name + `.upstream":"https://registry.npmjs.org/a/"}`,
+			http.StatusBadRequest},
+		{admin, config, `{"upstream":"https://registry.npmjs.org/b/"}`, http.StatusOK},
+		{admin, "/api/v1/settings", `{"mirrors.` + name + `.policy.install_scripts":"flag","mirrors.` + name +
+			`.policy.reason":"the lab builds native modules"}`, http.StatusOK},
+	} {
+		if got := patch(c.target, c.who, c.body); got != c.want {
+			t.Errorf("%s: %d, want %d", c.body, got, c.want)
+		}
+	}
+	w := send(e.admin, http.MethodGet, config, e.readToken(t))
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "registry.npmjs.org/b/") ||
+		!strings.Contains(body, `"install_scripts":{"value":"flag","source":"database","level":"mirror"}`) {
+		t.Errorf("the mirror after the changes: %d %s", w.Code, body)
+	}
 }

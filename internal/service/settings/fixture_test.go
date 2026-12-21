@@ -18,6 +18,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/service/mirrors"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -70,6 +71,9 @@ func (a *applier) Apply(ctx context.Context, stored func(context.Context) (confi
 	}
 	next, err := config.LoadStored("mirror.toml", []byte(a.file), st)
 	if err != nil {
+		return err
+	}
+	if next, err = mirrors.Join(a.api.Settings(), next, st.MirrorRows); err != nil {
 		return err
 	}
 	commit, err := a.api.PrepareReload(next)

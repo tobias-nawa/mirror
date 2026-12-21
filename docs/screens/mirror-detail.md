@@ -11,9 +11,9 @@ Built so far, at `/mirrors/<name>` on both web UIs:
   package type come first, without `Remove`.
 - `Edit policy` shows for a security admin and an admin, `Edit` and `Remove` for an admin only, each on a mirror of
   the database while `database.ignore_settings` is off. `Edit policy` sends the cooldown, the dry run, and the
-  install scripts as one change with the ETag the form read: keys of the policy table alone need `policy.write`,
-  any other key `mirrors.write` as well. A stale ETag gets `412`. `Remove` needs `mirrors.write` and asks for the
-  name again before it calls the core.
+  install scripts as one `updateSettings` change (`policy.write`) with the ETag of the settings the form read; a
+  stale ETag gets `412`, and a change that relaxes the policy needs the reason. `Edit` and `Remove` need
+  `mirrors.write`; `Remove` asks for the name again before it calls the core.
 - User web UI: the same head without the upstream address and the levels, and without controls.
 - `Pull token` shows `not required` while `pull_without_token` is on, with `!` while the repository port also
   listens on an address that is not loopback.

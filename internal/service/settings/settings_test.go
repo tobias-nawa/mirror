@@ -5,7 +5,6 @@ package settings
 
 import (
 	"errors"
-	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -449,23 +448,5 @@ func TestUpdateChangesNothing(t *testing.T) {
 	}
 	if e := f.lastAudit(); e.Seq != before.Seq {
 		t.Errorf("an entry was written: %s %s", e.Kind, e.Details)
-	}
-}
-
-// TestUpdateRefusesAMirrorOfTheDatabase: the keys of a mirror added through the API are its rows, which only
-// updateMirror changes.
-func TestUpdateRefusesAMirrorOfTheDatabase(t *testing.T) {
-	f := newFixture(t)
-	s := *f.api.Settings()
-	s.Mirrors = maps.Clone(s.Mirrors)
-	s.Mirrors["api"] = &config.Mirror{Type: "npm", Upstream: "https://registry.example/", Database: true}
-	commit, err := f.api.PrepareReload(&s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	commit()
-	_, err = f.patch(f.cache, `{"mirrors.api.cache.max_unused":"30d"}`)
-	if code(err) != service.ProblemInvalidRequest || !strings.Contains(err.Error(), "updateMirror") {
-		t.Errorf("a key of a mirror of the database: %v", err)
 	}
 }

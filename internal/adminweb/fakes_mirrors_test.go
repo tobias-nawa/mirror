@@ -5,6 +5,9 @@ package adminweb
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
+	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/service/admin"
 	"github.com/tobias-nawa/mirror/internal/service/user"
@@ -20,7 +23,9 @@ type fakeMirrors struct {
 	config func(name string) (admin.MirrorConfig, error)
 	create func(req admin.MirrorCreate, bodyErr error) (admin.MirrorConfig, error)
 	update func(name string, ifMatch []string, patch admin.MirrorPatch, bodyErr error) (admin.MirrorConfig, error)
-	remove func(name string, ifMatch []string) error
+	// settings answers ListSettings, whose ETag the form of the policy sends.
+	settings func() (admin.SettingsView, error)
+	remove   func(name string, ifMatch []string) error
 }
 
 func (f *fakeAccount) MirrorForm() user.MirrorForm { return f.mirrors.form }
@@ -57,10 +62,32 @@ func (f *fakeOps) UpdateMirror(_ context.Context, _ admin.Caller, name string, i
 	return f.mirrors.update(name, ifMatch, patch, err)
 }
 
-// UpdateMirrorPolicy answers as UpdateMirror, with no error of the body.
-func (f *fakeOps) UpdateMirrorPolicy(_ context.Context, _ admin.Caller, name string, ifMatch []string,
-	patch admin.MirrorPatch) (admin.MirrorConfig, error) {
-	return f.mirrors.update(name, ifMatch, patch, nil)
+func (f *fakeOps) ListSettings(context.Context, admin.Caller, admin.Query) (admin.SettingsView, error) {
+	return f.mirrors.settings()
+}
+
+// UpdateSettings answers as UpdateMirror with the keys of the one mirror that the merge patch names.
+func (f *fakeOps) UpdateSettings(_ context.Context, _ admin.Caller, ifMatch []string, body func() ([]byte, error)) (
+	admin.SettingsView, error) {
+	raw, err := body()
+	var members map[string]any
+	if err == nil {
+		err = json.Unmarshal(raw, &members)
+	}
+	var name string
+	patch := admin.MirrorPatch{Set: admin.MirrorKeys{}}
+	for path, v := range members {
+		var key string
+		name, key, _ = strings.Cut(strings.TrimPrefix(path, "mirrors."), ".")
+		if v == nil {
+			patch.Null = append(patch.Null, key)
+		} else {
+			patch.Set[key] = v
+		}
+	}
+	slices.Sort(patch.Null)
+	_, err = f.mirrors.update(name, ifMatch, patch, err)
+	return admin.SettingsView{}, err
 }
 
 func (f *fakeOps) DeleteMirror(_ context.Context, _ admin.Caller, name string, ifMatch []string) error {

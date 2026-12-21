@@ -19,6 +19,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/hostapi"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
 	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/service/mirrors"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -288,6 +289,10 @@ func (n *node) Apply(ctx context.Context, stored func(context.Context) (config.S
 	old := n.settings()
 	next, err := config.LoadStored(n.path, n.file, st)
 	if err != nil {
+		return err
+	}
+	// The mirrors of the database stay in force, with the change of their rows that st holds.
+	if next, err = mirrors.Join(old, next, st.MirrorRows); err != nil {
 		return err
 	}
 	r, err := n.prepareReload(ctx, next)

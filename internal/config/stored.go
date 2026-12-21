@@ -19,6 +19,9 @@ type Stored struct {
 	Types map[string]string
 	// Namespaces holds the private namespaces of each package type.
 	Namespaces map[string][]string
+	// MirrorRows holds the rows of the mirrors that the admin API added, by key path, each value as the JSON of its
+	// row. LoadStored does not read them: the caller adds those mirrors to the settings it returns.
+	MirrorRows map[string]string
 }
 
 // noFile is the content that stands for the built-in defaults: a file with only its version.

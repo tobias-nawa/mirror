@@ -4,6 +4,7 @@
 package adminweb
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,8 +17,9 @@ import (
 )
 
 // Edit policy on mirror-detail (docs/screens/mirror-detail.md, "Edit policy"): the policy of the mirror level, sent
-// as one merge patch of updateMirror with the ETag of the keys the form read. A key that the form leaves as it is
-// stays out of the patch, so a form that changes nothing writes nothing.
+// as one merge patch of updateSettings, the one path for the policy keys of every mirror (docs/concepts/08-api.md),
+// with the ETag of the settings the form read. A key that the form leaves as it is stays out of the patch, so a form
+// that changes nothing writes nothing.
 
 // untilForm is the form of the end of a dry run in the form, in UTC.
 const untilForm = "2006-01-02 15:04"
@@ -178,20 +180,53 @@ func dryPatch(patch *admin.MirrorPatch, in policyInput, c admin.MirrorConfig) *w
 	return nil
 }
 
+// settingsPatch returns the body of updateSettings that holds patch, whose keys are those of the mirror name.
+func settingsPatch(name string, patch admin.MirrorPatch) func() ([]byte, error) {
+	m := make(map[string]any, len(patch.Set)+len(patch.Null))
+	for key, v := range patch.Set {
+		m["mirrors."+name+"."+key] = v
+	}
+	for _, key := range patch.Null {
+		m["mirrors."+name+"."+key] = nil
+	}
+	return func() ([]byte, error) { return json.Marshal(m) }
+}
+
+// policyOf reads the keys of the mirror of r and the ETag of the settings, which updateSettings checks. ok is false
+// when it answered the request.
+func (p pages) policyOf(w http.ResponseWriter, r *http.Request) (name string, c admin.MirrorConfig, tag string,
+	ok bool) {
+	if name, c, ok = p.writable(w, r); !ok {
+		return name, c, "", false
+	}
+	who, err := p.caller(r)
+	var v admin.SettingsView
+	if err == nil {
+		// A query of fixed parts always parses.
+		q, _ := query([]string{"prefix"}, "prefix", "mirrors."+name+".policy.")
+		v, err = p.ops.ListSettings(r.Context(), who, q)
+	}
+	if err != nil {
+		p.cannotRead(w, r, err)
+		return name, c, "", false
+	}
+	return name, c, v.ETag, true
+}
+
 func (p pages) policyForm(w http.ResponseWriter, r *http.Request) {
-	if name, c, ok := p.writable(w, r); ok {
-		p.site.Render(w, r, "mirror-policy", 0, policyPage{Name: name, ETag: c.ETag, Rows: policyRows(c),
+	if name, c, tag, ok := p.policyOf(w, r); ok {
+		p.site.Render(w, r, "mirror-policy", 0, policyPage{Name: name, ETag: tag, Rows: policyRows(c),
 			In: inputOf(c)})
 	}
 }
 
 func (p pages) changePolicy(w http.ResponseWriter, r *http.Request) {
-	name, c, ok := p.writable(w, r)
+	name, c, tag, ok := p.policyOf(w, r)
 	if !ok || !readForm(w, r) {
 		return
 	}
 	in := readPolicy(r.PostForm, c)
-	out := policyPage{Name: name, ETag: c.ETag, Rows: policyRows(c), In: in}
+	out := policyPage{Name: name, ETag: tag, Rows: policyRows(c), In: in}
 	patch, m := patchOf(in, c)
 	if m != nil {
 		out.Refused = []web.Message{*m}
@@ -204,7 +239,7 @@ func (p pages) changePolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	who, err := p.caller(r)
 	if err == nil {
-		_, err = p.ops.UpdateMirrorPolicy(r.Context(), who, name, etag(r.PostForm), patch)
+		_, err = p.ops.UpdateSettings(r.Context(), who, etag(r.PostForm), settingsPatch(name, patch))
 	}
 	if err != nil {
 		status, detail := user.Refusal(err)

@@ -62,13 +62,6 @@ func (o *Ops) UpdateMirror(ctx context.Context, who Caller, name string, ifMatch
 	return o.mi.Update(ctx, who, name, ifMatch, body)
 }
 
-// UpdateMirrorPolicy changes the keys of the policy table of a mirror, as the form Edit policy sends them: policy.write
-// for keys of the policy table alone, and mirrors.write as well for any other key.
-func (o *Ops) UpdateMirrorPolicy(ctx context.Context, who Caller, name string, ifMatch []string,
-	patch MirrorPatch) (MirrorConfig, error) {
-	return o.mi.UpdatePolicy(ctx, who, name, ifMatch, patch)
-}
-
 // DeleteMirror removes a mirror of the database; ifMatch are the If-Match headers of the request.
 func (o *Ops) DeleteMirror(ctx context.Context, who Caller, name string, ifMatch []string) error {
 	return o.mi.Delete(ctx, who, name, ifMatch)

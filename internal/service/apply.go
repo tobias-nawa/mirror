@@ -17,7 +17,8 @@ import (
 // implements it with the reload path, so such a change takes effect without a restart, as a reload does.
 type Applier interface {
 	// Apply holds the lock of the reloads. It calls stored for the state the new settings are built from, loads
-	// the config file of the node with it, and checks the result as a reload does. Then it calls write with the
+	// the config file of the node with it, adds the mirrors of the database from its MirrorRows (mirrors.Join),
+	// and checks the result as a reload does. Then it calls write with the
 	// settings in force and the new ones; write runs the change of the database. Once write returned nil, the new
 	// settings are in force. A finding about the new settings is a *Refused; nothing changed then.
 	Apply(ctx context.Context, stored func(ctx context.Context) (config.Stored, error),
@@ -108,10 +109,11 @@ func StoredState(ctx context.Context, settings func(context.Context) ([]store.Se
 		return config.Stored{}, err
 	}
 	st := config.Stored{Settings: make(map[string]string, len(rows)), Types: map[string]string{},
-		Namespaces: map[string][]string{}}
+		Namespaces: map[string][]string{}, MirrorRows: map[string]string{}}
 	ownRows := databaseMirrors(rows)
 	for _, r := range rows {
 		if ownRows[MirrorOfKey(r.Key)] {
+			st.MirrorRows[r.Key] = r.Value
 			continue
 		}
 		st.Settings[r.Key] = r.Value
