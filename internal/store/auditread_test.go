@@ -97,6 +97,29 @@ func TestAuditEntriesReadBack(t *testing.T) {
 	}
 }
 
+// TestLatestAuditEntries reads the newest entry of each mirror, package, and version: ids 2 and 4 are the same
+// version of vite, so 4 stands for both.
+func TestLatestAuditEntries(t *testing.T) {
+	s := newStore(t)
+	mixedAudit(t, s)
+	ctx := context.Background()
+	blocks := AuditFilter{Kind: "package.block"}
+	for limit, want := range map[int][]int64{10: {6, 4}, 1: {6}} {
+		got, err := s.LatestAuditEntries(ctx, blocks, limit)
+		if ids := auditIDs(got); err != nil || !reflect.DeepEqual(ids, want) {
+			t.Errorf("limit %d: ids %v, %v; want %v", limit, ids, err, want)
+		}
+	}
+	for _, c := range []struct {
+		f     AuditFilter
+		limit int
+	}{{blocks, 0}, {blocks, MaxAuditLatest + 1}, {AuditFilter{UserAndTokens: -1}, 1}} {
+		if _, err := s.LatestAuditEntries(ctx, c.f, c.limit); err == nil {
+			t.Errorf("LatestAuditEntries(%+v, %d) passed", c.f, c.limit)
+		}
+	}
+}
+
 func TestCountAudit(t *testing.T) {
 	s := newStore(t)
 	mixedAudit(t, s)

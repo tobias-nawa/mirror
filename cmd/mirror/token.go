@@ -66,8 +66,7 @@ func (l *listFlag) String() string     { return strings.Join(*l, ",") }
 func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 
 func tokenFlags(name string, stderr io.Writer) (*flag.FlagSet, *string) {
-	set := flag.NewFlagSet("mirror token "+name, flag.ContinueOnError)
-	set.SetOutput(stderr)
+	set := newFlagSet("mirror token "+name, stderr)
 	return set, set.String("config", "", "the config file `path`; default: $"+configEnv)
 }
 
@@ -151,7 +150,7 @@ func tokenParse(set *flag.FlagSet, args []string) int {
 	if code := checkFlagArgs(set, args); code >= 0 {
 		return code
 	}
-	switch err := set.Parse(args); {
+	switch err := parseQuiet(set, args); {
 	case errors.Is(err, flag.ErrHelp):
 		return exitOK
 	case err != nil:

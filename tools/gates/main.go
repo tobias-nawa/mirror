@@ -40,6 +40,7 @@ var repoGates = []gate{
 	{"dirsize", "at most 60 files in a source directory", gateDirSize},
 	{"comments", "TODO(#n) only, no banner comments, no commented-out code", gateComments},
 	{"tree", "no symlinks, no paths that differ only in case, only known folders under docs/", gateTree},
+	{"binary", "no executables, object files, or archives, and no file over 4 MiB", gateBinary},
 	{"prose", "Markdown without marketing words, filler phrases, UK spellings, or a space before %", gateProse},
 	{"links", "relative Markdown links and anchors resolve", gateLinks},
 	{"agents", "skill copies in sync, pointer files, size budgets, no hidden content", gateAgents},

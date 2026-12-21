@@ -27,6 +27,9 @@ type Core interface {
 		error)
 	GetMyRequest(ctx context.Context, who user.Caller, id string) (user.RequestView, error)
 	WithdrawMyRequest(ctx context.Context, who user.Caller, id string, ifMatch []string) (user.RequestView, error)
+	ListMirrors(ctx context.Context, who user.Caller, q user.Query) (user.MirrorPage, error)
+	GetMirror(ctx context.Context, who user.Caller, name string) (user.MirrorView, error)
+	ClientSetup(ctx context.Context, who user.Caller, name string) (user.ClientSetup, error)
 }
 
 // Options configure the routes.
@@ -50,7 +53,7 @@ func Routes(core Core, opts Options) []apihttp.Route {
 	if a.log == nil {
 		a.log = slog.Default()
 	}
-	return []apihttp.Route{
+	routes := []apihttp.Route{
 		a.route(http.MethodGet, "/api/v1/me", "getMe", nil, a.me),
 		a.public(http.MethodGet, "/api/v1/ca-certificate", "getCaCertificate", nil, a.caCertificate),
 		a.route(http.MethodGet, myRequests, "listMyExemptionRequests", user.MyRequestParams, a.listMyRequests),
@@ -59,6 +62,7 @@ func Routes(core Core, opts Options) []apihttp.Route {
 		a.route(http.MethodPost, myRequests+"/{id}/withdraw", "withdrawMyExemptionRequest", nil,
 			a.withdrawMyRequest),
 	}
+	return append(routes, a.mirrorRoutes()...)
 }
 
 // call is one request after the checks of its route.

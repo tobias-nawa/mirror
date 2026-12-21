@@ -95,7 +95,9 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0070](0070-common-password-list-from-seclists.md) | The list of common and leaked passwords comes from SecLists, cut to 15 to 128 characters | accepted |
 | [0071](0071-exemption-max-lifetime.md) | An exemption lives at most 30 days, and never past the end of the cooldown it lifts | accepted |
 | [0072](0072-chunk-format-of-encrypted-blobs.md) | Encrypted blobs are chunks of 64 KiB, sealed with AES-256-GCM under a key per file | accepted |
+| [0073](0073-ca-limited-to-the-names-it-serves.md) | The CA of mirror may sign only for the names it was created for | accepted |
 | [0074](0074-htmx-2-0-11-vendored.md) | The web UIs ship htmx 2.0.11 as one vendored file, pinned by SHA-256 | accepted |
+| [0075](0075-api-mirrors-are-settings-checked-as-the-file.md) | A mirror added through the admin API is stored as settings and checked as a mirror of the config file | accepted |
 | [0079](0079-oci-mirrors-under-v2.md) | An OCI mirror is the first path segment after /v2/ on the repository port | accepted |
 | [0081](0081-oci-tag-moves-wait-for-the-cooldown.md) | A moved OCI tag serves its recorded digest for the length of the cooldown | accepted |
 
