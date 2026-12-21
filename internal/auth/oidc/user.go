@@ -23,6 +23,9 @@ type User struct {
 	// change them or give them to another person.
 	Email string
 	Name  string
+	// PreferredUsername is the preferred_username claim (Core 5.1). It may become the user name in mirror at the
+	// first login, never the identity: Core 5.1 says it "MUST NOT" be relied upon to be unique.
+	PreferredUsername string
 	// Groups lists the groups of the groups claim. HasGroups is false when the ID token has no such claim; the
 	// caller then asks the UserInfo endpoint.
 	Groups    []string
@@ -41,7 +44,7 @@ func userFromClaims(c object, cfg Config) (*User, error) {
 	for _, f := range []struct {
 		name string
 		dst  *string
-	}{{"email", &u.Email}, {"name", &u.Name}} {
+	}{{"email", &u.Email}, {"name", &u.Name}, {"preferred_username", &u.PreferredUsername}} {
 		s, _, err := c.str(f.name)
 		if err != nil {
 			return nil, fmt.Errorf("oidc: ID token: %w", err)

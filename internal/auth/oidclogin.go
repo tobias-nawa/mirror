@@ -30,6 +30,9 @@ const (
 	// maxPendingLogins bounds the records kept in memory. Anyone can start a login, so without a bound a flood of
 	// starts would grow the memory of mirror; 10000 is far above the logins of a team in 10 minutes.
 	maxPendingLogins = 10000
+	// maxLoginsPerClient bounds the open records of one client address. A person needs one, a few with several
+	// tabs; 10 keeps a client that starts logins in a loop to 10 records, so filling the table takes 1000 addresses.
+	maxLoginsPerClient = 10
 	// oidcMaxBytes is the largest answer of the provider: the token response, which the oidc package limits to
 	// 256 KiB, is the largest document it reads.
 	oidcMaxBytes = 256 << 10
@@ -46,8 +49,29 @@ var ErrNoRole = fmt.Errorf("%w: no role for this account; ask an admin to map on
 // used, or one of another port.
 var ErrOIDCLogin = fmt.Errorf("%w: the OIDC login expired or was used; start it again", ErrUnauthenticated)
 
-// errTooManyLogins refuses a start while maxPendingLogins records are open.
-var errTooManyLogins = errors.New("too many OIDC logins are open; try again in a few minutes")
+// OIDCCookie is the value of the login cookie of an open OIDC login. It prints as a placeholder, never its value.
+type OIDCCookie = oidc.Secret
+
+// ErrOIDCProviderDown is the refusal of an OIDC login while the provider does not answer.
+var ErrOIDCProviderDown = oidc.ErrProviderDown
+
+// OIDCStage names the stage of a refused OIDC callback with a fixed word, for a log line that must not hold the
+// text of the error: it can hold what the provider sent.
+func OIDCStage(err error) string {
+	for _, s := range []struct {
+		err  error
+		name string
+	}{{oidc.ErrCallback, "callback"}, {oidc.ErrToken, "token"}, {oidc.ErrIDToken, "id-token"},
+		{oidc.ErrUserInfo, "userinfo"}} {
+		if errors.Is(err, s.err) {
+			return s.name
+		}
+	}
+	return "other"
+}
+
+// ErrTooManyLogins refuses a start while maxPendingLogins records are open.
+var ErrTooManyLogins = errors.New("too many OIDC logins are open; try again in a few minutes")
 
 // OIDCSettings are the keys under [oidc] that the login reads. The caller resolves the client secret and reads the
 // CA file.
@@ -71,10 +95,13 @@ type OIDCIdentity struct {
 	// Issuer and Subject together are the identity (OpenID Connect Core 1.0, section 5.7).
 	Issuer  string
 	Subject string
-	// Email and Name are for display only.
-	Email string
-	Name  string
-	Role  Role
+	// Email and Name are for display only; PreferredUsername may become the user name at the first login.
+	Email             string
+	Name              string
+	PreferredUsername string
+	Role              Role
+	// Next is the local path that the login started from, which the browser goes back to.
+	Next string
 }
 
 // flow is the protocol part of a login; *oidc.Client implements it.
@@ -195,11 +222,10 @@ func providerTarget(s OIDCSettings, address string) (upstream.Target, error) {
 
 // Start begins an OIDC login on from.Port, the user or the admin port, for the client at from.Address. callback is
 // the fixed callback address of that port, built from its configured public address and never from a request. It
-// returns the value of the login cookie and the address to send the browser to. Room for the record is made before
-// the provider is asked, so a full table costs the provider nothing.
-//
-// TODO(#96): the start route limits the starts of one client address, so that one client cannot fill the table.
-func (o *OIDC) Start(ctx context.Context, from Origin, callback string) (oidc.Secret, string, error) {
+// returns the value of the login cookie and the address to send the browser to. next is the local path to go back
+// to after the login. Room for the record is made before the provider is asked, so a full table costs the provider
+// nothing.
+func (o *OIDC) Start(ctx context.Context, from Origin, callback, next string) (oidc.Secret, string, error) {
 	if from.Port != UserPort && from.Port != AdminPort {
 		return oidc.Secret{}, "", fmt.Errorf("oidc: no OIDC login on the %s port", from.Port)
 	}
@@ -212,7 +238,7 @@ func (o *OIDC) Start(ctx context.Context, from Origin, callback string) (oidc.Se
 	}
 	// rand.Text holds 128 random bits from crypto/rand.
 	id := oidc.NewSecret(rand.Text())
-	rec := pendingLogin{login: l, port: from.Port, client: from.Address, callback: callback,
+	rec := pendingLogin{login: l, port: from.Port, client: from.Address, callback: callback, next: next,
 		expires: o.now().Add(oidcLoginLife)}
 	if err := o.logins.add(id.Reveal(), rec, o.now()); err != nil {
 		return oidc.Secret{}, "", err
@@ -239,7 +265,8 @@ func (o *OIDC) Callback(ctx context.Context, port Port, cookie, callback, rawQue
 	if port == AdminPort && !role.Has(PackagesBlock) {
 		return OIDCIdentity{}, ErrNoAdminRole
 	}
-	return OIDCIdentity{Issuer: u.Issuer, Subject: u.Subject, Email: u.Email, Name: u.Name, Role: role}, nil
+	return OIDCIdentity{Issuer: u.Issuer, Subject: u.Subject, Email: u.Email, Name: u.Name,
+		PreferredUsername: u.PreferredUsername, Role: role, Next: rec.next}, nil
 }
 
 // RoleForGroups returns the highest role that a group of groups maps to, or ErrNoRole when none maps to one
@@ -281,6 +308,7 @@ type pendingLogin struct {
 	port     Port
 	client   netip.Addr
 	callback string
+	next     string
 	expires  time.Time
 }
 
@@ -297,27 +325,29 @@ func (p *pendingLogins) room(client netip.Addr, now time.Time) error {
 	return p.makeRoom(client, now)
 }
 
-// makeRoom drops the expired records when the table is full, then the oldest record of client. A client that fills
-// the table so pushes out its own logins, not those of others. The caller holds p.mu.
+// makeRoom makes room for one more record of client. A client with maxLoginsPerClient open records, or any client
+// while the table is full, pushes out its own oldest record, so one client address cannot fill the table; the
+// expired records go first. The caller holds p.mu.
 func (p *pendingLogins) makeRoom(client netip.Addr, now time.Time) error {
-	if len(p.m) < maxPendingLogins {
-		return nil
-	}
 	var oldest [32]byte
 	var oldestAt time.Time
+	own := 0
 	for k, r := range p.m {
 		switch {
 		case !now.Before(r.expires):
 			delete(p.m, k)
-		case r.client == client && (oldestAt.IsZero() || r.expires.Before(oldestAt)):
-			oldest, oldestAt = k, r.expires
+		case r.client == client:
+			own++
+			if oldestAt.IsZero() || r.expires.Before(oldestAt) {
+				oldest, oldestAt = k, r.expires
+			}
 		}
 	}
-	if len(p.m) >= maxPendingLogins && !oldestAt.IsZero() {
+	if own > 0 && (own >= maxLoginsPerClient || len(p.m) >= maxPendingLogins) {
 		delete(p.m, oldest)
 	}
 	if len(p.m) >= maxPendingLogins {
-		return errTooManyLogins
+		return ErrTooManyLogins
 	}
 	return nil
 }

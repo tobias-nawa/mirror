@@ -31,12 +31,22 @@ const (
 	LoginUnavailable    LoginCode = "unavailable"
 	LoginFormUnreadable LoginCode = "form-unreadable"
 	LoginToken          LoginCode = "token"
+	// The codes of the OIDC login: the browser goes to the provider, the port offers no OIDC login, and the
+	// refusals of docs/screens/login.md.
+	LoginRedirect     LoginCode = "redirect"
+	LoginOIDCOff      LoginCode = "oidc-off"
+	LoginOIDCOnly     LoginCode = "oidc-only"
+	LoginOIDCNoAnswer LoginCode = "oidc-no-answer"
+	LoginOIDCNoRole   LoginCode = "oidc-no-role"
+	LoginOIDCExpired  LoginCode = "oidc-expired"
+	LoginOIDCRefused  LoginCode = "oidc-refused"
 )
 
 // LoginCodes returns every code of a login.
 func LoginCodes() []LoginCode {
 	return []LoginCode{LoginOK, LoginWrong, LoginWait, LoginNoAdminRole, LoginUnknownRole, LoginAddressLocked,
-		LoginUnavailable, LoginFormUnreadable, LoginToken}
+		LoginUnavailable, LoginFormUnreadable, LoginToken, LoginRedirect, LoginOIDCOff, LoginOIDCOnly,
+		LoginOIDCNoAnswer, LoginOIDCNoRole, LoginOIDCExpired, LoginOIDCRefused}
 }
 
 // LoginResult is how one login ended.
@@ -50,6 +60,8 @@ type LoginResult struct {
 	Wait     time.Duration
 	// Next is the local path that the browser goes to after a login, from the form field next; "/" without one.
 	Next string
+	// Location is the address of the provider that the browser goes to for LoginRedirect.
+	Location string
 }
 
 // loginTexts are the fixed texts of Login. They are the same for a wrong name, a wrong password, and a disabled
@@ -62,6 +74,12 @@ var loginTexts = map[LoginCode]string{
 	LoginUnavailable:    "mirror cannot check the login now; retry later",
 	LoginFormUnreadable: "the login form cannot be read",
 	LoginToken:          msgWebToken,
+	LoginOIDCOff:        "this port offers no OIDC login",
+	LoginOIDCOnly:       "OIDC login is off: it would be the only way in; create the break-glass admin on the host",
+	LoginOIDCNoAnswer:   "OIDC login failed: the provider did not answer. Try again, or use the break-glass admin.",
+	LoginOIDCNoRole:     "OIDC login failed: no role for this account; ask an admin to map one of your groups.",
+	LoginOIDCExpired:    "OIDC login failed: the login expired or was used; start it again",
+	LoginOIDCRefused:    "OIDC login failed: the answer of the provider failed a check",
 }
 
 // msgWebToken refuses an API token on a web UI route.
@@ -283,4 +301,149 @@ func Protect(next, deny http.Handler) http.Handler {
 // safeMethod reports the methods that http.CrossOriginProtection always lets through and that change nothing.
 func safeMethod(m string) bool {
 	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
+}
+
+// The paths of the OIDC login of both web UIs: the button posts to the start, and the provider sends the browser
+// back to the callback (docs/screens/login.md).
+const (
+	OIDCStartPath    = "/login/oidc"
+	OIDCCallbackPath = "/login/oidc/callback"
+)
+
+// oidcSuffix ends the name of the login cookie of an OIDC login. It holds no session, only the key of the open
+// login on the server.
+const oidcSuffix = "_oidc"
+
+// oidcCookieAge is the lifetime of the login cookie, the 10 minutes of an open login.
+const oidcCookieAge = 600
+
+// StartOIDC starts an OIDC login from the form of r and writes no body. It refuses a request with an Authorization
+// header, a port without the OIDC login, an address locked out by its failed logins, and a start while OIDC would
+// be the only way in (auth.Manager.CheckOIDCOnly). On success it sets the login cookie and returns LoginRedirect
+// with the address of the provider.
+func (w *Web) StartOIDC(rw http.ResponseWriter, r *http.Request) LoginResult {
+	from, res, ok := w.oidcGate(rw, r)
+	if !ok {
+		return res
+	}
+	// No OIDC login before the setup: the first admin comes from the setup, not from a role map.
+	if done, err := w.SetupDone(r.Context()); err != nil || !done {
+		return LoginResult{Code: LoginOIDCOff, Status: http.StatusNotFound}
+	}
+	r.Body = http.MaxBytesReader(rw, r.Body, maxLoginForm)
+	if err := r.ParseForm(); err != nil {
+		return LoginResult{Code: LoginFormUnreadable, Status: http.StatusBadRequest}
+	}
+	if err := w.m.CheckOIDCOnly(r.Context(), w.api.settings.Load().Auth.LocalAccounts); err != nil {
+		w.log.Error("the OIDC login is off: it would be the only way in, and no break-glass admin exists",
+			"port", string(w.port))
+		return LoginResult{Code: LoginOIDCOnly, Status: http.StatusServiceUnavailable}
+	}
+	next, _ := LocalPath(r.PostForm.Get("next"))
+	cookie, location, err := w.oidc.Start(r.Context(), from, w.callback, next)
+	switch {
+	case errors.Is(err, auth.ErrOIDCProviderDown):
+		w.log.Error("the OIDC provider did not answer", "port", string(w.port))
+		return w.oidcFailed(r.Context(), from, LoginOIDCNoAnswer, http.StatusServiceUnavailable)
+	case errors.Is(err, auth.ErrTooManyLogins):
+		retryAfter(rw, time.Minute)
+		return LoginResult{Code: LoginUnavailable, Status: http.StatusServiceUnavailable}
+	case err != nil:
+		w.log.Error("the OIDC login cannot start", "port", string(w.port))
+		return LoginResult{Code: LoginUnavailable, Status: http.StatusInternalServerError}
+	}
+	// SameSite=Lax: the callback is a navigation from the provider, which a Strict cookie would not reach
+	// (docs/concepts/05-roles-and-auth.md, "Sessions").
+	http.SetCookie(rw, &http.Cookie{Name: w.oidcCookie, Value: cookie.Reveal(), Path: "/", MaxAge: oidcCookieAge,
+		Secure: !w.plain, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	return LoginResult{Code: LoginRedirect, Status: http.StatusSeeOther, Location: location}
+}
+
+// FinishOIDC ends the OIDC login of the login cookie of r at the callback and writes no body: it checks the answer
+// of the provider, finds or creates the user, and sets the session cookie. The login cookie is cleared whatever
+// the result. A refusal writes login.fail with a fixed result and never what the provider or the browser sent.
+func (w *Web) FinishOIDC(rw http.ResponseWriter, r *http.Request) LoginResult {
+	from, res, ok := w.oidcGate(rw, r)
+	if !ok {
+		return res
+	}
+	raw, _ := cookieValue(r.Header.Values("Cookie"), w.oidcCookie)
+	http.SetCookie(rw, &http.Cookie{Name: w.oidcCookie, Value: "", Path: "/", MaxAge: -1, Secure: !w.plain,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	id, err := w.oidc.Callback(r.Context(), w.port, raw, w.callback, r.URL.RawQuery)
+	if err != nil {
+		return w.oidcRefused(rw, r.Context(), from, err)
+	}
+	replaces, _ := w.sessionID(r)
+	_, sid, err := w.m.LoginOIDC(r.Context(), from, id, replaces)
+	switch {
+	case errors.Is(err, auth.ErrNoAdminRole):
+		return LoginResult{Code: LoginNoAdminRole, Status: http.StatusForbidden}
+	case errors.Is(err, auth.ErrUnauthenticated):
+		w.api.lock.fail(from.Address, w.api.now())
+		return LoginResult{Code: LoginOIDCRefused, Status: http.StatusUnauthorized}
+	case err != nil:
+		w.log.Error("the OIDC login failed", "port", string(w.port), "cause", authFailure(err))
+		return LoginResult{Code: LoginUnavailable, Status: http.StatusServiceUnavailable}
+	}
+	w.setCookie(rw, sid)
+	next := id.Next
+	if next == "" {
+		next = "/"
+	}
+	return LoginResult{Code: LoginOK, Status: http.StatusSeeOther, Next: next}
+}
+
+// oidcGate applies the checks that both steps of an OIDC login share.
+func (w *Web) oidcGate(rw http.ResponseWriter, r *http.Request) (auth.Origin, LoginResult, bool) {
+	if r.Header.Get("Authorization") != "" {
+		return auth.Origin{}, LoginResult{Code: LoginToken, Status: http.StatusUnauthorized}, false
+	}
+	if w.oidc == nil {
+		return auth.Origin{}, LoginResult{Code: LoginOIDCOff, Status: http.StatusNotFound}, false
+	}
+	from := w.origin(r)
+	if !from.Address.IsValid() {
+		w.log.Error("a login came without a client address", "port", string(w.port))
+		return auth.Origin{}, LoginResult{Code: LoginUnavailable, Status: http.StatusInternalServerError}, false
+	}
+	if wait := w.api.lock.locked(from.Address, w.api.now()); wait > 0 {
+		rw.Header().Set("Retry-After", strconv.Itoa(wait))
+		return auth.Origin{}, LoginResult{Code: LoginAddressLocked, Status: http.StatusTooManyRequests}, false
+	}
+	return from, LoginResult{}, true
+}
+
+// oidcRefused maps the refusal of a callback to its code. A callback without a valid login, or with an answer that
+// fails a check, counts toward the lockout of the address. The log names the stage, never the error text: it can
+// hold what the provider sent.
+func (w *Web) oidcRefused(rw http.ResponseWriter, ctx context.Context, from auth.Origin, err error) LoginResult {
+	switch {
+	case errors.Is(err, auth.ErrOIDCProviderDown):
+		w.log.Error("the OIDC provider did not answer", "port", string(w.port))
+		return w.oidcFailed(ctx, from, LoginOIDCNoAnswer, http.StatusServiceUnavailable)
+	case errors.Is(err, auth.ErrNoRole):
+		return w.oidcFailed(ctx, from, LoginOIDCNoRole, http.StatusForbidden)
+	case errors.Is(err, auth.ErrNoAdminRole):
+		return w.oidcFailed(ctx, from, LoginNoAdminRole, http.StatusForbidden)
+	case errors.Is(err, auth.ErrOIDCLogin):
+		w.api.lock.fail(from.Address, w.api.now())
+		return w.oidcFailed(ctx, from, LoginOIDCExpired, http.StatusUnauthorized)
+	}
+	w.api.lock.fail(from.Address, w.api.now())
+	w.log.Warn("an OIDC login was refused", "port", string(w.port), "stage", auth.OIDCStage(err))
+	if wait := w.api.lock.locked(from.Address, w.api.now()); wait > 0 {
+		rw.Header().Set("Retry-After", strconv.Itoa(wait))
+	}
+	return w.oidcFailed(ctx, from, LoginOIDCRefused, http.StatusUnauthorized)
+}
+
+// oidcFailed writes the login.fail entry of a refused OIDC login and returns its result. An entry that cannot be
+// written makes the answer "unavailable", as every write without its entry fails (decision 0027).
+func (w *Web) oidcFailed(ctx context.Context, from auth.Origin, code LoginCode, status int) LoginResult {
+	if err := w.m.RecordOIDCFail(ctx, from, string(code)); err != nil {
+		w.log.Error("the audit log entry of a refused OIDC login was not written", "port", string(w.port))
+		return LoginResult{Code: LoginUnavailable, Status: http.StatusServiceUnavailable}
+	}
+	return LoginResult{Code: code, Status: status}
 }

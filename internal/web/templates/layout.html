@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
+{{- with .Refresh}}
+<meta http-equiv="refresh" content="0; url={{.}}">
+{{- end}}
 <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"selfRequestsOnly":true,"historyCacheSize":0,"refreshOnHistoryMiss":true}'>
 <title>{{if .Admin}}{{t "common.brand-admin"}}{{else}}{{t "common.brand"}}{{end}}</title>
 <link rel="stylesheet" href="/static/mirror.css">

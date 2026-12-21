@@ -252,7 +252,8 @@ func (m *mockProvider) clientOK(r *http.Request) bool {
 func (m *mockProvider) idToken(nonce string) string {
 	now := m.clock.Now()
 	claims := map[string]any{"iss": m.issuer, "sub": "user-1", "aud": testClientID, "nonce": nonce,
-		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "email": "user@example.com"}
+		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "email": "user@example.com",
+		"preferred_username": "olga"}
 	if m.groupsInToken {
 		claims["groups"] = []string{"engineering"}
 	}

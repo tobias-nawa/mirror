@@ -12,6 +12,15 @@ import (
 	"time"
 )
 
+// The stages of a callback that failed, so that a caller can name the stage in its log and audit log without the
+// text of the error, which can hold what the provider sent.
+var (
+	ErrCallback = errors.New("oidc: the callback")
+	ErrToken    = errors.New("oidc: the token request")
+	ErrIDToken  = errors.New("oidc: the ID token")
+	ErrUserInfo = errors.New("oidc: the UserInfo request")
+)
+
 // ErrProviderDown is the refusal of a login while the provider does not answer, or answered with a document that
 // failed its checks (docs/concepts/05-roles-and-auth.md, "Provider down: new OIDC login").
 var ErrProviderDown = errors.New("oidc: the provider did not answer")
@@ -101,20 +110,20 @@ func (c *Client) Finish(ctx context.Context, rawQuery string, l Login, redirectU
 	}
 	code, err := CheckCallback(conn.provider, rawQuery, l)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrCallback, err)
 	}
 	tokens, err := c.exchange(ctx, conn, Exchange{RedirectURI: redirectURI, Code: code, Verifier: l.Verifier,
 		ClientSecret: c.opts.ClientSecret})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrToken, err)
 	}
 	u, err := c.verify(ctx, conn, tokens, l.Nonce)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrIDToken, err)
 	}
 	if !u.HasGroups && conn.provider.userInfo != "" {
 		if err := c.userInfo(ctx, conn, tokens.AccessToken, u); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrUserInfo, err)
 		}
 	}
 	return u, nil

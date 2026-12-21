@@ -114,6 +114,12 @@ form.login .actions {
   margin: 1em 0 1em 16ch;
 }
 
+/* The line between the form of a local account and the button of the OIDC login (docs/screens/login.md). */
+form.oidc {
+  border-top: 1px solid var(--muted);
+  max-width: 46ch;
+}
+
 input {
   font: inherit;
   width: 28ch;

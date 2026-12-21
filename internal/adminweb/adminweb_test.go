@@ -26,6 +26,16 @@ func (f fakeSessions) TryLogin(http.ResponseWriter, *http.Request) user.LoginRes
 	return user.LoginResult{Code: user.LoginNoAdminRole, Status: http.StatusForbidden}
 }
 
+// StartOIDC sends the browser to the provider, and FinishOIDC refuses an account without a mapped group.
+func (f fakeSessions) StartOIDC(http.ResponseWriter, *http.Request) user.LoginResult {
+	return user.LoginResult{Code: user.LoginRedirect, Status: http.StatusSeeOther,
+		Location: "https://idp.example.com/auth?state=s"}
+}
+
+func (f fakeSessions) FinishOIDC(http.ResponseWriter, *http.Request) user.LoginResult {
+	return user.LoginResult{Code: user.LoginOIDCNoRole, Status: http.StatusForbidden}
+}
+
 func (f fakeSessions) Logout() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)

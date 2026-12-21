@@ -192,20 +192,26 @@ and the method `S256` ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), `sta
    has one, its client secret. A code that was stolen on the way is useless without the verifier.
 5. mirror checks the signature of the ID token and does every check of Core section 3.1.3.7: issuer, audience,
    expiry, and `nonce`. A failed check ends the login.
-6. mirror finds or creates the user, works out the role from the claims, and starts a session on that port.
+6. mirror finds or creates the user, works out the role from the claims, and starts a session on that port. The
+   answer is a page that sends the browser on to the page the login started from: the session cookie is
+   `SameSite=Strict`, and a browser does not send it on a redirect that follows the way back from the provider.
+
+The login button posts to `/login/oidc`; the callback address is `/login/oidc/callback` under the public address of
+the port.
 
 | Setting | Rule |
 |---|---|
 | Issuer (`oidc.issuer`) | an `https` address; the `issuer` in the provider's discovery document has to be identical to it ([Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html), section 4.3) |
 | Client secret (`oidc.client_secret`) | optional. With one, it is a reference in the config file ([decision 0007](../decisions/0007-config-file-equal-to-web-ui.md)) or an encrypted field in the database. A client without a secret works too; PKCE then is what ties the code to this login ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700), section 2.1.1) |
 | Signature algorithms | a fixed list in the code: `RS256`, which every provider has to offer (Discovery, section 3), and `ES256`. A token with another algorithm, or with none, is refused; the algorithm is never taken from the token alone |
-| Callback address | one for the user port and one for the admin port, each built from the configured public address of that port (`user.public_url`, `admin.public_url`), never from the `Host` header of a request. A port without a public address offers no OIDC login |
+| Callback address | one for the user port and one for the admin port, each built from the configured public address of that port (`user.public_url`, `admin.public_url`) plus `/login/oidc/callback`, never from the `Host` header of a request. A port without a public address offers no OIDC login |
 | Calls to the provider | go through `upstream`, the one package that opens connections to hosts outside mirror (`docs/concepts/06-architecture.md`): `https` only, with size and time limits. The provider can be on a private address when the operator names its exact host in `oidc.private_host`, as for an upstream; `oidc.ca_file` holds the certificate authority of that host ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) |
 
 | Claim | Used for |
 |---|---|
 | `iss` and `sub` together | the identity of the user; the only pair the specification calls stable (Core, section 5.7) |
 | `email`, `name` | display only, never to find a user: both can change or be given to another person |
+| `preferred_username` | the user name at the first login only, see below; never to find a user |
 | the groups claim, `groups` unless `oidc.role_claim` names another | the role, through the mapping `oidc.role_map`, such as `mirror-admins` to `admin`, `mirror-security` to `security-admin`, `engineering` to `developer`. It is not a standard claim (Core, section 5.1), so its name is a setting. Its value is a list of strings, or one string that is one group, as some providers write a claim with a single value. mirror takes it from the ID token, or, when it is not there, from the UserInfo endpoint |
 | UserInfo endpoint | read only with the access token of this login, sent as a bearer token over TLS. The answer counts only when its `sub` equals the `sub` of the ID token (Core, sections 5.3 and 5.3.2) | the groups of another user, or an answer to another login, become the role of this user |
 
@@ -215,11 +221,26 @@ and the method `S256` ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), `sta
 | No group matches | the login is refused: `no role for this account; ask an admin to map one of your groups`. There is no default role, so a new account at the provider gets no access until someone maps a group |
 | The groups change at the provider | the role is worked out at every login and cannot be edited in mirror; a change takes effect at the next login, at most 12 hours later (the session lifetime) |
 | The user is removed at the provider | mirror learns it only at that user's next login, and personal tokens work until they expire. When a person leaves, disable the user in mirror: that ends the sessions and the tokens at once |
-| Provider down: new OIDC login | refused: `OIDC login failed: the provider did not answer. Try again, or use the break-glass admin.` After a failed discovery, mirror asks the provider again at the next login at the earliest 10 seconds later, so a flood of logins does not flood the provider |
+| Provider down: new OIDC login | refused: `OIDC login failed` with `the provider did not answer; try again, or use the break-glass admin` After a failed discovery, mirror asks the provider again at the next login at the earliest 10 seconds later, so a flood of logins does not flood the provider |
 | The provider rotates its keys | an ID token signed with a key that mirror does not know makes mirror fetch the key set again, at most once in 10 seconds ([Core](https://openid.net/specs/openid-connect-core-1_0.html), section 10.1.1). A token without `kid` whose signature fails against the one key of the set counts the same. The next login after a rotation works without a restart. mirror fetches the discovery document and the key set again at the first login a day after the last fetch, so a key that the provider withdrew checks tokens for at most a day |
-| Many logins at once | mirror keeps at most 10000 open logins of 10 minutes each; past that a new login pushes out the oldest open login of the same client address, or is refused until older ones expire, before the provider is asked. The record holds only a hash of the login cookie |
+| Many logins at once | mirror keeps at most 10000 open logins of 10 minutes each, and at most 10 of one client address. A new login past either limit pushes out the oldest open login of the same client address, or is refused until older ones expire, before the provider is asked. One address cannot fill the table, so it cannot push out the logins of others. The record holds only a hash of the login cookie |
+| A callback without a valid login, or with an answer that fails a check | refused: `the login expired or was used; start it again` or `the answer of the provider failed a check` Each counts toward the lockout of the client address, like a wrong password. The log names only the stage that failed (`callback`, `token`, `id-token`, `userinfo`), never what the provider or the browser sent |
+| Before the setup | the OIDC login is closed: the first admin comes from the setup, not from a group mapping |
+| OIDC would be the only way in | while local accounts are off (`auth.local_accounts`) and no break-glass admin exists, the OIDC login stays closed and says so: `OIDC would be the only way in; create the break-glass admin on the host` mirror still starts, so that the command line on the host can create the break-glass admin |
 | Provider down: sessions that exist, tokens, local accounts, and the break-glass admin | keep working; mirror checks them without the provider |
 | Provider down: start of mirror | mirror starts and serves packages; only the OIDC login stays closed until the provider answers |
+
+### The user of an OIDC login
+
+| Topic | Rule |
+|---|---|
+| Identity | the pair of `iss` and `sub`, stored as such. Never `email` or `preferred_username`: both can change or be given to another person |
+| First login | creates the user with the role of its groups and writes `user.create` with the source `oidc-login` |
+| User name | `preferred_username` when it passes the rules of a local user name and no other user has it; otherwise `oidc-` and the first 12 hex digits of the SHA-256 of the issuer, a zero byte, and the subject |
+| Later login | finds the user by `iss` and `sub`. It never renames the user. When the groups give another role, mirror sets it, ends the other sessions of the user, and writes `user.change` |
+| A local user with the same name | an OIDC identity never attaches to an existing local user by name; only an admin can link the two |
+| A disabled user | the login is refused with `login.fail` |
+| Audit | `login.ok` and `login.fail` with the method `oidc`. An entry never holds a code, a token, or a claim that the provider sent |
 
 ## Break-glass admin
 

@@ -53,7 +53,8 @@ func TestFlowLogsIn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if u.Issuer != m.issuer || u.Subject != "user-1" || !u.HasGroups || !slices.Equal(u.Groups, []string{tc.want}) {
+			if u.Issuer != m.issuer || u.Subject != "user-1" || !u.HasGroups || !slices.Equal(u.Groups, []string{tc.want}) ||
+				u.PreferredUsername != "olga" {
 				t.Errorf("user %+v, want subject user-1 with group %s", u, tc.want)
 			}
 		})
@@ -285,4 +286,28 @@ func TestSendRefusesNoAnswer(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodGet, testIssuer, nil)
 	_, err := send(noAnswer{}, req)
 	wantErr(t, err, "no answer")
+}
+
+// TestFlowStageErrors checks that a refusal names its stage, so that a caller can log the stage without the text
+// of the provider.
+func TestFlowStageErrors(t *testing.T) {
+	stages := map[string]error{"wrong state": ErrCallback, "oversized token response": ErrToken,
+		"wrong signature": ErrIDToken, "UserInfo of another user": ErrUserInfo}
+	for _, tc := range append(wrongTokens(), wrongExchanges()...) {
+		stage, ok := stages[tc.name]
+		if !ok {
+			continue
+		}
+		delete(stages, tc.name)
+		m := newMock(t)
+		if tc.setup != nil {
+			m.set(tc.setup)
+		}
+		if _, err := login(t, m, m.client(t, ""), tc.tamper); !errors.Is(err, stage) {
+			t.Errorf("%s: %v, want %v", tc.name, err, stage)
+		}
+	}
+	if len(stages) != 0 {
+		t.Errorf("no case for %v", stages)
+	}
 }

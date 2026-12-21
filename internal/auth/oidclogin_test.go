@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
@@ -86,7 +87,7 @@ func TestOIDCLoginRole(t *testing.T) {
 			if tc.port == AdminPort {
 				cb = adminCallback
 			}
-			cookie, _, err := o.Start(context.Background(), Origin{Port: tc.port, Address: testAddr}, cb)
+			cookie, _, err := o.Start(context.Background(), Origin{Port: tc.port, Address: testAddr}, cb, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -142,7 +143,7 @@ func TestOIDCCallbackRefuses(t *testing.T) {
 			c := &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 			f := &fakeFlow{groups: []string{"engineering"}}
 			o := newTestOIDC(f, c)
-			cookie, _, err := o.Start(ctx, userOrigin, userCallback)
+			cookie, _, err := o.Start(ctx, userOrigin, userCallback, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -167,15 +168,15 @@ var errProvider = errors.New("provider refused")
 func TestOIDCStartAndFinishFail(t *testing.T) {
 	ctx := context.Background()
 	c := &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
-	if _, _, err := newTestOIDC(&fakeFlow{}, c).Start(ctx, Origin{Port: RepositoryPort, Address: testAddr}, userCallback); err == nil {
+	if _, _, err := newTestOIDC(&fakeFlow{}, c).Start(ctx, Origin{Port: RepositoryPort, Address: testAddr}, userCallback, ""); err == nil {
 		t.Error("a login on the repository port was started")
 	}
-	if _, _, err := newTestOIDC(&fakeFlow{beginErr: errProvider}, c).Start(ctx, userOrigin, userCallback); !errors.Is(err,
+	if _, _, err := newTestOIDC(&fakeFlow{beginErr: errProvider}, c).Start(ctx, userOrigin, userCallback, ""); !errors.Is(err,
 		errProvider) {
 		t.Errorf("start error %v", err)
 	}
 	o := newTestOIDC(&fakeFlow{finishErr: errProvider}, c)
-	cookie, _, err := o.Start(ctx, userOrigin, userCallback)
+	cookie, _, err := o.Start(ctx, userOrigin, userCallback, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,42 +185,66 @@ func TestOIDCStartAndFinishFail(t *testing.T) {
 	}
 }
 
-// TestPendingLoginsBound fills the open logins from one client. Another client is refused before the provider is
-// asked; the same client pushes out its own oldest login; expired logins make room for anyone.
+// clientAddr returns the i-th address of the private network with the first byte 10.
+func clientAddr(i int) netip.Addr {
+	return netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)})
+}
+
+// TestPendingLoginsBound fills the open logins from many clients. A new client is refused before the provider is
+// asked; a client with an open login pushes out its own oldest one; expired logins make room for anyone.
 func TestPendingLoginsBound(t *testing.T) {
 	c := &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	f := &fakeFlow{}
 	o := newTestOIDC(f, c)
-	other := Origin{Port: UserPort, Address: netip.MustParseAddr("198.51.100.7")}
-	first := pendingLogin{client: other.Address, expires: c.now().Add(oidcLoginLife)}
-	if err := o.logins.add("first", first, c.now()); err != nil {
-		t.Fatal(err)
-	}
-	c.advance(time.Second)
-	rec := pendingLogin{client: other.Address, expires: c.now().Add(oidcLoginLife)}
-	for i := range maxPendingLogins - 1 {
+	for i := range maxPendingLogins {
+		rec := pendingLogin{client: clientAddr(i), expires: c.now().Add(oidcLoginLife)}
 		if err := o.logins.add(strconv.Itoa(i), rec, c.now()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := o.Start(context.Background(), userOrigin, userCallback); !errors.Is(err, errTooManyLogins) {
-		t.Fatalf("error %v, want errTooManyLogins", err)
+	if _, _, err := o.Start(context.Background(), userOrigin, userCallback, ""); !errors.Is(err, ErrTooManyLogins) {
+		t.Fatalf("error %v, want ErrTooManyLogins", err)
 	}
 	if f.begun != 0 {
 		t.Errorf("the provider was asked %d times with a full table", f.begun)
 	}
-	if _, _, err := o.Start(context.Background(), other, userCallback); err != nil {
-		t.Fatalf("the client of the open logins: %v", err)
+	known := Origin{Port: UserPort, Address: clientAddr(7)}
+	if _, _, err := o.Start(context.Background(), known, userCallback, ""); err != nil {
+		t.Fatalf("a client with an open login: %v", err)
 	}
-	if _, ok := o.logins.take("first", c.now()); ok || len(o.logins.m) != maxPendingLogins {
-		t.Errorf("the oldest login of the client was not pushed out: %d records", len(o.logins.m))
+	if _, ok := o.logins.take("7", c.now()); ok || len(o.logins.m) != maxPendingLogins {
+		t.Errorf("the open login of the client was not pushed out: %d records", len(o.logins.m))
 	}
 	c.advance(oidcLoginLife)
-	if err := o.logins.add("later", pendingLogin{client: testAddr, expires: c.now().Add(oidcLoginLife)}, c.now()); err != nil {
+	if _, _, err := o.Start(context.Background(), userOrigin, userCallback, ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(o.logins.m) != 1 {
 		t.Errorf("%d records after the others expired, want 1", len(o.logins.m))
+	}
+}
+
+// TestPendingLoginsPerClient starts more logins from one client than it may hold open: the oldest ones go.
+func TestPendingLoginsPerClient(t *testing.T) {
+	c := &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
+	o := newTestOIDC(&fakeFlow{}, c)
+	var cookies []string
+	for range maxLoginsPerClient + 2 {
+		cookie, _, err := o.Start(context.Background(), userOrigin, userCallback, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cookies = append(cookies, cookie.Reveal())
+		c.advance(time.Second)
+	}
+	if len(o.logins.m) != maxLoginsPerClient {
+		t.Fatalf("%d open logins of one client, want %d", len(o.logins.m), maxLoginsPerClient)
+	}
+	for i, cookie := range cookies {
+		_, ok := o.logins.take(cookie, c.now())
+		if want := i >= 2; ok != want {
+			t.Errorf("login %d open: %v, want %v", i, ok, want)
+		}
 	}
 }
 
@@ -277,7 +302,7 @@ func TestOIDCTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := o.Start(context.Background(), userOrigin, userCallback); err != nil {
+	if _, _, err := o.Start(context.Background(), userOrigin, userCallback, ""); err != nil {
 		t.Fatal(err)
 	}
 	private := upstream.Target{Scheme: "https", Host: "idp.corp.example", Port: 8443, PrivateHost: true, RootCAs: pool}
@@ -325,5 +350,15 @@ func TestCheckOIDCOnly(t *testing.T) {
 	}
 	if err := f.m.CheckOIDCOnly(f.ctx, false); err != nil {
 		t.Errorf("with the break-glass admin: %v", err)
+	}
+}
+
+// TestOIDCStage checks the fixed word that a log line names for each stage of a refused callback.
+func TestOIDCStage(t *testing.T) {
+	for want, err := range map[string]error{"callback": oidc.ErrCallback, "token": oidc.ErrToken,
+		"id-token": oidc.ErrIDToken, "userinfo": oidc.ErrUserInfo, "other": errors.New("x")} {
+		if got := OIDCStage(fmt.Errorf("%w: text of the provider", err)); got != want {
+			t.Errorf("OIDCStage(%v) = %q, want %q", err, got, want)
+		}
 	}
 }

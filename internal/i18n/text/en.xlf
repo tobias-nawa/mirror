@@ -136,6 +136,11 @@
         <source>password and session in clear text</source>
       </segment>
     </unit>
+    <unit id="login.continue">
+      <segment>
+        <source>Continue</source>
+      </segment>
+    </unit>
     <unit id="login.disabled-for">
       <segment>
         <source>disabled for <ph id="seconds"/> s</source>
@@ -151,6 +156,11 @@
         <source>the login form cannot be read</source>
       </segment>
     </unit>
+    <unit id="login.logged-in">
+      <segment>
+        <source>Logged in</source>
+      </segment>
+    </unit>
     <unit id="login.no-account">
       <segment>
         <source>no account exists yet</source>
@@ -159,6 +169,41 @@
     <unit id="login.no-admin-role">
       <segment>
         <source>this account has no admin role; use the user web UI</source>
+      </segment>
+    </unit>
+    <unit id="login.oidc">
+      <segment>
+        <source>Log in with OIDC</source>
+      </segment>
+    </unit>
+    <unit id="login.oidc-expired">
+      <segment>
+        <source>the login expired or was used; start it again</source>
+      </segment>
+    </unit>
+    <unit id="login.oidc-failed">
+      <segment>
+        <source>OIDC login failed</source>
+      </segment>
+    </unit>
+    <unit id="login.oidc-no-answer">
+      <segment>
+        <source>the provider did not answer; try again, or use the break-glass admin</source>
+      </segment>
+    </unit>
+    <unit id="login.oidc-no-role">
+      <segment>
+        <source>no role for this account; ask an admin to map one of your groups</source>
+      </segment>
+    </unit>
+    <unit id="login.oidc-only">
+      <segment>
+        <source>OIDC would be the only way in; create the break-glass admin on the host</source>
+      </segment>
+    </unit>
+    <unit id="login.oidc-refused">
+      <segment>
+        <source>the answer of the provider failed a check</source>
       </segment>
     </unit>
     <unit id="login.password">

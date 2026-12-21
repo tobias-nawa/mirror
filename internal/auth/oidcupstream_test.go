@@ -55,7 +55,7 @@ func TestOIDCTargetsDefaultPort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := o.Start(context.Background(), userOrigin, userCallback); err != nil {
+	if _, _, err := o.Start(context.Background(), userOrigin, userCallback, ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(dials) != 2 || len(dials[1]) != 1 {
@@ -158,7 +158,7 @@ func TestOIDCThroughUpstream(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, authURL, err := o.Start(context.Background(), userOrigin, userCallback)
+		_, authURL, err := o.Start(context.Background(), userOrigin, userCallback, "")
 		if err == nil && !strings.HasPrefix(authURL, issuer+"/auth?") {
 			t.Errorf("address %q", authURL)
 		}
