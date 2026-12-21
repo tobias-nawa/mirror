@@ -166,9 +166,11 @@ func TestRenderLatestFallback(t *testing.T) {
 	}
 }
 
+// Each case must fail for its own reason: the documents carry dist-tags, so a case does not stop at a missing
+// object before it reaches the check it names.
 func TestRenderErrors(t *testing.T) {
 	f := newFakeFetcher()
-	f.docs["p"] = pkgDoc(t, "p", nil, nil, ver{v: "1.0.0", time: tOld})
+	f.docs["p"] = pkgDoc(t, "p", map[string]string{"latest": "1.0.0"}, nil, ver{v: "1.0.0", time: tOld})
 	a := New()
 	req, _ := a.Parse("GET", "p", "")
 	md, err := a.Metadata(t.Context(), f, req)
@@ -176,7 +178,7 @@ func TestRenderErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := md
-	other.Raw = []byte(pkgDoc(t, "p", nil, nil, ver{v: "2.0.0", time: tOld}))
+	other.Raw = []byte(pkgDoc(t, "p", map[string]string{"latest": "2.0.0"}, nil, ver{v: "2.0.0", time: tOld}))
 	broken := md
 	broken.Raw = []byte(`{"name":"p","versions":{"1.0.0":{"dist":"x"}}}`)
 	notHex := md
@@ -191,27 +193,28 @@ func TestRenderErrors(t *testing.T) {
 		req  ecosystem.Request
 		md   ecosystem.Metadata
 		base string
+		want string
 	}{
-		{"file request", file, md, base},
-		{"no form", noForm, md, base},
-		{"bad request", ecosystem.Request{Path: "p", Package: "q", Form: FormFull}, md, base},
-		{"relative base", req, md, "/npm/main"},
-		{"other scheme", req, md, "ftp://mirror.example/npm/main"},
-		{"metadata of another document", req, other, base},
-		{"broken version object", req, broken, base},
-		{"not JSON", req, ecosystem.Metadata{Raw: []byte("x"), Versions: md.Versions}, base},
-		{"hash not hex", req, notHex, base},
-		{"bad name value", req, withRaw(md, `{"name":[`), base},
-		{"bad version value", req, withRaw(md, `{"name":"p","versions":{"1.0.0":[}}`), base},
-		{"bad tag value", req, withRaw(md, `{"name":"p","dist-tags":{"latest":[}}`), base},
-		{"tags not object", req, withRaw(md, `{"name":"p","dist-tags":[]}`), base},
+		{"file request", file, md, base, "a tarball is a file"},
+		{"no form", noForm, md, base, "no form"},
+		{"bad request", ecosystem.Request{Path: "p", Package: "q", Form: FormFull}, md, base, "does not match"},
+		{"relative base", req, md, "/npm/main", "base is not"},
+		{"other scheme", req, md, "ftp://mirror.example/npm/main", "base is not"},
+		{"metadata of another document", req, other, base, "does not belong to this document"},
+		{"broken version object", req, broken, base, "version object"},
+		{"not JSON", req, ecosystem.Metadata{Raw: []byte("x"), Versions: md.Versions}, base, "invalid character"},
+		{"hash not hex", req, notHex, base, "not hex"},
+		{"bad name value", req, withRaw(md, `{"name":[`), base, "EOF"},
+		{"bad version value", req, withRaw(md, `{"name":"p","versions":{"1.0.0":[}}`), base, "invalid character"},
+		{"bad tag value", req, withRaw(md, `{"name":"p","dist-tags":{"latest":[}}`), base, "invalid character"},
+		{"tags not object", req, withRaw(md, `{"name":"p","dist-tags":[]}`), base, "not a JSON object"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var b bytes.Buffer
 			err := a.Render(&b, tt.req, tt.md, nil, tt.base)
-			if err == nil || errors.Is(err, ecosystem.ErrHidden) {
-				t.Fatalf("error = %v", err)
+			if err == nil || errors.Is(err, ecosystem.ErrHidden) || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want one that says %q", err, tt.want)
 			}
 			if b.Len() != 0 {
 				t.Fatalf("Render wrote %q", b.String())
