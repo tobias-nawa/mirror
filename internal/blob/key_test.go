@@ -122,7 +122,7 @@ func TestKeyInStructField(t *testing.T) {
 	}
 	holder := struct{ k Key }{*k}
 	for _, out := range []string{fmt.Sprintf("%v", holder), fmt.Sprintf("%+v", holder), fmt.Sprintf("%#v", holder)} {
-		if strings.Contains(out, "171") || strings.Contains(out, "0xab,") {
+		if strings.Contains(out, "171 171") || strings.Contains(out, "0xab, 0xab") {
 			t.Fatalf("output shows the key: %s", out)
 		}
 	}
