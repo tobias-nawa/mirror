@@ -4,8 +4,11 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"maps"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 
@@ -115,5 +118,65 @@ func TestAPIReload(t *testing.T) {
 	if x.api.rate.rate != 2 || x.api.rate.burst != 10 || x.api.rate.m["t"].tokens > 10 {
 		t.Errorf("after the reload: rate %v, burst %v, tokens %v", x.api.rate.rate, x.api.rate.burst,
 			x.api.rate.m["t"].tokens)
+	}
+}
+
+// TestChangeMirrors checks the frame of a change of the mirrors of the database: without the hook of cmd/mirror it
+// puts the settings in force only after the change is stored, and the test request passes only its own problems.
+func TestChangeMirrors(t *testing.T) {
+	x := newAPITest(t, false, nil)
+	ctx := context.Background()
+	refused := errors.New("refused")
+	next := func(cur *config.Settings) (*config.Settings, error) {
+		s := *cur
+		s.Mirrors = map[string]*config.Mirror{"m": {Type: "npm"}}
+		return &s, nil
+	}
+	if err := x.api.ChangeMirrors(ctx, func(*config.Settings) (*config.Settings, error) { return nil, refused },
+		nil); !errors.Is(err, refused) {
+		t.Errorf("next fails: %v", err)
+	}
+	if err := x.api.ChangeMirrors(ctx, next, func() error { return refused }); !errors.Is(err, refused) ||
+		x.api.Settings().Mirrors["m"] != nil {
+		t.Errorf("change fails: %v", err)
+	}
+	if err := x.api.ChangeMirrors(ctx, next, func() error { return nil }); err != nil || x.api.Settings().Mirrors["m"] == nil {
+		t.Errorf("change: %v", err)
+	}
+	checkMirrorHooks(t, x, next)
+}
+
+// checkMirrorHooks checks the API without the hooks of cmd/mirror, and with them.
+func checkMirrorHooks(t *testing.T, x *apiTest, next func(*config.Settings) (*config.Settings, error)) {
+	t.Helper()
+	ctx := context.Background()
+	if err := x.api.CheckMirrorUpstream(ctx, "m", &config.Mirror{}); codeOf(err) != ProblemUpstreamUnavailable {
+		t.Errorf("no hook: %v", err)
+	}
+	if _, sent := x.api.UpstreamFetch("m"); sent || string(x.api.CACertificatePEM()) != "pem" {
+		t.Error("no hook reports a fetch")
+	}
+	hooked := false
+	for err, want := range map[error]string{
+		nil: "",
+		NewProblem(ProblemUpstreamCheckFailed, "x"): ProblemUpstreamCheckFailed,
+		NewProblem(ProblemNotFound, "x"):            ProblemUpstreamUnavailable,
+		errors.New("dial: secret.internal"):         ProblemUpstreamUnavailable,
+	} {
+		y := newAPITest(t, false, func(o *APIOptions) {
+			o.CheckUpstream = func(context.Context, string, *config.Mirror) error { return err }
+			o.ApplyMirrors = func(context.Context, func(*config.Settings) (*config.Settings, error), func() error) error {
+				hooked = true
+				return nil
+			}
+			o.UpstreamHealth = func(string) (UpstreamFetch, bool) { return UpstreamFetch{OK: true}, true }
+		})
+		got := y.api.CheckMirrorUpstream(ctx, "m", &config.Mirror{})
+		if codeOf(got) != want || got != nil && strings.Contains(got.Error(), "secret.internal") {
+			t.Errorf("%v: %v", err, got)
+		}
+		if f, sent := y.api.UpstreamFetch("m"); !sent || !f.OK || y.api.ChangeMirrors(ctx, next, nil) != nil || !hooked {
+			t.Error("the hooks are not used")
+		}
 	}
 }

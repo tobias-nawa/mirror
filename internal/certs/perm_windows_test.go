@@ -59,7 +59,7 @@ func TestCAFolderPrivate(t *testing.T) {
 	}
 	setDACL(t, shared, openDACL(t, true))
 	dir := filepath.Join(shared, "mirror-data", "ca")
-	if _, err := LoadOrCreate(dir, Options{Now: newClock().now}); err != nil {
+	if _, err := LoadOrCreate(dir, defaultNames, Options{Now: newClock().now}); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{filepath.Dir(dir), dir, filepath.Join(dir, keyFileName)} {
@@ -93,7 +93,7 @@ func TestOpenACLRefused(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			_, dir, clock := newTestCA(t)
 			setDACL(t, filepath.Join(dir, c.file), openDACL(t, c.file == "."))
-			_, err := LoadOrCreate(dir, Options{Now: clock.now})
+			_, err := LoadOrCreate(dir, defaultNames, Options{Now: clock.now})
 			wantErr(t, err, c.want)
 		})
 	}
