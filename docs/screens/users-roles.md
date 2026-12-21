@@ -14,6 +14,12 @@ login: local accounts, OIDC with its group mapping, and the break-glass admin.
 The frame around the page is the [layout](README.md#layout) of the web UIs.
 A `!` marks something that is wrong.
 
+Built so far: the list of users with role, kind of login, state, and open sessions; `Add user`; the page of one
+user with `Save` of the role, `Set one-time password`, `End sessions`, `Disable` and `Enable`, and the link to the
+tokens of the user; and `Create` or `Rotate` of the break-glass admin with the secret shown once. Not built yet:
+the last login, `Mark password compromised`, `Remove`, and the login settings (local accounts and OIDC with its
+group mapping).
+
 ## Normal
 
 The admin `bob` is logged in. OIDC is set up in `mirror.toml`.
@@ -166,3 +172,45 @@ Login
 - The page never shows a password, a password hash, or a secret after it was shown once.
 - What each role may do is in [roles and permissions](../concepts/05-roles-and-auth.md#roles-and-permissions); the
   page shows the role name only.
+
+## Text keys
+
+| Key | English |
+|---|---|
+| `users-roles.title` | Users and roles |
+| `users-roles.users` | Users <count> |
+| `users-roles.add` | Add user... |
+| `users-roles.name` | Name |
+| `users-roles.role` | Role |
+| `users-roles.login` | Login |
+| `users-roles.state` | State |
+| `users-roles.sessions` | Sessions |
+| `users-roles.you` | you |
+| `users-roles.edit` | Edit |
+| `users-roles.enabled` | enabled |
+| `users-roles.disabled` | disabled |
+| `users-roles.password-disabled` | password disabled |
+| `users-roles.login-title` | Login |
+| `users-roles.break-glass` | Break-glass |
+| `users-roles.break-glass-created` | created <date> |
+| `users-roles.none` | none |
+| `users-roles.create` | Create |
+| `users-roles.rotate` | Rotate... |
+| `users-roles.add-title` | Add |
+| `users-roles.one-time-password` | One-time password |
+| `users-roles.password-hint` | 15 to 128 characters |
+| `users-roles.repeat` | Repeat |
+| `users-roles.add-submit` | Add |
+| `users-roles.set-password` | Set one-time password... |
+| `users-roles.end-sessions` | End sessions |
+| `users-roles.enable` | Enable |
+| `users-roles.disable` | Disable |
+| `users-roles.password-ends-sessions` | ends all sessions of the user |
+| `users-roles.secret` | Secret |
+| `users-roles.secret-shown-once` | shown once; keep it offline |
+| `users-roles.rotated` | Rotated |
+| `users-roles.rotate-confirm` | a new secret; the old one stops working at once |
+| `users-roles.create-confirm` | creates the break-glass admin and shows its secret once |
+| `users-roles.password-repeat` | not saved: the two passwords differ |
+| `users-roles.not-added` | not added: <reason> |
+| `users-roles.not-saved` | not saved: <reason> |

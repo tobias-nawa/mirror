@@ -1,0 +1,16 @@
+{{define "content"}}{{with .Data.V}}
+<h1><a href="/audit-log">{{t "audit-log.title"}}</a> &gt; {{t "audit-log.chain"}}</h1>
+{{- if eq .State "running"}}
+<p id="chain" class="line" hx-get="/audit-log/verify/{{.ID}}" hx-trigger="every 1s" hx-select="#chain" hx-swap="outerHTML"><span class="label">{{t "audit-log.chain"}}</span>{{template "msg" (m "audit-log.chain-running" "count" (print .Checked))}}</p>
+{{- else if eq .State "failed"}}
+<p id="chain" class="line danger" role="alert">! <span class="label">{{t "audit-log.chain"}}</span>{{template "msg" (m "audit-log.chain-failed" "reason" .Reason)}}</p>
+{{- else if .Report}}{{$checked := .Checked}}{{with .Report}}
+{{- if .Break}}
+<p id="chain" class="line danger" role="alert">! <span class="label">{{t "audit-log.chain"}}</span>{{template "msg" (m "audit-log.chain-broken" "time" (second .Break.Time) "node" .Break.Node "seq" (print .Break.Seq) "problem" .Break.Problem)}}</p>
+{{- else}}
+<p id="chain" class="line"><span class="label">{{t "audit-log.chain"}}</span>{{template "msg" (m "audit-log.chain-whole" "count" (print $checked) "from" (second .First) "to" (second .Last))}}</p>
+{{- end}}
+{{- end}}
+{{- end}}
+<p class="line"><a class="next" href="/audit-log">{{t "common.back"}}</a></p>
+{{end}}{{end}}

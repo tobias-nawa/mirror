@@ -30,7 +30,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0002](0002-server-rendered-web-ui.md) | Server-rendered web UI with Go templates and htmx | accepted |
 | [0003](0003-sqlite-encrypted-store.md) | SQLite in pure Go with an encrypted database file | superseded by 0032 |
 | [0004](0004-two-ports.md) | Two separate ports for packages and administration | superseded by 0015 |
-| [0005](0005-default-cooldown.md) | Default cooldown of 3 days | accepted |
+| [0005](0005-default-cooldown.md) | Default cooldown of 3 days | accepted; the OCI part superseded by 0081 |
 | [0006](0006-gates-in-go.md) | Gates are written in Go | accepted |
 | [0007](0007-config-file-equal-to-web-ui.md) | The config file is an equal to the web UI | accepted |
 | [0008](0008-teams-from-the-first-version.md) | Teams from the first version | accepted |
@@ -99,7 +99,9 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0074](0074-htmx-2-0-11-vendored.md) | The web UIs ship htmx 2.0.11 as one vendored file, pinned by SHA-256 | accepted |
 | [0075](0075-api-mirrors-are-settings-checked-as-the-file.md) | A mirror added through the admin API is stored as settings and checked as a mirror of the config file | accepted |
 | [0078](0078-service-setup-per-system.md) | The installer sets mirror up with the service manager of each system and one writable folder | accepted |
-| [0080](0080-install-scripts-check-a-signed-sha256sums.md) | The install scripts check a signed SHA256SUMS with ssh-keygen | superseded in part by 0083 |
+| [0079](0079-oci-mirrors-under-v2.md) | An OCI mirror is the first path segment after /v2/ on the repository port | accepted |
+| [0080](0080-install-scripts-check-a-signed-sha256sums.md) | The install scripts check a signed SHA256SUMS with ssh-keygen | accepted |
+| [0081](0081-oci-tag-moves-wait-for-the-cooldown.md) | A moved OCI tag serves its recorded digest for the length of the cooldown | accepted |
 | [0083](0083-one-signed-manifest-and-an-online-timestamp.md) | One release manifest signed offline, and a timestamp signed online | accepted |
 
 ## Open decisions
