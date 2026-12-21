@@ -17,21 +17,21 @@ func fuzzKey() *Key {
 	return &Key{b: &b}
 }
 
-// maxFuzzInput is a header, one full chunk, and room for a short second chunk.
-const maxFuzzInput = headerSize + sealedChunk + 64
+// maxFuzzInput caps an input at 4 KiB. The fuzzer minimizes every input that finds new code, and an input of a full
+// 64 KiB chunk takes it most of a minute, so it would stop fuzzing. The rules between chunks (order, cut at a
+// boundary, last-chunk flag) have table tests with files of up to 4 chunks.
+const maxFuzzInput = 4 << 10
 
 // FuzzSealCheck reads hostile bytes as a stored file. A file opens only in the exact form the writer makes, the
 // result does not depend on how the bytes arrive, and what opens reads back as content with the digest found.
 func FuzzSealCheck(f *testing.F) {
 	k := fuzzKey()
-	// One seed has two chunks; the rest are small, so the fuzzer spends its time on many inputs.
-	for _, n := range []int{0, 1, 100, chunkSize + 1} {
+	for _, n := range []int{0, 1, 100, 2000} {
 		f.Add(uint16(1000), sealBytes(f, k, bytes.Repeat([]byte{'a'}, n)))
 	}
 	f.Add(uint16(1), []byte(sealMagic))
 	f.Add(uint16(7), []byte("plain content"))
 	f.Fuzz(func(t *testing.T, step uint16, data []byte) {
-		// Two chunks are enough to reach every rule of the reader; longer inputs only slow the run.
 		if len(data) > maxFuzzInput {
 			return
 		}
