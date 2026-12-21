@@ -69,6 +69,8 @@ func TestQueryFilters(t *testing.T) {
 		{"address", Filter{Address: netip.MustParseAddr("::ffff:203.0.113.41")}, []int64{3, 2}},
 		{"time", Filter{From: start.Add(time.Minute), To: start.Add(3 * time.Minute)}, []int64{3, 2}},
 		{"nothing", Filter{Package: "left-pad"}, []int64{}},
+		{"pulls", Filter{Kinds: PullKinds()}, []int64{6, 1}},
+		{"actors", Filter{Actors: []Actor{Token("laptop"), User(1)}}, []int64{5, 3, 2}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -96,6 +98,8 @@ func TestQueryRefuses(t *testing.T) {
 		{"version range", Filter{Version: "^1.14.0"}, Cursor{}, 0, "not one exact version"},
 		{"From after To", Filter{From: start, To: start.Add(-time.Second)}, Cursor{}, 0, "filter: From is after To"},
 		{"unknown kind", Filter{Kind: "package.steal"}, Cursor{}, 0, "not a kind"},
+		{"unknown kind in a list", Filter{Kinds: []Kind{PackageServe, "package.steal"}}, Cursor{}, 0, "not a kind"},
+		{"no actor in a list", Filter{Actors: []Actor{User(0)}}, Cursor{}, 0, "actor of the list is empty"},
 		{"zone", Filter{Address: netip.MustParseAddr("fe80::1%eth0")}, Cursor{}, 0, "zone"},
 		{"package with a new line", Filter{Package: "a\nb"}, Cursor{}, 0, "control character"},
 		{"two cursors", Filter{}, Cursor{Before: 5, After: 1}, 0, "either Before or After"},

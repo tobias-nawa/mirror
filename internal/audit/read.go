@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,13 +26,17 @@ type Filter struct {
 	// From is the first time, To the time after the last: From <= time < To.
 	From, To time.Time
 	Kind     Kind
-	Code     string
-	Mirror   string
-	Package  string
+	// Kinds selects the entries of any of these kinds, as well as Kind; empty selects every kind.
+	Kinds   []Kind
+	Code    string
+	Mirror  string
+	Package string
 	// Version is one exact version, never a pattern.
 	Version string
 	// Actor is a user, a token, the operator of the host, or a client address.
 	Actor Actor
+	// Actors selects the entries of any of these actors, as well as Actor; empty selects every actor.
+	Actors []Actor
 	// Address is the address of the client.
 	Address netip.Addr
 }
@@ -45,6 +50,8 @@ func (f Filter) toStore() (store.AuditFilter, error) {
 		return bad("From is after To")
 	case f.Kind != "" && !f.Kind.Known():
 		return bad("%q is not a kind of entry", f.Kind)
+	case slices.ContainsFunc(f.Kinds, func(k Kind) bool { return !k.Known() }):
+		return bad("a kind of the list is not a kind of entry")
 	case strings.ContainsAny(f.Version, "*?[]^~<>=|, "):
 		return bad("%q is not one exact version", f.Version)
 	case f.Address.Zone() != "":
@@ -58,6 +65,15 @@ func (f Filter) toStore() (store.AuditFilter, error) {
 	}
 	sf := store.AuditFilter{From: f.From, To: f.To, Kind: string(f.Kind), Code: f.Code, Mirror: f.Mirror,
 		Package: f.Package, Version: f.Version, Actor: f.Actor.text}
+	for _, k := range f.Kinds {
+		sf.Kinds = append(sf.Kinds, string(k))
+	}
+	for _, a := range f.Actors {
+		if a.text == "" {
+			return bad("an actor of the list is empty")
+		}
+		sf.Actors = append(sf.Actors, a.text)
+	}
 	if f.Address.IsValid() {
 		sf.Address = f.Address.Unmap().String()
 	}

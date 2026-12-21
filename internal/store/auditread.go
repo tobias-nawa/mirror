@@ -21,13 +21,20 @@ type AuditFilter struct {
 	// From is the first time, To the time after the last: From <= time < To.
 	From, To time.Time
 	Kind     string
-	Code     string
-	Mirror   string
-	Package  string
-	Version  string
-	Actor    string
-	Address  string
+	// Kinds selects the entries of any of these kinds, as well as Kind; empty selects every kind.
+	Kinds   []string
+	Code    string
+	Mirror  string
+	Package string
+	Version string
+	Actor   string
+	// Actors selects the entries of any of these actors, as well as Actor; empty selects every actor.
+	Actors  []string
+	Address string
 }
+
+// MaxAuditList is the most values of Kinds or Actors, far below the limit of SQLite on the arguments of a statement.
+const MaxAuditList = 1000
 
 // AuditPage is one page of a read by id. A zero field does not limit the read.
 type AuditPage struct {
@@ -65,6 +72,17 @@ func (f AuditFilter) where(p AuditPage) (string, []any) {
 		}
 	}
 	for _, c := range []struct {
+		col string
+		vs  []string
+	}{{"kind", f.Kinds}, {"actor", f.Actors}} {
+		if len(c.vs) > 0 {
+			conds = append(conds, c.col+" IN (?"+strings.Repeat(", ?", len(c.vs)-1)+")")
+			for _, v := range c.vs {
+				args = append(args, v)
+			}
+		}
+	}
+	for _, c := range []struct {
 		cond string
 		v    int64
 	}{{"id > ?", p.After}, {"id < ?", p.Before}, {"id <= ?", p.UpTo}} {
@@ -81,6 +99,9 @@ func (f AuditFilter) where(p AuditPage) (string, []any) {
 func (f AuditFilter) check() error {
 	if !f.From.IsZero() && !f.To.IsZero() && f.From.After(f.To) {
 		return errors.New("the start of the time range is after its end")
+	}
+	if len(f.Kinds) > MaxAuditList || len(f.Actors) > MaxAuditList {
+		return fmt.Errorf("a filter has more than %d kinds or actors", MaxAuditList)
 	}
 	for _, t := range []time.Time{f.From, f.To} {
 		if !t.IsZero() {

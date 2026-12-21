@@ -76,6 +76,20 @@ func (k Kind) Known() bool {
 	return found
 }
 
+// PullKinds are the kinds of a served file: what `mirror audit export --kind pull` selects
+// (docs/concepts/11-host-operation.md, Audit export).
+func PullKinds() []Kind { return []Kind{PackageFirstDownload, PackageServe} }
+
+// ChangeKinds are the kinds of a change of state: every kind except a pull, a block, a login or logout, and a
+// download from quarantine, which record a request and change nothing. `mirror audit export --kind change` selects
+// them.
+func ChangeKinds() []Kind {
+	return slices.DeleteFunc(Kinds(), func(k Kind) bool {
+		return slices.Contains([]Kind{PackageFirstDownload, PackageServe, PackageBlock, Login, LoginFail, Logout,
+			QuarantineDownload}, k)
+	})
+}
+
 // packageKinds name a package on a mirror, so their entries need both.
 var packageKinds = []Kind{PackageBlock, PackageFirstDownload, PackageServe, PublishTimeChange, QuarantineDownload,
 	MalwareRelease, ExemptionApprove, ExemptionAsk, ExemptionGrant, ExemptionReject, ExemptionRevoke,

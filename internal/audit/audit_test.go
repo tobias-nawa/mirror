@@ -186,6 +186,17 @@ func TestKinds(t *testing.T) {
 	if !PackageServe.Known() || Kind("package.steal").Known() {
 		t.Error("Known is wrong")
 	}
+	// A change of state and a pull are apart; a block and a login are neither.
+	changes := ChangeKinds()
+	for _, k := range append(PullKinds(), PackageBlock, Login, LoginFail, Logout, QuarantineDownload) {
+		if slices.Contains(changes, k) {
+			t.Errorf("%s is a change of state", k)
+		}
+	}
+	if !slices.Contains(changes, TokenCreate) || !slices.Contains(changes, ExemptionGrant) ||
+		len(changes) != len(ks)-7 {
+		t.Errorf("the changes are %v", changes)
+	}
 	for _, k := range packageKinds {
 		if !k.Known() {
 			t.Errorf("package kind %s is not in the list", k)

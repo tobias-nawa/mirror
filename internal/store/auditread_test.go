@@ -63,6 +63,11 @@ func TestAuditEntriesFilter(t *testing.T) {
 		{"mirror", AuditFilter{Mirror: "npm-docs"}, all, []int64{6}},
 		{"package and version", AuditFilter{Package: "vite", Version: "8.5.0"}, all, []int64{4, 2}},
 		{"actor", AuditFilter{Actor: "token:ci1"}, all, []int64{5, 3, 1}},
+		{"kinds", AuditFilter{Kinds: []string{"package.block", "package.serve"}}, all, []int64{6, 5, 4, 3, 2, 1}},
+		{"one of the kinds", AuditFilter{Kinds: []string{"package.block", "login"}}, all, []int64{6, 4, 2}},
+		{"kinds and code", AuditFilter{Kinds: []string{"package.block"}, Code: "ok"}, all, []int64{}},
+		{"actors", AuditFilter{Actors: []string{"token:laptop", "user:9"}}, all, []int64{6, 4, 2}},
+		{"actor and actors", AuditFilter{Actor: "token:ci1", Actors: []string{"token:laptop"}}, all, []int64{}},
 		{"address", AuditFilter{Address: "203.0.113.41"}, all, []int64{6, 4, 2}},
 		{"time range", AuditFilter{From: auditStart.Add(time.Minute), To: auditStart.Add(3 * time.Minute)}, all,
 			[]int64{3, 2}},
@@ -131,6 +136,8 @@ func TestAuditReadRefuses(t *testing.T) {
 		{"long page", AuditFilter{}, AuditPage{Limit: MaxAuditPage + 1}, "not 1001"},
 		{"range backwards", backwards, AuditPage{Limit: 1}, "after its end"},
 		{"year 10000", far, AuditPage{Limit: 1}, "year 10000"},
+		{"many kinds", AuditFilter{Kinds: make([]string, MaxAuditList+1)}, AuditPage{Limit: 1}, "more than 1000"},
+		{"many actors", AuditFilter{Actors: make([]string, MaxAuditList+1)}, AuditPage{Limit: 1}, "more than 1000"},
 	} {
 		if _, err := s.AuditEntries(ctx, c.f, c.p); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: AuditEntries: %v, want %q", c.name, err, c.want)
