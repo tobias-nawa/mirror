@@ -4,6 +4,7 @@
 package internal_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -71,8 +72,8 @@ func TestGomodHashesMatchArchive(t *testing.T) {
 					t.Errorf("file %s: archive computed %q, the adapter states %q", file.Path, got, want)
 				}
 			}
-			zip := readTestdata(t, f.file+".zip")
-			if _, err := archive.GoZipHash(context.Background(), bytes.NewReader(zip), int64(len(zip)), f.module,
+			data := moduleZip(t, f.file)
+			if _, err := archive.GoZipHash(context.Background(), bytes.NewReader(data), int64(len(data)), f.module,
 				"v9.9.9", archive.DefaultLimits()); err == nil {
 				t.Error("the zip passed as another version")
 			}
@@ -87,8 +88,8 @@ func computeGoHash(t *testing.T, file ecosystem.File, f goFile) string {
 	case gomod.HashMod:
 		return archive.GoModHash(sha256.Sum256(readTestdata(t, f.file+".mod")))
 	case gomod.HashZip:
-		zip := readTestdata(t, f.file+".zip")
-		h, err := archive.GoZipHash(context.Background(), bytes.NewReader(zip), int64(len(zip)), f.module, f.version,
+		data := moduleZip(t, f.file)
+		h, err := archive.GoZipHash(context.Background(), bytes.NewReader(data), int64(len(data)), f.module, f.version,
 			archive.DefaultLimits())
 		if err != nil {
 			t.Fatal(err)
@@ -107,4 +108,30 @@ func readTestdata(t *testing.T, name string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// moduleZip builds the zip of a module from the text form under internal/archive/testdata/gomod: a line
+// "-- <path> --" starts a file, as in the txtar format of golang.org/x/tools/txtar. The repository tracks no
+// archive (gate binary). The zip hash covers only names and contents, so the rebuilt zip has the hash of the zip
+// from proxy.golang.org.
+func moduleZip(t *testing.T, name string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	var file io.Writer
+	for _, line := range bytes.SplitAfter(readTestdata(t, name+".txtar"), []byte("\n")) {
+		var err error
+		if text := string(line); strings.HasPrefix(text, "-- ") && strings.HasSuffix(text, " --\n") {
+			file, err = w.Create(strings.TrimSuffix(strings.TrimPrefix(text, "-- "), " --\n"))
+		} else if file != nil {
+			_, err = file.Write(line)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil || file == nil {
+		t.Fatalf("%s.txtar: %v, or no file in it", name, err)
+	}
+	return buf.Bytes()
 }
