@@ -81,6 +81,8 @@ type Page struct {
 	Languages []Language
 	// Data is the content of the page.
 	Data any
+	// Refresh is a local path that the page sends the browser to at once, without a script.
+	Refresh string
 }
 
 //go:embed templates/*.html

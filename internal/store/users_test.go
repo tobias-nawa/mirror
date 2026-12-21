@@ -78,6 +78,23 @@ func TestUserRoundTrip(t *testing.T) {
 	}
 }
 
+// TestUserByOIDC checks that an OIDC user is found by the pair of issuer and subject only.
+func TestUserByOIDC(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	createUser(t, s, localUser("alice", "admin"))
+	bobID := createUser(t, s, User{Name: "bob", Role: "developer", Kind: UserOIDC, OIDCIssuer: "https://id.example",
+		OIDCSubject: "sub-1", CreatedAt: created})
+	if u, err := s.UserByOIDC(ctx, "https://id.example", "sub-1"); err != nil || u.ID != bobID {
+		t.Errorf("UserByOIDC = %d, %v", u.ID, err)
+	}
+	for _, pair := range [][2]string{{"https://id.example", "sub-2"}, {"https://other.example", "sub-1"}} {
+		if _, err := s.UserByOIDC(ctx, pair[0], pair[1]); !errors.Is(err, ErrNotFound) {
+			t.Errorf("UserByOIDC %v: %v", pair, err)
+		}
+	}
+}
+
 // TestPasswordHashSealed checks that the column holds no plain hash, and that a sealed hash copied to another row
 // does not open there.
 func TestPasswordHashSealed(t *testing.T) {

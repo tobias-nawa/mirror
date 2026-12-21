@@ -23,6 +23,8 @@ import (
 // implements it.
 type Sessions interface {
 	TryLogin(w http.ResponseWriter, r *http.Request) user.LoginResult
+	StartOIDC(w http.ResponseWriter, r *http.Request) user.LoginResult
+	FinishOIDC(w http.ResponseWriter, r *http.Request) user.LoginResult
 	Logout() http.Handler
 	RequireSession(next http.Handler) http.Handler
 	LoginState(ctx context.Context) (user.LoginState, error)
@@ -80,7 +82,8 @@ func Handler(o Options) (http.Handler, error) {
 		texts = append(texts, o.Text.In(tag))
 	}
 	site, err := web.NewSite(web.SiteOptions{Pages: pageFiles, PagesDir: "pages", Texts: texts,
-		Lang: lang(o.Viewer), State: state(o.Sessions), SetupDone: o.Sessions.SetupDone, Submit: submit(o.Sessions),
+		Lang: lang(o.Viewer), State: state(o.Sessions), SetupDone: o.Sessions.SetupDone, Submit: result(o.Sessions.TryLogin),
+		OIDCStart: result(o.Sessions.StartOIDC), OIDCCallback: result(o.Sessions.FinishOIDC),
 		Logout: o.Sessions.Logout(), Require: o.Sessions.RequireSession, SetLanguage: setLanguage(o.Sessions),
 		LocalPath: user.LocalPath, Viewer: viewer(o.Viewer), Nav: navOf, PlainHTTP: o.PlainHTTP,
 		IdleTimeout: o.IdleTimeout, MaxSessionAge: o.MaxSessionAge, Logger: o.Logger})
@@ -111,15 +114,18 @@ func lang(view func(ctx context.Context) (user.Viewer, bool)) func(r *http.Reque
 func state(s Sessions) func(ctx context.Context) (web.LoginState, error) {
 	return func(ctx context.Context) (web.LoginState, error) {
 		st, err := s.LoginState(ctx)
-		return web.LoginState{SetupDone: st.SetupDone, LocalAccounts: st.LocalAccounts, BreakGlass: st.BreakGlass}, err
+		return web.LoginState{SetupDone: st.SetupDone, LocalAccounts: st.LocalAccounts, BreakGlass: st.BreakGlass,
+			OIDC: st.OIDC}, err
 	}
 }
 
-func submit(s Sessions) func(w http.ResponseWriter, r *http.Request) web.LoginResult {
+// result turns a login step of the core into one of the web UI.
+func result(step func(w http.ResponseWriter, r *http.Request) user.LoginResult) func(w http.ResponseWriter,
+	r *http.Request) web.LoginResult {
 	return func(w http.ResponseWriter, r *http.Request) web.LoginResult {
-		res := s.TryLogin(w, r)
+		res := step(w, r)
 		return web.LoginResult{Code: string(res.Code), Status: res.Status, Failures: res.Failures, Wait: res.Wait,
-			Next: res.Next}
+			Next: res.Next, Location: res.Location}
 	}
 }
 

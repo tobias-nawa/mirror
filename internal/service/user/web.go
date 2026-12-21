@@ -31,6 +31,19 @@ const (
 	LoginUnavailable    = service.LoginUnavailable
 	LoginFormUnreadable = service.LoginFormUnreadable
 	LoginToken          = service.LoginToken
+	LoginRedirect       = service.LoginRedirect
+	LoginOIDCOff        = service.LoginOIDCOff
+	LoginOIDCOnly       = service.LoginOIDCOnly
+	LoginOIDCNoAnswer   = service.LoginOIDCNoAnswer
+	LoginOIDCNoRole     = service.LoginOIDCNoRole
+	LoginOIDCExpired    = service.LoginOIDCExpired
+	LoginOIDCRefused    = service.LoginOIDCRefused
+)
+
+// The paths of the OIDC login.
+const (
+	OIDCStartPath    = service.OIDCStartPath
+	OIDCCallbackPath = service.OIDCCallbackPath
 )
 
 // LanguageBrowser is the language choice that lets the header Accept-Language decide.

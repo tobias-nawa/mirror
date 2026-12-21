@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
@@ -51,7 +52,25 @@ func (a authAudit) Record(ctx context.Context, w *store.AuditWriter, r auth.Reco
 	if err != nil || a.alerts == nil {
 		return err
 	}
+	if err := a.lastAdmin(ctx, w, r, entry); err != nil {
+		return err
+	}
 	return a.breakGlass(ctx, w, r, entry)
+}
+
+// codeLastAdminRemoved is the alert of an OIDC login whose groups took the admin role from the last enabled admin
+// (docs/concepts/05-roles-and-auth.md, "The user of an OIDC login"). Its text and subject name no user; the audit
+// entry does.
+const codeLastAdminRemoved = "last-admin-removed"
+
+// lastAdmin raises last-admin-removed for the user.change entry that carries auth.NoteLastAdmin, in the transaction
+// of the change, so the change is not written without its alert.
+func (a authAudit) lastAdmin(ctx context.Context, w *store.AuditWriter, r auth.Record, entry audit.Entry) error {
+	if (r.Kind != auth.KindUserChange && r.Kind != auth.KindUserDisable) || !slices.Contains(r.Notes, auth.NoteLastAdmin) {
+		return nil
+	}
+	_, err := a.alerts.RaiseIn(ctx, w, alerts.Event{Kind: codeLastAdminRemoved, Entry: &entry})
+	return err
 }
 
 // breakGlass raises break-glass-login for the entry of a login try as the break-glass admin. Each try on the admin

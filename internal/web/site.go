@@ -21,6 +21,8 @@ type LoginState struct {
 	LocalAccounts bool
 	// BreakGlass is set when the break-glass admin exists. Only the admin port offers its form.
 	BreakGlass bool
+	// OIDC is set when the port offers the OIDC login: the button of the login page.
+	OIDC bool
 }
 
 // PlainHTTP names the setting that puts a port in plain HTTP mode on an address that is not loopback, and the file
@@ -45,6 +47,10 @@ type SiteOptions struct {
 	SetupDone func(ctx context.Context) (bool, error)
 	// Submit is the login of the core: it sets the session cookie and Retry-After and writes no body.
 	Submit func(w http.ResponseWriter, r *http.Request) LoginResult
+	// OIDCStart and OIDCCallback are the two steps of the OIDC login of the core, which write no body: the start
+	// returns LoginRedirect with the address of the provider, the callback a result like Submit. Nil leaves the
+	// routes out.
+	OIDCStart, OIDCCallback func(w http.ResponseWriter, r *http.Request) LoginResult
 	// Logout is the logout of the core; Require the session check of the core in front of a page.
 	Logout  http.Handler
 	Require func(next http.Handler) http.Handler
@@ -107,6 +113,10 @@ func (s *Site) Handler(mux *http.ServeMux) http.Handler {
 	mux.Handle("GET "+LoginPath, s.LoginPage())
 	mux.Handle("POST "+LoginPath, s.LoginSubmit())
 	mux.Handle("POST /logout", s.o.Logout)
+	if s.o.OIDCStart != nil && s.o.OIDCCallback != nil {
+		mux.Handle("POST "+OIDCStartPath, s.oidcStep(s.o.OIDCStart))
+		mux.Handle("GET "+OIDCCallbackPath, s.oidcStep(s.o.OIDCCallback))
+	}
 	mux.Handle("GET "+StaticPrefix, s.static)
 	mux.Handle("POST "+LanguagePath, s.o.Require(s.language()))
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

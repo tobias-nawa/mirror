@@ -47,6 +47,9 @@ func (t loginTry) method() string {
 	if t.known && t.user.Kind == store.UserBreakGlass {
 		return "break-glass"
 	}
+	if t.known && t.user.Kind == store.UserOIDC {
+		return store.UserOIDC
+	}
 	return store.UserLocal
 }
 

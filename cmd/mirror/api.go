@@ -5,7 +5,10 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -19,6 +22,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/adminweb"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/auth/oidc"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/i18n"
@@ -339,8 +343,12 @@ func (n *node) openText() error {
 // webUIs builds the web UI of the user port and of the admin port for s. A port with web_ui off gets nil, and then
 // no route of its web UI exists (decision 0002).
 func (n *node) webUIs(s *config.Settings) (userUI, adminUI http.Handler, err error) {
+	login, err := oidcLogin(s)
+	if err != nil {
+		return nil, nil, err
+	}
 	if s.User.WebUI {
-		sessions, err := n.sessions(auth.UserPort, s.User)
+		sessions, err := n.sessions(auth.UserPort, s.User, login)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -352,7 +360,7 @@ func (n *node) webUIs(s *config.Settings) (userUI, adminUI http.Handler, err err
 		}
 	}
 	if s.Admin.WebUI {
-		sessions, err := n.sessions(auth.AdminPort, s.Admin)
+		sessions, err := n.sessions(auth.AdminPort, s.Admin, login)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -366,10 +374,51 @@ func (n *node) webUIs(s *config.Settings) (userUI, adminUI http.Handler, err err
 	return userUI, adminUI, nil
 }
 
-// sessions returns the login, the logout, and the session check of one port.
-func (n *node) sessions(p auth.Port, w config.WebListener) (*service.Web, error) {
-	return service.NewWeb(n.accounts, service.WebOptions{Port: p, PlainHTTP: w.TLS == config.TLSOff, API: n.api,
-		Logger: n.log})
+// sessions returns the login, the logout, and the session check of one port. The port offers the OIDC login when
+// login is set and the port has a public address: the callback address is built from it, never from a request.
+func (n *node) sessions(p auth.Port, w config.WebListener, login *auth.OIDC) (*service.Web, error) {
+	opt := service.WebOptions{Port: p, PlainHTTP: w.TLS == config.TLSOff, API: n.api, Logger: n.log}
+	// A nil *auth.OIDC must not become an interface value that is not nil.
+	if login != nil && w.PublicURL != "" {
+		opt.OIDC, opt.Callback = login, strings.TrimSuffix(w.PublicURL, "/")+service.OIDCCallbackPath
+	}
+	return service.NewWeb(n.accounts, opt)
+}
+
+// oidcLogin builds the OIDC login of [oidc], or nil while oidc.issuer is empty. It sends no request: the provider is
+// discovered at the first login. A client secret or a CA file that cannot be read stops the start or the reload.
+func oidcLogin(s *config.Settings) (*auth.OIDC, error) {
+	o := s.OIDC
+	if o.Issuer == "" {
+		return nil, nil
+	}
+	set := auth.OIDCSettings{Issuer: o.Issuer, ClientID: o.ClientID, Scopes: o.Scopes, RoleClaim: o.RoleClaim,
+		RoleMap: map[string]auth.Role{}, PrivateHost: o.PrivateHost}
+	for group, role := range o.RoleMap {
+		set.RoleMap[group] = auth.Role(role)
+	}
+	if o.ClientSecret.IsSet() {
+		secret, err := config.ReadSecret(o.ClientSecret)
+		if err != nil {
+			return nil, fmt.Errorf("oidc.client_secret: %w", err)
+		}
+		set.ClientSecret = oidc.NewSecret(secret)
+	}
+	if o.CAFile != "" {
+		pem, err := readLimited(o.CAFile, config.MaxCertFile, false)
+		if err != nil {
+			return nil, fmt.Errorf("oidc.ca_file: %w", err)
+		}
+		set.RootCAs = x509.NewCertPool()
+		if !set.RootCAs.AppendCertsFromPEM(pem) {
+			return nil, errors.New("oidc.ca_file holds no certificate in PEM")
+		}
+	}
+	login, err := auth.NewOIDC(set, time.Now)
+	if err != nil {
+		return nil, fmt.Errorf("[oidc]: %w", err)
+	}
+	return login, nil
 }
 
 // plainHTTP returns the danger line of the login page for a port in plain HTTP mode on an address that is not

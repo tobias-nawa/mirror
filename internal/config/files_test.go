@@ -228,3 +228,29 @@ func TestPrivateMode(t *testing.T) {
 		}
 	}
 }
+
+// TestReadSecret checks that a reference gives the secret: a file without its last line break, or an environment
+// variable, and that a missing or empty secret is an error.
+func TestReadSecret(t *testing.T) {
+	f := newFileSetup(t)
+	t.Setenv("MIRROR_TEST_SECRET", "from-env")
+	t.Setenv("MIRROR_TEST_EMPTY", "")
+	cases := []struct {
+		name string
+		ref  SecretRef
+		want string
+	}{
+		{"file", SecretRef{Kind: "file", Target: f.write("s", "s3cret\r\n", 0o600)}, "s3cret"},
+		{"env", SecretRef{Kind: "env", Target: "MIRROR_TEST_SECRET"}, "from-env"},
+		{"empty env", SecretRef{Kind: "env", Target: "MIRROR_TEST_EMPTY"}, ""},
+		{"empty file", SecretRef{Kind: "file", Target: f.write("e", "\n", 0o600)}, ""},
+		{"no file", SecretRef{Kind: "file", Target: f.path("missing")}, ""},
+		{"no reference", SecretRef{}, ""},
+	}
+	for _, tc := range cases {
+		got, err := ReadSecret(tc.ref)
+		if got != tc.want || (err == nil) != (tc.want != "") {
+			t.Errorf("%s: %q, %v; want %q", tc.name, got, err, tc.want)
+		}
+	}
+}

@@ -417,8 +417,9 @@ func TestTryLoginCodes(t *testing.T) {
 	if last.Code != LoginWait || last.Failures != 5 || last.Wait <= 0 {
 		t.Errorf("the 5th failure: %+v", last)
 	}
-	if len(LoginCodes()) != len(loginTexts)+2 {
-		t.Errorf("%d codes, %d texts; every code but ok and wait has a text", len(LoginCodes()), len(loginTexts))
+	if len(LoginCodes()) != len(loginTexts)+3 {
+		t.Errorf("%d codes, %d texts; every code but ok, wait, and redirect has a text", len(LoginCodes()),
+			len(loginTexts))
 	}
 }
 

@@ -27,6 +27,16 @@ func (f fakeSessions) TryLogin(http.ResponseWriter, *http.Request) user.LoginRes
 	return user.LoginResult{Code: user.LoginWrong, Status: http.StatusUnauthorized}
 }
 
+// StartOIDC sends the browser to the provider, and FinishOIDC refuses an account without a mapped group.
+func (f fakeSessions) StartOIDC(http.ResponseWriter, *http.Request) user.LoginResult {
+	return user.LoginResult{Code: user.LoginRedirect, Status: http.StatusOK,
+		Location: "https://idp.example.com/auth?state=s"}
+}
+
+func (f fakeSessions) FinishOIDC(http.ResponseWriter, *http.Request) user.LoginResult {
+	return user.LoginResult{Code: user.LoginOIDCNoRole, Status: http.StatusForbidden}
+}
+
 func (f fakeSessions) Logout() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -187,5 +197,30 @@ func TestLanguageChoice(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" || chosen != "browser" {
 		t.Errorf("a choice: %d %v, stored %q", w.Code, w.Header(), chosen)
+	}
+}
+
+// TestOIDCLogin checks the button of the OIDC login, the start that sends the browser to the provider, and a
+// refused callback that shows its line on the login page.
+func TestOIDCLogin(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		h, err := Handler(Options{Sessions: fakeSessions{state: user.LoginState{SetupDone: true, LocalAccounts: true,
+			OIDC: on}}, Text: catalog(t)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := send(h, http.MethodGet, "/login", "en")
+		if got := strings.Contains(page.Body.String(), "Log in with OIDC"); got != on {
+			t.Errorf("OIDC %v: the button shows: %v", on, got)
+		}
+		start := send(h, http.MethodPost, user.OIDCStartPath, "en")
+		if start.Code != http.StatusOK ||
+			!strings.Contains(start.Body.String(), `content="0; url=https://idp.example.com/auth?state=s"`) {
+			t.Errorf("start: %d %s", start.Code, start.Body.String())
+		}
+		back := send(h, http.MethodGet, user.OIDCCallbackPath+"?code=c&state=s", "en")
+		if back.Code != http.StatusForbidden || !strings.Contains(back.Body.String(), "no role for this account") {
+			t.Errorf("callback: %d %s", back.Code, back.Body.String())
+		}
 	}
 }

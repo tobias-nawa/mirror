@@ -4,6 +4,8 @@
 package config
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -60,4 +62,24 @@ func validEnvName(s string) bool {
 	return strings.IndexFunc(s, func(r rune) bool {
 		return !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_')
 	}) < 0
+}
+
+// ReadSecret returns the secret that ref names: the content of the file without one line break at its end, or the
+// value of the environment variable. A missing, empty, or unreadable secret is an error that holds no part of it.
+func ReadSecret(ref SecretRef) (string, error) {
+	switch ref.Kind {
+	case "env":
+		v, ok := os.LookupEnv(ref.Target)
+		if !ok || v == "" {
+			return "", errors.New("the environment variable " + ref.Target + " is not set or is empty")
+		}
+		return v, nil
+	case "file":
+		data, msg := readSecretFile(ref.Target)
+		if msg != "" {
+			return "", errors.New(msg)
+		}
+		return string(data), nil
+	}
+	return "", errors.New("no secret is named")
 }

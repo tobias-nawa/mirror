@@ -11,11 +11,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
 	"github.com/tobias-nawa/mirror/internal/service"
@@ -382,5 +385,55 @@ func TestWebUIsErrors(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 		n.text, n.api = text, api
+	}
+}
+
+// TestOIDCLoginWiring checks that [oidc] gives the login page of a port with a public address the OIDC button, and
+// that a client secret or a CA file that cannot be read stops the start.
+func TestOIDCLoginWiring(t *testing.T) {
+	n := openNode(t)
+	if err := n.openCore(startOptions{feed: notListed{}}); err != nil {
+		t.Fatal(err)
+	}
+	// The login page shows the OIDC button after the setup only: create the first user.
+	if _, err := n.accounts.CreateUser(context.Background(), operatorActor(), auth.NewUser{Name: "dev",
+		Role: auth.Developer, Password: "correct horse battery staple"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	withOIDC := func(change func(o *config.OIDC)) *config.Settings {
+		s := config.Defaults()
+		s.User.PublicURL = "https://mirror.example/"
+		s.OIDC.Issuer, s.OIDC.ClientID = "https://login.example/", "mirror"
+		s.OIDC.RoleMap = map[string]string{"devs": "developer"}
+		change(&s.OIDC)
+		return s
+	}
+	userUI, _, err := n.webUIs(withOIDC(func(*config.OIDC) {}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := send(userUI, http.MethodGet, "/login"); !strings.Contains(w.Body.String(), `action="/login/oidc"`) {
+		t.Errorf("the user port has no OIDC button: %d", w.Code)
+	}
+	notPEM := filepath.Join(dir, "ca.pem")
+	if err := os.WriteFile(notPEM, []byte("no certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MIRROR_TEST_OIDC_SECRET", "s3cret")
+	for name, change := range map[string]func(o *config.OIDC){
+		"no secret":      func(o *config.OIDC) { o.ClientSecret = config.SecretRef{Kind: "env", Target: "MIRROR_NO_SUCH_VAR"} },
+		"no CA file":     func(o *config.OIDC) { o.CAFile = filepath.Join(dir, "missing.pem") },
+		"CA file no PEM": func(o *config.OIDC) { o.CAFile = notPEM },
+		"no role map":    func(o *config.OIDC) { o.RoleMap = nil },
+	} {
+		if _, _, err := n.webUIs(withOIDC(change)); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if _, _, err := n.webUIs(withOIDC(func(o *config.OIDC) {
+		o.ClientSecret = config.SecretRef{Kind: "env", Target: "MIRROR_TEST_OIDC_SECRET"}
+	})); err != nil {
+		t.Errorf("a secret from the environment: %v", err)
 	}
 }

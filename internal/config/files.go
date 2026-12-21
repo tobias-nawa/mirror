@@ -181,26 +181,33 @@ func (c *fileChecker) secret(key string, ref SecretRef) {
 	}
 }
 
-// secretContent checks that the file is private and holds a secret: not empty after one line break at the end is removed, and at
-// most maxSecretSize bytes.
+// secretContent checks that the file is private and holds a secret: not empty after one line break at the end is
+// removed, and at most maxSecretSize bytes.
 func secretContent(path string) string {
+	data, msg := readSecretFile(path)
+	clear(data)
+	return msg
+}
+
+// readSecretFile reads the secret of a private file without one line break at its end, or returns why it cannot.
+func readSecretFile(path string) ([]byte, string) {
 	f, msg := openFile(path, true)
 	if msg != "" {
-		return msg
+		return nil, msg
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxSecretSize+1))
 	switch {
 	case err != nil:
-		return "cannot read the file: " + reason(err) + "."
+		return nil, "cannot read the file: " + reason(err) + "."
 	case len(data) > maxSecretSize:
-		return "the file is larger than 64 KiB. Name the file that holds only the secret."
+		clear(data)
+		return nil, "the file is larger than 64 KiB. Name the file that holds only the secret."
 	}
 	data = bytes.TrimSuffix(data, []byte("\n"))
 	data = bytes.TrimSuffix(data, []byte("\r"))
-	clear(data)
 	if len(data) == 0 {
-		return "the file is empty. Write the secret into it."
+		return nil, "the file is empty. Write the secret into it."
 	}
-	return ""
+	return data, ""
 }

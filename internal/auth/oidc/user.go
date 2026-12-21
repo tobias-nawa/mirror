@@ -23,6 +23,9 @@ type User struct {
 	// change them or give them to another person.
 	Email string
 	Name  string
+	// PreferredUsername is the preferred_username claim (Core 5.1). It may become the user name in mirror at the
+	// first login, never the identity: Core 5.1 says it "MUST NOT" be relied upon to be unique.
+	PreferredUsername string
 	// Groups lists the groups of the groups claim. HasGroups is false when the ID token has no such claim; the
 	// caller then asks the UserInfo endpoint.
 	Groups    []string
@@ -41,7 +44,7 @@ func userFromClaims(c object, cfg Config) (*User, error) {
 	for _, f := range []struct {
 		name string
 		dst  *string
-	}{{"email", &u.Email}, {"name", &u.Name}} {
+	}{{"email", &u.Email}, {"name", &u.Name}, {"preferred_username", &u.PreferredUsername}} {
 		s, _, err := c.str(f.name)
 		if err != nil {
 			return nil, fmt.Errorf("oidc: ID token: %w", err)
@@ -66,10 +69,22 @@ func checkSubject(sub string) error {
 	return nil
 }
 
-// groups reads the groups claim: a list of strings without empty or control characters. The claim is not standard
-// (Core 5.1), so its name is a setting.
+// groups reads the groups claim: a list of strings, or one string that is one group, as some providers write a
+// claim with a single value. No entry may be empty or hold a control character. The claim is not standard (Core
+// 5.1), so its name is a setting.
 func groups(c object, name string) ([]string, bool, error) {
-	list, ok, err := c.strList(name)
+	var list []string
+	var ok bool
+	var err error
+	if raw, has := c[name]; has && first(raw) == '"' {
+		s, derr := decodeString(raw)
+		if derr != nil {
+			return nil, true, fmt.Errorf("%s %w", name, derr)
+		}
+		list, ok = []string{s}, true
+	} else {
+		list, ok, err = c.strList(name)
+	}
 	if err != nil || !ok {
 		return nil, ok, err
 	}

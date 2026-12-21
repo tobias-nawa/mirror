@@ -81,7 +81,9 @@ func TestWebReturnPath(t *testing.T) {
 func TestWebLoginCodesAgree(t *testing.T) {
 	known := map[string]bool{web.LoginOK: true, web.LoginWrong: true, web.LoginWait: true,
 		web.LoginNoAdminRole: true, web.LoginUnknownRole: true, web.LoginAddressLocked: true,
-		web.LoginUnavailable: true, web.LoginFormUnreadable: true, web.LoginToken: true}
+		web.LoginUnavailable: true, web.LoginFormUnreadable: true, web.LoginToken: true, web.LoginRedirect: true,
+		web.LoginOIDCOff: true, web.LoginOIDCOnly: true, web.LoginOIDCNoAnswer: true, web.LoginOIDCNoRole: true,
+		web.LoginOIDCExpired: true, web.LoginOIDCRefused: true}
 	for _, c := range user.LoginCodes() {
 		if !known[string(c)] {
 			t.Errorf("the core has the login code %q, which internal/web does not know", c)
@@ -90,6 +92,9 @@ func TestWebLoginCodesAgree(t *testing.T) {
 	}
 	if len(known) != 0 {
 		t.Errorf("internal/web knows codes the core does not have: %v", known)
+	}
+	if web.OIDCStartPath != user.OIDCStartPath || web.OIDCCallbackPath != user.OIDCCallbackPath {
+		t.Errorf("the paths of the OIDC login differ between internal/web and the core")
 	}
 	if web.LanguageBrowser != user.LanguageBrowser {
 		t.Errorf("browser is %q in internal/web and %q in the core", web.LanguageBrowser, user.LanguageBrowser)

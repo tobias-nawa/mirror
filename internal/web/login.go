@@ -5,6 +5,7 @@ package web
 
 import (
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,8 @@ type LoginResult struct {
 	Wait     time.Duration
 	// Next is the path that the browser goes to after a login.
 	Next string
+	// Location is the address of the provider for LoginRedirect.
+	Location string
 }
 
 // The codes of a login of the core. A test at internal/ checks them against internal/service/user.
@@ -35,6 +38,19 @@ const (
 	LoginUnavailable    = "unavailable"
 	LoginFormUnreadable = "form-unreadable"
 	LoginToken          = "token"
+	LoginRedirect       = "redirect"
+	LoginOIDCOff        = "oidc-off"
+	LoginOIDCOnly       = "oidc-only"
+	LoginOIDCNoAnswer   = "oidc-no-answer"
+	LoginOIDCNoRole     = "oidc-no-role"
+	LoginOIDCExpired    = "oidc-expired"
+	LoginOIDCRefused    = "oidc-refused"
+)
+
+// The paths of the OIDC login. A test at internal/ checks them against internal/service/user.
+const (
+	OIDCStartPath    = "/login/oidc"
+	OIDCCallbackPath = "/login/oidc/callback"
 )
 
 // loginFailure is the line and the status of a login that failed.
@@ -52,6 +68,11 @@ var loginFailures = map[string]loginFailure{
 	LoginAddressLocked:  {"login.address-locked", http.StatusTooManyRequests},
 	LoginUnavailable:    {"login.unavailable", http.StatusServiceUnavailable},
 	LoginFormUnreadable: {"login.form-unreadable", http.StatusBadRequest},
+	LoginOIDCOnly:       {"login.oidc-only", http.StatusServiceUnavailable},
+	LoginOIDCNoAnswer:   {"login.oidc-no-answer", http.StatusServiceUnavailable},
+	LoginOIDCNoRole:     {"login.oidc-no-role", http.StatusForbidden},
+	LoginOIDCExpired:    {"login.oidc-expired", http.StatusUnauthorized},
+	LoginOIDCRefused:    {"login.oidc-refused", http.StatusUnauthorized},
 }
 
 // Login is the content of the login page (docs/screens/login.md).
@@ -72,6 +93,8 @@ type Login struct {
 	Name string
 	// Next is the local path that the browser goes back to after the login; empty for the start page.
 	Next string
+	// OIDC shows the button of the OIDC login; OIDCFailed labels the error line as a failed OIDC login.
+	OIDC, OIDCFailed bool
 }
 
 // formBreakGlass is the query of the login page that shows the form of the break-glass admin.
@@ -95,34 +118,88 @@ func (s *Site) LoginPage() http.Handler {
 // came from, a local path. A failure shows the login page again with its line and status, so that a failed login
 // never looks like a success. A code it does not know answers 500 with a fixed text.
 func (s *Site) LoginSubmit() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.answer(w, r, s.o.Submit(w, r)) })
+}
+
+// oidcStep is the handler of a step of the OIDC login: the start sends the browser to the provider, and the
+// callback ends like a login with a password, with a page that moves on instead of a redirect.
+func (s *Site) oidcStep(step func(w http.ResponseWriter, r *http.Request) LoginResult) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		res := s.o.Submit(w, r)
+		res := step(w, r)
 		switch res.Code {
+		case LoginRedirect:
+			// The address comes from the discovery document of the provider: only https leaves this page.
+			if u, err := url.Parse(res.Location); err != nil || u.Scheme != "https" || u.Host == "" {
+				s.o.Logger.Error("the OIDC login cannot start: the provider gave no https address", "admin", s.o.Admin)
+				Plain(w, http.StatusInternalServerError, "mirror cannot start the OIDC login")
+				return
+			}
+			s.forward(w, r, Forward{Provider: true, Href: res.Location})
 		case LoginOK:
 			next, ok := s.o.LocalPath(res.Next)
 			if !ok {
 				next = "/"
 			}
-			w.Header().Set("Cache-Control", "no-store")
-			http.Redirect(w, r, next, http.StatusSeeOther)
-			return
-		case LoginToken:
-			Plain(w, http.StatusUnauthorized, "the web UI takes no API token; send it to the API under /api/v1")
-			return
+			s.forward(w, r, Forward{Href: next})
+		case LoginOIDCOff:
+			Plain(w, http.StatusNotFound, "not found")
+		default:
+			s.answer(w, r, res)
 		}
-		f, ok := loginFailures[res.Code]
-		if !ok {
-			s.o.Logger.Error("a login ended with a code the web UI does not know", "admin", s.o.Admin)
-			Plain(w, http.StatusInternalServerError, "mirror cannot show this page")
-			return
-		}
-		s.renderLogin(w, r, f.status, func(v *Login) { s.failed(v, r, f, res) })
 	})
+}
+
+// Forward is the content of a page that sends the browser on at once, without a script: to the provider at the
+// start of an OIDC login, or back to a page of mirror at its end.
+type Forward struct {
+	Provider bool
+	Href     string
+}
+
+// forward answers with a page that sends the browser on to f.Href. Neither step of the OIDC login can answer with a
+// redirect. The start is a form, and a browser may apply CSP form-action 'self' (CSP Level 3, section 6.4.1) to the
+// redirect that follows a form submission, and then refuse the redirect to the provider. The way back from the
+// provider is a navigation that the page of another site started, and a redirect stays part of it, so the
+// SameSite=Strict session cookie would be missing on the next page (draft-ietf-httpbis-rfc6265bis, section
+// 5.6.7.1). The refresh of this page is a navigation that a page of mirror starts. html/template escapes Href as a
+// URL in the refresh, so only an http, https, or relative address gets in.
+func (s *Site) forward(w http.ResponseWriter, r *http.Request, f Forward) {
+	w.Header().Set("Cache-Control", "no-store")
+	lang, fromHeader := s.o.Lang(r)
+	s.r.Render(w, Page{Name: "continue", Lang: lang, FromHeader: fromHeader, Admin: s.o.Admin, Data: f,
+		Refresh: f.Href})
+}
+
+// answer writes the end of a login: a success goes to the page the login came from, a local path. A failure shows
+// the login page again with its line and status, so that a failed login never looks like a success. A code it does
+// not know answers 500 with a fixed text.
+func (s *Site) answer(w http.ResponseWriter, r *http.Request, res LoginResult) {
+	switch res.Code {
+	case LoginOK:
+		next, ok := s.o.LocalPath(res.Next)
+		if !ok {
+			next = "/"
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, next, http.StatusSeeOther)
+		return
+	case LoginToken:
+		Plain(w, http.StatusUnauthorized, "the web UI takes no API token; send it to the API under /api/v1")
+		return
+	}
+	f, ok := loginFailures[res.Code]
+	if !ok {
+		s.o.Logger.Error("a login ended with a code the web UI does not know", "admin", s.o.Admin)
+		Plain(w, http.StatusInternalServerError, "mirror cannot show this page")
+		return
+	}
+	s.renderLogin(w, r, f.status, func(v *Login) { s.failed(v, r, f, res) })
 }
 
 // failed puts the line of failure f of result res into the login page v of the request r.
 func (s *Site) failed(v *Login, r *http.Request, f loginFailure, res LoginResult) {
 	v.Error = &Message{Key: f.key}
+	v.OIDCFailed = strings.HasPrefix(res.Code, "oidc-")
 	if res.Code == LoginWait {
 		secs := whole(res.Wait, time.Second)
 		v.Error.Args = []string{"count", strconv.Itoa(res.Failures), "seconds", secs}
@@ -135,7 +212,7 @@ func (s *Site) failed(v *Login, r *http.Request, f loginFailure, res LoginResult
 	}
 	if res.Code == LoginNoAdminRole {
 		// The account cannot use this port: the page shows the way to the user web UI, not the form again.
-		v.LocalForm, v.BreakGlassForm, v.BreakGlassLink = false, false, false
+		v.LocalForm, v.BreakGlassForm, v.BreakGlassLink, v.OIDC = false, false, false, false
 		v.UserWebURL = s.o.UserWebURL
 	}
 	if !breakGlass {
@@ -186,7 +263,7 @@ func (s *Site) renderLogin(w http.ResponseWriter, r *http.Request, status int, e
 		return
 	}
 	v := Login{PlainHTTP: s.o.PlainHTTP, SetupNotDone: !st.SetupDone, LocalForm: st.LocalAccounts,
-		BreakGlassLink: s.o.Admin && st.BreakGlass}
+		BreakGlassLink: s.o.Admin && st.BreakGlass, OIDC: st.OIDC && s.o.OIDCStart != nil}
 	if st.SetupDone && edit != nil {
 		edit(&v)
 	}

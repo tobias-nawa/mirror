@@ -9,8 +9,9 @@
 {{- with .Ended}}
 <p class="line"><span class="label">{{t "login.session-ended"}}</span>{{template "msg" (msg .)}}</p>
 {{- end}}
+{{- $oidcFailed := .OIDCFailed}}
 {{- with .Error}}
-<p class="line danger" role="alert">! <span class="label">{{t "login.failed"}}</span>{{template "msg" (msg .)}}</p>
+<p class="line danger" role="alert">! <span class="label">{{if $oidcFailed}}{{t "login.oidc-failed"}}{{else}}{{t "login.failed"}}{{end}}</span>{{template "msg" (msg .)}}</p>
 {{- end}}
 {{- if .UserWebURL}}
 <p class="line"><span class="label"></span><a class="next" href="{{.UserWebURL}}">{{t "login.user-web-ui"}}</a></p>
@@ -33,6 +34,14 @@
 <div class="field"><label class="label" for="name">{{t "login.user-name"}}</label><input id="name" name="name" type="text" autocomplete="username" value="{{.Name}}" required></div>
 <div class="field"><label class="label" for="password">{{t "login.password"}}</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
 <div class="actions"><button class="primary" type="submit"{{if .Wait}} disabled{{end}}>{{t "login.submit"}}</button>{{with .Wait}} <span class="muted">{{template "msg" (msg .)}}</span>{{end}}</div>
+</form>
+{{- end}}
+{{- if and .OIDC (not .BreakGlassForm)}}
+<form class="login{{if .LocalForm}} oidc{{end}}" method="post" action="/login/oidc">
+{{- with .Next}}
+<input type="hidden" name="next" value="{{.}}">
+{{- end}}
+<div class="actions"><button type="submit">{{t "login.oidc"}}</button></div>
 </form>
 {{- end}}
 {{- if .BreakGlassLink}}

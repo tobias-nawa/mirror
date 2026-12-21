@@ -163,6 +163,12 @@
         <target>Passwort und Sitzung im Klartext</target>
       </segment>
     </unit>
+    <unit id="login.continue">
+      <segment>
+        <source>Continue</source>
+        <target>Weiter</target>
+      </segment>
+    </unit>
     <unit id="login.disabled-for">
       <segment>
         <source>disabled for <ph id="seconds"/> s</source>
@@ -181,6 +187,12 @@
         <target>das Anmeldeformular ist nicht lesbar</target>
       </segment>
     </unit>
+    <unit id="login.logged-in">
+      <segment>
+        <source>Logged in</source>
+        <target>Angemeldet</target>
+      </segment>
+    </unit>
     <unit id="login.no-account">
       <segment>
         <source>no account exists yet</source>
@@ -191,6 +203,48 @@
       <segment>
         <source>this account has no admin role; use the user web UI</source>
         <target>dieses Konto hat keine Admin-Rolle; verwenden Sie die Benutzer-Web-UI</target>
+      </segment>
+    </unit>
+    <unit id="login.oidc">
+      <segment>
+        <source>Log in with OIDC</source>
+        <target>Mit OIDC anmelden</target>
+      </segment>
+    </unit>
+    <unit id="login.oidc-expired">
+      <segment>
+        <source>the login expired or was used; start it again</source>
+        <target>die Anmeldung ist abgelaufen oder wurde schon verwendet; beginnen Sie sie neu</target>
+      </segment>
+    </unit>
+    <unit id="login.oidc-failed">
+      <segment>
+        <source>OIDC login failed</source>
+        <target>OIDC-Anmeldung fehlgeschlagen</target>
+      </segment>
+    </unit>
+    <unit id="login.oidc-no-answer">
+      <segment>
+        <source>the provider did not answer; try again, or use the break-glass admin</source>
+        <target>der Anbieter hat nicht geantwortet; versuchen Sie es erneut, oder verwenden Sie den Break-Glass-Admin</target>
+      </segment>
+    </unit>
+    <unit id="login.oidc-no-role">
+      <segment>
+        <source>no role for this account; ask an admin to map one of your groups</source>
+        <target>dieses Konto hat keine Rolle; bitten Sie einen Admin, Ihre Gruppe zuzuordnen</target>
+      </segment>
+    </unit>
+    <unit id="login.oidc-only">
+      <segment>
+        <source>OIDC would be the only way in; create the break-glass admin on the host</source>
+        <target>OIDC w&#xE4;re der einzige Zugang; legen Sie den Break-Glass-Admin auf dem Host an</target>
+      </segment>
+    </unit>
+    <unit id="login.oidc-refused">
+      <segment>
+        <source>the answer of the provider failed a check</source>
+        <target>die Antwort des Anbieters hat eine Pr&#xFC;fung nicht bestanden</target>
       </segment>
     </unit>
     <unit id="login.password">

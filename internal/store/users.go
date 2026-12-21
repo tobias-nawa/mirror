@@ -218,6 +218,21 @@ func (s *Store) UserByName(ctx context.Context, name string) (User, error) {
 	return readUser(ctx, s.db, s.seal, "name = ?", name, "the user of a name")
 }
 
+// UserByOIDC returns the OIDC user with the issuer and the subject, the identity of OpenID Connect Core 1.0,
+// section 5.7, or an error that wraps ErrNotFound. The schema keeps the pair unique.
+func (s *Store) UserByOIDC(ctx context.Context, issuer, subject string) (User, error) {
+	row := s.db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users WHERE oidc_issuer = ? AND oidc_subject = ?",
+		issuer, subject)
+	u, err := scanUser(row, s.seal)
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, fmt.Errorf("the user of an OIDC identity: %w", ErrNotFound)
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("read the user of an OIDC identity: %w", err)
+	}
+	return u, nil
+}
+
 const userColumns = `id, name, role, kind, password_hash, oidc_issuer, oidc_subject, disabled, must_change_password,
 	password_disabled, language, created_at`
 

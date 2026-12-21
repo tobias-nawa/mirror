@@ -60,6 +60,9 @@ var kinds = map[string]kind{
 			"restarts. Report it, then ack."},
 	"break-glass-login": {Critical, ClusterScope, true, "access", true, true,
 		"Someone tried to log in as the break-glass admin. Check the audit entry with the client address, then ack."},
+	"last-admin-removed": {Critical, ClusterScope, true, "access", false, false,
+		"An OIDC login took the admin role from the last enabled admin, as the groups at the provider say. Map an " +
+			"admin group at the provider or log in as the break-glass admin, then ack."},
 	"blob-damaged": {Warning, NodeScope, true, "integrity", false, false,
 		"A stored file did not match its name and was moved to quarantine; mirror fetches it again. Check the " +
 			"disk, then ack."},

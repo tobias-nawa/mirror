@@ -47,18 +47,31 @@ type WebOptions struct {
 	// the logins of both web UIs (docs/concepts/08-api.md, "Limits").
 	API    *API
 	Logger *slog.Logger
+	// OIDC is the OIDC login that both ports share, nil while oidc.issuer is empty. Callback is the callback
+	// address of this port, built from its public address; empty means that this port offers no OIDC login.
+	OIDC     OIDCLogin
+	Callback string
+}
+
+// OIDCLogin is the OIDC login of both ports; *auth.OIDC implements it.
+type OIDCLogin interface {
+	Start(ctx context.Context, from auth.Origin, callback, next string) (auth.OIDCCookie, string, error)
+	Callback(ctx context.Context, port auth.Port, cookie, callback, rawQuery string) (auth.OIDCIdentity, error)
 }
 
 // Web holds the login, the logout, and the session check of the web UI of one port. The pages of the web UI mount
 // its handlers (docs/concepts/06-architecture.md: userweb and adminweb). It is safe for concurrent use.
 type Web struct {
-	m      *auth.Manager
-	port   auth.Port
-	plain  bool
-	cookie string
-	api    *API
-	log    *slog.Logger
-	alert  *alertLimit
+	oidc       OIDCLogin
+	callback   string
+	oidcCookie string
+	m          *auth.Manager
+	port       auth.Port
+	plain      bool
+	cookie     string
+	api        *API
+	log        *slog.Logger
+	alert      *alertLimit
 }
 
 // NewWeb returns the session handlers of the port of opt on the accounts of m.
@@ -78,15 +91,20 @@ func NewWeb(m *auth.Manager, opt WebOptions) (*Web, error) {
 	case opt.API == nil:
 		return nil, errors.New("service: the API with the lockout of client addresses is missing")
 	}
+	oidcName := name + oidcSuffix
 	if !opt.PlainHTTP {
-		name = hostPrefix + name
+		name, oidcName = hostPrefix+name, hostPrefix+oidcName
 	}
 	log := opt.Logger
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Web{m: m, port: opt.Port, plain: opt.PlainHTTP, cookie: name, api: opt.API, log: log,
-		alert: newAlertLimit(alertEvery)}, nil
+	w := &Web{m: m, port: opt.Port, plain: opt.PlainHTTP, cookie: name, api: opt.API, log: log,
+		alert: newAlertLimit(alertEvery), oidcCookie: oidcName}
+	if opt.OIDC != nil && opt.Callback != "" {
+		w.oidc, w.callback = opt.OIDC, opt.Callback
+	}
+	return w, nil
 }
 
 // CookieName returns the name of the session cookie of the port; the port reads no other name.
@@ -295,6 +313,8 @@ type LoginState struct {
 	LocalAccounts bool
 	// BreakGlass is set on the admin port when the break-glass admin exists; the user port never offers its form.
 	BreakGlass bool
+	// OIDC is set when the port offers the OIDC login: oidc.issuer and the public address of the port are set.
+	OIDC bool
 }
 
 // SetupDone reports whether a user exists; until then mirror is in setup mode. Once true it stays true without a
@@ -318,7 +338,7 @@ func (w *Web) SetupDone(ctx context.Context) (bool, error) {
 // LoginState reads the login state of the port. It needs no session: the login page shows it to everyone, and it
 // names no account but the break-glass admin, whose name is fixed. An error means the database could not be read.
 func (w *Web) LoginState(ctx context.Context) (LoginState, error) {
-	st := LoginState{LocalAccounts: w.api.settings.Load().Auth.LocalAccounts}
+	st := LoginState{LocalAccounts: w.api.settings.Load().Auth.LocalAccounts, OIDC: w.oidc != nil}
 	done, err := w.SetupDone(ctx)
 	if err != nil || !done {
 		return st, err
