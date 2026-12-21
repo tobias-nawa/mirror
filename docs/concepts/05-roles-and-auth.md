@@ -111,7 +111,9 @@ Where least privilege (LP) and separation of duties (SoD) apply:
   no more: a token with only those two scopes gets only those two things, also on the admin port.
 - An approval and a release are a person's decision, so a machine token can do neither. A request made with a
   machine token counts as a request of that token: the audit log names the actor `token:<id>`, and the token does
-  what its scopes allow and no more. Its creator is recorded with the token (`created_by`, such as `user:<id>` or
+  what its scopes allow and no more. The request belongs to the user who created the token, so that user cannot
+  approve it while `policy.approve_own_request` is off; a token created on the command line belongs to no user and
+  cannot ask. Its creator is recorded with the token (`created_by`, such as `user:<id>` or
   `local:<name>`) but lends it no rights: a token created by an admin who is later disabled keeps working until it
   is revoked or expires.
 

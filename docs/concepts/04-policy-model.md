@@ -144,6 +144,13 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 - By default a request for an exemption is approved by another user than the one who made it. With
   `policy.approve_own_request` on, a security admin or an admin can approve an own request, and each such approval
   raises an alert (decision 0029, `docs/concepts/05-roles-and-auth.md`).
+- A request is taken only for a version that is blocked now with `cooldown-active` or `publish-time-missing`; any
+  other block gets `not-exemptable`. mirror decides that from what it stored, with the entries and exemptions of the
+  database, and asks no upstream: a version it never fetched has no publish time and counts as
+  `publish-time-missing`. A request lets nothing through. One still open at the end of the cooldown is closed, and
+  its user may ask again.
+- An exemption of the database names the package type of its mirror. When the mirror now has another type, the
+  exemption decides nothing until a mirror of that name and type comes back.
 
 ## Inheritance
 

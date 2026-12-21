@@ -24,7 +24,6 @@ import (
 	"github.com/tobias-nawa/mirror/internal/apihttp"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
-	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/repoapi"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/service/admin"
@@ -207,6 +206,8 @@ type apiEnv struct {
 	// reader is a token with every scope a machine token holds; samples counts the sample bodies sent.
 	reader  string
 	samples int
+	// alice is the admin of an environment with a user; she creates the tokens of the tests.
+	alice *auth.Person
 }
 
 // noCore is the core of the repository port in these tests: a request that reaches it is counted.
@@ -238,8 +239,8 @@ func newAPIEnv(t *testing.T, withUser bool) *apiEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := service.NewAPI(service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: config.Defaults(),
-		Ready: func() bool { return true }, NodeID: "node-1", Version: "1.0.0",
+	api, err := service.NewAPI(service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: contractSettings(),
+		Decider: inCooldown{}, Ready: func() bool { return true }, NodeID: "node-1", Version: "1.0.0",
 		CACertificate: []byte("-----BEGIN CERTIFICATE-----\nMA==\n-----END CERTIFICATE-----\n"),
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
@@ -256,10 +257,12 @@ func newAPIEnv(t *testing.T, withUser bool) *apiEnv {
 	e.admin = withAddr(adminapi.Handler(all, quiet))
 	e.repo = repoapi.New(noCore{e}, repoapi.Options{Adapters: nil, Logger: quiet})
 	if withUser {
-		if _, err := m.CreateUser(ctx, operator(), auth.NewUser{Name: "alice", Role: auth.Admin,
-			Password: "correct horse battery staple"}); err != nil {
+		u, err := m.CreateUser(ctx, operator(), auth.NewUser{Name: "alice", Role: auth.Admin,
+			Password: "correct horse battery staple"})
+		if err != nil {
 			t.Fatal(err)
 		}
+		e.alice = &auth.Person{ID: u, Name: "alice", Role: auth.Admin}
 		e.rememberHashes(t)
 	}
 	return e
@@ -312,11 +315,19 @@ func machineScopes() []auth.Scope {
 	return out
 }
 
-// token creates a machine API token with scopes and returns its value.
+// token creates an API token with scopes and returns its value. In an environment with a user, alice creates it, so
+// that a request for an exemption has a requester, and a token with exemptions.approve, a decision of a person, is
+// her personal token; otherwise an operator creates a machine token.
 func (e *apiEnv) token(t *testing.T, name string, scopes ...auth.Scope) string {
 	t.Helper()
-	tk, err := e.accounts.CreateToken(context.Background(), operator(), auth.TokenRequest{
-		Kind: auth.APIToken, Name: name, Machine: true, Scopes: scopes, Port: auth.AdminPort})
+	by, machine := operator(), true
+	if e.alice != nil {
+		by = auth.PersonActor(*e.alice).From(auth.Origin{Port: auth.AdminPort,
+			Address: netip.MustParseAddr("192.0.2.1")})
+		machine = !slices.Contains(scopes, auth.ExemptionsApprove)
+	}
+	tk, err := e.accounts.CreateToken(context.Background(), by, auth.TokenRequest{
+		Kind: auth.APIToken, Name: name, Machine: machine, Scopes: scopes, Port: auth.AdminPort})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,6 +387,9 @@ func (e *apiEnv) target(t *testing.T, pattern string) string {
 	}
 	if base, ok := strings.CutSuffix(pattern, "/{id}"); ok && strings.HasSuffix(base, "-entries") {
 		return base + "/" + e.entryID(t, base)
+	}
+	if id := e.exemptionTarget(t, pattern); id != "" {
+		return strings.Replace(pattern, "{id}", id, 1)
 	}
 	ctx := context.Background()
 	users, err := e.st.Users(ctx)

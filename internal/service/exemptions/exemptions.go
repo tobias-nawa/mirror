@@ -1,0 +1,222 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+// Package exemptions holds the operations of the API on exemptions and the requests for them
+// (docs/concepts/04-policy-model.md, "Entries and exemptions"; docs/concepts/05-roles-and-auth.md;
+// docs/screens/exemptions.md). A developer asks for an exemption for one exact version on the user API; a security
+// admin or an admin approves or rejects it, grants one without a request, shortens, or revokes one on the admin API.
+// A request is never approved by the user who made it unless policy.approve_own_request is on, and then the approval
+// raises the alert own-approval; a grant without a request is an own approval. An exemption lifts the publish time
+// check and the cooldown of its version on its mirror and nothing else, and stops at its expiry. The exemptions of
+// the config file are read only.
+package exemptions
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/policy"
+	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/service/entries"
+	"github.com/tobias-nawa/mirror/internal/store"
+)
+
+// The scopes of docs/concepts/05-roles-and-auth.md.
+const (
+	scopeRequest  = "exemptions.request"
+	scopeApprove  = "exemptions.approve"
+	scopeSettings = "settings.read"
+)
+
+// alertOwnApproval is the alert of an own approval (docs/concepts/12-alerts-and-metrics.md, decision 0029).
+const alertOwnApproval = "own-approval"
+
+// MyRequestPath is the path of a request of the caller, for Location and for existing.
+func MyRequestPath(id string) string { return "/api/v1/me/exemption-requests/" + id }
+
+// ExemptionPath is the path of an exemption.
+func ExemptionPath(id string) string { return "/api/v1/exemptions/" + id }
+
+// Ops are the operations on exemptions and requests.
+type Ops struct {
+	api *service.API
+}
+
+// New returns the operations on the API part of the core.
+func New(api *service.API) *Ops { return &Ops{api: api} }
+
+// normalize checks a name and a version by the rules of the package type typ, as the policy reads an exemption,
+// and returns the name in its normal form and the version as its exact key.
+func normalize(typ, pkg, version string) (string, string, error) {
+	r, ok := entries.RulesOf(typ)
+	if !ok {
+		return "", "", service.Invalid("/mirror", "mirror has no adapter for the package type of this mirror")
+	}
+	g, err := policy.NormalizeGrant(r.Normalize, r.ExactKey, policy.Grant{Package: pkg, Version: version,
+		Owner: "-", Reason: "-", Expires: time.Unix(1, 0)})
+	var ee *policy.EntryError
+	if errors.As(err, &ee) {
+		return "", "", service.Invalid("/"+ee.Field, ee.Message)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return g.Package, g.Version, nil
+}
+
+// target is a checked mirror, package, and version.
+type target struct {
+	mirror, typ, pkg, version, key string
+}
+
+// checkTarget checks the mirror, the package, the version, and the texts of a body: a mirror that exists, texts the
+// audit log takes, and one exact version that the client of the package type can ask for. The name is kept in its
+// normal form, and the version as the client sent it.
+func (o *Ops) checkTarget(mirror, pkg, version string, texts map[string]string) (target, error) {
+	if err := checkTexts(texts); err != nil {
+		return target{}, err
+	}
+	for name, v := range map[string]string{"package": pkg, "version": version} {
+		if err := audit.CheckField(name, v); err != nil {
+			return target{}, service.Invalid("/"+name, err.Error())
+		}
+	}
+	mc := o.api.Settings().Mirrors[mirror]
+	if mc == nil {
+		return target{}, service.Invalid("/mirror", "no mirror of this name exists; check the name")
+	}
+	n, key, err := normalize(mc.Type, pkg, version)
+	if err != nil {
+		return target{}, err
+	}
+	return target{mirror: mirror, typ: mc.Type, pkg: n, version: version, key: keyOf(mirror, n, key)}, nil
+}
+
+// checkTexts checks texts a person wrote, by name: required, and by the rules of the audit log.
+func checkTexts(texts map[string]string) error {
+	for name, v := range texts {
+		if v == "" {
+			return service.Invalid("/"+name, "required")
+		}
+		if err := audit.CheckField(name, v); err != nil {
+			return service.Invalid("/"+name, err.Error())
+		}
+	}
+	return nil
+}
+
+// exemptable reports whether an exemption can lift d (docs/concepts/04-policy-model.md, "Reason codes"): a block
+// with cooldown-active or publish-time-missing. Anything else gets not-exemptable with the code.
+func exemptable(d policy.Decision) error {
+	if d.Action == policy.ActionBlock && (d.Code == policy.CodeCooldownActive ||
+		d.Code == policy.CodePublishTimeMissing) {
+		return nil
+	}
+	if d.Action == policy.ActionServe {
+		return service.NewProblem(service.ProblemNotExemptable, "the version is served now ("+string(d.Code)+
+			"); an exemption lifts cooldown-active and publish-time-missing only")
+	}
+	return service.NewProblem(service.ProblemNotExemptable, "the version is blocked with "+string(d.Code)+
+		"; an exemption lifts cooldown-active and publish-time-missing only")
+}
+
+// mayApproveOwn reports whether policy.approve_own_request is on.
+func (o *Ops) mayApproveOwn() bool {
+	v := o.api.Settings().Policy.ApproveOwnRequest
+	return v != nil && *v
+}
+
+var errOwnRequest = service.NewProblem(service.ProblemOwnRequest, "the request is your own, and "+
+	"policy.approve_own_request is off; another security admin or admin approves it")
+
+var errIgnored = service.NewProblem(service.ProblemSettingsIgnored, "database.ignore_settings is true, so the "+
+	"exemptions of the database are not used and cannot change; change the config file and reload it")
+
+// checkWritable refuses a change of an exemption while database.ignore_settings makes the file the whole truth.
+func (o *Ops) checkWritable() error {
+	if o.api.Settings().Database.IgnoreSettings {
+		return errIgnored
+	}
+	return nil
+}
+
+// checkExpires checks an expiry: given, and after now.
+func checkExpires(t, now time.Time) error {
+	if t.IsZero() || !t.After(now) {
+		return service.Invalid("/expires", "required, after "+timeText(now))
+	}
+	return nil
+}
+
+// parseID reads the number of an object of the database; a file id, which starts with "f", gives file true.
+func parseID(raw string, missing error) (id int64, file bool, err error) {
+	if !service.IDPattern.MatchString(raw) {
+		return 0, false, service.Invalid("id", "an id is 1 to 64 characters A to Z, a to z, 0 to 9, _, and -")
+	}
+	if strings.HasPrefix(raw, "f") {
+		return 0, true, nil
+	}
+	id, perr := strconv.ParseInt(raw, 10, 64)
+	if perr != nil || id < 1 {
+		return 0, false, missing
+	}
+	return id, false, nil
+}
+
+// matchTag returns precondition-failed when the object changed since the client read it.
+func matchTag(current, sent string) error {
+	if current != sent {
+		return service.NewProblem(service.ProblemPreconditionFailed, "the object changed since it was read; "+
+			"read it again and decide again")
+	}
+	return nil
+}
+
+// event is the audit log entry of a change of an exemption or a request.
+func event(kind audit.Kind, t target, reason string, notes ...audit.Note) audit.Event {
+	return audit.Event{Kind: kind, Mirror: t.mirror, Package: t.pkg, Version: t.version, Reason: reason,
+		Notes: notes}
+}
+
+func note(name string, id int64) audit.Note {
+	return audit.Note{Name: name, Value: strconv.FormatInt(id, 10)}
+}
+
+// ownApproval is the note that marks an own approval in the audit log, and the alert it raises.
+var ownApproval = audit.Note{Name: "approval", Value: "own"}
+
+// raiseOwnApproval logs the alert own-approval after the commit. Today an alert is a log line with the attribute
+// alert (docs/concepts/12-alerts-and-metrics.md); it names ids only, never a text from the request, not even the
+// mirror name: the exemption id leads to the rest.
+func (o *Ops) raiseOwnApproval(exemption, user int64) {
+	o.api.Logger().Warn("alert: an exemption was approved by the user it is for", "alert", alertOwnApproval,
+		"exemption", exemption, "user", user)
+}
+
+// active returns the active exemption of the database with the key of t, if there is one.
+func active(ctx context.Context, tx *store.Agreed, t target, now time.Time) (store.Exemption, bool, error) {
+	rows, err := tx.Exemptions(ctx, t.mirror)
+	if err != nil {
+		return store.Exemption{}, false, err
+	}
+	for _, e := range rows {
+		if !now.Before(e.Expires) {
+			continue
+		}
+		n, key, err := normalize(e.Type, e.Package, e.Version)
+		if err == nil && keyOf(e.Mirror, n, key) == t.key {
+			return e, true, nil
+		}
+	}
+	return store.Exemption{}, false, nil
+}
+
+// alreadyExempt is the problem of a version that an active exemption of the database covers.
+func alreadyExempt(id int64) error {
+	return &service.Problem{Code: service.ProblemAlreadyExists, Existing: ExemptionPath(strconv.FormatInt(id, 10)),
+		Detail: "an active exemption for this version exists already; read it at the path in existing"}
+}

@@ -57,14 +57,15 @@ func sendBody(h http.Handler, method, target, token, body string, headers ...str
 	return w
 }
 
-// call sends the operation of r with its sample body. A DELETE or PATCH gets the If-Match of a GET of its object,
-// unless headers name one. When it started a job, call waits until the job ended, so the next call of the test does
+// call sends the operation of r with its sample body. An operation of needsIfMatch gets the If-Match of a GET of
+// its object, unless headers name one. When it started a job, call waits until the job ended, so the next call of the test does
 // not find it running.
 func (e *apiEnv) call(t *testing.T, h http.Handler, r builtRoute, token string, headers ...string) *httptest.ResponseRecorder {
 	t.Helper()
 	target := e.target(t, r.pattern)
-	if (r.method == http.MethodDelete || r.method == http.MethodPatch) && !slices.Contains(headers, "If-Match") {
-		headers = append(headers, "If-Match", send(h, http.MethodGet, target, e.readToken(t)).Header().Get("ETag"))
+	if op := loadSchema(t).op(r.op); needsIfMatch(op) && !slices.Contains(headers, "If-Match") {
+		headers = append(headers, "If-Match", send(h, http.MethodGet, objectPath(op, target),
+			e.readToken(t)).Header().Get("ETag"))
 	}
 	return e.callAt(t, h, r, target, token, headers...)
 }
@@ -73,7 +74,7 @@ func (e *apiEnv) call(t *testing.T, h http.Handler, r builtRoute, token string, 
 func (e *apiEnv) readToken(t *testing.T) string {
 	t.Helper()
 	if e.reader == "" {
-		e.reader = e.token(t, "reader", machineScopes()...)
+		e.reader = e.token(t, "reader", allScopes()...)
 	}
 	return e.reader
 }
@@ -107,13 +108,21 @@ func (e *apiEnv) callAt(t *testing.T, h http.Handler, r builtRoute, target, toke
 	_, ok := writeBodies[r.op]
 	body := e.sample(r.op)
 	if ok {
-		headers = append(headers, "Content-Type", "application/json")
+		headers = append(headers, "Content-Type", bodyType(r.method))
 	}
 	w := sendBody(h, r.method, target, token, body, headers...)
 	if loc := w.Header().Get("Location"); w.Code == http.StatusAccepted && loc != "" {
 		e.waitJob(t, h, loc, token)
 	}
 	return w
+}
+
+// bodyType is the media type of a request body: a PATCH takes a JSON merge patch (docs/concepts/08-api.md).
+func bodyType(method string) string {
+	if method == http.MethodPatch {
+		return "application/merge-patch+json"
+	}
+	return "application/json"
 }
 
 // waitJob reads the job at path until its state is not running.
@@ -185,7 +194,7 @@ func (e *apiEnv) lastAudit(t *testing.T) int64 {
 func TestWritesRecordTheirAuditKind(t *testing.T) {
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
-	tok := e.token(t, "all", machineScopes()...)
+	tok := e.token(t, "all", allScopes()...)
 	for _, r := range e.writeRoutes() {
 		op := s.op(r.op)
 		before := e.lastAudit(t)
@@ -218,7 +227,7 @@ func TestWritesRecordTheirAuditKind(t *testing.T) {
 func TestWriteBodies(t *testing.T) {
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
-	tok := e.token(t, "all", machineScopes()...)
+	tok := e.token(t, "all", allScopes()...)
 	for _, r := range e.builtRoutes() {
 		op := s.op(r.op)
 		_, hasBody := op.raw["requestBody"]
@@ -234,13 +243,14 @@ func TestWriteBodies(t *testing.T) {
 			status                  int
 		}{
 			{"text/plain", writeBodies[r.op], "unsupported-media-type", http.StatusUnsupportedMediaType},
-			{"application/json", `{"zz_unknown":1}`, "invalid-request", http.StatusBadRequest},
-			{"application/json", `{"zz":1,"zz":1}`, "invalid-request", http.StatusBadRequest},
-			{"application/json", `{"zz":"` + strings.Repeat("a", 1<<20) + `"}`, "request-too-large",
+			{bodyType(r.method), `{"zz_unknown":1}`, "invalid-request", http.StatusBadRequest},
+			{bodyType(r.method), `{"zz":1,"zz":1}`, "invalid-request", http.StatusBadRequest},
+			{bodyType(r.method), `{"zz":"` + strings.Repeat("a", 1<<20) + `"}`, "request-too-large",
 				http.StatusRequestEntityTooLarge},
 		} {
+			target := e.target(t, r.pattern)
 			before := e.lastAudit(t)
-			w := sendBody(e.handlerOf(r), r.method, e.target(t, r.pattern), tok, c.body, "Content-Type", c.contentType)
+			w := sendBody(e.handlerOf(r), r.method, target, tok, c.body, "Content-Type", c.contentType)
 			if w.Code != c.status || problemCode(w.Body.Bytes()) != c.code {
 				t.Errorf("%s with %.30q: %d %s", r.op, c.body, w.Code, w.Body)
 			}
@@ -303,7 +313,7 @@ func TestChangesDeclareIfMatch(t *testing.T) {
 func TestStaleIfMatch(t *testing.T) {
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
-	tok := e.token(t, "all", machineScopes()...)
+	tok := e.token(t, "all", allScopes()...)
 	want, tested := 0, 0
 	for _, r := range e.writeRoutes() {
 		op := s.op(r.op)
@@ -339,12 +349,14 @@ func TestStaleIfMatch(t *testing.T) {
 	}
 }
 
-// TestETagIsTheHashOfTheAnswer: the ETag of an entry is the first 32 hex digits of the sha256 of the answer of its
+// TestETagIsTheHashOfTheAnswer: the ETag of an entry, a request, or an exemption is the first 32 hex digits of the sha256 of the answer of its
 // GET without the member etag (docs/concepts/08-api.md, "Changes"), and the answer carries it as etag too.
 func TestETagIsTheHashOfTheAnswer(t *testing.T) {
 	e := newAPIEnv(t, true)
-	for _, base := range []string{"/api/v1/deny-entries", "/api/v1/allow-entries"} {
-		w := send(e.admin, http.MethodGet, base+"/"+e.entryID(t, base), e.readToken(t))
+	for _, pattern := range []string{"/api/v1/deny-entries/{id}", "/api/v1/allow-entries/{id}",
+		"/api/v1/me/exemption-requests/{id}", "/api/v1/exemption-requests/{id}", "/api/v1/exemptions/{id}"} {
+		base := e.target(t, pattern)
+		w := send(e.admin, http.MethodGet, base, e.readToken(t))
 		body := strings.TrimSpace(w.Body.String())
 		i := strings.LastIndex(body, `,"etag":`)
 		if w.Code != http.StatusOK || i < 0 {
