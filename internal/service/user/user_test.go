@@ -37,3 +37,22 @@ func TestMeChecksTheCaller(t *testing.T) {
 		t.Errorf("Me: %v", err)
 	}
 }
+
+// TestRequestOpsCheckTheCaller: the operations on requests for an exemption reach the API, which refuses a caller
+// that it did not check.
+func TestRequestOpsCheckTheCaller(t *testing.T) {
+	o, ctx, who := New(&service.API{}), context.Background(), Caller{}
+	for name, call := range map[string]func() error{
+		"ListMyRequests":    func() error { _, err := o.ListMyRequests(ctx, who, Query{}); return err },
+		"AskForExemption":   func() error { _, err := o.AskForExemption(ctx, who, nil); return err },
+		"GetMyRequest":      func() error { _, err := o.GetMyRequest(ctx, who, "1"); return err },
+		"WithdrawMyRequest": func() error { _, err := o.WithdrawMyRequest(ctx, who, "1", nil); return err },
+	} {
+		if p := AsProblem(call()); p.Code != service.ProblemForbidden {
+			t.Errorf("%s: %+v", name, p)
+		}
+	}
+	if MyRequestPath("4") != "/api/v1/me/exemption-requests/4" {
+		t.Error(MyRequestPath("4"))
+	}
+}

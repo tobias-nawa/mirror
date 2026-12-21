@@ -183,8 +183,9 @@ The rules of [agreed state and node state](06-architecture.md#agreed-state-and-n
 a command with every input that could differ between nodes, a deterministic apply, and no change that depends on a
 timer of one node.
 
-The first sight of a file or of a version is the only frequent write. The node that fetched it passes the hash record
-or the publish time to the leader as a command.
+The first sight of a file or of a version is the only frequent write. The node that fetched it passes the hash record,
+the publish time, or the sight of the version (`docs/concepts/04-policy-model.md`) to the leader as a command. For a
+sight, the leader checks that the upstream metadata lists the version.
 
 - When that node is not the leader, the leader fetches the upstream metadata of that version itself and appends the
   command only when it states the same hash and a publish time at most 1 hour from the proposed one. For a hash

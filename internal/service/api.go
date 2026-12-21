@@ -48,6 +48,9 @@ type APIOptions struct {
 	Version string
 	// CACertificate is the CA certificate of mirror in PEM, which is public; empty when the node has none.
 	CACertificate []byte
+	// Decider decides a version for a request for an exemption; cmd/mirror passes the Core. Nil decides every
+	// version as policy-unavailable, so nothing can be asked for.
+	Decider Decider
 	// Now is the clock. Nil means time.Now.
 	Now    func() time.Time
 	Logger *slog.Logger
@@ -67,6 +70,7 @@ type API struct {
 	now      func() time.Time
 	logger   *slog.Logger
 	started  time.Time
+	decider  Decider
 	// settings is the config in force; a reload replaces it.
 	settings atomic.Pointer[config.Settings]
 
@@ -97,7 +101,7 @@ func NewAPI(opts APIOptions) (*API, error) {
 	}
 	a := &API{st: opts.Store, accounts: opts.Accounts, log: opts.Audit,
 		ready: opts.Ready, node: opts.NodeID, version: opts.Version, caCert: opts.CACertificate, now: opts.Now,
-		logger: opts.Logger}
+		logger: opts.Logger, decider: opts.Decider}
 	a.settings.Store(opts.Settings)
 	if a.now == nil {
 		a.now = time.Now

@@ -20,6 +20,19 @@ type fakeSource struct {
 	lists   map[store.EntryList][]store.PolicyEntry
 	reads   int
 	err     error
+	// exemptions are the exemptions of every mirror; exErr fails their read.
+	exemptions []store.Exemption
+	exErr      error
+}
+
+func (f *fakeSource) Exemptions(_ context.Context, mirror string) ([]store.Exemption, error) {
+	var out []store.Exemption
+	for _, e := range f.exemptions {
+		if e.Mirror == mirror {
+			out = append(out, e)
+		}
+	}
+	return out, f.exErr
 }
 
 func (f *fakeSource) EntryChanges() int64 { return f.changes }
@@ -50,9 +63,11 @@ func (f *fakeSource) add(list store.EntryList, e store.PolicyEntry) {
 	f.changes++
 }
 
+var entryAt = time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+
 func row(level, scope, typ, pkg, version string) store.PolicyEntry {
 	return store.PolicyEntry{Level: level, Scope: scope, Type: typ, Package: pkg, Version: version, Reason: "r",
-		CreatedBy: "token:1111222233334444", CreatedAt: time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)}
+		CreatedBy: "token:1111222233334444", CreatedAt: entryAt}
 }
 
 func npmPolicy(t *testing.T) *policy.Policy {
@@ -75,7 +90,7 @@ func TestPolicyReadsOnlyAfterAChange(t *testing.T) {
 	src := &fakeSource{}
 	ctx := context.Background()
 	for i := 0; i < 3; i++ {
-		if p, bad, err := m.Policy(ctx, src, nil); p != file || bad != nil || err != nil {
+		if p, bad, err := m.Policy(ctx, src, entryAt, nil); p != file || bad != nil || err != nil {
 			t.Fatalf("no entries: %p %v %v", p, bad, err)
 		}
 	}
@@ -85,11 +100,11 @@ func TestPolicyReadsOnlyAfterAChange(t *testing.T) {
 	src.add(store.DenyEntries, row(store.LevelMirror, "npm-main", "npm", "axios", "1.14.1"))
 	src.add(store.AllowEntries, row(store.LevelType, "npm", "npm", "next", ""))
 	src.add(store.DenyEntries, row(store.LevelMirror, "other", "npm", "left-pad", ""))
-	first, _, err := m.Policy(ctx, src, nil)
+	first, _, err := m.Policy(ctx, src, entryAt, nil)
 	if err != nil || first == nil || first == file {
 		t.Fatalf("with entries: %p, %v", first, err)
 	}
-	again, _, _ := m.Policy(ctx, src, nil)
+	again, _, _ := m.Policy(ctx, src, entryAt, nil)
 	if again != first || src.reads != 4 {
 		t.Errorf("a request without a change built the policy again: %d reads", src.reads)
 	}
@@ -122,7 +137,7 @@ func TestPolicyBadEntry(t *testing.T) {
 		var reports []string
 		report := func(b *BadEntry) { reports = append(reports, b.Error()) }
 		for i := 0; i < 2; i++ {
-			p, bad, err := m.Policy(ctx, src, report)
+			p, bad, err := m.Policy(ctx, src, entryAt, report)
 			if p != nil || err != nil || bad == nil || !strings.Contains(bad.Error(), c.want) {
 				t.Errorf("%s: %p %v %v", c.name, p, bad, err)
 			}
@@ -134,7 +149,7 @@ func TestPolicyBadEntry(t *testing.T) {
 	src := &fakeSource{err: errors.New("disk")}
 	m := NewMirror("npm-main", "npm", npmPolicy(t))
 	for i := 0; i < 2; i++ {
-		if _, _, err := m.Policy(ctx, src, nil); err == nil {
+		if _, _, err := m.Policy(ctx, src, entryAt, nil); err == nil {
 			t.Error("a failed read gave a policy")
 		}
 	}
@@ -143,7 +158,7 @@ func TestPolicyBadEntry(t *testing.T) {
 	}
 	src = &fakeSource{}
 	src.add(store.DenyEntries, row(store.LevelType, "npm", "npm", "a", ""))
-	if _, _, err := NewMirror("m", "npm", nil).Policy(ctx, src, nil); err == nil {
+	if _, _, err := NewMirror("m", "npm", nil).Policy(ctx, src, entryAt, nil); err == nil {
 		t.Error("entries added to a policy that did not merge")
 	}
 }
@@ -197,4 +212,43 @@ func TestKey(t *testing.T) {
 
 func entryOf(pkg, version string) policy.Entry {
 	return policy.Entry{Package: pkg, Version: version, Reason: "r"}
+}
+
+// TestPolicyExemptions: an active exemption of the mirror lifts the cooldown of its version; one that ended, one of
+// another mirror, and one granted for another package type decide nothing; one that the rules refuse blocks the
+// mirror and names its id; a failed read is no policy.
+func TestPolicyExemptions(t *testing.T) {
+	ctx := context.Background()
+	ex := func(id int64, mirror, typ, version string, expires time.Time) store.Exemption {
+		return store.Exemption{ID: id, Mirror: mirror, Type: typ, Package: "next", Version: version, Owner: "o",
+			Reason: "r", Expires: expires}
+	}
+	later := entryAt.Add(time.Hour)
+	src := &fakeSource{changes: 1, exemptions: []store.Exemption{ex(1, "npm-main", "npm", "16.5.2", later),
+		ex(2, "npm-main", "npm", "16.5.3", entryAt), ex(3, "other", "npm", "16.5.4", later),
+		ex(4, "npm-main", "pypi", "16.5.5", later)}}
+	p, bad, err := NewMirror("npm-main", "npm", npmPolicy(t)).Policy(ctx, src, entryAt, nil)
+	if err != nil || bad != nil {
+		t.Fatalf("Policy: %v %v", bad, err)
+	}
+	for version, want := range map[string]policy.Code{"16.5.2": policy.CodeExemption,
+		"16.5.3": policy.CodeCooldownActive, "16.5.4": policy.CodeCooldownActive, "16.5.5": policy.CodeCooldownActive} {
+		d := policy.Decide(policy.Input{Now: entryAt, Confirmation: policy.Confirmation{Held: true,
+			MaxAge: time.Minute}, Policy: p, Feed: policy.Feed{Status: policy.FeedNotListed, ReadAt: entryAt},
+			Version: policy.Version{Package: "next", Version: version, Published: entryAt, PublishedKnown: true,
+				Hash: policy.HashFirstSeen}})
+		if d.Code != want {
+			t.Errorf("%s: %+v, want %s", version, d, want)
+		}
+	}
+	src.exemptions = append(src.exemptions, ex(5, "npm-main", "npm", "^1", later))
+	src.changes++
+	if _, bad, _ := NewMirror("npm-main", "npm", npmPolicy(t)).Policy(ctx, src, entryAt, nil); bad == nil ||
+		bad.Error() != "exemption 5 does not fit the rules of its package type" {
+		t.Errorf("a bad exemption: %v", bad)
+	}
+	src.exErr = errors.New("disk")
+	if _, _, err := NewMirror("npm-main", "npm", npmPolicy(t)).Policy(ctx, src, entryAt, nil); err == nil {
+		t.Error("a failed read of the exemptions gave a policy")
+	}
 }

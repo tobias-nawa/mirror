@@ -35,6 +35,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `auth` | users, password hashes, roles, tokens, sessions, OIDC login: who is calling and what may they do | register a route, keep a password or a token readable |
 | `service` | the core: the package request; the steps every operation runs (who is calling, permission, input check, one command with its audit log entry); the background jobs (feed update, cache cleanup, check of stored files); applying a reloaded config. It alone calls `auth`. Only it and the apply function write the audit log. | render HTML or JSON, name a concrete adapter, change agreed state without a command |
 | `service/user` | the user operations: see mirrors, packages, versions, and decisions with their reasons; the client setup; one's own tokens, password, and sessions; ask for an exemption | change policy, mirrors, users, login settings, or the tokens of another user |
+| `service/exemptions` | the operations on exemptions and the requests for them, for `service/user` and `service/admin`: ask, withdraw, approve, reject, grant, shorten, revoke, and the lists. They run in the frame of `service`: its check of the caller, its change with the audit log entry in one transaction, and its problems | approve a request of the caller while `policy.approve_own_request` is off; write an exemption of the config file |
 | `service/admin` | the admin operations: every change of policy, mirrors, users, login settings, or the tokens of other users; approving an exemption; detailed health and the status with the active alerts ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | run a change outside the steps of the core |
 | `certs` | the CA of mirror: the CA key, the CA certificate, and the server certificate it issues and renews, with the names the operator sets in `tls.names` ([decision 0019](../decisions/0019-tls-on-by-default.md)) | open a connection, hand the CA key to a caller |
 | `metrics` | the numbers mirror counts, their output in the OpenMetrics text format, the one route of the metrics port, and the interface with the one function through which that route has a token checked ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | use a label value outside the sets the code fixes, such as a package, a user, a token, a client address, or a mirror name ([decision 0053](../decisions/0053-metric-labels-from-fixed-sets.md)); import a package of mirror |
@@ -97,8 +98,9 @@ row. Every row names only rows above it, so the table has no cycle.
 | `tui` | `i18n`, `hostcall` | the same, for the terminal UI |
 | `service/entries` | `config`, `store`, `version`, `policy` | |
 | `service` | `config`, `store`, `blob`, `upstream`, `archive`, `version`, `policy`, `ecosystem`, `audit`, `command`, `cluster`, `feed`, `auth`, `metrics`, `service/entries` | |
-| `service/user` | `store`, `service` | a user operation that skips the permission check or the audit log entry of the core |
-| `service/admin` | `store`, `service` | the same, for an admin operation |
+| `service/exemptions` | `config`, `store`, `audit`, `policy`, `service`, `service/entries` | the same, for a decision on an exemption |
+| `service/user` | `store`, `service`, `service/exemptions` | a user operation that skips the permission check or the audit log entry of the core |
+| `service/admin` | `store`, `service`, `service/exemptions` | the same, for an admin operation |
 | `userapi` | `service/user`, `apihttp` | an admin operation linked into the user port: a stolen admin password changes nothing there |
 | `userweb` | `web`, `i18n`, `service/user` | the same |
 | `adminapi` | `service/admin`, `apihttp` | a handler that changes something without the permission check and the audit log entry |
