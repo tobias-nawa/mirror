@@ -146,6 +146,24 @@ func (l *Log) Query(ctx context.Context, f Filter, c Cursor, size int) (Page, er
 	return p, nil
 }
 
+// Latest returns the newest entry that f selects of each mirror, package, and version, the newest first, at most
+// limit of them (1 to store.MaxAuditLatest).
+func (l *Log) Latest(ctx context.Context, f Filter, limit int) ([]Entry, error) {
+	sf, err := f.toStore()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := l.st.LatestAuditEntries(ctx, sf, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Entry, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, fromStore(r))
+	}
+	return out, nil
+}
+
 // Entry returns the entry with seq on node, or an error that wraps store.ErrNotFound.
 func (l *Log) Entry(ctx context.Context, node string, seq int64) (Entry, error) {
 	r, err := l.st.AuditEntryAt(ctx, node, seq)
