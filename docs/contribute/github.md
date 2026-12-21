@@ -18,7 +18,7 @@ changing a tag: the rules hold for admins too. To change a rule, change the scri
 | Ruleset | Rule | Why |
 |---|---|---|
 | `main` | changes only through a pull request, squash merge only | every change is reviewed and checked; one commit per pull request |
-| `main` | required checks `check-ok` and `pr-meta-ok`, branch up to date | the gates, tests on three operating systems, and the title and text checks passed on the code that is merged |
+| `main` | required checks `check-ok` and `pr-meta-ok`; the branch need not be up to date | the gates, tests on three operating systems, and the title and text checks passed on the pull request. An up-to-date rule would send every open pull request back into CI after each merge; the check run on each push to `main` tests the merged combination instead, and a failure there is fixed on `main` at once |
 | `main` | CodeQL finds no error and no security alert of level high or above | a known vulnerability class does not reach `main` |
 | `main` | review threads resolved | an open question blocks the merge |
 | `main` | no force push, no deletion, linear history | the history of `main` cannot be rewritten |
