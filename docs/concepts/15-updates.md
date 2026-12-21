@@ -151,6 +151,8 @@ The key type decides two details of steps 2 to 5; the files do not depend on it.
 
 - The public keys are inside the binary, each with its namespace, and in the allowed_signers lines of each install
   script. No setting, environment variable, or file adds a key. A key of one namespace never counts for the other.
+  `release.CheckWith` takes keys from its caller for tests; a test in `internal/` fails when a file of the program
+  outside `internal/release` names it or `release.Keys`.
 - A manifest signed by the spare key with `revoke <key id of the main key>` revokes the main key. A binary that
   accepts it records the revocation in the state of [Which manifest counts](#which-manifest-counts) and refuses the
   main key from then on.
@@ -281,7 +283,8 @@ terminal, as `mirror install` does.
    release so far writes the same one). Restart the service.
 6. Wait up to `--wait` (default 5 minutes; a migration of a large database takes time) until the local socket
    answers with the new version and ready: the command runs `mirror status` of the program in place every 2
-   seconds, which exits with 0 only when a mirror of its own version answers and serves.
+   seconds, which exits with 0 only when a mirror of its own version answers and serves. No call starts at or after
+   the deadline; the last pause ends at it.
 7. Write the new sequence number to `release-state`. Print the version and the time it took.
 
 `release-state` holds the line `mirror-release-state 1`, the line `sequence <n>`, and one line `revoke <key id>` per

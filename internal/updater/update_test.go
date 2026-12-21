@@ -316,3 +316,30 @@ func TestRevokeOnly(t *testing.T) {
 		t.Errorf("state %+v %v", st, err)
 	}
 }
+
+// TestWaitEndsAtTheDeadline checks that no call of mirror status starts at or after --wait and that the last pause
+// is cut to the deadline.
+func TestWaitEndsAtTheDeadline(t *testing.T) {
+	e := newEnv(t)
+	e.publish(rel("v0.4.2", 17))
+	start := e.clock
+	var at []time.Duration
+	e.h.status = func(int) error {
+		if e.read(e.l.Binary) == "old program" {
+			return nil
+		}
+		at = append(at, e.clock.Sub(start))
+		return errNoAnswer
+	}
+	code, _, errw := e.run("--apply", "--yes", "--wait", "5s")
+	if code != exitFail || !strings.Contains(errw, "did not answer within 5s") {
+		t.Fatalf("exit %d: %s", code, errw)
+	}
+	want := []time.Duration{0, 2 * time.Second, 4 * time.Second}
+	if !slices.Equal(at, want) {
+		t.Errorf("status calls at %v, want %v", at, want)
+	}
+	if got := e.clock.Sub(start); got != 5*time.Second {
+		t.Errorf("waited %s for the new version, want 5s", got)
+	}
+}

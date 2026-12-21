@@ -98,21 +98,28 @@ func (u *run) updatedFile() ([]byte, error) {
 		SkipCooldown: u.o.skipCooldown, Time: u.c.now().UTC(), Account: account}.Marshal()
 }
 
-// waitReady asks the service through the program in place until it answers with its version and serves, up to
-// --wait. After the way back the program in place is the old one, and it waits for the old version. `mirror status` of the new program fails while the old version or no version answers.
+// waitReady asks the service through the program in place until it answers with its version and serves, every
+// pollEvery up to --wait. No call starts at or after the deadline, so the wait ends at --wait plus the one call
+// under way, which the host call bounds by its answer time. After the way back the program in place is the old one,
+// and it waits for the old version. `mirror status` of the new program fails while the old version or no version
+// answers.
 func (u *run) waitReady() error {
 	end := u.c.now().Add(u.o.wait)
 	argv := u.l.StatusArgv()
 	argv[0] = u.m.Host.Real(argv[0])
-	var last error
 	for {
-		if last = u.m.Host.Run(argv); last == nil {
+		last := u.m.Host.Run(argv)
+		if last == nil {
 			return nil
 		}
-		if !u.c.now().Before(end) {
+		left := end.Sub(u.c.now())
+		if left > 0 {
+			u.c.sleep(min(pollEvery, left))
+			left = end.Sub(u.c.now())
+		}
+		if left <= 0 {
 			return fmt.Errorf("the new version did not answer within %s: %w", u.o.wait, last)
 		}
-		u.c.sleep(pollEvery)
 	}
 }
 
