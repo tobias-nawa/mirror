@@ -13,6 +13,8 @@ import (
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/service/exemptions"
 	"github.com/tobias-nawa/mirror/internal/service/mirrors"
+	"github.com/tobias-nawa/mirror/internal/service/pins"
+	"github.com/tobias-nawa/mirror/internal/service/settings"
 )
 
 // The types of the core that the admin API uses.
@@ -58,6 +60,7 @@ const (
 	ProblemNotFound             = service.ProblemNotFound
 	ProblemMethodNotAllowed     = service.ProblemMethodNotAllowed
 	ProblemUnauthenticated      = service.ProblemUnauthenticated
+	ProblemForbidden            = service.ProblemForbidden
 	ProblemRateLimited          = service.ProblemRateLimited
 	ProblemAlreadyExists        = service.ProblemAlreadyExists
 	ProblemJobRunning           = service.ProblemJobRunning
@@ -78,13 +81,17 @@ func NewProblem(code, detail string) *Problem { return service.NewProblem(code, 
 
 // Ops are the admin operations on the API part of the core.
 type Ops struct {
-	api *service.API
-	ex  *exemptions.Ops
-	mi  *mirrors.Ops
+	api  *service.API
+	ex   *exemptions.Ops
+	mi   *mirrors.Ops
+	pins *pins.Ops
+	set  *settings.Ops
 }
 
 // New returns the admin operations of api.
-func New(api *service.API) *Ops { return &Ops{api: api, ex: exemptions.New(api), mi: mirrors.New(api)} }
+func New(api *service.API) *Ops {
+	return &Ops{api: api, ex: exemptions.New(api), mi: mirrors.New(api), pins: pins.New(api), set: settings.New(api)}
+}
 
 // Authenticate checks the caller of a request.
 func (o *Ops) Authenticate(ctx context.Context, cred Credentials) (Caller, error) {

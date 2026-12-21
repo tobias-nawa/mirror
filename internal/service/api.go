@@ -55,6 +55,12 @@ type APIOptions struct {
 	// Decider decides a version for a request for an exemption; cmd/mirror passes the Core. Nil decides every
 	// version as policy-unavailable, so nothing can be asked for.
 	Decider Decider
+	// Applier puts a change of the settings of the database in force; cmd/mirror passes the reload path of the
+	// node. Nil refuses every change of the settings and the private namespaces.
+	Applier Applier
+	// MaxEntries bounds the entries of one list on one scope; 0 means store.MaxEntriesPerScope, a value above it
+	// is cut to it. Tests make it small.
+	MaxEntries int
 	// ApplyMirrors puts a change of the mirrors of the database in force on this node (see ApplyMirrors). Nil
 	// changes only the settings of the API, which is what a test without a core needs.
 	ApplyMirrors ApplyMirrors
@@ -84,6 +90,7 @@ type API struct {
 	logger   *slog.Logger
 	started  time.Time
 	decider  Decider
+	applier  Applier
 	// applyMirrors and checkUpstream are the hooks of APIOptions; mirrorsMu runs one change of the mirrors at a
 	// time when applyMirrors is nil.
 	applyMirrors  ApplyMirrors
@@ -120,7 +127,7 @@ func NewAPI(opts APIOptions) (*API, error) {
 	}
 	a := &API{st: opts.Store, accounts: opts.Accounts, log: opts.Audit,
 		ready: opts.Ready, node: opts.NodeID, version: opts.Version, caCert: opts.CACertificate, alerts: opts.Alerts,
-		now: opts.Now, logger: opts.Logger, decider: opts.Decider, applyMirrors: opts.ApplyMirrors,
+		now: opts.Now, logger: opts.Logger, decider: opts.Decider, applier: opts.Applier, applyMirrors: opts.ApplyMirrors,
 		checkUpstream: opts.CheckUpstream, health: opts.UpstreamHealth}
 	a.settings.Store(opts.Settings)
 	if a.now == nil {
@@ -140,6 +147,9 @@ func NewAPI(opts APIOptions) (*API, error) {
 	a.jobs = newJobs(a.now, a.logger)
 	a.verifyLimit = verifyLimit
 	a.maxEntries = store.MaxEntriesPerScope
+	if opts.MaxEntries > 0 && opts.MaxEntries < a.maxEntries {
+		a.maxEntries = opts.MaxEntries
+	}
 	return a, nil
 }
 

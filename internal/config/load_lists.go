@@ -107,7 +107,7 @@ func (l *loader) loadPins(root tbl) {
 		r := l.entry(t, "pins", i)
 		r.keys("mirror", "package", "version")
 		p := Pin{Mirror: r.mirrorName(), Package: r.packageName(), Version: r.version(false)}
-		if m := l.s.Mirrors[p.Mirror]; m != nil && firstNonEmpty(m.Cache.Mode, l.s.Cache.Mode) == "off" {
+		if l.s.CacheMode(p.Mirror) == "off" {
 			r.fail("mirror", `names a mirror whose cache.mode is "off", which stores nothing to pin. Remove the `+
 				"pin, or change the mode.")
 		}

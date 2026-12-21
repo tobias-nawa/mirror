@@ -6,13 +6,13 @@ package main
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -32,20 +32,10 @@ func (n *node) openAlerts(log *audit.Log) error {
 	return nil
 }
 
-// openedSubject is the subject of the alert default-opened of o: the key, and the mirror, the package, and the
-// version that it opens, or the port of a key tls.
-func openedSubject(o config.Opened) alerts.Subject {
-	s := alerts.Subject{Setting: o.Key, Mirror: o.Mirror, Package: o.Package, Version: o.Version}
-	if port, ok := strings.CutSuffix(o.Key, ".tls"); ok && o.Mirror == "" {
-		s.Port = port
-	}
-	return s
-}
-
 // raiseOpened raises the alert default-opened of o in the transaction of w, which wrote the entry e of o. The kind
 // writes no log line of its own: alertOpened logs it with its key after the commit.
 func (n *node) raiseOpened(ctx context.Context, w *store.AuditWriter, o config.Opened, e audit.Entry) error {
-	_, err := n.alerts.RaiseIn(ctx, w, alerts.Event{Kind: alertDefaultOpened, Subject: openedSubject(o), Entry: &e})
+	_, err := n.alerts.RaiseIn(ctx, w, alerts.Event{Kind: alertDefaultOpened, Subject: service.OpenedSubject(o), Entry: &e})
 	return err
 }
 
@@ -54,7 +44,7 @@ func (n *node) raiseOpened(ctx context.Context, w *store.AuditWriter, o config.O
 func (n *node) clearClosed(ctx context.Context, s *config.Settings) {
 	var keep []alerts.Subject
 	for _, o := range s.Opened() {
-		keep = append(keep, openedSubject(o))
+		keep = append(keep, service.OpenedSubject(o))
 	}
 	if err := n.alerts.ClearExcept(ctx, alertDefaultOpened, keep); err != nil {
 		n.log.Error("the alerts of settings that no longer open a strict default were not cleared",

@@ -33,10 +33,13 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `cluster` | planned: the connections between the nodes of a cluster, with the listener and the dialer of the cluster port ([decision 0033](../decisions/0033-cluster-with-a-quorum-and-own-consensus-code.md)). Issue #110 defines it. A single node opens neither. | write an agreed table: it hands a command to the apply function; reach an upstream; answer a client |
 | `feed` | fetching the malware feed, and the answer to "is this version reported". It reads the `all.zip` archive of the export from a private temp file with `archive/zip`, within limits ([decision 0046](../decisions/0046-malware-feed-archive-on-disk.md)) | decide: it reports, `policy` decides; write an archive entry to disk |
 | `gosumdb` | reading the Go checksum database for the Go adapter: the pinned keys, the signature checks, the inclusion and consistency proofs, and the latest verified tree head and the verified answers in the database ([decision 0042](../decisions/0042-go-checksum-database.md)). It links `sumdb`, `sumdb/note`, `sumdb/tlog`, `module`, and `semver` of `golang.org/x/mod` | return a record before every check passed; write text of the database or a module path to the log |
+| `release` | the checks of a release of mirror ([updates](15-updates.md)): the SSH signatures of the release manifest and the release timestamp against the keys inside the binary, the strict parsers of both files, the order of the checks, and the rules of which manifest counts; the keys are placeholders that refuse every release until issue #46 sets them | do I/O, read the clock, import a package of mirror |
 | `auth` | users, password hashes, roles, tokens, sessions, OIDC login: who is calling and what may they do | register a route, keep a password or a token readable |
 | `service` | the core: the package request; the steps every operation runs (who is calling, permission, input check, one command with its audit log entry); the background jobs (feed update, cache cleanup, check of stored files); applying a reloaded config. It alone calls `auth`. Only it, `alerts`, and the apply function write the audit log. | render HTML or JSON, name a concrete adapter, change agreed state without a command |
 | `service/user` | the user operations: see mirrors, packages, versions, and decisions with their reasons; the client setup; one's own tokens, password, and sessions; ask for an exemption | change policy, mirrors, users, login settings, or the tokens of another user |
 | `service/exemptions` | the operations on exemptions and the requests for them, for `service/user` and `service/admin`: ask, withdraw, approve, reject, grant, shorten, revoke, and the lists. They run in the frame of `service`: its check of the caller, its change with the audit log entry in one transaction, and its problems | approve a request of the caller while `policy.approve_own_request` is off; write an exemption of the config file |
+| `service/pins` | the operations on pins for `service/admin`: list, add, and remove, in the frame of `service` | pin on a mirror whose `cache.mode` is `off`; write a pin of the config file |
+| `service/settings` | the operations on the settings and the private namespaces for `service/admin`, in the frame of `service`; a change takes effect through the reload path of the node | change a key that the config file sets, a start setting, a path, or a secret; put settings in force that a rule of the config reference refuses |
 | `service/mirrors` | the operations on mirrors for `service/user` and `service/admin`: list, read, add, change, and remove a mirror, its keys, and the client setup; a removal takes what belongs to the mirror alone. A mirror added through the API is stored in the settings of the database and checked by the rules of the config file; it runs in the frame of `service` | change a mirror of the config file; take a path on the host or a secret reference from a request |
 | `service/admin` | the admin operations: every change of policy, mirrors, users, login settings, or the tokens of other users; approving an exemption; detailed health and the status with the active alerts ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | run a change outside the steps of the core |
 | `certs` | the CA of mirror: the CA key, the CA certificate, and the server certificate it issues and renews, with the names the operator sets in `tls.names` ([decision 0019](../decisions/0019-tls-on-by-default.md)); the CA certificate may sign only for the names of `tls.names` at its creation ([decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md)) | open a connection, hand the CA key to a caller |
@@ -106,6 +109,7 @@ row. Every row names only rows above it, so the table has no cycle.
 | `cluster` | `store`, `command` | a message from another node that reaches an operation, the policy, an upstream, or a blob: a node hands over commands and nothing else |
 | `feed` | `fileperm`, `store`, `upstream`, `version` | a feed update that is pointed at an internal address |
 | `gosumdb` | `store`, `upstream`, `ecosystem` | a lookup that is pointed at an internal address |
+| `release` | nothing | a check of a release that reads the network or a file decides on more than the signed bytes it was given |
 | `auth` | `store`, `upstream`, `safetext` | a login that is pointed at an internal address; a user or token name that the audit log refuses after it was accepted |
 | `repoapi` | `ecosystem` | an operation of a user or an admin, a token function, or a database call linked into the repository port |
 | `metrics` | nothing | an operation of a user or an admin linked into the metrics port: a stolen metrics token reads numbers and nothing else |
@@ -119,9 +123,11 @@ row. Every row names only rows above it, so the table has no cycle.
 | `service/entries` | `config`, `store`, `version`, `policy` | |
 | `service` | `config`, `store`, `blob`, `upstream`, `archive`, `version`, `policy`, `ecosystem`, `audit`, `alerts`, `command`, `cluster`, `feed`, `auth`, `metrics`, `service/entries` | |
 | `service/exemptions` | `config`, `store`, `audit`, `alerts`, `policy`, `service`, `service/entries` | the same, for a decision on an exemption |
+| `service/pins` | `config`, `store`, `audit`, `service`, `service/entries` | a pin that keeps the blob of a mirror that stores nothing |
+| `service/settings` | `config`, `store`, `audit`, `service` | a setting of the database in force without the checks of the config file |
 | `service/mirrors` | `config`, `store`, `audit`, `service` | the same, for a change of a mirror |
 | `service/user` | `store`, `service`, `service/exemptions`, `service/mirrors` | a user operation that skips the permission check or the audit log entry of the core |
-| `service/admin` | `store`, `service`, `service/exemptions`, `service/mirrors` | the same, for an admin operation |
+| `service/admin` | `store`, `service`, `service/exemptions`, `service/mirrors`, `service/pins`, `service/settings` | the same, for an admin operation |
 | `userapi` | `service/user`, `apihttp` | an admin operation linked into the user port: a stolen admin password changes nothing there |
 | `userweb` | `web`, `i18n`, `service/user` | the same |
 | `adminapi` | `service/admin`, `apihttp` | a handler that changes something without the permission check and the audit log entry |
@@ -363,6 +369,10 @@ flowchart TD
   `server` reads the operating system user where the system reports it, and the audit log entry names that user
   ([decision 0034](../decisions/0034-local-socket-for-commands.md)). What this caller may do is defined in
   `docs/concepts/05-roles-and-auth.md`.
+- On a web UI the caller is the person of the session: the page passes the person to the operation, which checks the
+  role at this request, and the audit log entry names the user as `user:<id>`. Through the API the caller is the
+  token, `token:<id>`. The changes that no token may make, such as a new token, a change of a user, or the
+  acknowledgment of an alert, take the person of a session only.
 - Step 6 is one transaction, so no change exists without its audit log entry: the audit log is a table in the
   database ([decision 0027](../decisions/0027-audit-log-in-the-database.md)).
 - On a single node the change is live for the next request, without a restart. When a change is in force on every
