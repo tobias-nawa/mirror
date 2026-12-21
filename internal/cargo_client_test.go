@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -221,14 +220,10 @@ func TestCargoClientThroughMirror(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var inner http.Handler
-	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		inner.ServeHTTP(w, r)
-	}))
-	t.Cleanup(front.Close)
+	front, setFront := frontServer(t)
 	w := crateWorld{cargoWorld{t}}
 	e := newE2E(t, "cargo", w, func(s *config.Settings) { s.Repository.PublicURL = front.URL })
-	inner = clientAddress(e.port.Config.Handler)
+	setFront(clientAddress(e.port.Config.Handler))
 	index := front.URL + "/cargo/main/"
 	t.Run("old served, young hidden and blocked", func(t *testing.T) {
 		cargoClientCooldown(t, e, newCargoClient(t, bin, index, e.token), w)
