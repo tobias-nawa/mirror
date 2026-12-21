@@ -11,8 +11,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -237,14 +235,10 @@ func TestMavenClientThroughMirror(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var inner http.Handler
-	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		inner.ServeHTTP(w, r)
-	}))
-	t.Cleanup(front.Close)
+	front, setFront := frontServer(t)
 	w := pomWorld{mavenWorld{t}}
 	e := newE2E(t, "maven", w, func(s *config.Settings) { s.Repository.PublicURL = front.URL })
-	inner = clientAddress(e.port.Config.Handler)
+	setFront(clientAddress(e.port.Config.Handler))
 	url := front.URL + "/maven/main/"
 	t.Run("old served, young hidden and blocked", func(t *testing.T) {
 		mvnClientCooldown(t, e, newMvnClient(t, bin, url, e.token), w)
