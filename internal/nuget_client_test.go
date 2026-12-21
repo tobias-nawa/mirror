@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -243,14 +242,10 @@ func TestNuGetClientThroughMirror(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var inner http.Handler
-	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		inner.ServeHTTP(w, r)
-	}))
-	t.Cleanup(front.Close)
+	front, setFront := frontServer(t)
 	w := nupkgWorld{nugetWorld{t}}
 	e := newE2E(t, "nuget", w, func(s *config.Settings) { s.Repository.PublicURL = front.URL })
-	inner = clientAddress(e.port.Config.Handler)
+	setFront(clientAddress(e.port.Config.Handler))
 	c := newNuGetClient(t, bin, front.URL+"/nuget/main/index.json", e.token)
 	t.Run("old served, young hidden and blocked", func(t *testing.T) { nugetClientCooldown(t, e, c, w) })
 	t.Run("changed hash blocked", func(t *testing.T) { nugetClientChangedHash(t, e, c, w) })
