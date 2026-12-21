@@ -6,7 +6,6 @@ package distro
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -16,6 +15,10 @@ import (
 // ErrBusy is the error of a build that finds the builds of its scope at their limit.
 var ErrBusy = &ecosystem.Error{Code: ecosystem.CodeUpstreamUnavailable,
 	Msg: "mirror is reading other package lists of this mirror now; retry in a minute"}
+
+// ErrBuildFailed is the error of a build that panicked. It names no part of the panic, which may hold upstream data.
+var ErrBuildFailed = &ecosystem.Error{Code: ecosystem.CodeUpstreamUnavailable,
+	Msg: "mirror failed to read the package list; tell the operator"}
 
 // CacheOptions bound a Cache.
 type CacheOptions struct {
@@ -38,10 +41,10 @@ type CacheOptions struct {
 // deadline of its first caller, and is canceled when no caller waits for it any more. Builds are limited per scope,
 // a mirror, so the requests of one mirror cannot hold up another.
 //
-// The weight of all values is bounded. A new value evicts values unused for MinIdle, the least recently used first.
-// When that does not make room, the new value is dropped with an error that wraps ecosystem.ErrIndexFull, and its
-// key is refused for MinIdle with the same code but without ErrIndexFull: a full cache does not read a list again
-// on every request, and the core raises one alert per list that did not fit, not one per request.
+// The weight of all values is bounded, and each scope that holds values has a fair share of the bound (see fit).
+// When a new value does not fit, it is dropped with an error that wraps ecosystem.ErrIndexFull, and its key is
+// refused for MinIdle with the same code but without ErrIndexFull: a full cache does not read a list again on every
+// request, and the core raises one alert per list that did not fit, not one per request.
 type Cache[V any] struct {
 	opts    CacheOptions
 	mu      sync.Mutex
@@ -49,17 +52,22 @@ type Cache[V any] struct {
 	scopes  map[string]*scope
 	refused map[string]time.Time
 	weight  int64
+	// held is the weight of the kept values of each scope; a scope without kept values has no key.
+	held map[string]int64
 }
 
 type cacheEntry[V any] struct {
-	key     string
-	done    chan struct{}
-	val     V
-	weight  int64
-	err     error
-	used    time.Time
-	waiters int
-	cancel  context.CancelFunc
+	key   string
+	scope string // the scope of the build; a value that several scopes use counts for this one
+	done  chan struct{}
+	// finished is set under mu when the build ended; done closes at the same time.
+	finished bool
+	val      V
+	weight   int64
+	err      error
+	used     time.Time
+	waiters  int
+	cancel   context.CancelFunc
 }
 
 // scope holds the turns of the builds of one scope.
@@ -75,7 +83,7 @@ func NewCache[V any](opts CacheOptions) *Cache[V] {
 	}
 	opts.MaxBuilds = max(opts.MaxBuilds, 1)
 	return &Cache[V]{opts: opts, entries: map[string]*cacheEntry[V]{}, scopes: map[string]*scope{},
-		refused: map[string]time.Time{}}
+		refused: map[string]time.Time{}, held: map[string]int64{}}
 }
 
 // SetMaxWeight changes the bound of the weight; zero or less keeps it. Values already kept stay until they are
@@ -133,7 +141,7 @@ func (c *Cache[V]) join(ctx context.Context, scopeKey, key string, build func(co
 	}
 	sc.pending++
 	bctx, cancel := c.buildContext(ctx)
-	e := &cacheEntry[V]{key: key, done: make(chan struct{}), used: now, waiters: 1, cancel: cancel}
+	e := &cacheEntry[V]{key: key, scope: scopeKey, done: make(chan struct{}), used: now, waiters: 1, cancel: cancel}
 	c.entries[key] = e
 	go c.run(bctx, scopeKey, sc, key, e, build)
 	return e, nil
@@ -145,7 +153,7 @@ func (c *Cache[V]) leave(e *cacheEntry[V]) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e.waiters--
-	if e.waiters == 0 && !isDone(e.done) {
+	if e.waiters == 0 && !e.finished {
 		e.cancel()
 		if c.entries[e.key] == e {
 			delete(c.entries, e.key)
@@ -168,20 +176,25 @@ func (c *Cache[V]) run(ctx context.Context, scopeKey string, sc *scope, key stri
 	defer e.cancel()
 	select {
 	case sc.turns <- struct{}{}:
-		e.val, e.weight, e.err = build(ctx)
+		e.val, e.weight, e.err = safeBuild(ctx, build)
 		<-sc.turns
 	case <-ctx.Done():
 		e.err = context.Cause(ctx)
 	}
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	sc.pending--
 	if sc.pending == 0 {
 		delete(c.scopes, scopeKey)
 	}
+	// The entry ends under the lock: a caller that leaves at the same time sees it finished, and does not drop a
+	// value whose weight is counted.
+	e.finished = true
+	defer close(e.done)
 	switch {
 	case c.entries[key] != e:
 		// Abandoned by every caller; nobody gets the value.
-	case e.err == nil && !c.fit(key, e.weight):
+	case e.err == nil && !c.fit(key, scopeKey, e.weight):
 		var zero V
 		e.val, e.err = zero, c.fullError(ecosystem.ErrIndexFull)
 		c.refused[key] = c.opts.Now().Add(c.opts.MinIdle)
@@ -190,41 +203,14 @@ func (c *Cache[V]) run(ctx context.Context, scopeKey string, sc *scope, key stri
 		delete(c.entries, key)
 	default:
 		c.weight += e.weight
+		c.held[scopeKey] += e.weight
 	}
-	c.mu.Unlock()
-	close(e.done)
-}
-
-// fit evicts values unused for MinIdle, the least recently used first, until w more fits, and reports whether it
-// does. When the idle values together do not make room, it evicts nothing.
-func (c *Cache[V]) fit(keep string, w int64) bool {
-	idle := c.opts.Now().Add(-c.opts.MinIdle)
-	var idleKeys []string
-	free := c.opts.MaxWeight - c.weight
-	for k, e := range c.entries {
-		if k != keep && isDone(e.done) && !e.used.After(idle) {
-			idleKeys = append(idleKeys, k)
-			free += e.weight
-		}
-	}
-	if free < w {
-		return false
-	}
-	slices.SortFunc(idleKeys, func(a, b string) int { return c.entries[a].used.Compare(c.entries[b].used) })
-	for _, k := range idleKeys {
-		if c.weight+w <= c.opts.MaxWeight {
-			break
-		}
-		c.weight -= c.entries[k].weight
-		delete(c.entries, k)
-	}
-	return true
 }
 
 // fullError is the refusal of a value that does not fit; err is ecosystem.ErrIndexFull for the build that found it.
 func (c *Cache[V]) fullError(err error) error {
 	return &ecosystem.Error{Code: ecosystem.CodeSizeLimit, Msg: fmt.Sprintf("the package lists that this node "+
-		"keeps in memory reach the limit of %d packages; tell the operator", c.opts.MaxWeight), Err: err}
+		"keeps in memory reach the limit of %d bytes; tell the operator", c.opts.MaxWeight), Err: err}
 }
 
 // Peek returns the value of key when it is built and kept, without building it.
@@ -244,11 +230,15 @@ func (c *Cache[V]) Peek(key string) (V, bool) {
 	}
 }
 
-func isDone(ch chan struct{}) bool {
-	select {
-	case <-ch:
-		return true
-	default:
-		return false
-	}
+// safeBuild runs build and turns a panic into ErrBuildFailed, so a bug in one parser cannot stop the process. The
+// build runs on a goroutine of its own, where no handler of the server would recover it.
+func safeBuild[V any](ctx context.Context, build func(context.Context) (V, int64, error)) (v V, w int64,
+	err error) {
+	defer func() {
+		if recover() != nil {
+			var zero V
+			v, w, err = zero, 0, ErrBuildFailed
+		}
+	}()
+	return build(ctx)
 }

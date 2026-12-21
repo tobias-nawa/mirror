@@ -211,9 +211,9 @@ export MIRROR_TOKEN='<token>'
 
 CA: add `ca.crt` to the certificate store of the system.
 
-### Maven (planned)
+### Maven
 
-The Maven adapter is planned. `~/.m2/settings.xml`:
+`~/.m2/settings.xml`:
 
 ```xml
 <settings>
@@ -311,14 +311,15 @@ Run `apt-get update` once after the mirror is added, before the first install: m
 | PyPI | `pip.conf` or `pip.ini`; `.netrc`, looked up by the host name of the URL | HTTP Basic | `cert` | [pip configuration](https://pip.pypa.io/en/stable/topics/configuration/), [pip authentication](https://pip.pypa.io/en/stable/topics/authentication/#netrc-support), [pip HTTPS certificates](https://pip.pypa.io/en/stable/topics/https-certificates/) |
 | Cargo | `[registries.<name>]` with a `sparse+` index; `replace-with` may name a registry of `[registries]`; `CARGO_REGISTRIES_<NAME>_TOKEN` through the provider `cargo:token`, which `credential-provider` must name, because cargo uses no default provider for a registry that requires a token; the token is sent because mirror's `config.json` has `auth-required` | the value of the variable, as the whole `Authorization` header | `http.cainfo` | [source replacement](https://doc.rust-lang.org/cargo/reference/source-replacement.html), [config](https://doc.rust-lang.org/cargo/reference/config.html), [registry authentication](https://doc.rust-lang.org/cargo/reference/registry-authentication.html), [registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html), [web API: authorization](https://doc.rust-lang.org/cargo/reference/registry-web-api.html) |
 | NuGet | `nuget.config`; `ClearTextPassword` with `%VAR%` from the environment, also on Linux and macOS; the credential element is named by the key of the source | HTTP Basic, after the `401` with `WWW-Authenticate: Basic` | the certificate store of the system | [nuget.config reference](https://learn.microsoft.com/en-us/nuget/reference/nuget-config-file), [.NET TLS troubleshooting](https://learn.microsoft.com/en-us/dotnet/core/extensions/sslstream-troubleshooting) |
-| Maven, planned | `settings.xml`; the `server` whose `id` equals the `mirror` id gives the credentials; `${env.VAR}` from the environment | HTTP Basic | a trust store in `javax.net.ssl.trustStore` | [settings reference](https://maven.apache.org/settings.html), [guide to mirror settings](https://maven.apache.org/guides/mini/guide-mirror-settings.html), [repository over SSL](https://maven.apache.org/guides/mini/guide-repository-ssl.html) |
+| Maven | `settings.xml`; the `server` whose `id` equals the `mirror` id gives the credentials; `${env.VAR}` from the environment | HTTP Basic | a trust store in `javax.net.ssl.trustStore` | [settings reference](https://maven.apache.org/settings.html), [guide to mirror settings](https://maven.apache.org/guides/mini/guide-mirror-settings.html), [repository over SSL](https://maven.apache.org/guides/mini/guide-repository-ssl.html) |
 | RPM | a `.repo` file in `reposdir`, `/etc/yum.repos.d/` by default; `baseurl`, `username`, `password` | HTTP Basic, sent with the first request | `sslcacert` | [dnf5.conf(5)](https://dnf5.readthedocs.io/en/latest/dnf5.conf.5.html), [createrepo_c(8)](https://github.com/rpm-software-management/createrepo_c/blob/master/doc/createrepo_c.8.in) |
 | APT | a deb822 `.sources` file in `/etc/apt/sources.list.d/`; an entry of `/etc/apt/auth.conf.d/`, which matches the host and a path prefix, and without a protocol only https | HTTP Basic | `Acquire::https::<host>::CAInfo`, for that host only | [sources.list(5)](https://manpages.debian.org/unstable/apt/sources.list.5.en.html), [apt_auth.conf(5)](https://manpages.debian.org/unstable/apt/apt_auth.conf.5.en.html), [apt-transport-https(1)](https://manpages.debian.org/unstable/apt/apt-transport-https.1.en.html) |
 
 - NuGet keeps `%MIRROR_TOKEN%` as it is when the variable is unset; the request then gets 401.
 - The `cert` of pip, `http.cainfo` of cargo, `javax.net.ssl.trustStore` of Maven, and `sslcacert` of dnf replace the
   CA list of the client. That is enough while the client talks to mirror only.
-- The NuGet snippet was checked against the documentation and not yet against the real client with a token.
+- The NuGet snippet is tested with the real `dotnet` and a token. A source over plain HTTP also needs
+  `allowInsecureConnections="true"` on its `add` element; without it the restore fails with `NU1302`.
 - The sources and auth.conf.d parts of the APT snippet were tested with apt 3.0.4 against a mirror without TLS;
   the `CAInfo` line was checked against the documentation only.
 

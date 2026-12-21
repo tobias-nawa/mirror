@@ -167,8 +167,23 @@ func (idx *index) lookup(href string) (pkgFile, bool) {
 	return f, ok
 }
 
-// weight is the cost of the index in the cache: its number of packages, at least 1.
-func (idx *index) weight() int64 { return max(int64(len(idx.files)), 1) }
+// The memory of an index besides the bytes of its strings: the map header, and per entry the string headers of the
+// key and of pkgFile (5 x 16 bytes), the free slots of the map, and the rounding of each string to an allocation
+// size. Measured with runtime.MemStats on Go 1.27.5 for lists of 1,000 to 300,000 packages (2026-12-21): 134 to 211
+// bytes per entry besides the string bytes; entryCost takes the highest, rounded up.
+const (
+	indexCost = 64
+	entryCost = 224
+)
+
+// weight is the cost of the index in the cache: the bytes of its strings and of the map that holds them.
+func (idx *index) weight() int64 {
+	w := int64(indexCost)
+	for href, f := range idx.files {
+		w += int64(entryCost + len(href) + len(f.name) + len(f.version) + len(f.alg) + len(f.sum))
+	}
+	return w
+}
 
 // locationIn returns the location of the file at path relative to the repository folder root, and false when the
 // path is not below it.

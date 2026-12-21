@@ -393,15 +393,19 @@ Agreed settings.
 | `types.<type>.private_namespaces` | list of strings | empty | an exact name, or a prefix that ends in `*` | `private_namespaces = ["@example-corp/*", "example-corp-billing"]` |
 | `types.<type>.policy` | table | see [Policy](#policy) | | `[types.npm.policy]` |
 | `types.<type>.cache` | table | see [Cache](#cache) | | `[types.oci.cache]` |
-| `types.rpm.max_listed_packages`, `types.apt.max_listed_packages`, `types.apk.max_listed_packages`, `types.pacman.max_listed_packages` | integer | `600000` | `10000` to `50000000`; only for these package types | `max_listed_packages = 1000000` |
+| `types.rpm.max_list_bytes`, `types.apt.max_list_bytes`, `types.apk.max_list_bytes`, `types.pacman.max_list_bytes` | size | `"256MiB"` | `"16MiB"` to `"16GiB"`; only for these package types | `max_list_bytes = "1GiB"` |
 | `types.apt.max_index_paths` | integer | `1024` | `64` to `100000`; only for the type apt | `max_index_paths = 4096` |
 
-`max_listed_packages` bounds the packages of the package lists that a node keeps in memory for one distribution
-type, over all its mirrors. A package costs about 300 bytes, so the default holds about 180 MB; set it from the
-memory of the node. A package list of Fedora 44 updates has about 30,000 packages. When a new list does not fit,
-mirror first drops lists that were not used for 5 minutes. When that is not enough, the packages of that repository
-are refused with `size-limit`, the alert `index-full` is raised, and mirror does not read the list again for 5
-minutes ([decision 0082](../decisions/0082-rpm-repositories.md), [decision 0084](../decisions/0084-apt-repositories.md)).
+`max_list_bytes` bounds the memory of the package lists that a node keeps for one distribution type, over all its
+mirrors. mirror measures each list it reads: the bytes of its names, versions, paths, and checksums, and a fixed
+cost per package for the structure that holds them. A package of Fedora 44 takes about 400 bytes, so the default
+holds about 650,000 such packages; the package list of Fedora 44 updates has about 30,000. Set it from the memory
+of the node. Each mirror that holds lists has a fair share: the limit divided by the number of those mirrors. When
+a new list does not fit, mirror drops lists that were not used for 5 minutes, and for a mirror within its share
+also the lists of the mirror furthest over its share; a mirror over its share drops only its own unused lists. When
+that is not enough, the packages of that repository are refused with `size-limit`, the alert `index-full` is
+raised, and mirror does not read the list again for 5 minutes
+([decision 0082](../decisions/0082-rpm-repositories.md), [decision 0084](../decisions/0084-apt-repositories.md)).
 
 `types.apt.max_index_paths` bounds the index folders, such as `dists/trixie/main/binary-amd64/`, that a node keeps per
 APT mirror and upstream URL, in memory and in its database. A client fetches one folder per suite, component, and

@@ -6,7 +6,11 @@ package distro
 import (
 	"context"
 	"errors"
+	"maps"
+	"runtime"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -302,4 +306,126 @@ func (c *Cache[V]) pendingOf(scope string) int {
 		return sc.pending
 	}
 	return 0
+}
+
+// checkWeights checks that the weight counters match the kept values.
+func checkWeights[V any](t *testing.T, c *Cache[V]) {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	total, held := int64(0), map[string]int64{}
+	for _, e := range c.entries {
+		if e.finished {
+			total += e.weight
+			held[e.scope] += e.weight
+		}
+	}
+	if total != c.weight || !maps.Equal(held, c.held) {
+		t.Fatalf("weight %d, held %v; the kept values weigh %d, by scope %v", c.weight, c.held, total, held)
+	}
+}
+
+// Many callers that join and leave builds at random keep the weight equal to the kept values.
+func TestCacheWeightUnderLoad(t *testing.T) {
+	c := NewCache[int](CacheOptions{MaxWeight: 12, MaxBuilds: 2, MaxQueued: 8, Timeout: time.Minute})
+	stop := make(chan struct{})
+	checked := make(chan struct{})
+	go func() {
+		defer close(checked)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				checkWeights(t, c)
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	for g := range 16 {
+		wg.Go(func() {
+			for i := range 400 {
+				ctx, cancel := context.WithCancel(context.Background())
+				if i%3 == 0 {
+					go cancel()
+				}
+				key := strconv.Itoa((g*7 + i) % 24)
+				_, _ = c.Get(ctx, "m"+strconv.Itoa(i%3), key, func(context.Context) (int, int64, error) {
+					runtime.Gosched()
+					return 1, int64(1 + i%3), nil
+				})
+				cancel()
+			}
+		})
+	}
+	wg.Wait()
+	for c.pendingAll() != 0 {
+		time.Sleep(time.Millisecond)
+	}
+	close(stop)
+	<-checked
+	checkWeights(t, c)
+}
+
+func (c *Cache[V]) pendingAll() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.scopes)
+}
+
+// A mirror within its share evicts the lists of the mirror furthest over its share, even in recent use; a mirror
+// over its share evicts only its own idle lists.
+func TestCacheFairShare(t *testing.T) {
+	c, clk := testCache[int](10)
+	ctx := context.Background()
+	get := func(scope, k string) error {
+		clk.add(time.Second) // a distinct time of use for each list
+		_, err := c.Get(ctx, scope, k, value(1, 2))
+		checkWeights(t, c)
+		return err
+	}
+	for _, k := range []string{"a1", "a2", "a3", "a4", "a5"} {
+		if err := get("a", k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := get("b", "b1"); err != nil {
+		t.Fatalf("a mirror within its share is refused: %v", err)
+	}
+	if _, ok := c.Peek("a1"); ok {
+		t.Error("the least recently used list of the mirror over its share is kept")
+	}
+	if err := get("a", "a6"); !errors.Is(err, ecosystem.ErrIndexFull) {
+		t.Errorf("a mirror over its share evicts lists in use: %v", err)
+	}
+	clk.add(2 * time.Minute)
+	if err := get("a", "a7"); err != nil {
+		t.Fatalf("a mirror over its share with idle lists of its own: %v", err)
+	}
+	if _, ok := c.Peek("b1"); !ok {
+		t.Error("a mirror over its share evicted the list of another mirror")
+	}
+	if _, ok := c.Peek("a2"); ok {
+		t.Error("the idle list of the mirror over its share is kept")
+	}
+}
+
+// A build that panics fails its callers with ErrBuildFailed, frees the turn of its scope, and keeps no weight.
+func TestCacheBuildPanics(t *testing.T) {
+	c, _ := testCache[int](10)
+	for range 2 {
+		_, err := c.Get(context.Background(), "m", "k", func(context.Context) (int, int64, error) {
+			panic("upstream text")
+		})
+		if err != ErrBuildFailed || strings.Contains(err.Error(), "upstream text") {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	checkWeights(t, c)
+	if v, err := c.Get(context.Background(), "m", "k", value(5, 1)); err != nil || v != 5 {
+		t.Errorf("after a panic: %d, %v", v, err)
+	}
+	if c.pendingOf("m") != 0 {
+		t.Error("the scope keeps a build that panicked")
+	}
 }

@@ -61,10 +61,11 @@ fields, every line counted, continuation lines included. A field named twice in 
 the whole index.
 
 mirror reads an index once per checksum, at most 1 at once per mirror with 4 more waiting; a read that no request
-waits for any more is canceled. The parsed indexes stay in memory up to `types.apt.max_listed_packages` (600,000 by
-default), and a new index evicts indexes unused for 5 minutes, the least recently used first. An index that does not
-fit refuses its packages with `size-limit` and raises the alert `index-full`; mirror does not read it again for 5
-minutes. These are the rules of the RPM adapter ([decision 0082](0082-rpm-repositories.md)). What mirror remembers
+waits for any more is canceled. The parsed indexes stay in memory up to `types.apt.max_list_bytes` (256 MiB by
+default), measured per index from the bytes of its strings and 256 bytes per package, with the fair share per
+mirror and the eviction order of the RPM adapter. An index that does not fit refuses its packages with `size-limit`
+and raises the alert `index-full`; mirror does not read it again for 5 minutes. These are the rules of the RPM
+adapter ([decision 0082](0082-rpm-repositories.md)). What mirror remembers
 about folders and indexes is kept per mirror and upstream URL.
 
 What the client still checks: the signature of `InRelease` or `Release.gpg` with its own keys, `Valid-Until`, the

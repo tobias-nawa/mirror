@@ -42,8 +42,12 @@ func TestParsePackages(t *testing.T) {
 			t.Errorf("lookup(%q) = %+v, %v, want %+v, %v", tt.path, got, ok, tt.want, tt.ok)
 		}
 	}
-	if idx.weight() != 6 {
-		t.Errorf("weight = %d, want 6", idx.weight())
+	// The six entries cost entryCost each besides their strings: 4 sha256 of 64 bytes, the version keys, the
+	// names, and the paths.
+	strs := 4*64 + len("demo0:1.0-1dup0:1same0:1nohash0:1") + len("pool/main/d/demo/demo_1.0-1_all.deb"+
+		"pool/main/b/bad.deb"+"pool/main/d/demo/bad.deb"+"pool/dup.deb"+"pool/same.deb"+"pool/nohash.deb")
+	if w := idx.weight(); w != int64(indexCost+6*entryCost+strs) {
+		t.Errorf("weight = %d, want %d", w, indexCost+6*entryCost+strs)
 	}
 }
 

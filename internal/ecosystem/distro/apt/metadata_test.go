@@ -284,13 +284,13 @@ func TestFlatRepository(t *testing.T) {
 	}
 }
 
-// An index that does not fit in types.apt.max_listed_packages refuses its packages with size-limit, reports
+// An index that does not fit in types.apt.max_list_bytes refuses its packages with size-limit, reports
 // ErrIndexFull once for the alert, and is not read again on the next request.
 func TestPackageFileIndexFull(t *testing.T) {
 	a, f, ctx := testAdapter(t), newFake(), context.Background()
 	h := strings.Repeat("a", 64)
 	gz := archive(f, deb{"a1", "1", "pool/1.deb", h}, deb{"a2", "1", "pool/2.deb", h})
-	a.SetMaxListed(1)
+	a.SetMaxListBytes(1)
 	if _, err := a.Metadata(ctx, f, fileReq(IndexPackage, gz)); err != nil {
 		t.Fatal(err)
 	}

@@ -184,9 +184,9 @@ type TypeSettings struct {
 	PrivateNamespaces []string `key:"private_namespaces"`
 	Policy            Policy   `key:"policy"`
 	Cache             Cache    `key:"cache"`
-	// MaxListedPackages bounds the packages of the package lists that a node keeps in memory for a distribution
-	// type; nil means DefaultMaxListedPackages.
-	MaxListedPackages *int `key:"max_listed_packages"`
+	// MaxListBytes bounds the memory of the package lists that a node keeps for a distribution type; nil means
+	// DefaultMaxListBytes.
+	MaxListBytes *Size `key:"max_list_bytes"`
 	// MaxIndexPaths bounds the index folders that a node keeps per APT mirror and upstream; nil means
 	// DefaultMaxIndexPaths.
 	MaxIndexPaths *int `key:"max_index_paths"`

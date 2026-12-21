@@ -50,9 +50,9 @@ func EncodingOf(name string) (string, bool) {
 }
 
 // ListLimiter is an adapter that keeps the package lists of its repositories in memory. The node calls
-// SetMaxListed with types.<type>.max_listed_packages at the start and at every reload.
+// SetMaxListBytes with types.<type>.max_list_bytes at the start and at every reload.
 type ListLimiter interface {
-	SetMaxListed(n int)
+	SetMaxListBytes(n int64)
 }
 
 // DecodingFetcher is a Fetcher that also decompresses what it fetches. The core implements it.

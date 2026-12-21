@@ -65,8 +65,8 @@ func (w *walker) builtins(s *Settings, typ string) {
 	if typ == "npm" && ts.Policy.InstallScripts == "" {
 		w.emit(p+".policy.install_scripts", quoteString(DefaultInstallScripts))
 	}
-	if slices.Contains(listedTypes, typ) && ts.MaxListedPackages == nil {
-		w.emit(p+".max_listed_packages", strconv.Itoa(DefaultMaxListedPackages))
+	if slices.Contains(listedTypes, typ) && ts.MaxListBytes == nil {
+		w.emit(p+".max_list_bytes", quoteString(DefaultMaxListBytes.String()))
 	}
 	if typ == "apt" && ts.MaxIndexPaths == nil {
 		w.emit(p+".max_index_paths", strconv.Itoa(DefaultMaxIndexPaths))

@@ -85,7 +85,7 @@ func (l *loader) loadTypes(root tbl) {
 		if !ok {
 			continue
 		}
-		tr.keys("private_namespaces", "policy", "cache", "max_listed_packages", "max_index_paths")
+		tr.keys("private_namespaces", "policy", "cache", "max_list_bytes", "max_index_paths")
 		ts := l.s.Types[name]
 		l.loadMaxListed(tr, name, ts)
 		l.loadMaxIndexPaths(tr, name, ts)
@@ -97,20 +97,23 @@ func (l *loader) loadTypes(root tbl) {
 	}
 }
 
-// loadMaxListed reads types.<type>.max_listed_packages, which only a type that keeps package lists in memory has.
+// loadMaxListed reads types.<type>.max_list_bytes, which only a type that keeps package lists in memory has.
 func (l *loader) loadMaxListed(r tbl, typ string, ts *TypeSettings) {
-	if !r.t.Has("max_listed_packages") {
+	const key = "max_list_bytes"
+	if !r.t.Has(key) {
 		return
 	}
 	if !slices.Contains(listedTypes, typ) {
-		r.fail("max_listed_packages", "is a key of the package types %s only.", strings.Join(listedTypes, ", "))
+		r.fail(key, "is a key of the package types %s only.", strings.Join(listedTypes, ", "))
 		return
 	}
-	n := 0
-	r.integer("max_listed_packages", minListedPackages, maxListedPackages, &n)
-	if n > 0 {
-		ts.MaxListedPackages = &n
+	var z *Size
+	r.size(key, minListBytes, &z)
+	if z != nil && *z > maxListBytes {
+		r.fail(key, "must be at most %q.", Size(maxListBytes).String())
+		return
 	}
+	ts.MaxListBytes = z
 }
 
 // loadMaxIndexPaths reads types.apt.max_index_paths, a key of the APT type only.

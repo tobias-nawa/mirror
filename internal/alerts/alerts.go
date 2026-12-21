@@ -139,39 +139,6 @@ func (a *Alerts) Log(changes ...Change) {
 	}
 }
 
-// Raise raises the alert of ev in a transaction of its own, or folds ev into the active alert of its key, and logs
-// the change. When the database cannot be written, the raise is held in memory, logged, and written by the next
-// Sweep (docs/concepts/12-alerts-and-metrics.md, "Where the state is kept").
-func (a *Alerts) Raise(ctx context.Context, ev Event) error {
-	if ev.At.IsZero() {
-		ev.At = a.now().UTC()
-	}
-	return a.alone(ctx, ev.Kind, func(ctx context.Context) (Change, error) {
-		var c Change
-		err := a.write(ctx, scopeOf(ev.Kind, ev.Subject), func(w *store.AuditWriter) error {
-			var err error
-			c, err = a.RaiseIn(ctx, w, ev)
-			return err
-		})
-		return c, err
-	})
-}
-
-// Clear clears the active alert of kind and subject in a transaction of its own, and logs it. A clear of a kind
-// that ends with an acknowledgment is an error.
-func (a *Alerts) Clear(ctx context.Context, kind string, subject Subject) error {
-	at := a.now().UTC()
-	return a.alone(ctx, kind, func(ctx context.Context) (Change, error) {
-		var c Change
-		err := a.write(ctx, scopeOf(kind, subject), func(w *store.AuditWriter) error {
-			var err error
-			c, err = a.clearAt(ctx, w, kind, subject, at)
-			return err
-		})
-		return c, err
-	})
-}
-
 // write runs fn in one transaction: a change of agreed state for a cluster alert, and of node state for a node
 // alert (docs/concepts/12-alerts-and-metrics.md, "Where the state is kept").
 func (a *Alerts) write(ctx context.Context, scope Scope, fn func(*store.AuditWriter) error) error {
@@ -193,6 +160,12 @@ func scopeOf(kind string, s Subject) Scope {
 // commits and then calls Log with the change. An alert past MaxActive of its kind and mirror folds into the summary
 // alert of both; a kind that folds nothing is an alert of its own each time.
 func (a *Alerts) RaiseIn(ctx context.Context, w *store.AuditWriter, ev Event) (Change, error) {
+	return a.raiseIn(ctx, w, &held{ev: ev, n: 1})
+}
+
+// raiseIn is RaiseIn of the h.n events of h, the first at h.first and the last at h.ev.At.
+func (a *Alerts) raiseIn(ctx context.Context, w *store.AuditWriter, h *held) (Change, error) {
+	ev := h.ev
 	k, ok := kinds[ev.Kind]
 	if !ok {
 		return Change{}, fmt.Errorf("%w: unknown kind %q", errRefused, ev.Kind)
@@ -212,7 +185,8 @@ func (a *Alerts) RaiseIn(ctx context.Context, w *store.AuditWriter, ev Event) (C
 	if at.IsZero() {
 		at = a.now()
 	}
-	r := raise{a: a, aw: w.Alerts(), w: w, ev: ev, sev: sev, scope: scopeOf(ev.Kind, ev.Subject), now: at.UTC()}
+	r := raise{a: a, aw: w.Alerts(), w: w, ev: ev, sev: sev, scope: scopeOf(ev.Kind, ev.Subject), now: at.UTC(),
+		first: h.firstAt(at).UTC(), n: max(h.n, 1)}
 	r.subject = ev.Subject.stored()
 	if !k.folds(ev.Subject) {
 		return r.insert(ctx, ev.Subject.key(ev.Kind, r.nodeKey(), false))
@@ -254,6 +228,10 @@ type raise struct {
 	sev     Severity
 	scope   Scope
 	now     time.Time
+	// first is the time of the first of the n events of the raise: more than one when raises held in memory
+	// merged.
+	first time.Time
+	n     int64
 }
 
 // nodeKey is the node that goes into the key: a node alert of each node is an alert of its own.
@@ -266,12 +244,18 @@ func (r *raise) nodeKey() string {
 
 func (r *raise) insert(ctx context.Context, key [32]byte) (Change, error) {
 	row := store.Alert{ID: newID(), Kind: r.ev.Kind, Severity: string(r.sev), Scope: string(r.scope),
-		Node: r.a.node, SubjectKey: key, Subject: r.subject.encode(), RaisedAt: r.now, LastSeenAt: r.now}
+		Node: r.a.node, SubjectKey: key, Subject: r.subject.encode(), RaisedAt: r.first, LastSeenAt: r.now}
 	if e := r.ev.Entry; e != nil {
 		row.RaiseEntryNode, row.RaiseEntrySeq = e.Node, e.Seq
 	}
 	if err := r.aw.Insert(ctx, row); err != nil {
 		return Change{}, err
+	}
+	// The table starts an alert at one event; the events of raises that merged in memory count after it.
+	if r.n > 1 {
+		if err := r.aw.Seen(ctx, row.ID, r.now, string(r.sev), r.n-1); err != nil {
+			return Change{}, err
+		}
 	}
 	if err := r.record(ctx, row.ID); err != nil {
 		return Change{}, err
@@ -291,7 +275,7 @@ func (r *raise) fold(ctx context.Context, cur store.Alert) (Change, error) {
 		sev = r.sev
 	}
 	// An event held in memory can be older than the last one seen.
-	if err := r.aw.Seen(ctx, cur.ID, later(r.now, cur.LastSeenAt), string(sev)); err != nil {
+	if err := r.aw.Seen(ctx, cur.ID, later(r.now, cur.LastSeenAt), string(sev), r.n); err != nil {
 		return Change{}, err
 	}
 	if err := r.record(ctx, cur.ID); err != nil {

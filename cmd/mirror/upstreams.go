@@ -106,12 +106,12 @@ type indexPathLimiter interface {
 	SetMaxIndexPaths(n int)
 }
 
-// limitLists puts types.<type>.max_listed_packages and types.apt.max_index_paths of s in force on every adapter
-// that keeps package lists in memory.
+// limitLists puts types.<type>.max_list_bytes and types.apt.max_index_paths of s in force on every adapter that
+// keeps package lists in memory.
 func limitLists(ads []ecosystem.Adapter, s *config.Settings) {
 	for _, a := range ads {
 		if l, ok := a.(distro.ListLimiter); ok {
-			l.SetMaxListed(s.MaxListedPackages(a.Type()))
+			l.SetMaxListBytes(s.MaxListBytes(a.Type()))
 		}
 		if l, ok := a.(indexPathLimiter); ok {
 			l.SetMaxIndexPaths(s.MaxIndexPaths(a.Type()))
