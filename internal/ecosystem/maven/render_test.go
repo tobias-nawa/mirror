@@ -112,6 +112,29 @@ func TestRenderMetadataPointers(t *testing.T) {
 	}
 }
 
+// lastUpdated is passed on only as the 14 digits of yyyyMMddHHmmss: anything else is upstream text that a client
+// would parse as a time.
+func TestValidLastUpdated(t *testing.T) {
+	tests := []struct {
+		in   string
+		want bool
+	}{
+		{"20261102180748", true},
+		{"00000000000000", true},
+		{"", false},
+		{"2026110218074", false},
+		{"202611021807480", false},
+		{"2026-11-02T1807", false},
+		{"2026110218074x", false},
+		{"20261102 80748", false},
+	}
+	for _, tt := range tests {
+		if got := validLastUpdated(tt.in); got != tt.want {
+			t.Errorf("validLastUpdated(%q) = %v, want %v", tt.in, got, tt.want)
+		}
+	}
+}
+
 // Only versions that Metadata reported for the package are listed.
 func TestRenderMetadataListsReportedVersions(t *testing.T) {
 	a := newAdapter(t)

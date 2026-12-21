@@ -4,7 +4,9 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -42,10 +44,28 @@ func (l ErrorList) Error() string {
 	return strings.Join(lines, "\n")
 }
 
-// errOrNil returns the list as an error, or nil when it is empty: a nil ErrorList in an error is not a nil error.
+// msgStopped starts the finding that ends a list at maxErrors.
+const msgStopped = "stopped after "
+
+// Sort orders the findings by line and column, so the operator reads them top to bottom. Findings for the whole file
+// come first. The finding that says the check stopped after maxErrors stays last. Findings at the same place keep
+// their order.
+func (l ErrorList) Sort() {
+	body := l
+	if n := len(body); n > 0 && strings.HasPrefix(body[n-1].Msg, msgStopped) {
+		body = body[:n-1]
+	}
+	slices.SortStableFunc(body, func(a, b *Error) int {
+		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column))
+	})
+}
+
+// errOrNil returns the list sorted as an error, or nil when it is empty: a nil ErrorList in an error is not a nil
+// error.
 func (l ErrorList) errOrNil() error {
 	if len(l) == 0 {
 		return nil
 	}
+	l.Sort()
 	return l
 }
