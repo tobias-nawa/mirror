@@ -17,6 +17,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/certs"
 	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/server"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/upstream"
@@ -42,6 +43,8 @@ func TestUpstreamClient(t *testing.T) {
 			Upstream:          "https://pypi.org/simple/",
 			UpstreamFileHosts: []string{"files.pythonhosted.org", "pypi.org", "cdn.example"}}},
 		{name: "port", mirror: config.Mirror{Type: "npm", Upstream: "https://registry.example:8443/"}},
+		{name: "token servers", mirror: config.Mirror{Type: "oci", Upstream: "https://r.example/",
+			UpstreamTokenServers: []string{"Auth.example", "r.example"}}},
 		{name: "private host with its CA", mirror: config.Mirror{Type: "npm", Upstream: "https://npm.corp.example/",
 			UpstreamPrivateHost: "npm.corp.example", UpstreamCAFile: ca.CertPath()}},
 		{name: "plain HTTP", mirror: config.Mirror{Type: "npm", Upstream: "http://npm.corp.example/",
@@ -260,5 +263,25 @@ func TestTestAndRecord(t *testing.T) {
 	}
 	if f, sent := n.health.get("g"); !sent || !f.OK {
 		t.Errorf("a passed test request: %+v", f)
+	}
+}
+
+// realmer is an adapter with a token server for the upstream r.example.
+type realmer struct{ ecosystem.Adapter }
+
+func (realmer) TokenRealms(host string) []string {
+	if host == "r.example" {
+		return []string{"auth.r.example"}
+	}
+	return nil
+}
+
+func TestUpstreamClientTokenRealms(t *testing.T) {
+	s := config.Defaults()
+	for _, mc := range []*config.Mirror{{Type: "oci", Upstream: "https://r.example/"},
+		{Type: "oci", Upstream: "https://other.example/", UpstreamTokenServers: []string{"auth.r.example"}}} {
+		if _, err := upstreamClient(s, mc, realmer{}); err != nil {
+			t.Errorf("%s: %v", mc.Upstream, err)
+		}
 	}
 }

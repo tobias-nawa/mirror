@@ -208,11 +208,16 @@ type Mirror struct {
 	UpstreamFileHosts       []string `key:"upstream_file_hosts"`
 	UpstreamFileHostsReason string   `key:"upstream_file_hosts_reason"`
 	UpstreamFileHostsOwner  string   `key:"upstream_file_hosts_owner"`
-	PullWithoutToken        bool     `key:"pull_without_token"`
-	PullWithoutTokenReason  string   `key:"pull_without_token_reason"`
-	PullWithoutTokenOwner   string   `key:"pull_without_token_owner"`
-	Policy                  Policy   `key:"policy"`
-	Cache                   Cache    `key:"cache"`
+	// UpstreamTokenServers are hosts besides the token servers the adapter names that may answer a Bearer
+	// challenge of an oci upstream with a token, over https (decision 0079).
+	UpstreamTokenServers       []string `key:"upstream_token_servers"`
+	UpstreamTokenServersReason string   `key:"upstream_token_servers_reason"`
+	UpstreamTokenServersOwner  string   `key:"upstream_token_servers_owner"`
+	PullWithoutToken           bool     `key:"pull_without_token"`
+	PullWithoutTokenReason     string   `key:"pull_without_token_reason"`
+	PullWithoutTokenOwner      string   `key:"pull_without_token_owner"`
+	Policy                     Policy   `key:"policy"`
+	Cache                      Cache    `key:"cache"`
 	// Packages holds packages."<name>".policy of each package.
 	Packages map[string]*Policy `key:"packages" sub:"policy"`
 	// Database is set for a mirror that the admin API added: the database holds it, and the file sets none of its

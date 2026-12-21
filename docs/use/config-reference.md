@@ -426,6 +426,7 @@ One table per mirror. The built-in defaults contain no mirror.
 | `mirrors.<name>.upstream_ca_file` | path | not set | certificates of a certificate authority in PEM; only with `upstream_private_host` | `upstream_ca_file = "/etc/mirror/tls/internal-ca.crt"` |
 | `mirrors.<name>.upstream_plain_http` | boolean | `false` | `false`; `true`: `upstream` is an `http` URL; only with `upstream_private_host` | `upstream_plain_http = true` |
 | `mirrors.<name>.upstream_file_hosts` | list of strings | empty | host names in lower case, without a scheme, a port, or a path: mirror also fetches the files that the metadata names from these hosts, over `https` | `upstream_file_hosts = ["files.example.com"]` |
+| `mirrors.<name>.upstream_token_servers` | list of strings | empty | only for the type `oci`; host names in lower case, without a scheme, a port, or a path: these hosts may answer a Bearer challenge of the upstream with a token, over `https` | `upstream_token_servers = ["auth.example.com"]` |
 | `mirrors.<name>.pull_without_token` | boolean | `false` | `false`; `true`: clients fetch from this mirror without a token | `pull_without_token = true` |
 | `mirrors.<name>.policy` | table | see [Policy](#policy) | | `[mirrors.npmjs.policy]` |
 | `mirrors.<name>.cache` | table | see [Cache](#cache) | | `[mirrors.npmjs.cache]` |
@@ -445,6 +446,12 @@ The name is part of the package path: clients reach the mirror `npmjs` at `/npm/
   other host is refused with `file-host-refused` and left out of the version list
   ([decision 0045](../decisions/0045-file-hosts-of-an-upstream.md)). The hosts of `upstream_file_hosts` must be
   public, like every host but `upstream_private_host`.
+- A registry may answer `401` with a Bearer challenge that names a token server. mirror asks for a token only a
+  token server that the package type declares for a known public upstream (`auth.docker.io` for
+  `registry-1.docker.io`) or one in `upstream_token_servers`, over `https`, and sends the token only to the host of
+  the upstream. A challenge that names any other token server fails with `upstream-unavailable`
+  ([decision 0079](../decisions/0079-oci-mirrors-under-v2.md)). A token stays in memory until it expires, for at
+  most an hour, and is never logged.
 - With `pull_without_token = true`, a request without a token gets every file the mirror serves, also a file that
   mirror has to fetch first. Every check stays in force.
 - The three `upstream_auth` keys ship together with the encryption of the files of such an upstream
@@ -717,6 +724,7 @@ live.
 | `mirrors.<name>.upstream_private_host`, `mirrors.<name>.upstream_ca_file` | one mirror | one named upstream host on a private address | an audit log entry |
 | `mirrors.<name>.upstream_plain_http` | one mirror | plain HTTP to that named host | A warning at every start and an audit log entry. Someone in that network can change the metadata that carries the hashes, so the first hash record of a version can be wrong. |
 | `mirrors.<name>.upstream_file_hosts` | one mirror | files that the metadata names on the listed hosts | an audit log entry. The hash checks stay in force for these files. |
+| `mirrors.<name>.upstream_token_servers` | one mirror of the type `oci` | tokens from the listed token servers | an audit log entry. The token goes only to the host of the upstream. |
 | `oidc.private_host`, `oidc.ca_file` | the installation | the identity provider on a private address | an audit log entry |
 | `policy.serve_private_namespaces` | one mirror | a private namespace, on the one mirror that serves it | an audit log entry |
 | `policy.allow_malware_release`, `[[malware_releases]]` | the switch: the installation; an entry: one exact version on one mirror | a version that the feed reports as malware | an alert for each release; the entry needs an owner, a reason, and an end |

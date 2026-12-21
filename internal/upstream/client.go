@@ -44,6 +44,10 @@ type Options struct {
 	RequestTimeout time.Duration
 	// MaxRedirects is the most redirects one request follows, from 0 to 10.
 	MaxRedirects int
+	// TokenServers are the hosts that may answer a Bearer challenge of an upstream with a token (token.go). Each
+	// one is the host of an https target, whose credential goes to it with the token request. Empty: a Bearer
+	// challenge is the answer as it is.
+	TokenServers []string
 }
 
 // Client is the upstream HTTP client. It is safe for concurrent use.
@@ -55,6 +59,8 @@ type Client struct {
 	maxBytes     int64
 	maxRedirects int
 	tlsTimeout   time.Duration
+	tokenServers map[string]bool
+	tokens       *tokenCache
 }
 
 // hooks replace the address check and the DNS resolver. Only tests of this package set them, through newClient:
@@ -63,6 +69,7 @@ type Client struct {
 type hooks struct {
 	classify func(netip.Addr) (addrClass, string)
 	resolver resolver
+	now      func() time.Time
 }
 
 // New returns a client that reaches only the targets in opts.
@@ -84,12 +91,21 @@ func newClient(opts Options, h hooks) (*Client, error) {
 	if h.resolver == nil {
 		h.resolver = &net.Resolver{}
 	}
+	servers, err := tokenServers(opts.TokenServers, targets)
+	if err != nil {
+		return nil, err
+	}
+	if h.now == nil {
+		h.now = time.Now
+	}
 	c := &Client{
 		targets:      targets,
 		dialer:       &dialer{resolver: h.resolver, classify: h.classify, timeout: opts.DialTimeout},
 		maxBytes:     opts.MaxBytes,
 		maxRedirects: opts.MaxRedirects,
 		tlsTimeout:   opts.TLSHandshakeTimeout,
+		tokenServers: servers,
+		tokens:       &tokenCache{entries: map[string]tokenEntry{}, now: h.now},
 	}
 	c.transport = c.newTransport(opts.ResponseHeaderTimeout)
 	c.http = &http.Client{
@@ -112,6 +128,22 @@ func checkLimits(opts Options) error {
 		return fmt.Errorf("upstream client: the redirect limit must be 0 to %d", maxRedirectsCap)
 	}
 	return nil
+}
+
+// tokenServers checks that each token server is the host of an https target.
+func tokenServers(hosts []string, targets map[origin]*target) (map[string]bool, error) {
+	out := make(map[string]bool, len(hosts))
+	for _, h := range hosts {
+		found := false
+		for o := range targets {
+			found = found || o.scheme == "https" && o.host == h
+		}
+		if !found {
+			return nil, fmt.Errorf("upstream client: token server %q is not the host of an https target", h)
+		}
+		out[h] = true
+	}
+	return out, nil
 }
 
 func buildTargets(list []Target) (map[origin]*target, error) {
@@ -156,10 +188,21 @@ func (c *Client) newTransport(headerTimeout time.Duration) *http.Transport {
 // the body after the whole-request limit, or after the context of req ended, fails with an error that wraps
 // context.DeadlineExceeded or the error of the context. A refused request returns an error that wraps a
 // *RefusedError.
+//
+// With token servers, a GET or HEAD request that the upstream answers with a Bearer challenge gets a token and one
+// more try (token.go). A token server that is not allowed fails with an error that wraps ErrTokenServer.
 func (c *Client) Do(req *http.Request) (*http.Response, error) {
+	if len(c.tokenServers) > 0 && (req.Method == http.MethodGet || req.Method == http.MethodHead) {
+		return c.doToken(req)
+	}
+	return c.do(req, req)
+}
+
+// do sends sent, which is req or a copy of it with a token in its context, and points the response at req.
+func (c *Client) do(sent, req *http.Request) (*http.Response, error) {
 	// The whole-request limit of the body starts before the one of net/http, so it never ends later.
 	end := time.Now().Add(c.http.Timeout)
-	resp, err := c.http.Do(req)
+	resp, err := c.http.Do(sent)
 	if err != nil {
 		return nil, err
 	}
@@ -254,11 +297,17 @@ func (g guard) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return nil, err
 	}
-	if t.credential.IsZero() {
+	cred := t.credential
+	if b, ok := req.Context().Value(bearerKey{}).(bearerFor); ok && b.origin == t.origin {
+		// The token of the token flow goes to the origin it was asked for, in place of the credential of the
+		// target; a redirect to another origin gets that origin's credential, if any.
+		cred = b.cred
+	}
+	if cred.IsZero() {
 		return g.next.RoundTrip(req)
 	}
 	sent := req.Clone(req.Context())
-	sent.Header.Set("Authorization", t.credential.header)
+	sent.Header.Set("Authorization", cred.header)
 	resp, err := g.next.RoundTrip(sent)
 	if resp != nil {
 		// The transport points resp.Request at the request it sent, which holds the credential. A caller that

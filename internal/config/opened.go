@@ -79,6 +79,9 @@ func (m *Mirror) openings() []opening {
 		{"upstream_file_hosts", len(m.UpstreamFileHosts) > 0,
 			formatList(m.UpstreamFileHosts, func(s string) string { return s }),
 			&m.UpstreamFileHostsReason, &m.UpstreamFileHostsOwner},
+		{"upstream_token_servers", len(m.UpstreamTokenServers) > 0,
+			formatList(m.UpstreamTokenServers, func(s string) string { return s }),
+			&m.UpstreamTokenServersReason, &m.UpstreamTokenServersOwner},
 	}
 }
 
