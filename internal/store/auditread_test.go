@@ -8,6 +8,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -66,8 +67,6 @@ func TestAuditEntriesFilter(t *testing.T) {
 		{"kinds", AuditFilter{Kinds: []string{"package.block", "package.serve"}}, all, []int64{6, 5, 4, 3, 2, 1}},
 		{"one of the kinds", AuditFilter{Kinds: []string{"package.block", "login"}}, all, []int64{6, 4, 2}},
 		{"kinds and code", AuditFilter{Kinds: []string{"package.block"}, Code: "ok"}, all, []int64{}},
-		{"actors", AuditFilter{Actors: []string{"token:laptop", "user:9"}}, all, []int64{6, 4, 2}},
-		{"actor and actors", AuditFilter{Actor: "token:ci1", Actors: []string{"token:laptop"}}, all, []int64{}},
 		{"address", AuditFilter{Address: "203.0.113.41"}, all, []int64{6, 4, 2}},
 		{"time range", AuditFilter{From: auditStart.Add(time.Minute), To: auditStart.Add(3 * time.Minute)}, all,
 			[]int64{3, 2}},
@@ -137,7 +136,7 @@ func TestAuditReadRefuses(t *testing.T) {
 		{"range backwards", backwards, AuditPage{Limit: 1}, "after its end"},
 		{"year 10000", far, AuditPage{Limit: 1}, "year 10000"},
 		{"many kinds", AuditFilter{Kinds: make([]string, MaxAuditList+1)}, AuditPage{Limit: 1}, "more than 1000"},
-		{"many actors", AuditFilter{Actors: make([]string, MaxAuditList+1)}, AuditPage{Limit: 1}, "more than 1000"},
+		{"negative user", AuditFilter{UserAndTokens: -1}, AuditPage{Limit: 1}, "id starts at 1"},
 	} {
 		if _, err := s.AuditEntries(ctx, c.f, c.p); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: AuditEntries: %v, want %q", c.name, err, c.want)
@@ -198,5 +197,48 @@ func TestAuditEntryAt(t *testing.T) {
 	}
 	if _, err := s.AuditEntryAt(ctx, all[1].Node, 99); !errors.Is(err, ErrNotFound) {
 		t.Errorf("an entry that is not there: %v", err)
+	}
+}
+
+// TestAuditEntriesOfAUser: the filter of a user selects the entries of the user and of the personal tokens of the
+// user, and not those of a machine token or of another user.
+func TestAuditEntriesOfAUser(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	alice := createUser(t, s, localUser("alice", "admin"))
+	bob := createUser(t, s, localUser("bob", "admin"))
+	for _, tk := range []Token{sampleToken("p1", alice, "pull", "pull"), sampleToken("p2", alice, "pull", "pull"),
+		sampleToken("b1", bob, "pull", "pull"), sampleToken("m1", 0, "pull", "pull")} {
+		if err := write(s, func(ctx context.Context, a *Agreed) error { return a.CreateToken(ctx, tk) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := s.WriteAudit(ctx, func(w *AuditWriter) error {
+		for i, actor := range []string{"user:" + strconv.FormatInt(alice, 10), "token:p1", "token:m1", "token:b1",
+			"user:" + strconv.FormatInt(bob, 10), "token:p2", "local:root"} {
+			e := sampleAudit(i)
+			e.Actor = actor
+			if _, err := w.Append(ctx, e); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		f    AuditFilter
+		want []int64
+	}{
+		{AuditFilter{UserAndTokens: alice}, []int64{6, 2, 1}},
+		{AuditFilter{UserAndTokens: bob}, []int64{5, 4}},
+		{AuditFilter{UserAndTokens: alice, Actor: "token:p1"}, []int64{2}},
+		{AuditFilter{UserAndTokens: alice + bob + 7}, []int64{}},
+	} {
+		got, err := s.AuditEntries(ctx, c.f, AuditPage{Limit: 10})
+		if ids := auditIDs(got); err != nil || !reflect.DeepEqual(ids, c.want) {
+			t.Errorf("%+v: ids %v, %v; want %v", c.f, ids, err, c.want)
+		}
 	}
 }

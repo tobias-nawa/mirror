@@ -536,7 +536,7 @@ the admin web UI and the admin API (issue #100).
 | `--since <time>`, `--until <time>` | time range; `<time>` is RFC 3339 or a duration back from now, such as `24h` |
 | `--mirror <name>`, `--package <name>`, `--version <version>` | one mirror, package, or version |
 | `--user <name>`, `--token <id>` | one actor: a user with the personal tokens of the user, or one token; not both |
-| `--kind pull`, `--kind change`, `--kind <kind>` | served files (`package.serve`, `package.first-download`), changes of state (every kind except a pull, a block, a login or logout, and a download from quarantine), or one kind |
+| `--kind pull`, `--kind change`, `--kind <kind>` | files handed out (`package.serve`, `package.first-download`, and `quarantine.download`, the riskiest pull), changes of state (every kind except a pull, a block, and a login or logout), or one kind |
 
 - The output for a person is one line per entry, the oldest first: time, actor, action, mirror, package, version,
   result. The result is the reason code, or the code that a dry run did not apply. The number of entries goes to
@@ -545,7 +545,10 @@ the admin web UI and the admin API (issue #100).
   node, so `mirror audit export --json` is an export that a chain check takes (`internal/audit`,
   `docs/screens/audit-log.md`).
 - A wrong flag or a time that is neither RFC 3339 nor a duration ends with 2. A filter that the server refuses, such
-  as an unknown user or a version pattern, ends with 1; the message never repeats the value.
+  as an unknown user or a version pattern, ends with 1; the message never repeats the value. A time is in the years
+  1 to 9999.
+- An export that fails on the way, such as on a database error, ends with 1 after the lines it printed so far. It
+  prints no head lines then, so a partial `--json` output is not taken for a whole export.
 - The export streams: one item frame per entry, so it needs no memory for the whole range.
 - A token appears by its id and name, never by value. Reading writes no audit log entry.
 

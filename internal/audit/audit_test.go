@@ -188,7 +188,10 @@ func TestKinds(t *testing.T) {
 	}
 	// A change of state and a pull are apart; a block and a login are neither.
 	changes := ChangeKinds()
-	for _, k := range append(PullKinds(), PackageBlock, Login, LoginFail, Logout, QuarantineDownload) {
+	if !slices.Contains(PullKinds(), QuarantineDownload) {
+		t.Error("a download from quarantine is not a pull")
+	}
+	for _, k := range append(PullKinds(), PackageBlock, Login, LoginFail, Logout) {
 		if slices.Contains(changes, k) {
 			t.Errorf("%s is a change of state", k)
 		}

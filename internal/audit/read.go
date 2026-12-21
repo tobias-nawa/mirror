@@ -35,27 +35,19 @@ type Filter struct {
 	Version string
 	// Actor is a user, a token, the operator of the host, or a client address.
 	Actor Actor
-	// Actors selects the entries of any of these actors, as well as Actor; empty selects every actor.
-	Actors []Actor
+	// UserAndTokens selects the entries of the user with this id and of every personal token of the user, as well
+	// as Actor; 0 selects every actor.
+	UserAndTokens int64
 	// Address is the address of the client.
 	Address netip.Addr
 }
 
 func (f Filter) toStore() (store.AuditFilter, error) {
+	if err := f.check(); err != nil {
+		return store.AuditFilter{}, fmt.Errorf("%w: %s", ErrFilter, err)
+	}
 	bad := func(format string, args ...any) (store.AuditFilter, error) {
 		return store.AuditFilter{}, fmt.Errorf("%w: %s", ErrFilter, fmt.Sprintf(format, args...))
-	}
-	switch {
-	case !f.From.IsZero() && !f.To.IsZero() && f.From.After(f.To):
-		return bad("From is after To")
-	case f.Kind != "" && !f.Kind.Known():
-		return bad("%q is not a kind of entry", f.Kind)
-	case slices.ContainsFunc(f.Kinds, func(k Kind) bool { return !k.Known() }):
-		return bad("a kind of the list is not a kind of entry")
-	case strings.ContainsAny(f.Version, "*?[]^~<>=|, "):
-		return bad("%q is not one exact version", f.Version)
-	case f.Address.Zone() != "":
-		return bad("the address has a zone")
 	}
 	for _, c := range []struct{ what, v string }{{"the code", f.Code}, {"the mirror", f.Mirror},
 		{"the package", f.Package}, {"the version", f.Version}} {
@@ -64,20 +56,40 @@ func (f Filter) toStore() (store.AuditFilter, error) {
 		}
 	}
 	sf := store.AuditFilter{From: f.From, To: f.To, Kind: string(f.Kind), Code: f.Code, Mirror: f.Mirror,
-		Package: f.Package, Version: f.Version, Actor: f.Actor.text}
+		Package: f.Package, Version: f.Version, Actor: f.Actor.text, UserAndTokens: f.UserAndTokens}
 	for _, k := range f.Kinds {
 		sf.Kinds = append(sf.Kinds, string(k))
-	}
-	for _, a := range f.Actors {
-		if a.text == "" {
-			return bad("an actor of the list is empty")
-		}
-		sf.Actors = append(sf.Actors, a.text)
 	}
 	if f.Address.IsValid() {
 		sf.Address = f.Address.Unmap().String()
 	}
 	return sf, nil
+}
+
+// check returns the reason f selects nothing that the database can answer, or nil.
+func (f Filter) check() error {
+	switch {
+	case !f.From.IsZero() && !f.To.IsZero() && f.From.After(f.To):
+		return errors.New("From is after To")
+	case outsideYears(f.From) || outsideYears(f.To):
+		return errors.New("a time is outside the years 1 to 9999")
+	case f.UserAndTokens < 0:
+		return fmt.Errorf("user %d; an id starts at 1", f.UserAndTokens)
+	case f.Kind != "" && !f.Kind.Known():
+		return fmt.Errorf("%q is not a kind of entry", f.Kind)
+	case slices.ContainsFunc(f.Kinds, func(k Kind) bool { return !k.Known() }):
+		return errors.New("a kind of the list is not a kind of entry")
+	case strings.ContainsAny(f.Version, "*?[]^~<>=|, "):
+		return fmt.Errorf("%q is not one exact version", f.Version)
+	case f.Address.Zone() != "":
+		return errors.New("the address has a zone")
+	}
+	return nil
+}
+
+// outsideYears reports whether t is set and outside the years that the database stores (RFC 3339 has four digits).
+func outsideYears(t time.Time) bool {
+	return !t.IsZero() && (t.Year() < 1 || t.Year() > 9999)
 }
 
 // Cursor is the place of a page: the entries older than Before, or newer than After. The zero Cursor is the newest

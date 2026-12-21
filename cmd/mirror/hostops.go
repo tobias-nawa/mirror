@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
@@ -53,9 +55,16 @@ func (o hostOps) ExportAudit(ctx context.Context, by hostcall.Caller, args hostc
 	if cerr != nil {
 		return cerr
 	}
+	var left error
 	_, err := o.api.ExportAudit(ctx, actor, x, func(l service.ExportLine) error {
-		return emit(hostcall.AuditLine{Line: l.Line, ActorName: l.ActorName, ActorOwner: l.ActorOwner})
+		left = emit(hostcall.AuditLine{Line: l.Line, ActorName: l.ActorName, ActorOwner: l.ActorOwner})
+		return left
 	})
+	if left != nil {
+		// The connection is gone, so nobody reads an answer; a client that leaves is no fault of the server.
+		o.log.Info("the client left during a call", "category", "local-socket", "call", hostcall.CallAuditExport)
+		return &hostcall.Error{Code: hostcall.CodeInternal, Message: "the client left"}
+	}
 	if err != nil {
 		return o.failed(hostcall.CallAuditExport, err)
 	}
@@ -89,24 +98,32 @@ func exportFilter(args hostcall.AuditExportArgs) (service.AuditExport, *hostcall
 	if args.Since != nil && args.Until != nil && !args.Since.Before(*args.Until) {
 		return x, invalid("--until must be after --since")
 	}
+	if args.User != "" && args.Token != "" {
+		return x, invalid("give --user or --token, not both")
+	}
 	if args.Token != "" {
 		if err := checkTokenID(args.Token); err != nil {
 			return x, err
 		}
 		x.Filter.Actor = audit.Token(args.Token)
 	}
-	switch k := audit.Kind(args.Kind); {
+	return x, exportKind(args.Kind, &x.Filter)
+}
+
+// exportKind sets the kinds of f from the value of --kind: pull, change, or one kind.
+func exportKind(kind string, f *audit.Filter) *hostcall.Error {
+	switch k := audit.Kind(kind); {
 	case k == "":
 	case k == "pull":
-		x.Filter.Kinds = audit.PullKinds()
+		f.Kinds = audit.PullKinds()
 	case k == "change":
-		x.Filter.Kinds = audit.ChangeKinds()
+		f.Kinds = audit.ChangeKinds()
 	case k.Known():
-		x.Filter.Kind = k
+		f.Kind = k
 	default:
-		return x, invalid("--kind: the value is pull, change, or a kind of audit log entry such as package.serve")
+		return invalid("--kind: the value is pull, change, or a kind of audit log entry such as package.serve")
 	}
-	return x, nil
+	return nil
 }
 
 // failed turns an error of the service into the error of the end frame. A refusal gets the detail of the problem,
@@ -147,11 +164,7 @@ func (o hostOps) ListSessions(ctx context.Context, by hostcall.Caller,
 	if err != nil {
 		return nil, o.failed(hostcall.CallSessionList, err)
 	}
-	ids := make([]int64, 0, len(list))
-	for _, s := range list {
-		ids = append(ids, s.UserID)
-	}
-	names, err := o.st.UserNames(ctx, ids)
+	names, err := o.userNames(ctx, list)
 	if err != nil {
 		return nil, o.failed(hostcall.CallSessionList, err)
 	}
@@ -160,6 +173,25 @@ func (o hostOps) ListSessions(ctx context.Context, by hostcall.Caller,
 		out[i] = hostcall.SessionInfo{Ref: s.Ref, User: hostcall.UserRef{ID: s.UserID, Name: userName(s.UserID,
 			names)}, Port: string(s.Port), CreatedAt: s.CreatedAt.UTC(), ExpiresAt: s.ExpiresAt.UTC(),
 			LastSeen: timeOrNil(s.LastSeen)}
+	}
+	return out, nil
+}
+
+// userNames reads the names of the users of sessions, each user once and at most store.MaxNameIDs in one read.
+func (o hostOps) userNames(ctx context.Context, list []auth.SessionInfo) (map[int64]string, error) {
+	ids := make([]int64, 0, len(list))
+	for _, s := range list {
+		ids = append(ids, s.UserID)
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	out := map[int64]string{}
+	for part := range slices.Chunk(ids, store.MaxNameIDs) {
+		names, err := o.st.UserNames(ctx, part)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(out, names)
 	}
 	return out, nil
 }

@@ -102,12 +102,13 @@ func flagTime(flagName, v string, now time.Time) (*time.Time, error) {
 	if v == "" {
 		return nil, nil
 	}
-	if t, err := time.Parse(time.RFC3339, v); err == nil {
-		return &t, nil
+	t, err := time.Parse(time.RFC3339, v)
+	if d, ok := config.ParseDuration(v); err != nil && ok && d > 0 {
+		t, err = now.Add(-d), nil
 	}
-	if d, ok := config.ParseDuration(v); ok && d > 0 {
-		t := now.Add(-d).UTC()
-		return &t, nil
+	// The audit log stores the years 1 to 9999; an offset can move a parsed time out of them.
+	if u := t.UTC(); err == nil && u.Year() >= 1 && u.Year() <= 9999 {
+		return &u, nil
 	}
 	return nil, fmt.Errorf("%s is RFC 3339, such as 2026-12-01T00:00:00Z, or a duration back from now, such as 24h "+
 		"or 7d", flagName)

@@ -33,16 +33,8 @@ type ExportLine struct {
 	ActorName, ActorOwner string
 }
 
-// Seams of an export: tests replace them to reach a failed read, an export over audit.ExportLimit, and a user with
-// more tokens than a filter takes, which a test database cannot reach in reasonable time.
-var (
-	readTokens    = (*store.Store).Tokens
-	exportLog     = (*audit.Log).Export
-	maxUserActors = store.MaxAuditList
-)
-
-// maxNameCache bounds the names an export keeps; an export with more actors reads names again. Tests lower it.
-var maxNameCache = 10000
+// maxNameCache bounds the names an export keeps; an export with more actors reads names again.
+const maxNameCache = 10000
 
 // ExportAudit sends the lines of the export that x selects to emit, the oldest entry first and the heads of the
 // nodes last, and returns the number of entries. by needs audit.read. Reading writes no entry. An error of emit ends
@@ -54,66 +46,54 @@ func (a *API) ExportAudit(ctx context.Context, by auth.Actor, x AuditExport, emi
 	}
 	f := x.Filter
 	if x.User != "" {
-		actors, err := a.userActors(ctx, x.User)
-		if err != nil {
-			return 0, err
+		u, err := a.st.UserByName(ctx, x.User)
+		if errors.Is(err, store.ErrNotFound) {
+			// The detail leaves the name out: it is text of the caller.
+			return 0, NewProblem(ProblemInvalidRequest, "no user has this name; mirror user list shows the names")
 		}
-		f.Actors = actors
+		if err != nil {
+			return 0, a.readFailed("the users", err)
+		}
+		f.UserAndTokens = u.ID
 	}
-	w := &exportLines{ctx: ctx, a: a, emit: emit, names: map[string][2]string{}}
-	n, err := exportLog(a.log, ctx, f, w)
+	w := &exportLines{ctx: ctx, r: a.st, emit: emit, names: map[string][2]string{}, most: maxNameCache}
+	n, err := a.log.Export(ctx, f, w)
 	switch {
-	case w.failed != nil:
-		return n, w.failed
-	case errors.Is(err, audit.ErrFilter):
-		return n, NewProblem(ProblemInvalidRequest, "a filter is not valid for the audit log; check the values")
-	case errors.Is(err, audit.ErrExportTooLarge):
-		return n, NewProblem(ProblemInvalidRequest, fmt.Sprintf("more than %d entries match; export a shorter "+
-			"time range", audit.ExportLimit))
+	case w.emitErr != nil:
+		return n, w.emitErr
+	case w.readErr != nil:
+		return n, a.readFailed("the names of users and tokens", w.readErr)
 	case err != nil:
-		return n, a.readFailed("the audit log", err)
+		return n, a.exportError(err)
 	}
 	return n, nil
 }
 
-// userActors returns the actors of the user with name: the user and the personal tokens of the user.
-func (a *API) userActors(ctx context.Context, name string) ([]audit.Actor, error) {
-	u, err := a.st.UserByName(ctx, name)
-	if errors.Is(err, store.ErrNotFound) {
-		// The detail leaves the name out: it is text of the caller.
-		return nil, NewProblem(ProblemInvalidRequest, "no user has this name; mirror user list shows the names")
+// exportError turns an error of audit.Log.Export into a problem.
+func (a *API) exportError(err error) error {
+	switch {
+	case errors.Is(err, audit.ErrFilter):
+		return NewProblem(ProblemInvalidRequest, "a filter is not valid for the audit log; check the values")
+	case errors.Is(err, audit.ErrExportTooLarge):
+		return NewProblem(ProblemInvalidRequest, fmt.Sprintf("more than %d entries match; export a shorter "+
+			"time range", audit.ExportLimit))
 	}
-	if err != nil {
-		return nil, a.readFailed("the users", err)
-	}
-	tokens, err := readTokens(a.st, ctx)
-	if err != nil {
-		return nil, a.readFailed("the tokens", err)
-	}
-	out := []audit.Actor{audit.User(u.ID)}
-	for _, t := range tokens {
-		if t.OwnerID == u.ID {
-			out = append(out, audit.Token(t.ID))
-		}
-	}
-	if len(out) > maxUserActors {
-		return nil, NewProblem(ProblemInvalidRequest, fmt.Sprintf("the user has more than %d tokens; filter by "+
-			"one token", maxUserActors-1))
-	}
-	return out, nil
+	return a.readFailed("the audit log", err)
 }
 
 // exportLines cuts the export into its lines and sends each with the name of its actor. A line of an export is a
 // whole JSON object and ends with a newline (audit.Log.Export).
 type exportLines struct {
 	ctx  context.Context
-	a    *API
+	r    nameReader
 	emit func(ExportLine) error
 	buf  []byte
-	// names holds the name and owner of each user and token actor read so far.
+	// names holds the name and owner of each user and token actor read so far, at most most of them.
 	names map[string][2]string
-	// failed is the error of emit or of a name lookup, which the export returns in place of its write error.
-	failed error
+	most  int
+	// emitErr is the error of emit and readErr the error of a name read; the export returns them in place of its
+	// write error.
+	emitErr, readErr error
 }
 
 func (w *exportLines) Write(p []byte) (int, error) {
@@ -124,7 +104,6 @@ func (w *exportLines) Write(p []byte) (int, error) {
 			return len(p), nil
 		}
 		if err := w.send(w.buf[:i]); err != nil {
-			w.failed = err
 			return 0, err
 		}
 		w.buf = append(w.buf[:0], w.buf[i+1:]...)
@@ -136,13 +115,19 @@ func (w *exportLines) send(line []byte) error {
 		Actor string `json:"actor"`
 	}
 	if err := json.Unmarshal(line, &head); err != nil {
-		return fmt.Errorf("read a line of the export: %w", err)
+		w.readErr = fmt.Errorf("read a line of the export: %w", err)
+		return w.readErr
 	}
 	name, err := w.name(head.Actor)
 	if err != nil {
+		w.readErr = err
 		return err
 	}
-	return w.emit(ExportLine{Line: line, ActorName: name[0], ActorOwner: name[1]})
+	if err := w.emit(ExportLine{Line: line, ActorName: name[0], ActorOwner: name[1]}); err != nil {
+		w.emitErr = err
+		return err
+	}
+	return nil
 }
 
 // name returns the name and owner of a user or token actor, read once per export.
@@ -155,12 +140,12 @@ func (w *exportLines) name(actor string) ([2]string, error) {
 		return n, nil
 	}
 	e := audit.Entry{Actor: actor}
-	names, err := w.a.actorNames(w.ctx, []audit.Entry{e})
+	names, err := resolveActors(w.ctx, w.r, []audit.Entry{e})
 	if err != nil {
 		return [2]string{}, err
 	}
 	v := names.view(e)
-	if len(w.names) >= maxNameCache {
+	if len(w.names) >= w.most {
 		clear(w.names)
 	}
 	w.names[actor] = [2]string{v.ActorName, v.ActorOwner}
