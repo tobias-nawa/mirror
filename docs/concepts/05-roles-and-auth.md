@@ -215,7 +215,9 @@ and the method `S256` ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), `sta
 | No group matches | the login is refused: `no role for this account; ask an admin to map one of your groups`. There is no default role, so a new account at the provider gets no access until someone maps a group |
 | The groups change at the provider | the role is worked out at every login and cannot be edited in mirror; a change takes effect at the next login, at most 12 hours later (the session lifetime) |
 | The user is removed at the provider | mirror learns it only at that user's next login, and personal tokens work until they expire. When a person leaves, disable the user in mirror: that ends the sessions and the tokens at once |
-| Provider down: new OIDC login | refused: `OIDC login failed: the provider did not answer. Try again, or use the break-glass admin.` |
+| Provider down: new OIDC login | refused: `OIDC login failed: the provider did not answer. Try again, or use the break-glass admin.` After a failed discovery, mirror asks the provider again at the next login at the earliest 10 seconds later, so a flood of logins does not flood the provider |
+| The provider rotates its keys | an ID token signed with a key that mirror does not know makes mirror fetch the key set again, at most once in 10 seconds ([Core](https://openid.net/specs/openid-connect-core-1_0.html), section 10.1.1). The next login after a rotation works without a restart |
+| Many logins at once | mirror keeps at most 10000 open logins of 10 minutes each; past that a new login is refused until older ones expire. The record holds only a hash of the login cookie |
 | Provider down: sessions that exist, tokens, local accounts, and the break-glass admin | keep working; mirror checks them without the provider |
 | Provider down: start of mirror | mirror starts and serves packages; only the OIDC login stays closed until the provider answers |
 
