@@ -42,7 +42,8 @@ type kind struct {
 	ack bool
 	// check is the check of the status endpoint that the kind belongs to.
 	check string
-	// alone marks a kind that folds nothing and has no cap: each event is an alert of its own.
+	// alone marks a kind that folds nothing and has no cap on the admin port: each event there is an alert of its
+	// own. On another port its events fold into one alert of the port (see folds).
 	alone bool
 	// quiet marks a kind whose raise the caller logs itself, within its own limit.
 	quiet bool
@@ -101,3 +102,13 @@ var Checks = []string{"serving", "integrity", "access", "feed", "upstreams", "st
 
 // CheckOf returns the check of the status endpoint of kind k.
 func CheckOf(k string) string { return kinds[k].check }
+
+// folds reports whether an event of kind k about s folds into the active alert of its key. A kind that is alone
+// folds on a port other than the admin port: anyone can try a login there from many addresses, so an alert of each
+// try would grow without a bound (docs/concepts/12-alerts-and-metrics.md, "Folding and limits").
+func (k kind) folds(s Subject) bool {
+	return !k.alone || s.Port != "" && s.Port != adminPort
+}
+
+// adminPort is the name of the admin port in a subject, as in the audit log.
+const adminPort = "admin"

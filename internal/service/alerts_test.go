@@ -8,8 +8,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/feed"
+	"github.com/tobias-nawa/mirror/internal/policy"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -75,6 +78,28 @@ func TestRequestAlertsAreStored(t *testing.T) {
 	checkDamagedAndLate(t, e, al)
 }
 
+// TestHashAlertWithoutTheEntry checks a hash-mismatch block whose entry cannot be written, here because the audit
+// log refuses an event without a package: the client gets audit-unavailable, the core logs the alert, and a raise
+// of its own stores it.
+func TestHashAlertWithoutTheEntry(t *testing.T) {
+	e := newEnv(t, "pypi", nil)
+	al := withAlerts(t, e)
+	logs := &logBuffer{}
+	e.core.logger = slog.New(slog.NewTextHandler(logs, nil))
+	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter, now: time.Now()}
+	d := policy.Decision{Action: policy.ActionBlock, Code: policy.CodeHashMismatch, Check: 1, Alert: true}
+	if got := r.blocked(context.Background(), subject{file: "a.tar.gz"}, d); got.Code != codeAuditUnavailable {
+		t.Errorf("block: %s", got.Code)
+	}
+	if !strings.Contains(logs.String(), "alert="+codeHashMismatch) {
+		t.Errorf("log: %s", logs.String())
+	}
+	if hm := activeOf(t, al)[codeHashMismatch]; len(hm) != 1 || hm[0].EntrySeq != 0 || hm[0].Subject.File !=
+		"a.tar.gz" {
+		t.Errorf("hash-mismatch alerts %+v", hm)
+	}
+}
+
 // checkDamagedAndLate damages a stored file and changes a publish time, and checks their alerts.
 func checkDamagedAndLate(t *testing.T, e *env, al *alerts.Alerts) {
 	t.Helper()
@@ -104,9 +129,9 @@ func checkDamagedAndLate(t *testing.T, e *env, al *alerts.Alerts) {
 	}
 }
 
-// TestBreakGlassLoginIsStored checks that each break-glass login, failed or not, is an alert of its own on its
-// port, raised with the login entry.
-func TestBreakGlassLoginIsStored(t *testing.T) {
+// breakGlassWebs returns the alert state and the login pages of the user and the admin port on a new database.
+func breakGlassWebs(t *testing.T) (*store.Store, *auth.Manager, *alerts.Alerts, map[auth.Port]*Web) {
+	t.Helper()
 	st, _, _ := openStores(t)
 	log, err := audit.New(context.Background(), st, "node-1")
 	if err != nil {
@@ -120,30 +145,75 @@ func TestBreakGlassLoginIsStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret, err := m.CreateBreakGlass(context.Background(), operator("root"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	api, err := NewAPI(APIOptions{Store: st, Accounts: m, Audit: log, Settings: config.Defaults(), NodeID: "node-1",
 		Alerts: al})
 	if err != nil {
 		t.Fatal(err)
 	}
-	form := url.Values{"secret": {secret.Reveal()}}
+	webs := map[auth.Port]*Web{}
 	for _, port := range []auth.Port{auth.UserPort, auth.AdminPort} {
-		w, err := NewWeb(m, WebOptions{Port: port, API: api})
-		if err != nil {
+		if webs[port], err = NewWeb(m, WebOptions{Port: port, API: api}); err != nil {
 			t.Fatal(err)
 		}
-		serve(w.Login(), webRequest(http.MethodPost, LoginPath, "192.0.2.1", form))
 	}
-	ports := map[string]int64{}
+	return st, m, al, webs
+}
+
+// TestBreakGlassLoginIsStored checks that each break-glass login on the admin port, failed or not, is an alert of
+// its own raised with the login entry, and that the tries on another port fold into one alert of the port.
+func TestBreakGlassLoginIsStored(t *testing.T) {
+	st, m, al, webs := breakGlassWebs(t)
+	secret, err := m.CreateBreakGlass(context.Background(), operator("root"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Tries on the user port, where the break-glass admin does not exist, fold into one alert of the port.
+	for i := range 3 {
+		addr := "192.0.2." + strconv.Itoa(i+1)
+		serve(webs[auth.UserPort].Login(), webRequest(http.MethodPost, LoginPath, addr, url.Values{"secret": {"x"}}))
+	}
+	serve(webs[auth.AdminPort].Login(), webRequest(http.MethodPost, LoginPath, "192.0.2.9",
+		url.Values{"secret": {secret.Reveal()}}))
+	ports := map[string][]alerts.View{}
 	for _, v := range activeOf(t, al)[codeBreakGlassLogin] {
-		ports[v.Subject.Port] = v.EntrySeq
+		ports[v.Subject.Port] = append(ports[v.Subject.Port], v)
 	}
-	// The try on the user port names no account in its entry, so its alert links none.
-	if len(ports) != 2 || ports["admin"] == 0 || ports["user"] != 0 {
-		t.Errorf("break-glass-login alerts by port: %v", ports)
+	// The tries on the user port name no account in their entries, so their alert links none.
+	if len(ports["user"]) != 1 || ports["user"][0].Count != 3 || ports["user"][0].EntrySeq != 0 ||
+		len(ports["admin"]) != 1 || ports["admin"][0].EntrySeq == 0 {
+		t.Fatalf("break-glass-login alerts by port: %+v", ports)
+	}
+	checkOwnLogin(t, st, al, ports["admin"][0].ID)
+	// A failed try on the admin port names only the client address, which is no cause.
+	serve(webs[auth.AdminPort].Login(), webRequest(http.MethodPost, LoginPath, "192.0.2.8", url.Values{"secret": {"x"}}))
+	if n := len(activeOf(t, al)[codeBreakGlassLogin]); n != 3 {
+		t.Errorf("break-glass-login alerts after a failed try on the admin port: %d", n)
+	}
+}
+
+// checkOwnLogin checks that the break-glass admin, the cause of the alert id of its login, cannot acknowledge it.
+func checkOwnLogin(t *testing.T, st *store.Store, al *alerts.Alerts, id string) {
+	t.Helper()
+	ctx := context.Background()
+	var causes []string
+	if err := st.WriteAudit(ctx, func(w *store.AuditWriter) error {
+		var err error
+		causes, err = w.Alerts().Causes(ctx, id)
+		return err
+	}); err != nil || len(causes) != 1 {
+		t.Fatalf("causes: %v, %v", causes, err)
+	}
+	user, err := strconv.ParseInt(strings.TrimPrefix(causes[0], "user:"), 10, 64)
+	if err != nil {
+		t.Fatalf("cause %q: %v", causes[0], err)
+	}
+	by, err := alerts.Person(user, "admin", netip.MustParseAddr("192.0.2.9"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := al.Acknowledge(ctx, by, []string{id}, "checked")
+	if err != nil || len(out) != 1 || !errors.Is(out[0].Err, alerts.ErrOwnAction) {
+		t.Errorf("own acknowledgment: %+v, %v", out, err)
 	}
 }
 
@@ -205,6 +275,13 @@ func TestAlertReadsOfTheAPI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The access check goes back to off at this clear, after the start of the API.
+	if err := al.Raise(context.Background(), alerts.Event{Kind: "local-socket-unavailable"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := al.Clear(context.Background(), "local-socket-unavailable", alerts.Subject{}); err != nil {
+		t.Fatal(err)
+	}
 	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "mon", Scopes: []auth.Scope{auth.StatusRead},
 		Port: auth.AdminPort})
 	who, _ := x.api.Authenticate(ctx, bearer(AdminAPIPort, tok))
@@ -229,8 +306,11 @@ func checkStatusAlerts(t *testing.T, x *apiTest, who APICaller) {
 	if c := states["integrity"]; c.State != "critical" || c.Message != "1 alert: hash-mismatch" {
 		t.Errorf("integrity check %+v", c)
 	}
-	if states["storage"].State != "off" {
-		t.Errorf("storage check %+v", states["storage"])
+	if c := states["storage"]; c.State != "off" || !c.Since.Equal(x.api.started) {
+		t.Errorf("storage check %+v", c)
+	}
+	if c := states["access"]; c.State != "off" || !c.Since.After(x.api.started) {
+		t.Errorf("access check %+v, want since the clear after %v", c, x.api.started)
 	}
 }
 
@@ -300,5 +380,36 @@ func TestAlertReadsWithoutState(t *testing.T) {
 	}
 	if _, err := x.api.GetAlert(ctx, who, "000000000000000000000000"); codeOf(err) != ProblemNotFound {
 		t.Errorf("get: %v", err)
+	}
+}
+
+// TestAlertReadsFail checks the status and the alert reads when the database of the alert state cannot be read:
+// each answers internal.
+func TestAlertReadsFail(t *testing.T) {
+	other, _, _ := openStores(t)
+	log, err := audit.New(context.Background(), other, "node-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	al, err := alerts.New(alerts.Options{Store: other, Audit: log, Node: "node-1", Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Close(); err != nil {
+		t.Fatal(err)
+	}
+	x := newAPITest(t, true, func(o *APIOptions) { o.Alerts = al })
+	if x.api.Alerts() != al {
+		t.Error("the API has another alert state")
+	}
+	ctx := addrCtx("192.0.2.1")
+	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "mon", Scopes: []auth.Scope{auth.StatusRead},
+		Port: auth.AdminPort})
+	who, _ := x.api.Authenticate(ctx, bearer(AdminAPIPort, tok))
+	if _, err := x.api.Status(ctx, who); codeOf(err) != ProblemInternal {
+		t.Errorf("status: %v", err)
+	}
+	if _, err := x.api.ListAlerts(ctx, who, query(t, "", AlertListParams)); codeOf(err) != ProblemInternal {
+		t.Errorf("list: %v", err)
 	}
 }

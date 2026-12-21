@@ -66,8 +66,8 @@ func FeedAudit(log *audit.Log, now func() time.Time) feed.Auditor {
 // FeedAuditWithAlerts is FeedAudit that also keeps the feed alerts of each package type in the transaction of its
 // feed.update entry: it raises feed-update-failed, feed-record-skipped, and feed-record-unreadable, and clears
 // feed-update-failed after an update that succeeded and feed-record-unreadable once no stored record of the type
-// is unreadable. The changes are logged when the update commits; feed.Options.AlertsLogged keeps the feed from
-// logging them too.
+// is unreadable, and logs the changes; feed.Options.AlertsLogged keeps the feed from logging them too, unless the
+// transaction fails.
 func FeedAuditWithAlerts(log *audit.Log, now func() time.Time, al *alerts.Alerts) feed.Auditor {
 	return feedAudit{log: log, now: now, alerts: al}
 }
@@ -126,8 +126,8 @@ func (a feedAudit) Updated(ctx context.Context, ag *store.Agreed, r feed.Result)
 	return a.feedAlerts(ctx, ag, r, &head)
 }
 
-// feedAlerts raises and clears the alerts of the update r in the transaction of ag, linked to its first entry. The
-// changes are logged after the commit.
+// feedAlerts raises and clears the alerts of the update r in the transaction of ag, linked to its first entry, and
+// logs the changes.
 func (a feedAudit) feedAlerts(ctx context.Context, ag *store.Agreed, r feed.Result, entry *audit.Entry) error {
 	w, subject := ag.AuditLog(), alerts.Subject{Type: r.Type}
 	var changes []alerts.Change
@@ -158,8 +158,8 @@ func (a feedAudit) feedAlerts(ctx context.Context, ag *store.Agreed, r feed.Resu
 	if err != nil {
 		return err
 	}
-	// The update commits after Updated returns; a log line before it names an alert that a failed commit undoes,
-	// which the next update raises again.
+	// The update commits after Updated returns. When the commit fails, the feed logs the alerts of the update
+	// itself (feed.Options.AlertsLogged), and the next update raises them again.
 	a.alerts.Log(changes...)
 	return nil
 }

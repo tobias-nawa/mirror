@@ -4,16 +4,22 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/feed"
 	"github.com/tobias-nawa/mirror/internal/policy"
@@ -245,5 +251,90 @@ func TestPackIDs(t *testing.T) {
 	}
 	if got := fmt.Sprint(packIDs(nil, 10, 10)); got != "[[]]" {
 		t.Errorf("packIDs of no ids = %s", got)
+	}
+}
+
+// faultCtx is a context that ends at the n-th check of Done on the goroutine that created it. A sweep over n fails
+// each database call of an operation once.
+type faultCtx struct {
+	context.Context
+	g      uint64
+	n      int64
+	calls  atomic.Int64
+	open   chan struct{}
+	closed chan struct{}
+}
+
+func newFaultCtx(n int) *faultCtx {
+	c := &faultCtx{Context: context.Background(), g: goroutineID(), n: int64(n), open: make(chan struct{}),
+		closed: make(chan struct{})}
+	close(c.closed)
+	return c
+}
+
+func (c *faultCtx) Done() <-chan struct{} {
+	if goroutineID() != c.g || c.calls.Add(1) <= c.n {
+		return c.open
+	}
+	return c.closed
+}
+
+func (c *faultCtx) Err() error {
+	if c.calls.Load() > c.n {
+		return context.Canceled
+	}
+	return nil
+}
+
+// goroutineID returns the id of the calling goroutine from the first line of its stack, "goroutine 7 [running]:".
+func goroutineID() uint64 {
+	buf := make([]byte, 64)
+	buf = buf[:runtime.Stack(buf, false)]
+	buf, _ = bytes.CutPrefix(buf, []byte("goroutine "))
+	if i := bytes.IndexByte(buf, ' '); i > 0 {
+		buf = buf[:i]
+	}
+	id, _ := strconv.ParseUint(string(buf), 10, 64)
+	return id
+}
+
+// sweepFaults runs op with a context that ends at the n-th check, for n = 0, 1, and on, until op succeeds.
+func sweepFaults(t *testing.T, name string, op func(context.Context) error) {
+	t.Helper()
+	for n := range 2000 {
+		if err := op(newFaultCtx(n)); err == nil {
+			if n == 0 {
+				t.Errorf("%s: succeeded with a context that ended at once", name)
+			}
+			return
+		}
+	}
+	t.Fatalf("%s: never succeeded", name)
+}
+
+// TestFeedAlertFaults fails each database call of the feed.update transaction with its alerts once: an update that
+// fails, skips, and keeps an unreadable record, then one that clears them.
+func TestFeedAlertFaults(t *testing.T) {
+	st, _, _ := openStores(t)
+	log, err := audit.New(context.Background(), st, "node-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	al, err := alerts.New(alerts.Options{Store: st, Audit: log, Node: "node-1", Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := FeedAuditWithAlerts(log, func() time.Time { return testNow }, al)
+	update := func(r feed.Result) func(context.Context) error {
+		return func(ctx context.Context) error {
+			return st.WriteAgreed(ctx, func(ag *store.Agreed) error { return a.Updated(ctx, ag, r) })
+		}
+	}
+	sweepFaults(t, "failed", update(feed.Result{Type: "npm", Ecosystem: "npm", Err: errors.New("down"), Skipped: 1,
+		Unreadable: []string{"MAL-1"}}))
+	sweepFaults(t, "cleared", update(feed.Result{Type: "npm", Ecosystem: "npm"}))
+	if all, _, err := al.Active(context.Background(), 10); err != nil || len(all) != 1 ||
+		all[0].Kind != "feed-record-skipped" {
+		t.Errorf("active: %+v, %v", all, err)
 	}
 }

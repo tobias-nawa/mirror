@@ -90,7 +90,9 @@ var guardTriggers = [][2]string{
 	{"alerts_kept_while_active", "alerts"},
 	{"alert_events_at_most_100", "alert_events"},
 	{"alert_events_fixed", "alert_events"},
+	{"alert_events_kept", "alert_events"},
 	{"alert_causes_fixed", "alert_causes"},
+	{"alert_causes_kept", "alert_causes"},
 }
 
 // checkGuards refuses a database in which a trigger of guardTriggers is missing, sits on another table, or has

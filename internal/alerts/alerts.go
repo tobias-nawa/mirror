@@ -31,9 +31,9 @@ const MaxActive = 100
 // DefaultKeepEnded is the time an ended alert is kept when alerts.keep_ended is not set.
 const DefaultKeepEnded = 90 * 24 * time.Hour
 
-// maxPending bounds the raises and clears held in memory while the database cannot be written. Starting value: the
-// kinds that a node raises without a request are few, so 256 holds many minutes of them.
-const maxPending = 256
+// MinKeepEnded is the shortest time an ended alert is kept, as alerts.keep_ended allows it: an alert acknowledged
+// on a Friday stays to read for weeks (docs/use/config-reference.md, "Alerts").
+const MinKeepEnded = 30 * 24 * time.Hour
 
 // Options configure the alert state of one node. Store, Audit, and Node are required.
 type Options struct {
@@ -44,7 +44,8 @@ type Options struct {
 	// Now is the clock. Nil means time.Now.
 	Now    func() time.Time
 	Logger *slog.Logger
-	// KeepEnded returns alerts.keep_ended in force. Nil means DefaultKeepEnded.
+	// KeepEnded returns alerts.keep_ended in force. Nil means DefaultKeepEnded; a time below MinKeepEnded counts as
+	// MinKeepEnded.
 	KeepEnded func() time.Duration
 }
 
@@ -57,9 +58,15 @@ type Alerts struct {
 	logger *slog.Logger
 	keep   func() time.Duration
 
+	// mu orders the raises and clears of Raise and Clear: while any is held in memory, a later one waits behind it,
+	// so a raise and then a clear of the same alert never end raised.
 	mu      sync.Mutex
-	pending []func(context.Context) (Change, error)
+	pending []pendingWrite
+	damaged sync.Once
 }
+
+// keepEnded returns the time an ended alert is kept.
+func (a *Alerts) keepEnded() time.Duration { return max(a.keep(), MinKeepEnded) }
 
 // New checks opts and returns the alert state.
 func New(opts Options) (*Alerts, error) {
@@ -92,6 +99,9 @@ type Event struct {
 	// Cause is the principal whose own action caused the event: user:<id> of a person, or the operator that
 	// audit.Local names. Zero for a pull, a download, or a job of mirror, which cause nothing (decision 0051).
 	Cause audit.Actor
+	// At is the time of the event. Zero means now; Raise sets it when it is called, so a raise held in memory
+	// keeps the time of its event.
+	At time.Time
 }
 
 // Change is what a write did to one alert. Log writes its line after the commit.
@@ -133,6 +143,9 @@ func (a *Alerts) Log(changes ...Change) {
 // the change. When the database cannot be written, the raise is held in memory, logged, and written by the next
 // Sweep (docs/concepts/12-alerts-and-metrics.md, "Where the state is kept").
 func (a *Alerts) Raise(ctx context.Context, ev Event) error {
+	if ev.At.IsZero() {
+		ev.At = a.now().UTC()
+	}
 	return a.alone(ctx, ev.Kind, func(ctx context.Context) (Change, error) {
 		var c Change
 		err := a.write(ctx, scopeOf(ev.Kind, ev.Subject), func(w *store.AuditWriter) error {
@@ -147,52 +160,16 @@ func (a *Alerts) Raise(ctx context.Context, ev Event) error {
 // Clear clears the active alert of kind and subject in a transaction of its own, and logs it. A clear of a kind
 // that ends with an acknowledgment is an error.
 func (a *Alerts) Clear(ctx context.Context, kind string, subject Subject) error {
+	at := a.now().UTC()
 	return a.alone(ctx, kind, func(ctx context.Context) (Change, error) {
 		var c Change
 		err := a.write(ctx, scopeOf(kind, subject), func(w *store.AuditWriter) error {
 			var err error
-			c, err = a.ClearIn(ctx, w, kind, subject)
+			c, err = a.clearAt(ctx, w, kind, subject, at)
 			return err
 		})
 		return c, err
 	})
-}
-
-// alone runs one write of Raise or Clear, logs its change, and holds it in memory when it fails.
-func (a *Alerts) alone(ctx context.Context, kind string, run func(context.Context) (Change, error)) error {
-	if !Known(kind) {
-		return fmt.Errorf("alerts: unknown kind %q", kind)
-	}
-	c, err := run(ctx)
-	if err == nil {
-		a.Log(c)
-		return nil
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if len(a.pending) >= maxPending {
-		a.logger.Error("an alert cannot be stored, and the alerts held in memory are full; it is lost", "alert", kind)
-		return err
-	}
-	a.pending = append(a.pending, run)
-	a.logger.Error("an alert cannot be stored now; it is held in memory and written when the database answers",
-		"alert", kind)
-	return err
-}
-
-// flush writes the raises and clears held in memory, in their order, until one fails.
-func (a *Alerts) flush(ctx context.Context) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for len(a.pending) > 0 {
-		c, err := a.pending[0](ctx)
-		if err != nil {
-			return err
-		}
-		a.Log(c)
-		a.pending = a.pending[1:]
-	}
-	return nil
 }
 
 // write runs fn in one transaction: a change of agreed state for a cluster alert, and of node state for a node
@@ -218,18 +195,26 @@ func scopeOf(kind string, s Subject) Scope {
 func (a *Alerts) RaiseIn(ctx context.Context, w *store.AuditWriter, ev Event) (Change, error) {
 	k, ok := kinds[ev.Kind]
 	if !ok {
-		return Change{}, fmt.Errorf("alerts: unknown kind %q", ev.Kind)
+		return Change{}, fmt.Errorf("%w: unknown kind %q", errRefused, ev.Kind)
 	}
 	sev := ev.Severity
 	if sev == "" {
 		sev = k.severity
 	}
 	if sev.rank() == 0 {
-		return Change{}, fmt.Errorf("alerts: unknown severity %q", sev)
+		return Change{}, fmt.Errorf("%w: unknown severity %q", errRefused, sev)
 	}
-	r := raise{a: a, aw: w.Alerts(), w: w, ev: ev, sev: sev, scope: scopeOf(ev.Kind, ev.Subject), now: a.now().UTC()}
+	if !ev.Cause.IsZero() && !IsPerson(ev.Cause) {
+		// A token or a client address is never a cause: only a person can acknowledge (decision 0051).
+		return Change{}, fmt.Errorf("%w: the cause of an alert is a person or an operator", errRefused)
+	}
+	at := ev.At
+	if at.IsZero() {
+		at = a.now()
+	}
+	r := raise{a: a, aw: w.Alerts(), w: w, ev: ev, sev: sev, scope: scopeOf(ev.Kind, ev.Subject), now: at.UTC()}
 	r.subject = ev.Subject.stored()
-	if k.alone {
+	if !k.folds(ev.Subject) {
 		return r.insert(ctx, ev.Subject.key(ev.Kind, r.nodeKey(), false))
 	}
 	key := ev.Subject.key(ev.Kind, r.nodeKey(), false)
@@ -305,7 +290,8 @@ func (r *raise) fold(ctx context.Context, cur store.Alert) (Change, error) {
 	if up {
 		sev = r.sev
 	}
-	if err := r.aw.Seen(ctx, cur.ID, r.now, string(sev)); err != nil {
+	// An event held in memory can be older than the last one seen.
+	if err := r.aw.Seen(ctx, cur.ID, later(r.now, cur.LastSeenAt), string(sev)); err != nil {
 		return Change{}, err
 	}
 	if err := r.record(ctx, cur.ID); err != nil {
@@ -316,11 +302,7 @@ func (r *raise) fold(ctx context.Context, cur store.Alert) (Change, error) {
 		return c, nil
 	}
 	c.what = changeSeverity
-	subject, err := decode(cur.Subject)
-	if err != nil {
-		return Change{}, err
-	}
-	return c, r.a.entry(ctx, r.w, audit.AlertRaise, c, subject)
+	return c, r.a.entry(ctx, r.w, audit.AlertRaise, c, readable(cur.Subject))
 }
 
 // record links the entry of the event, while the alert links fewer than 100, and its cause.
@@ -348,12 +330,18 @@ func (a *Alerts) entry(ctx context.Context, w *store.AuditWriter, kind audit.Kin
 // with the change. With no such alert it changes nothing, unless a summary alert of the kind and mirror is active
 // and counts no other active alert: the clear then ends the summary, as it would end the alert it counted.
 func (a *Alerts) ClearIn(ctx context.Context, w *store.AuditWriter, kind string, subject Subject) (Change, error) {
+	return a.clearAt(ctx, w, kind, subject, a.now().UTC())
+}
+
+// clearAt is ClearIn for a clear at the time at.
+func (a *Alerts) clearAt(ctx context.Context, w *store.AuditWriter, kind string, subject Subject, at time.Time) (Change,
+	error) {
 	k, ok := kinds[kind]
 	switch {
 	case !ok:
-		return Change{}, fmt.Errorf("alerts: unknown kind %q", kind)
+		return Change{}, fmt.Errorf("%w: unknown kind %q", errRefused, kind)
 	case k.ack:
-		return Change{}, fmt.Errorf("alerts: an alert %s ends only with an acknowledgment", kind)
+		return Change{}, fmt.Errorf("%w: an alert %s ends only with an acknowledgment", errRefused, kind)
 	}
 	nodeKey := ""
 	if scopeOf(kind, subject) == NodeScope {
@@ -363,7 +351,7 @@ func (a *Alerts) ClearIn(ctx context.Context, w *store.AuditWriter, kind string,
 	cur, err := aw.Active(ctx, subject.key(kind, nodeKey, false))
 	switch {
 	case err == nil:
-		return a.end(ctx, w, cur)
+		return a.end(ctx, w, cur, at)
 	case !errors.Is(err, store.ErrNotFound):
 		return Change{}, err
 	}
@@ -375,7 +363,7 @@ func (a *Alerts) ClearIn(ctx context.Context, w *store.AuditWriter, kind string,
 	if err != nil || n > 0 {
 		return Change{}, err
 	}
-	return a.end(ctx, w, cur)
+	return a.end(ctx, w, cur, at)
 }
 
 // ClearExcept clears every active alert of kind on this node, or of the cluster for a cluster kind, whose subject is
@@ -407,7 +395,7 @@ func (a *Alerts) ClearExcept(ctx context.Context, kind string, keep []Subject) e
 			if kept[cur.SubjectKey] || cur.Scope == string(NodeScope) && cur.Node != a.node {
 				continue
 			}
-			c, err := a.end(ctx, w, cur)
+			c, err := a.end(ctx, w, cur, a.now().UTC())
 			if err != nil {
 				return err
 			}
@@ -422,20 +410,25 @@ func (a *Alerts) ClearExcept(ctx context.Context, kind string, keep []Subject) e
 	return nil
 }
 
-// end clears the active alert cur with its alert.clear entry.
-func (a *Alerts) end(ctx context.Context, w *store.AuditWriter, cur store.Alert) (Change, error) {
-	if err := w.Alerts().End(ctx, cur.ID, store.AlertCleared, a.now().UTC(), "", ""); err != nil {
-		return Change{}, err
-	}
-	subject, err := decode(cur.Subject)
-	if err != nil {
+// end clears the active alert cur at the time at with its alert.clear entry. A clear held in memory can be older
+// than the last event of the alert; it then ends the alert at that event.
+func (a *Alerts) end(ctx context.Context, w *store.AuditWriter, cur store.Alert, at time.Time) (Change, error) {
+	if err := w.Alerts().End(ctx, cur.ID, store.AlertCleared, later(at, cur.LastSeenAt), "", ""); err != nil {
 		return Change{}, err
 	}
 	c := Change{ID: cur.ID, Kind: cur.Kind, Severity: Severity(cur.Severity), what: changeCleared}
-	if err := a.entry(ctx, w, audit.AlertClear, c, subject); err != nil {
+	if err := a.entry(ctx, w, audit.AlertClear, c, readable(cur.Subject)); err != nil {
 		return Change{}, err
 	}
 	return c, nil
+}
+
+// later returns the later of t and u.
+func later(t, u time.Time) time.Time {
+	if u.After(t) {
+		return u
+	}
+	return t
 }
 
 func ignoreNotFound(err error) error {

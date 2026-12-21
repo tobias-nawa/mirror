@@ -7,6 +7,9 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,14 +101,85 @@ func TestActiveOrder(t *testing.T) {
 	if v[0].Kind != "hash-mismatch" || v[1].Kind != "feed-update-failed" || v[2].Kind != "blob-damaged" {
 		t.Errorf("order: %s %s %s", v[0].Kind, v[1].Kind, v[2].Kind)
 	}
-	all := f.active()
-	states := CheckStates(all)
-	if states["integrity"] != Critical || states["feed"] != Warning || states["access"] != Info ||
-		states["storage"] != "" {
-		t.Errorf("checks: %v", states)
+	states, err := f.a.CheckStates(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if CheckStates([]View{{Kind: "from-a-newer-node", Severity: Warning}})["cluster"] != Warning {
-		t.Error("an unknown kind has no check")
+	if states["integrity"].Severity != Critical || states["integrity"].Count != 2 ||
+		states["feed"].Severity != Warning || states["access"].Severity != Info {
+		t.Errorf("checks: %+v", states)
+	}
+	if _, ok := states["storage"]; ok {
+		t.Errorf("a check without an alert: %+v", states["storage"])
+	}
+	// The newest raise of the most severe alerts of the check: hash-mismatch, not the later blob-damaged.
+	if want := f.clock().Add(-time.Second); !states["integrity"].Since.Equal(want) {
+		t.Errorf("since: %v, want %v", states["integrity"].Since, want)
+	}
+}
+
+// TestCheckStates checks the state of a check as it changes: critical over warning, the count of every active
+// alert past the bound of Active, an unknown kind in the cluster check, and the time a check went back to off.
+func TestCheckStates(t *testing.T) {
+	f := newFixture(t)
+	f.raise(Event{Kind: "feed-record-unreadable", Subject: Subject{Type: "0"}})
+	f.advance(time.Second)
+	for i := range 3 {
+		f.raise(Event{Kind: "feed-update-failed", Subject: Subject{Type: strconv.Itoa(i)}})
+	}
+	f.advance(time.Minute)
+	f.clear("feed-update-failed", Subject{Type: "0"})
+	cleared := f.clock().UTC()
+	f.insertRow(store.Alert{Kind: "from-a-newer-node", Severity: "warning", Subject: []byte(`{}`)})
+	states := f.states()
+	// The newest raise of the warnings of the check: of feed-update-failed, not the older feed-record-unreadable.
+	if st := states["feed"]; st.Count != 3 || st.Severity != Warning || !slices.Equal(st.Kinds,
+		[]string{"feed-record-unreadable", "feed-update-failed"}) || !st.Since.Equal(cleared.Add(-time.Minute)) {
+		t.Errorf("feed: %+v", st)
+	}
+	if states["cluster"].Severity != Warning {
+		t.Errorf("an unknown kind has no check: %+v", states["cluster"])
+	}
+	f.clear("feed-record-unreadable", Subject{Type: "0"})
+	for i := 1; i < 3; i++ {
+		f.advance(time.Minute)
+		f.clear("feed-update-failed", Subject{Type: strconv.Itoa(i)})
+	}
+	if st := f.states()["feed"]; st.Count != 0 || st.Severity != "" || !st.Since.Equal(f.clock().UTC()) ||
+		st.Since.Equal(cleared) {
+		t.Errorf("feed back to off: %+v, want since %v", st, f.clock())
+	}
+}
+
+// clear clears the alert of kind and subject, or fails.
+func (f *fixture) clear(kind string, subject Subject) {
+	f.t.Helper()
+	if err := f.a.Clear(context.Background(), kind, subject); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// states returns the states of the checks, or fails.
+func (f *fixture) states() map[string]CheckState {
+	f.t.Helper()
+	states, err := f.a.CheckStates(context.Background())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return states
+}
+
+// insertRow stores r as it is, as a newer node or a damaged database would leave it.
+func (f *fixture) insertRow(r store.Alert) {
+	f.t.Helper()
+	r.ID, r.Scope, r.Node = newID(), string(ClusterScope), "node-1"
+	r.SubjectKey = Subject{Mirror: r.ID}.key(r.Kind, "", false)
+	r.RaisedAt, r.LastSeenAt = f.clock().UTC(), f.clock().UTC()
+	err := f.st.WriteAudit(context.Background(), func(w *store.AuditWriter) error {
+		return w.Alerts().Insert(context.Background(), r)
+	})
+	if err != nil {
+		f.t.Fatal(err)
 	}
 }
 
@@ -150,14 +224,39 @@ func TestSweepKeepsEnded(t *testing.T) {
 	<-done
 }
 
-// TestDamagedRow checks that a stored subject that stored would not write is refused, not shown.
+// TestDamagedRow checks that a stored subject that stored would not write shows empty and marked refused, once in
+// the log, and does not hide the other alerts of Active, List, and Get.
 func TestDamagedRow(t *testing.T) {
-	if _, err := view(store.Alert{Subject: []byte(`{"mirror":"a\u0007"}`)}); err == nil {
-		t.Error("a control character was shown")
+	f := newFixture(t)
+	ctx := context.Background()
+	f.raise(Event{Kind: "blob-damaged", Subject: pkg("m", "p", "1")})
+	f.insertRow(store.Alert{Kind: "blob-damaged", Severity: "critical", Subject: []byte(`{"mirror":"a\u0007"}`)})
+	f.insertRow(store.Alert{Kind: "from-a-newer-node", Severity: "info", Subject: []byte(`{}`)})
+	all, _, err := f.a.Active(ctx, 10)
+	if err != nil || len(all) != 3 {
+		t.Fatalf("active: %d, %v", len(all), err)
 	}
-	v, err := view(store.Alert{Kind: "from-a-newer-node", Subject: []byte(`{}`)})
-	if err != nil || v.Message == "" {
-		t.Errorf("unknown kind: %+v, %v", v, err)
+	listed, _, err := f.a.List(ctx, Filter{}, Cursor{}, 10)
+	if err != nil || len(listed) != 3 {
+		t.Fatalf("list: %d, %v", len(listed), err)
+	}
+	damaged := 0
+	for _, v := range all {
+		if v.Kind == "from-a-newer-node" && v.Message == "" {
+			t.Errorf("unknown kind: %+v", v)
+		}
+		if v.Subject.Mirror == "" && len(v.Subject.Refused) == len(fieldNames()) {
+			damaged++
+			if got, err := f.a.Get(ctx, v.ID); err != nil || got.Subject.Mirror != "" {
+				t.Errorf("get: %+v, %v", got, err)
+			}
+		}
+	}
+	if damaged != 1 {
+		t.Errorf("damaged rows shown: %d", damaged)
+	}
+	if n := strings.Count(f.logs.String(), "cannot read"); n != 1 {
+		t.Errorf("log lines of the damaged row: %d", n)
 	}
 }
 
@@ -271,4 +370,33 @@ func TestRunSweepsEachInterval(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// TestDamagedRowFoldsAndEnds checks that an alert whose stored subject this version cannot read still takes a
+// higher severity and ends: its entries then name every field refused.
+func TestDamagedRowFoldsAndEnds(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	r := store.Alert{ID: newID(), Kind: "feed-update-failed", Severity: "warning", Scope: string(NodeScope),
+		Node: "node-1", SubjectKey: Subject{Type: "go"}.key("feed-update-failed", "node-1", false),
+		Subject: []byte(`{"type":"a\u0007"}`), RaisedAt: f.clock().UTC(), LastSeenAt: f.clock().UTC()}
+	err := f.st.WriteAudit(ctx, func(w *store.AuditWriter) error { return w.Alerts().Insert(ctx, r) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.raise(Event{Kind: "feed-update-failed", Subject: Subject{Type: "go"}, Severity: Critical})
+	if v := f.only(); v.ID != r.ID || v.Count != 2 || v.Severity != Critical {
+		t.Errorf("folded: %+v", v)
+	}
+	if err := f.a.Clear(ctx, "feed-update-failed", Subject{Type: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.active()); n != 0 {
+		t.Errorf("active after the clear: %d", n)
+	}
+	for _, e := range append(f.entries(audit.AlertRaise), f.entries(audit.AlertClear)...) {
+		if !strings.Contains(string(e.Details), `\"refused\"`) {
+			t.Errorf("entry %s: %s", e.Kind, e.Details)
+		}
+	}
 }

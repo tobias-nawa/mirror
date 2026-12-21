@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"reflect"
 	"strconv"
 	"testing"
 	"time"
@@ -132,7 +133,16 @@ func TestAlertRules(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()
 	a := sampleAlert(alertID(1), `{"mirror":"m"}`)
-	mustWriteAlerts(t, s, func(w *AlertWriter) error { return w.Insert(ctx, a) })
+	mustWriteAlerts(t, s, func(w *AlertWriter) error {
+		if err := w.Insert(ctx, a); err != nil {
+			return err
+		}
+		if _, err := w.Link(ctx, a.ID, AlertRef{Node: "node-1", Seq: 1}); err != nil {
+			return err
+		}
+		return w.AddCause(ctx, a.ID, "local:ops")
+	})
+	checkConstraints(t, s, a)
 	for name, fn := range map[string]func(w *AlertWriter) error{
 		"second active": func(w *AlertWriter) error { return w.Insert(ctx, sampleAlert(alertID(2), `{"mirror":"m"}`)) },
 		"severity down": func(w *AlertWriter) error { return w.Seen(ctx, a.ID, alertTime, "info") },
@@ -150,7 +160,7 @@ func TestAlertRules(t *testing.T) {
 		}
 	}
 	mustWriteAlerts(t, s, func(w *AlertWriter) error {
-		for i := range MaxAlertEvents + 1 {
+		for i := 1; i < MaxAlertEvents+1; i++ {
 			ok, err := w.Link(ctx, a.ID, AlertRef{Node: "node-1", Seq: int64(i + 1)})
 			if err != nil || ok != (i < MaxAlertEvents) {
 				t.Errorf("link %d: %v, %v", i, ok, err)
@@ -171,6 +181,36 @@ func TestAlertRules(t *testing.T) {
 	}
 	if _, err := s.Alert(ctx, "x"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown id: %v", err)
+	}
+}
+
+// checkConstraints checks the rules that keep what an acknowledgment depends on: the causes and the events of an
+// active alert are never deleted, and a cause and the one who acknowledges are a person or an operator, never a
+// token. Each refusal is a constraint error, which a retry never passes.
+func checkConstraints(t *testing.T, s *Store, a Alert) {
+	t.Helper()
+	ctx := context.Background()
+	exec := func(query string) func(w *AlertWriter) error {
+		return func(w *AlertWriter) error {
+			_, err := w.tx.ExecContext(ctx, query, a.ID)
+			return err
+		}
+	}
+	for name, fn := range map[string]func(w *AlertWriter) error{
+		"delete cause":     exec("DELETE FROM alert_causes WHERE alert_id = ?"),
+		"delete event":     exec("DELETE FROM alert_events WHERE alert_id = ?"),
+		"cause of a token": func(w *AlertWriter) error { return w.AddCause(ctx, a.ID, "token:t1") },
+		"empty user":       func(w *AlertWriter) error { return w.AddCause(ctx, a.ID, "user:") },
+		"ack by a token": func(w *AlertWriter) error {
+			return w.End(ctx, a.ID, AlertAcknowledged, alertTime, "token:t1", "checked")
+		},
+	} {
+		if err := writeAlerts(t, s, fn); !IsConstraint(err) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if IsConstraint(errors.New("other")) || IsConstraint(nil) {
+		t.Error("IsConstraint of an error that is not one")
 	}
 }
 
@@ -210,9 +250,22 @@ func checkFilters(t *testing.T, s *Store) {
 		t.Errorf("filtered %+v, %v", got, err)
 	}
 	for node, want := range map[string]int{"node-1": 2, "node-2": 3} {
-		if got, err := s.ActiveAlerts(ctx, node); err != nil || len(got) != want {
+		if got, err := s.ActiveAlerts(ctx, node, 10); err != nil || len(got) != want {
 			t.Errorf("active of %s: %d, %v", node, len(got), err)
 		}
+	}
+	if got, err := s.ActiveAlerts(ctx, "node-2", 1); err != nil || len(got) != 1 || got[0].ID != alertID(1) {
+		t.Errorf("active with a limit: %+v, %v", got, err)
+	}
+	counts, err := s.ActiveCounts(ctx, "node-2")
+	want := []AlertCount{{Kind: "blob-damaged", Severity: "warning", Count: 1, Newest: alertTime.Add(3 * time.Minute)},
+		{Kind: "hash-mismatch", Severity: "warning", Count: 2, Newest: alertTime.Add(2 * time.Minute)}}
+	if err != nil || !reflect.DeepEqual(counts, want) {
+		t.Errorf("counts %+v, %v", counts, err)
+	}
+	ended, err := s.LastEnded(ctx, "node-2")
+	if err != nil || len(ended) != 1 || !ended["hash-mismatch"].Equal(alertTime.Add(time.Hour)) {
+		t.Errorf("ended %v, %v", ended, err)
 	}
 }
 
@@ -266,7 +319,9 @@ func TestAlertReadErrors(t *testing.T) {
 	for name, call := range map[string]func() error{
 		"Alert":        func() error { _, err := s.Alert(ctx, alertID(1)); return err },
 		"Alerts":       func() error { _, err := s.Alerts(ctx, AlertFilter{}, AlertCursor{}, 1); return err },
-		"ActiveAlerts": func() error { _, err := s.ActiveAlerts(ctx, "node-1"); return err },
+		"ActiveAlerts": func() error { _, err := s.ActiveAlerts(ctx, "node-1", 1); return err },
+		"ActiveCounts": func() error { _, err := s.ActiveCounts(ctx, "node-1"); return err },
+		"LastEnded":    func() error { _, err := s.LastEnded(ctx, "node-1"); return err },
 		"AlertEvents":  func() error { _, err := s.AlertEvents(ctx, alertID(1)); return err },
 	} {
 		if err := call(); err == nil || errors.Is(err, ErrNotFound) {
@@ -310,5 +365,35 @@ func TestAlertReadErrors(t *testing.T) {
 		if !errors.Is(err, rollback) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// TestAlertReadFaults fails each step of each read of the alerts once, also while the rows are read.
+func TestAlertReadFaults(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	mustWriteAlerts(t, s, func(w *AlertWriter) error {
+		if err := fourAlerts(ctx, w); err != nil {
+			return err
+		}
+		if _, err := w.Link(ctx, alertID(1), AlertRef{Node: "node-1", Seq: 1}); err != nil {
+			return err
+		}
+		if err := w.AddCause(ctx, alertID(1), "user:1"); err != nil {
+			return err
+		}
+		return w.End(ctx, alertID(0), AlertCleared, alertTime.Add(time.Hour), "", "")
+	})
+	for name, op := range map[string]func(context.Context) error{
+		"Alerts":       func(c context.Context) error { _, err := s.Alerts(c, AlertFilter{}, AlertCursor{}, 10); return err },
+		"ActiveAlerts": func(c context.Context) error { _, err := s.ActiveAlerts(c, "node-2", 10); return err },
+		"ActiveCounts": func(c context.Context) error { _, err := s.ActiveCounts(c, "node-2"); return err },
+		"LastEnded":    func(c context.Context) error { _, err := s.LastEnded(c, "node-2"); return err },
+		"AlertEvents":  func(c context.Context) error { _, err := s.AlertEvents(c, alertID(1)); return err },
+		"Causes": func(c context.Context) error {
+			return s.WriteAudit(ctx, func(w *AuditWriter) error { _, err := w.Alerts().Causes(c, alertID(1)); return err })
+		},
+	} {
+		sweep(t, name, op)
 	}
 }

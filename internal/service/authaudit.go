@@ -54,8 +54,8 @@ func (a authAudit) Record(ctx context.Context, w *store.AuditWriter, r auth.Reco
 	return a.breakGlass(ctx, w, r, entry)
 }
 
-// breakGlass raises break-glass-login for the entry of a login try as the break-glass admin. Each try is an alert
-// of its own; the login logs its line within its own limit. The break-glass admin is the cause, so it cannot
+// breakGlass raises break-glass-login for the entry of a login try as the break-glass admin. Each try on the admin
+// port is an alert of its own; the login logs its line within its own limit. The break-glass admin is the cause, so it cannot
 // acknowledge the alert of its own login (decision 0051).
 func (a authAudit) breakGlass(ctx context.Context, w *store.AuditWriter, r auth.Record, entry audit.Entry) error {
 	if r.Kind != auth.KindLogin && r.Kind != auth.KindLoginFail {
@@ -77,6 +77,10 @@ func (a authAudit) breakGlass(ctx context.Context, w *store.AuditWriter, r auth.
 		user = r.Actor.Name()
 	}
 	cause, _ := audit.ParseActor(user) // a note or actor that does not parse names no cause
+	if !alerts.IsPerson(cause) {
+		// A failed try can name only the client address, which is no person and causes nothing.
+		cause = audit.Actor{}
+	}
 	_, err := a.alerts.RaiseIn(ctx, w, alerts.Event{Kind: codeBreakGlassLogin,
 		Subject: alerts.Subject{Port: string(entry.Port)}, Entry: &entry, Cause: cause})
 	return err

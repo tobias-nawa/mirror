@@ -106,16 +106,38 @@ func (s Subject) stored() Subject {
 	return out
 }
 
-// cut cuts v to MaxField bytes at a character boundary, with cutMark at the end.
+// maxEscaped is the most bytes of a field in the JSON of a subject, after escaping: encoding/json writes <, >, &,
+// U+2028, and U+2029 as six bytes each. With 12 fields at most this long, their names, and a full Refused list, the
+// JSON stays below maxSubjectJSON, the limit of the table alerts.
+const maxEscaped = 300
+
+// cut cuts v at a character boundary, with cutMark at the end, to at most MaxField bytes and at most maxEscaped
+// bytes in JSON. A value that cut returns comes back unchanged from a second cut.
 func cut(v string) string {
-	if len(v) <= MaxField {
+	if len(v) <= MaxField && escapedLen(v) <= maxEscaped {
 		return v
 	}
-	end := MaxField - len(cutMark)
-	for end > 0 && !utf8.RuneStart(v[end]) {
+	end := min(len(v), MaxField-len(cutMark))
+	for end > 0 && (!utf8.RuneStart(v[end]) || escapedLen(v[:end]) > maxEscaped-len(cutMark)) {
 		end--
 	}
 	return v[:end] + cutMark
+}
+
+// escapedLen is the length of v in JSON, without the quotes.
+func escapedLen(v string) int {
+	b, _ := json.Marshal(v) // a string always encodes
+	return len(b) - 2
+}
+
+// fieldNames returns the names of the fields of a subject in the JSON.
+func fieldNames() []string {
+	var s Subject
+	var out []string
+	for _, f := range s.fields() {
+		out = append(out, f.name)
+	}
+	return out
 }
 
 // encode returns the JSON of a stored subject.
@@ -165,12 +187,4 @@ func decode(b []byte) (Subject, error) {
 	return s, nil
 }
 
-func fieldName(name string) bool {
-	var s Subject
-	for _, f := range s.fields() {
-		if f.name == name {
-			return true
-		}
-	}
-	return false
-}
+func fieldName(name string) bool { return slices.Contains(fieldNames(), name) }

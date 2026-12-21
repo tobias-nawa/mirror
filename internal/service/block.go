@@ -66,8 +66,7 @@ func (r *request) blocked(ctx context.Context, s subject, d policy.Decision, not
 		// The alert hash-mismatch commits with the block; the entry holds the hashes.
 		kind = string(d.Code)
 	case d.Alert:
-		r.c.logger.Error("alert: a file differs from its hash record", "alert", string(d.Code), "mirror", r.m.name,
-			"package", logText(s.pkg), "version", logText(s.version), "file", logText(s.file))
+		r.hashAlertLine(s, d.Code)
 	}
 	if d.Code != codeFileHostRefused {
 		notes = append(notes, audit.Note{Name: "check", Value: strconv.Itoa(d.Check)})
@@ -76,9 +75,22 @@ func (r *request) blocked(ctx context.Context, s subject, d policy.Decision, not
 	e.WouldBlock = string(d.WouldBlock)
 	if err := r.writeAlerting(ctx, e, kind); err != nil {
 		r.c.logger.Error("the audit log entry of a block cannot be written", "mirror", r.m.name, "error", logErr(err))
+		if kind != "" {
+			// The alert did not commit with the entry: the line says it now, and a raise of its own stores it, or
+			// holds it in memory until the database answers.
+			r.hashAlertLine(s, d.Code)
+			_ = r.c.alerts.Raise(context.WithoutCancel(ctx), alerts.Event{Kind: kind, Subject: r.alertSubject(s.pkg,
+				s.version, s.file)})
+		}
 		return refuse(r.req, codeAuditUnavailable, msgAuditUnavailable)
 	}
 	return refuse(r.req, string(d.Code), r.message(s, d))
+}
+
+// hashAlertLine logs the alert of the block d of s, a file that differs from its hash record.
+func (r *request) hashAlertLine(s subject, code policy.Code) {
+	r.c.logger.Error("alert: a file differs from its hash record", "alert", string(code), "mirror", r.m.name,
+		"package", logText(s.pkg), "version", logText(s.version), "file", logText(s.file))
 }
 
 // blockNewest answers a metadata request whose every version is hidden with the block of the newest one: the one

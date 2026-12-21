@@ -6,9 +6,7 @@ package service
 import (
 	"context"
 	"errors"
-	"math"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -156,49 +154,39 @@ func (a *API) Status(ctx context.Context, who APICaller) (Status, error) {
 		return Status{}, err
 	}
 	s := Status{Node: a.node, Version: a.version, Time: a.now().UTC(), Ready: a.ready(), Alerts: []AlertView{}}
-	var all []AlertView
+	states := map[string]alerts.CheckState{}
 	if a.alerts != nil {
 		var err error
-		if all, _, err = a.alerts.Active(ctx, math.MaxInt); err != nil {
+		if s.Alerts, s.Truncated, err = a.alerts.Active(ctx, maxStatusAlerts); err != nil {
 			return Status{}, a.readFailed("the alerts", err)
 		}
-		s.Alerts = all[:min(len(all), maxStatusAlerts)]
-		s.Truncated = len(all) > maxStatusAlerts
-	}
-	states := alerts.CheckStates(all)
-	for _, name := range statusChecks {
-		c := Check{Name: name, State: "off", Since: a.started, Message: msgCheckOff}
-		if sev, ok := states[name]; ok {
-			c = checkOf(name, sev, all)
+		if states, err = a.alerts.CheckStates(ctx); err != nil {
+			return Status{}, a.readFailed("the alerts", err)
 		}
-		s.Checks = append(s.Checks, c)
+	}
+	for _, name := range statusChecks {
+		s.Checks = append(s.Checks, a.checkOf(name, states[name]))
 	}
 	return s, nil
 }
 
-// checkOf returns the check name in the state sev of its most severe active alerts: since the newest raise among
-// them, with a message that counts them and names their kinds.
-func checkOf(name string, sev alerts.Severity, all []AlertView) Check {
-	c := Check{Name: name, State: string(sev)}
-	var kinds []string
-	n := 0
-	for _, v := range all {
-		if alerts.CheckOf(v.Kind) != name && !(alerts.CheckOf(v.Kind) == "" && name == "cluster") {
-			continue
+// checkOf returns the check name in the state st: the severity of its most severe active alert, since the newest
+// raise among them, with a message that counts them and names their kinds. Without an active alert it is off,
+// since the end of its last alert or the start of the node, whichever is later.
+func (a *API) checkOf(name string, st alerts.CheckState) Check {
+	if st.Count == 0 {
+		since := a.started
+		if st.Since.After(since) {
+			since = st.Since
 		}
-		n++
-		if !slices.Contains(kinds, v.Kind) {
-			kinds = append(kinds, v.Kind)
-		}
-		if v.Severity == sev && v.RaisedAt.After(c.Since) {
-			c.Since = v.RaisedAt
-		}
+		return Check{Name: name, State: "off", Since: since, Message: msgCheckOff}
 	}
-	c.Message = strconv.Itoa(n) + " alert"
-	if n != 1 {
+	c := Check{Name: name, State: string(st.Severity), Since: st.Since}
+	c.Message = strconv.Itoa(st.Count) + " alert"
+	if st.Count != 1 {
 		c.Message += "s"
 	}
-	c.Message += ": " + strings.Join(kinds, ", ")
+	c.Message += ": " + strings.Join(st.Kinds, ", ")
 	return c
 }
 

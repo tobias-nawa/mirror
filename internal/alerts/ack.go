@@ -85,7 +85,7 @@ type Outcome struct {
 // outcomes while the others are acknowledged. An acknowledgment lifts nothing: a blocked version stays blocked.
 func (a *Alerts) Acknowledge(ctx context.Context, by Acknowledger, ids []string, note string) ([]Outcome, error) {
 	switch {
-	case !isPerson(by.actor):
+	case !IsPerson(by.actor):
 		return nil, errors.New("alerts: an acknowledgment needs a person or the operator of the host, never a token")
 	case len(ids) == 0 || len(ids) > MaxAcknowledge:
 		return nil, fmt.Errorf("alerts: an acknowledgment covers 1 to %d alerts", MaxAcknowledge)
@@ -119,9 +119,9 @@ func (a *Alerts) Acknowledge(ctx context.Context, by Acknowledger, ids []string,
 	return out, nil
 }
 
-// isPerson reports whether actor is a user of mirror or an operator of the host: never a token, a client address,
+// IsPerson reports whether actor is a user of mirror or an operator of the host: never a token, a client address,
 // or mirror itself.
-func isPerson(actor audit.Actor) bool {
+func IsPerson(actor audit.Actor) bool {
 	s := actor.String()
 	return strings.HasPrefix(s, "user:") || strings.HasPrefix(s, "local:")
 }

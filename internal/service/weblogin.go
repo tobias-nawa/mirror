@@ -89,7 +89,7 @@ const alertEvery = time.Minute
 // breakGlassAlert writes the log line of the alert of a try as the break-glass admin that ended with err. The alert
 // is critical, so it logs at error. The audit log entry of the try names the client address. On the admin port the
 // stored alert comes with that entry (AuthAuditWithAlerts). On another port the break-glass admin does not exist,
-// so the entry names no account, and the alert is raised here without it.
+// so the entry names no account, and the alert is raised here without it; the tries of a port fold into one alert.
 func (w *Web) breakGlassAlert(ctx context.Context, err error) {
 	if w.port != auth.AdminPort && w.api != nil && w.api.alerts != nil {
 		// A failed write is held in memory and logged by the alert state; the try was refused either way.

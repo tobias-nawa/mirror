@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 // The states of an alert.
@@ -238,10 +240,75 @@ func (s *Store) Alerts(ctx context.Context, f AlertFilter, c AlertCursor, limit 
 	return alertRows(ctx, s.db, q+" ORDER BY raised_at DESC, id DESC LIMIT ?", args...)
 }
 
-// ActiveAlerts returns the active cluster alerts and the active node alerts of node.
-func (s *Store) ActiveAlerts(ctx context.Context, node string) ([]Alert, error) {
-	return alertRows(ctx, s.db, "SELECT "+alertColumns+
-		" FROM alerts WHERE state = 'active' AND (scope = 'cluster' OR node = ?) ORDER BY raised_at, id", node)
+// activeOf selects the active cluster alerts and the active node alerts of a node.
+const activeOf = "state = 'active' AND (scope = 'cluster' OR node = ?)"
+
+// ActiveAlerts returns at most limit of the active cluster alerts and the active node alerts of node, the most
+// severe first, then the oldest.
+func (s *Store) ActiveAlerts(ctx context.Context, node string, limit int) ([]Alert, error) {
+	return alertRows(ctx, s.db, "SELECT "+alertColumns+" FROM alerts WHERE "+activeOf+
+		" ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, raised_at, id LIMIT ?",
+		node, limit)
+}
+
+// AlertCount counts the active alerts of one kind and severity, with the time of the newest raise among them.
+type AlertCount struct {
+	Kind, Severity string
+	Count          int
+	Newest         time.Time
+}
+
+// ActiveCounts counts the active alerts that ActiveAlerts reads, by kind and severity. It reads one row for each
+// kind and severity, however many alerts are active.
+func (s *Store) ActiveCounts(ctx context.Context, node string) ([]AlertCount, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT kind, severity, count(*), max(raised_at) FROM alerts WHERE "+
+		activeOf+" GROUP BY kind, severity ORDER BY kind, severity", node)
+	if err != nil {
+		return nil, fmt.Errorf("count the active alerts: %w", err)
+	}
+	defer rows.Close()
+	var out []AlertCount
+	for rows.Next() {
+		var c AlertCount
+		var newest int64
+		if err := rows.Scan(&c.Kind, &c.Severity, &c.Count, &newest); err != nil {
+			return nil, fmt.Errorf("count the active alerts: %w", err)
+		}
+		c.Newest = fromMicros(newest)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// LastEnded returns, for each kind, the time the newest alert of the cluster or of node that ended, ended.
+func (s *Store) LastEnded(ctx context.Context, node string) (map[string]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT kind, max(ended_at) FROM alerts
+		WHERE state <> 'active' AND (scope = 'cluster' OR node = ?) GROUP BY kind`, node)
+	if err != nil {
+		return nil, fmt.Errorf("read the ends of the alerts: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var kind string
+		var ended int64
+		if err := rows.Scan(&kind, &ended); err != nil {
+			return nil, fmt.Errorf("read the ends of the alerts: %w", err)
+		}
+		out[kind] = fromMicros(ended)
+	}
+	return out, rows.Err()
+}
+
+// sqliteConstraint is the primary result code of a write that a rule of the schema refused: a CHECK, a unique
+// index, a foreign key, or a trigger that aborts (https://www.sqlite.org/rescode.html#constraint).
+const sqliteConstraint = 19
+
+// IsConstraint reports whether err is a write that a rule of the schema refused. The same write fails again on
+// every retry.
+func IsConstraint(err error) bool {
+	var e *sqlite.Error
+	return errors.As(err, &e) && e.Code()&0xff == sqliteConstraint
 }
 
 // AlertEvents returns the audit log entries that the alert id links, in the order of their node and number.

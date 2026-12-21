@@ -191,13 +191,43 @@ func (f *Feed) Update(ctx context.Context) error {
 		if err := f.updateType(ctx, typ); err != nil {
 			// The error text can hold text from the export, so the log leaves it out; the feed.update audit log
 			// entry has it.
-			f.alertLine("alert: the malware feed cannot be updated; mirror blocks every version of the "+
-				"package type once its feed data is older than feed.max_age. The feed.update entry of the audit "+
-				"log has the reason", "alert", "feed-update-failed", "type", typ)
+			args := []any{"alert", "feed-update-failed", "type", typ}
+			if errors.Is(err, errNotStored) {
+				// The alert of Audit did not commit with the update, so the feed logs it itself.
+				f.opts.Logger.Warn(msgUpdateFailed, args...)
+			} else {
+				f.alertLine(msgUpdateFailed, args...)
+			}
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// The log lines of the alerts of the feed.
+const (
+	msgUpdateFailed = "alert: the malware feed cannot be updated; mirror blocks every version of the package type " +
+		"once its feed data is older than feed.max_age. The feed.update entry of the audit log has the reason"
+	msgUnreadable = "alert: a record of the malware feed does not parse; mirror blocks every version of the " +
+		"packages it names"
+	msgSkipped = "alert: the malware feed names a record id in the form of a token of mirror; the record is left out"
+)
+
+// errNotStored is an update whose feed.update entry, and with it the alerts that Audit keeps, did not commit.
+var errNotStored = errors.New("the audit log entry of the update was not stored")
+
+// unstoredAlerts logs the alerts of res that Audit would have kept, after the transaction of its feed.update entry
+// failed. Without AlertsLogged the feed logged them as they happened.
+func (f *Feed) unstoredAlerts(res Result) {
+	if !f.opts.AlertsLogged {
+		return
+	}
+	if res.Skipped > 0 {
+		f.opts.Logger.Warn(msgSkipped, "alert", "feed-record-skipped", "ecosystem", res.Ecosystem)
+	}
+	if len(res.Unreadable) > 0 {
+		f.opts.Logger.Warn(msgUnreadable, "alert", "feed-record-unreadable", "ecosystem", res.Ecosystem)
+	}
 }
 
 // alertLine writes the log line of an alert of the feed, unless Audit logs the alerts.

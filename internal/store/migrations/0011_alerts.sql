@@ -24,8 +24,10 @@ CREATE TABLE alerts (
     last_seen_at     INTEGER NOT NULL CHECK (last_seen_at >= raised_at),
     state            TEXT    NOT NULL CHECK (state IN ('active', 'acknowledged', 'cleared')),
     ended_at         INTEGER CHECK (ended_at >= raised_at),
-    -- The actor of the person who acknowledged, and the note, at most 1,000 bytes.
-    acknowledged_by  TEXT    CHECK (length(acknowledged_by) BETWEEN 1 AND 300),
+    -- The person who acknowledged, user:<id> or local:<name>, and the note, at most 1,000 bytes. A token never
+    -- acknowledges (decision 0051).
+    acknowledged_by  TEXT    CHECK (length(acknowledged_by) BETWEEN 1 AND 300
+                                    AND (acknowledged_by GLOB 'user:?*' OR acknowledged_by GLOB 'local:?*')),
     note             TEXT    CHECK (length(CAST(note AS BLOB)) BETWEEN 1 AND 1000),
     raise_entry_node TEXT    CHECK (length(raise_entry_node) BETWEEN 1 AND 64),
     raise_entry_seq  INTEGER CHECK (raise_entry_seq >= 1),
@@ -35,7 +37,8 @@ CREATE TABLE alerts (
     CHECK ((raise_entry_node IS NULL) = (raise_entry_seq IS NULL))
 ) STRICT;
 
--- One alert is active per key. break-glass-login folds nothing: each attempt is an alert of its own.
+-- One alert is active per key. break-glass-login on the admin port folds nothing: each login there is an alert of
+-- its own. On another port its tries fold into one alert of the port, as the code of the alerts ensures.
 CREATE UNIQUE INDEX alerts_one_active ON alerts (subject_key) WHERE state = 'active' AND kind <> 'break-glass-login';
 CREATE INDEX alerts_by_kind ON alerts (kind, state);
 CREATE INDEX alerts_by_time ON alerts (raised_at, id);
@@ -83,16 +86,30 @@ BEGIN
     SELECT RAISE(ABORT, 'the events of an alert never change');
 END;
 
+CREATE TRIGGER alert_events_kept BEFORE DELETE ON alert_events
+WHEN (SELECT a.state FROM alerts a WHERE a.id = OLD.alert_id) = 'active'
+BEGIN
+    SELECT RAISE(ABORT, 'the events of an active alert are never deleted');
+END;
+
 -- The principals whose own action caused an event of the alert, each once: user:<id> or local:<name>. The links
 -- stop at 100 events, and the check of an acknowledgment looks at every event (decision 0051), so the causes are
 -- kept apart from the links. A principal is a person or an operator, so the list is bounded by the accounts.
 CREATE TABLE alert_causes (
     alert_id TEXT NOT NULL REFERENCES alerts (id) ON DELETE CASCADE,
-    actor    TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 300),
+    actor    TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 300
+                                  AND (actor GLOB 'user:?*' OR actor GLOB 'local:?*')),
     PRIMARY KEY (alert_id, actor)
 ) STRICT;
 
 CREATE TRIGGER alert_causes_fixed BEFORE UPDATE ON alert_causes
 BEGIN
     SELECT RAISE(ABORT, 'the causes of an alert never change');
+END;
+
+-- A deleted cause would let its principal acknowledge an alert of its own action.
+CREATE TRIGGER alert_causes_kept BEFORE DELETE ON alert_causes
+WHEN (SELECT a.state FROM alerts a WHERE a.id = OLD.alert_id) = 'active'
+BEGIN
+    SELECT RAISE(ABORT, 'the causes of an active alert are never deleted');
 END;

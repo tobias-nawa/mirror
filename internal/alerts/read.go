@@ -4,12 +4,9 @@
 package alerts
 
 import (
-	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"regexp"
-	"slices"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -38,14 +35,18 @@ type View struct {
 	Message   string
 }
 
-// errDamaged is a stored alert that this version cannot show as it is.
-var errDamaged = errors.New("alerts: a stored alert is damaged")
-
 // view returns the view of a stored alert. A kind unknown to this version still shows, with a message that says so.
-func view(r store.Alert) (View, error) {
+// A subject that this version cannot read shows empty, with every field marked refused: one damaged row must not
+// hide the other alerts.
+func (a *Alerts) view(r store.Alert) View {
 	s, err := decode(r.Subject)
 	if err != nil {
-		return View{}, fmt.Errorf("%w: %w", errDamaged, err)
+		s = readable(r.Subject)
+		a.damaged.Do(func() {
+			// The subject can hold text of a request, so the line names the alert only.
+			a.logger.Error("a stored alert has a subject that this version cannot read; it shows without one",
+				"id", r.ID, "alert", r.Kind)
+		})
 	}
 	k, ok := kinds[r.Kind]
 	msg := k.message
@@ -54,7 +55,17 @@ func view(r store.Alert) (View, error) {
 	}
 	return View{ID: r.ID, Kind: r.Kind, Severity: Severity(r.Severity), Scope: Scope(r.Scope), State: r.State,
 		Node: r.Node, NeedsAck: k.ack, Count: r.Count, RaisedAt: r.RaisedAt, LastSeenAt: r.LastSeenAt,
-		EndedAt: r.EndedAt, EntryNode: r.RaiseEntryNode, EntrySeq: r.RaiseEntrySeq, Subject: s, Message: msg}, nil
+		EndedAt: r.EndedAt, EntryNode: r.RaiseEntryNode, EntrySeq: r.RaiseEntrySeq, Subject: s, Message: msg}
+}
+
+// readable returns the stored subject b, or an empty one with every field marked refused when this version cannot
+// read it: a damaged row still folds, ends, and shows.
+func readable(b []byte) Subject {
+	s, err := decode(b)
+	if err != nil {
+		return Subject{Refused: fieldNames()}
+	}
+	return s
 }
 
 // idPattern is the form of an alert id.
@@ -72,7 +83,7 @@ func (a *Alerts) Get(ctx context.Context, id string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	return view(r)
+	return a.view(r), nil
 }
 
 // Filter selects the alerts of List; the zero Filter selects every alert.
@@ -99,11 +110,7 @@ func (a *Alerts) List(ctx context.Context, f Filter, c Cursor, limit int) ([]Vie
 	}
 	out := make([]View, 0, len(rows))
 	for _, r := range rows {
-		v, err := view(r)
-		if err != nil {
-			return nil, false, err
-		}
-		out = append(out, v)
+		out = append(out, a.view(r))
 	}
 	return out, more, nil
 }
@@ -111,43 +118,19 @@ func (a *Alerts) List(ctx context.Context, f Filter, c Cursor, limit int) ([]Vie
 // Active returns the active cluster alerts and the active node alerts of this node, the most severe first, then the
 // oldest, at most most of them, and whether more are active.
 func (a *Alerts) Active(ctx context.Context, most int) ([]View, bool, error) {
-	rows, err := a.st.ActiveAlerts(ctx, a.node)
+	rows, err := a.st.ActiveAlerts(ctx, a.node, most+1)
 	if err != nil {
 		return nil, false, err
 	}
+	more := len(rows) > most
+	if more {
+		rows = rows[:most]
+	}
 	out := make([]View, 0, len(rows))
 	for _, r := range rows {
-		v, err := view(r)
-		if err != nil {
-			return nil, false, err
-		}
-		out = append(out, v)
+		out = append(out, a.view(r))
 	}
-	slices.SortStableFunc(out, func(x, y View) int {
-		if c := cmp.Compare(y.Severity.rank(), x.Severity.rank()); c != 0 {
-			return c
-		}
-		return x.RaisedAt.Compare(y.RaisedAt)
-	})
-	if len(out) > most {
-		return out[:most], true, nil
-	}
-	return out, false, nil
-}
-
-// CheckStates returns the state of each check that has an active alert in views: the most severe one.
-func CheckStates(views []View) map[string]Severity {
-	out := map[string]Severity{}
-	for _, v := range views {
-		c := CheckOf(v.Kind)
-		if c == "" {
-			c = "cluster"
-		}
-		if v.Severity.rank() > out[c].rank() {
-			out[c] = v.Severity
-		}
-	}
-	return out
+	return out, more, nil
 }
 
 // Sweep writes the raises and clears held in memory, then deletes the alerts that ended more than alerts.keep_ended
@@ -156,7 +139,7 @@ func (a *Alerts) Sweep(ctx context.Context) (int64, error) {
 	if err := a.flush(ctx); err != nil {
 		return 0, err
 	}
-	return a.st.DeleteEndedAlerts(ctx, a.now().UTC().Add(-a.keep()))
+	return a.st.DeleteEndedAlerts(ctx, a.now().UTC().Add(-a.keepEnded()))
 }
 
 // Run sweeps every interval until ctx ends, and calls failed with the error of a sweep that failed.

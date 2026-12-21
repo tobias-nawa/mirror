@@ -248,7 +248,7 @@ func TestHeldInMemory(t *testing.T) {
 	// A full list drops the next one with a line in the log.
 	f.a.mu.Lock()
 	for range maxPending {
-		f.a.pending = append(f.a.pending, func(context.Context) (Change, error) { return Change{}, nil })
+		f.a.pending = append(f.a.pending, pendingWrite{run: func(context.Context) (Change, error) { return Change{}, nil }})
 	}
 	f.a.mu.Unlock()
 	if err := f.a.Raise(ctx, Event{Kind: "local-socket-unavailable"}); err == nil ||

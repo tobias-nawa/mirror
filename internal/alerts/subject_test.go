@@ -96,3 +96,30 @@ func FuzzDecode(f *testing.F) {
 		}
 	})
 }
+
+// TestEscapedSubjectFits checks that a subject whose every field is full of characters that JSON escapes to six
+// bytes still fits the table, and that a cut value comes back unchanged from a second cut.
+func TestEscapedSubjectFits(t *testing.T) {
+	s := Subject{}
+	for _, f := range s.fields() {
+		*f.v = strings.Repeat("<&>", MaxField)
+	}
+	st := s.stored()
+	if st.File == "" || len(st.Refused) != 0 {
+		t.Fatalf("stored: %+v", st)
+	}
+	if b := st.encode(); len(b) > maxSubjectJSON {
+		t.Errorf("stored subject has %d bytes", len(b))
+	}
+	if got, err := decode(st.encode()); err != nil || got.Mirror != st.Mirror {
+		t.Errorf("decode: %v", err)
+	}
+	if c := cut(st.Mirror); c != st.Mirror || escapedLen(c) > maxEscaped {
+		t.Errorf("second cut: %q", c)
+	}
+	f := newFixture(t)
+	f.raise(Event{Kind: "blob-damaged", Subject: s})
+	if v := f.only(); v.Subject.File != st.File || len(v.Subject.Refused) != 0 {
+		t.Errorf("stored: %+v", v.Subject)
+	}
+}
