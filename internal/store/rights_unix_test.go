@@ -174,3 +174,29 @@ func TestDataFolderRights(t *testing.T) {
 		})
 	}
 }
+
+// TestDataFolderNotReadable opens a database in a folder that mirror may enter but not read. Its rights cannot be
+// checked on an open handle, so Open refuses it, names the folder, and creates no database file.
+func TestDataFolderNotReadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a folder without read rights")
+	}
+	base := tempDir(t)
+	keyFile := writeKey(t, base, "database.key")
+	data := filepath.Join(base, "data")
+	if err := os.Mkdir(data, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(data, 0o700) })
+	db := filepath.Join(data, "mirror.db")
+	_, err := Open(db, keyFile, testOptions)
+	if err == nil || !strings.Contains(err.Error(), "open the folder "+data+" of database file mirror.db") {
+		t.Fatalf("Open in a folder without read rights: %v, want a refusal that names the folder", err)
+	}
+	if err := os.Chmod(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(db); !os.IsNotExist(err) {
+		t.Errorf("a database file was created: %v", err)
+	}
+}

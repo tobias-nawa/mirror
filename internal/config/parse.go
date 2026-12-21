@@ -36,7 +36,7 @@ func parse(name string, data []byte, lim limits) (*Document, error) {
 }
 
 // statement reads one line: empty, a comment, a header, or a key with its value. After a finding it moves to the
-// next line, or past the end of a list, so one mistake gives one finding.
+// next line, or past the end of a value over several lines, so one mistake gives one finding.
 func (p *parser) statement() {
 	p.skipSpace()
 	var err *Error
@@ -54,10 +54,12 @@ func (p *parser) statement() {
 		return
 	}
 	p.fail(err)
-	if p.inList {
-		p.inList = false
-		p.skipList()
-		return
+	if p.valueAt != nil {
+		p.reset(*p.valueAt)
+		p.valueAt = nil
+		if p.skipValue() {
+			return
+		}
 	}
 	p.skipLine()
 }
@@ -79,20 +81,23 @@ func (p *parser) keyValue() *Error {
 	p.off++
 	p.skipSpace()
 	p.count()
+	p.markValue()
 	v, err := p.value()
 	if err != nil {
 		return err
 	}
+	p.valueAt = nil
 	if err := p.setKey(key, keyPos, v); err != nil {
 		return err
 	}
 	return p.endOfLine()
 }
 
-// dottedKey refuses a dotted key left of "=" and says how to write it. The message names no key: a key from the
-// file could be a pasted secret.
+// dottedKey refuses a dotted key left of "=" and says how to write it. It reads every name, which the length of a
+// line bounds, and marks the value, so the rest of the statement gives no finding of its own. The message names no
+// key: a key from the file could be a pasted secret.
 func (p *parser) dottedKey(pos Pos) *Error {
-	for names := 1; p.peekIs('.') && names <= p.lim.depth; names++ {
+	for p.peekIs('.') {
 		p.off++
 		p.skipSpace()
 		if _, _, err := p.simpleKey("a key after the dot"); err != nil {
@@ -103,6 +108,9 @@ func (p *parser) dottedKey(pos Pos) *Error {
 	if !p.peekIs('=') {
 		return p.errAt(p.pos(), "expected = after the key. Write key = value on one line.")
 	}
+	p.off++
+	p.skipSpace()
+	p.markValue()
 	return p.errAt(pos, "dotted key left of =. Write the last name of the key under a [table] header with the "+
 		"names before it.")
 }

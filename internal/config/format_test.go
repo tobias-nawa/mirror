@@ -106,6 +106,10 @@ func FuzzParse(f *testing.F) {
 	for _, b := range docBlocks(f) {
 		f.Add([]byte(b))
 	}
+	valid, invalid := tomlTestCases(f)
+	for _, name := range append(valid, invalid...) {
+		f.Add(readCase(f, name))
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		d, err := Parse("f.toml", data)
 		if err != nil {

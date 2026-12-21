@@ -16,3 +16,9 @@ path = "internal/auth/common-passwords.txt"
 precedence = "override"
 SPDX-FileCopyrightText = "2018 Daniel Miessler"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "internal/config/testdata/toml-test/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2018 TOML authors"
+SPDX-License-Identifier = "MIT"

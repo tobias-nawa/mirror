@@ -99,11 +99,12 @@ to write it.
 |---|---|
 | comments | dotted keys left of `=` |
 | `[table]` and `[[list]]` headers with dotted names | inline tables |
-| bare and double-quoted keys | strings over several lines |
-| strings on one line, in double or single quotes | floats, dates, and times |
-| unsigned decimal integers | integers with a sign, an underscore, or a base prefix |
-| `true` and `false` | lists of anything but strings |
-| lists of strings | |
+| bare and double-quoted keys | empty keys and keys in single quotes |
+| strings on one line, in double or single quotes | strings over several lines |
+| unsigned decimal integers | floats, dates, and times |
+| `true` and `false` | integers with a sign, an underscore, or a base prefix |
+| lists of strings | lists of anything but strings |
+| | U+0080 to U+009F in a string, and escaped control characters other than `\t`: they could forge a line in a log or a terminal ([decision 0020](../decisions/0020-config-file-format.md#amendment)) |
 
 - An unknown key, a key in another case, a key defined twice, and a value of the wrong type are errors with line and
   column, at the start and at a reload. Nothing is converted from one type to another.

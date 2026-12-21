@@ -106,7 +106,6 @@ func isDateTime(s string) bool {
 func (p *parser) list() ([]string, *Error) {
 	start := p.pos()
 	p.off++
-	p.inList = true
 	items := []string{}
 	for {
 		if err := p.listSpace(start); err != nil {
@@ -134,7 +133,6 @@ func (p *parser) list() ([]string, *Error) {
 			"list with ].")
 	}
 	p.off++
-	p.inList = false
 	return items, nil
 }
 
