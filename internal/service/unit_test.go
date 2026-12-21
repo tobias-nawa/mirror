@@ -413,10 +413,17 @@ func TestFetcherDecoded(t *testing.T) {
 	if err := readDecoded(f, "missing.gz", "gzip", 10); !errors.Is(err, ecosystem.ErrNotFound) {
 		t.Errorf("missing: %v", err)
 	}
-	// The time limit of the decompression is the metadata timeout of the core.
-	short := fetcher{base: base, doer: up.Client(), timeout: time.Nanosecond}
-	if err := readDecoded(short, "list.gz", "gzip", 100); err == nil {
-		t.Error("a decompression past the metadata timeout passed")
+	// The time limit of the decompression is the metadata timeout of the core. The upstream sends a part of the
+	// body and then waits until the request ends, so only the timeout can end the read.
+	stalled := doerFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Header: http.Header{},
+			Body: io.NopCloser(io.MultiReader(bytes.NewReader(gzipped([]byte("<metadata>"))[:12]), stallReader{req}))}, nil
+	})
+	for _, enc := range []string{"gzip", "plain"} {
+		short := fetcher{base: base, doer: stalled, timeout: 20 * time.Millisecond}
+		if err := readDecoded(short, "list.gz", enc, 100); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: a read past the metadata timeout: %v", enc, err)
+		}
 	}
 	// A failure of the upstream while the body is read keeps its code.
 	for read, code := range map[error]string{&upstream.TooLargeError{Limit: 1}: ecosystem.CodeSizeLimit,
@@ -430,6 +437,14 @@ func TestFetcherDecoded(t *testing.T) {
 			t.Errorf("read error %v: %v, want code %s", read, err, code)
 		}
 	}
+}
+
+// stallReader blocks until the request ends, and then fails with its error.
+type stallReader struct{ req *http.Request }
+
+func (s stallReader) Read([]byte) (int, error) {
+	<-s.req.Context().Done()
+	return 0, context.Cause(s.req.Context())
 }
 
 // readDecoded reads src through GetDecoded and returns the first error.

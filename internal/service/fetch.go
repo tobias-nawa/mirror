@@ -78,33 +78,40 @@ func (f fetcher) GetDecoded(ctx context.Context, source, encoding string, maxOut
 		}
 		return nil, &ecosystem.Error{Code: ecosystem.CodeFormatUnsupported, Msg: msg}
 	}
+	timeout := f.timeout
+	if timeout <= 0 {
+		timeout = DefaultMetadataTimeout
+	}
+	// The timeout is a deadline of the context of the fetch, so it also ends a read that waits on the upstream; the
+	// clock check of archive runs only between reads.
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	body, err := f.Get(ctx, source, "")
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 	lim := archive.Limits{MaxEntries: 1, MaxEntrySize: maxOutput, MaxTotalSize: maxOutput,
 		// A compressed stream is shorter than its content, except for a tiny one; 1 MiB covers the overhead.
-		MaxInputSize: maxOutput + 1<<20, MaxDuration: f.timeout}
-	if lim.MaxDuration <= 0 {
-		lim.MaxDuration = DefaultMetadataTimeout
-	}
+		MaxInputSize: maxOutput + 1<<20, MaxDuration: timeout}
 	r := io.Reader(io.LimitReader(body, maxOutput+1))
 	if encoding == "gzip" {
 		if r, err = archive.NewGzipReader(ctx, body, lim); err != nil {
 			_ = body.Close()
+			cancel()
 			return nil, decodeError(err)
 		}
 	}
-	return &decoded{r: r, c: body, max: maxOutput}, nil
+	return &decoded{r: r, c: body, cancel: cancel, max: maxOutput}, nil
 }
 
 // decoded is the content of a fetched index after decompression. It counts the bytes for the plain encoding, whose
 // reader has no limit of its own, and gives every error of internal/archive a code.
 type decoded struct {
-	r   io.Reader
-	c   io.Closer
-	n   int64
-	max int64
+	r      io.Reader
+	c      io.Closer
+	cancel context.CancelFunc
+	n      int64
+	max    int64
 }
 
 func (d *decoded) Read(p []byte) (int, error) {
@@ -120,7 +127,10 @@ func (d *decoded) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (d *decoded) Close() error { return d.c.Close() }
+func (d *decoded) Close() error {
+	defer d.cancel()
+	return d.c.Close()
+}
 
 // decodeError gives an error of a decompression its code: a limit of internal/archive is size-limit, a failure of
 // the upstream keeps the code fetchError gives it, and a broken stream is upstream-unavailable. The cause stays in
