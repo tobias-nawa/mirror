@@ -30,6 +30,7 @@ func newMaven(t *testing.T) *maven.Adapter {
 }
 
 func TestMavenWithPolicyRules(t *testing.T) {
+	t.Parallel()
 	a := newMaven(t)
 	tests := []struct{ path, pkg, version string }{
 		{"com/google/guava/guava/maven-metadata.xml", "com.google.guava:guava", ""},
@@ -62,6 +63,7 @@ func TestMavenWithPolicyRules(t *testing.T) {
 // TestMavenDenyEntryMeetsEverySpelling decides the versions the adapter reads from requests against a deny entry
 // for 2.0: every spelling Maven calls equal to it is blocked, and 2.0.1 is not.
 func TestMavenDenyEntryMeetsEverySpelling(t *testing.T) {
+	t.Parallel()
 	a := newMaven(t)
 	l := policy.Layers{Global: policy.DefaultGlobal(), Type: policy.TypeLayer{Kind: policy.TypeWithCooldown,
 		Normalize: policy.NormalizeMaven, DenyKey: version.MavenKey, ExactKey: version.MavenExact,
@@ -94,6 +96,7 @@ func TestMavenDenyEntryMeetsEverySpelling(t *testing.T) {
 // entry for 1.0: the entry lifts the cooldown of the files under 1.0/ only, because 1.0.0 and 1-ga are separate
 // versions with their own files in the repository.
 func TestMavenAllowEntryMeetsOneSpelling(t *testing.T) {
+	t.Parallel()
 	a := newMaven(t)
 	l := policy.Layers{Global: policy.DefaultGlobal(), Type: policy.TypeLayer{Kind: policy.TypeWithCooldown,
 		Normalize: policy.NormalizeMaven, DenyKey: version.MavenKey, ExactKey: version.MavenExact,
@@ -153,6 +156,7 @@ func (f listFetcher) ModTime(ctx context.Context, source string) (time.Time, err
 // its cooldown leaves the list, and release moves to the newest served version by Maven's order, where 1.10 is
 // newer than 1.9 and 1.10-rc1 older than 1.10.
 func TestMavenListWithCooldown(t *testing.T) {
+	t.Parallel()
 	a := newMaven(t)
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	old, young := now.Add(-30*24*time.Hour), now.Add(-time.Hour)

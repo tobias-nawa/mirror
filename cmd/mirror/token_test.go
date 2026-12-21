@@ -153,6 +153,7 @@ func (s *session) issue(args ...string) (token, id string) {
 }
 
 func TestTokenCommands(t *testing.T) {
+	t.Parallel()
 	r, path := tokenMirror(t, nil)
 	s := &session{t: t, r: r, path: path}
 	pull, pullID := s.issue("create", "--kind", "pull", "--name", "ci", "--mirror", "npmjs")

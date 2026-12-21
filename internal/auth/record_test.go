@@ -123,6 +123,7 @@ func userNote(p Person) Note { return Note{Name: "user", Value: "user:" + strcon
 // TestEveryWriteRecords runs every write of the Manager. Each writes its entries with the actor and the origin of
 // the call, and no entry holds a secret; a failed entry undoes the whole write.
 func TestEveryWriteRecords(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := f.ctx
 	admin := PersonActor(f.user(t, "admin", Admin)).From(Origin{Port: AdminPort,
@@ -296,6 +297,7 @@ func checkRevokes(t *testing.T, f *fixture, first, second IssuedToken) {
 // TestDisableRevokesWithEntries checks that disabling a user writes one token.revoke for each token it revokes,
 // naming the owner, and none for a token revoked before.
 func TestDisableRevokesWithEntries(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	// dev comes first: a user that an admin creates later must change the password before making a token.
 	dev := f.user(t, "dev", Developer)
@@ -330,6 +332,7 @@ func TestDisableRevokesWithEntries(t *testing.T) {
 
 // TestRefusedWriteRecordsNothing checks that a write the Manager refuses writes no entry.
 func TestRefusedWriteRecordsNothing(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
 	f.rec.start(0)
@@ -347,6 +350,7 @@ func TestRefusedWriteRecordsNothing(t *testing.T) {
 // TestNoTokenHoldsAlertsWrite checks decision 0051 for every kind of token: no token is created with alerts.write,
 // none that holds it may use it, and a stored one is refused whole. A person and an operator on the host keep it.
 func TestNoTokenHoldsAlertsWrite(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	adminP := f.user(t, "admin", Admin)
 	admin := PersonActor(adminP)
@@ -387,6 +391,7 @@ func TestNoTokenHoldsAlertsWrite(t *testing.T) {
 }
 
 func TestManagerNeedsAuditor(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	if _, err := NewManager(f.st, DefaultSettings(), nil); err == nil {
 		t.Error("a manager without an audit log")
@@ -395,6 +400,7 @@ func TestManagerNeedsAuditor(t *testing.T) {
 
 // TestOriginIsCopied checks that the notes of an origin cannot be changed through the slice that set them.
 func TestOriginIsCopied(t *testing.T) {
+	t.Parallel()
 	notes := []Note{{"pid", "1"}}
 	a := LocalActor("root").From(Origin{Notes: notes})
 	notes[0].Value = "2"
@@ -411,6 +417,7 @@ func TestOriginIsCopied(t *testing.T) {
 // TestNoOpWritesNothing checks that a call that changes nothing succeeds without a write and without an entry:
 // disabling a disabled user, enabling an enabled one, and setting the role a user has.
 func TestNoOpWritesNothing(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	carol := f.user(t, "carol", Reader)
@@ -444,6 +451,7 @@ func TestNoOpWritesNothing(t *testing.T) {
 // build can, is not rotated: the successor would carry the scope on. The database refuses to store such a token
 // now, so the check runs on the row as the store returns it.
 func TestRotateRefusesPersonOnlyScope(t *testing.T) {
+	t.Parallel()
 	for _, scopes := range [][]string{{"alerts.write"}, {"status.read", "alerts.write"}, {"users.write"}} {
 		err := heldByNoToken(store.Token{Name: "acker", Scopes: scopes})
 		if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "revoke it and create a new token") {

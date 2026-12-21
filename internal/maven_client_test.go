@@ -228,6 +228,7 @@ func (c *mvnClient) refused(pkg, version, code string) {
 // fake Maven repository as its upstream. The mirror stands in for every repository, and mvn sends the pull token from
 // MIRROR_TOKEN as the password of HTTP Basic authentication.
 func TestMavenClientThroughMirror(t *testing.T) {
+	t.Parallel()
 	bin, err := exec.LookPath("mvn")
 	if errors.Is(err, exec.ErrNotFound) {
 		t.Skip("mvn is not installed")

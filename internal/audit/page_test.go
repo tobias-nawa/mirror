@@ -31,6 +31,7 @@ func appendEntries(t *testing.T, l *Log, n int, each func(i int) Event) {
 // TestQueryFullPage reads pages of store.MaxAuditPage entries, the largest a query allows, in both directions: each
 // page is whole, and More says whether entries follow it.
 func TestQueryFullPage(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	const full = store.MaxAuditPage
 	total := full + 2
@@ -49,6 +50,7 @@ func TestQueryFullPage(t *testing.T) {
 // TestQueryFullPageFiltered reads a full page of matching entries with only entries that do not match before and
 // after it: no matching entry follows in either direction, so More is false.
 func TestQueryFullPageFiltered(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	const full = store.MaxAuditPage
 	other := func(i int) Event {
@@ -98,6 +100,7 @@ func (c pageCase) check(t *testing.T, l *Log) {
 // TestQueryFullPageReadFails makes the second read of a query of a full page fail, the read past the page that
 // tells whether more follow. The query fails with that error, never returns the page without knowing.
 func TestQueryFullPageReadFails(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	appendEntries(t, l, store.MaxAuditPage+2, serve)
 	errRead := errors.New("the second read failed")

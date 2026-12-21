@@ -10,6 +10,7 @@ import (
 // TestMirrorsNeedACaller: each mirror operation reaches the check of the caller, which refuses a call without a
 // token, before it reads the body.
 func TestMirrorsNeedACaller(t *testing.T) {
+	t.Parallel()
 	o := New(freshAPI(t, nil))
 	ctx := addr()
 	read := false

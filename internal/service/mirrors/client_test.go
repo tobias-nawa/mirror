@@ -12,6 +12,7 @@ import (
 )
 
 func TestClientSetup(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.set(func(s *config.Settings) { s.Repository.PublicURL = "https://mirror.example.org:6477" })
 	c, err := f.ops.ClientSetup(f.ctx, f.reader, "npm-main")
@@ -38,6 +39,7 @@ func TestClientSetup(t *testing.T) {
 // TestSnippets checks the snippets of each type against docs/screens/client-setup.md: the address, the token as a
 // placeholder or not at all, and the CA where the client reads a file.
 func TestSnippets(t *testing.T) {
+	t.Parallel()
 	base := snippetInput{url: "https://m.example:6477/T/x/", host: "m.example", hostPort: "m.example:6477",
 		token: true, ca: true}
 	for _, c := range []struct {
@@ -83,6 +85,7 @@ func joined(s []Snippet) string {
 
 // TestSnippetsQuote: no text of the address or of a namespace leaves its value in a shell line or a file.
 func TestSnippetsQuote(t *testing.T) {
+	t.Parallel()
 	hostile := "https://m.example/x';id;$(id)|cat&<a>\"\n/"
 	in := snippetInput{url: hostile, host: "m.example", hostPort: "m.example", token: true, ca: true,
 		private: []string{"example.com/corp/*", "a;id", "b$(id)", "c|cat", "d,e", "f g"}}

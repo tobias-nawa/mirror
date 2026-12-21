@@ -48,6 +48,7 @@ func auditIDs(es []AuditEntry) []int64 {
 }
 
 func TestAuditEntriesFilter(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	mixedAudit(t, s)
 	all := AuditPage{Limit: 10}
@@ -89,6 +90,7 @@ func TestAuditEntriesFilter(t *testing.T) {
 }
 
 func TestAuditEntriesReadBack(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	written := appendAudit(t, s, 1)[0]
 	got, err := s.AuditEntries(context.Background(), AuditFilter{}, AuditPage{Limit: 1})
@@ -100,6 +102,7 @@ func TestAuditEntriesReadBack(t *testing.T) {
 // TestLatestAuditEntries reads the newest entry of each mirror, package, and version: ids 2 and 4 are the same
 // version of vite, so 4 stands for both.
 func TestLatestAuditEntries(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	mixedAudit(t, s)
 	ctx := context.Background()
@@ -121,6 +124,7 @@ func TestLatestAuditEntries(t *testing.T) {
 }
 
 func TestCountAudit(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	mixedAudit(t, s)
 	ctx := context.Background()
@@ -144,6 +148,7 @@ func TestCountAudit(t *testing.T) {
 }
 
 func TestAuditReadRefuses(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	backwards := AuditFilter{From: auditStart, To: auditStart.Add(-time.Minute)}
@@ -171,6 +176,7 @@ func TestAuditReadRefuses(t *testing.T) {
 }
 
 func TestAuditKinds(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	kinds, err := s.AuditKinds(context.Background())
 	if err != nil || len(kinds) == 0 || kinds[0] != "alert.acknowledge" {
@@ -179,6 +185,7 @@ func TestAuditKinds(t *testing.T) {
 }
 
 func TestAuditOnAClosedStore(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	mustClose(t, s)
@@ -207,6 +214,7 @@ func TestAuditOnAClosedStore(t *testing.T) {
 }
 
 func TestAuditEntryAt(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	mixedAudit(t, s)
 	ctx := context.Background()
@@ -226,6 +234,7 @@ func TestAuditEntryAt(t *testing.T) {
 // TestAuditEntriesOfAUser: the filter of a user selects the entries of the user and of the personal tokens of the
 // user, and not those of a machine token or of another user.
 func TestAuditEntriesOfAUser(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	alice := createUser(t, s, localUser("alice", "admin"))

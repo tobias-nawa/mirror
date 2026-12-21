@@ -18,6 +18,7 @@ import (
 // TestReadEntryAfterTheTimeLimit checks that the read of an archive stops between two entries when the update ran
 // out of time, instead of reading on past its limit.
 func TestReadEntryAfterTheTimeLimit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	z := zipOf(t, [2]string{"MAL-2025-1.json", recordJSON("MAL-2025-1", t1, "chalk")})
 	zr, err := zip.NewReader(bytes.NewReader([]byte(z)), int64(len(z)))
@@ -35,6 +36,7 @@ func TestReadEntryAfterTheTimeLimit(t *testing.T) {
 // TestReloadKeepsTheStoredReadTime checks that a type that a reload adds back counts with the read time stored in
 // the database: data that is fresh stays usable without waiting for the next update.
 func TestReloadKeepsTheStoredReadTime(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm", "pypi")
 	loadNPM(e)
 	e.bucket.put("PyPI", "MAL-2025-9", t1, "PyPI", "evil", `"versions":["1.0"]`)
@@ -56,6 +58,7 @@ func TestReloadKeepsTheStoredReadTime(t *testing.T) {
 // TestRecordConnectionLost checks that a record whose fetch loses the connection fails the update and keeps the old
 // state, as a record that answers with an error status does.
 func TestRecordConnectionLost(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	e.mustUpdate()
@@ -83,6 +86,7 @@ func TestRecordConnectionLost(t *testing.T) {
 // TestDatabaseFailsDuringRecords closes the database while single records are fetched: the update stops with the
 // error of the write and does not move the read time.
 func TestDatabaseFailsDuringRecords(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	st := newStoreFile(t)
 	t.Cleanup(func() { _ = st.Close() })

@@ -68,6 +68,7 @@ func (e *fakeExport) doer() doerFunc {
 }
 
 func TestServeReadsTheFeed(t *testing.T) {
+	t.Parallel()
 	export := newFakeExport(t)
 	up := newFakeRegistry(t)
 	r := startServe(t, testConfig(t, t.TempDir(), ""), up, func(o *startOptions) {
@@ -102,6 +103,7 @@ func TestServeReadsTheFeed(t *testing.T) {
 }
 
 func TestStopFeedDeadline(t *testing.T) {
+	t.Parallel()
 	// An update that does not stop by the deadline fails the stop; the database still closes.
 	n := openNode(t)
 	n.updater = &feedRunner{cancel: func() {}, done: make(chan struct{})}
@@ -120,6 +122,7 @@ func TestStopFeedDeadline(t *testing.T) {
 // TestShutdownStopsTheFeedFirst: the stop cancels the updater before the ports drain, so an updater that ended by
 // then is never reported as late, even when the deadline passed while the ports drained.
 func TestShutdownStopsTheFeedFirst(t *testing.T) {
+	t.Parallel()
 	for range 50 {
 		done := make(chan struct{})
 		n := &node{updater: &feedRunner{cancel: func() { close(done) }, done: done}}

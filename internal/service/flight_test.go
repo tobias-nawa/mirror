@@ -23,6 +23,7 @@ import (
 
 // TestFlightsStopWithoutWaiters: a download whose only waiting request went away stops after the grace time.
 func TestFlightsStopWithoutWaiters(t *testing.T) {
+	t.Parallel()
 	fs := newFlights(Limits{FileTimeout: time.Minute, DownloadGrace: 10 * time.Millisecond, MaxDownloads: 4})
 	stopped := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -50,6 +51,7 @@ func TestFlightsStopWithoutWaiters(t *testing.T) {
 
 // TestFlightsGraceKeepsDownload: a request that joins within the grace time keeps the download running.
 func TestFlightsGraceKeepsDownload(t *testing.T) {
+	t.Parallel()
 	fs := newFlights(Limits{FileTimeout: time.Minute, DownloadGrace: time.Hour, MaxDownloads: 4})
 	release, started := make(chan struct{}), make(chan struct{})
 	fn := func(fctx context.Context) outcome {
@@ -76,6 +78,7 @@ func TestFlightsGraceKeepsDownload(t *testing.T) {
 
 // TestFlightsCap: a download beyond MaxDownloads waits for a slot, and fails when its time limit ends first.
 func TestFlightsCap(t *testing.T) {
+	t.Parallel()
 	fs := newFlights(Limits{FileTimeout: 50 * time.Millisecond, DownloadGrace: time.Hour, MaxDownloads: 1})
 	release, started := make(chan struct{}), make(chan struct{})
 	go fs.do(context.Background(), "a", func(context.Context) outcome {
@@ -95,6 +98,7 @@ func TestFlightsCap(t *testing.T) {
 // TestLoginFailedAnswers: each cause of a failed login has its own answer, and a cause the web part does not know
 // is a failure of mirror, not of the person who logs in.
 func TestLoginFailedAnswers(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, false)
 	from := auth.Origin{Port: auth.UserPort, Address: netip.MustParseAddr("192.0.2.7")}
 	for _, c := range []struct {
@@ -119,6 +123,7 @@ func TestLoginFailedAnswers(t *testing.T) {
 // TestGoZipThatIsNoZip: the first download of a Go module zip in a private namespace computes its h1 hash from the
 // zip. Bytes that are no zip are download-invalid, and neither a hash record nor a blob stays behind.
 func TestGoZipThatIsNoZip(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "go", func(s *config.Settings) {
 		s.Types["go"] = &config.TypeSettings{PrivateNamespaces: []string{"corp.example/tool"}}
 		s.Mirrors["main"].Policy.ServePrivateNamespaces = []string{"corp.example/tool"}
@@ -141,6 +146,7 @@ func TestGoZipThatIsNoZip(t *testing.T) {
 // TestReportedBeforeAnyDownload: a version the feed reports before mirror ever fetched it is blocked as malware,
 // and its file is never fetched; there is no stored copy to move to quarantine.
 func TestReportedBeforeAnyDownload(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "bad"}}})
 	e.feed.mu.Lock()
@@ -159,6 +165,7 @@ func TestReportedBeforeAnyDownload(t *testing.T) {
 // TestStoredDecisionUnknownFeed: as on a package request, a feed that cannot be read blocks a stored version with
 // feed-unavailable.
 func TestStoredDecisionUnknownFeed(t *testing.T) {
+	t.Parallel()
 	x := newRequestTest(t)
 	x.file("1.0", "", http.StatusOK)
 	x.feed.mu.Lock()
@@ -173,6 +180,7 @@ func TestStoredDecisionUnknownFeed(t *testing.T) {
 // TestStoredDecisionFailsClosed: a stored decision whose database reads fail at any step is an error, never a
 // decision and never "not seen", which would let a request for an exemption pass as a version mirror never saw.
 func TestStoredDecisionFailsClosed(t *testing.T) {
+	t.Parallel()
 	x := newRequestTest(t)
 	x.file("1.0", "", http.StatusOK)
 	for _, c := range []struct {

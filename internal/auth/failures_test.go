@@ -14,6 +14,7 @@ import (
 
 // TestRandomFails checks that every call that needs random bytes fails, and writes nothing, when crypto/rand fails.
 func TestRandomFails(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
 	other := f.user(t, "other", Developer)
@@ -53,6 +54,7 @@ func TestRandomFails(t *testing.T) {
 }
 
 func TestDamagedHash(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	err := f.st.WriteAgreed(f.ctx, func(a *store.Agreed) error { return a.SetPasswordHash(f.ctx, dev.ID, "$damaged", false) })
@@ -69,6 +71,7 @@ func TestDamagedHash(t *testing.T) {
 }
 
 func TestBreakGlassRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	sec := PersonActor(f.user(t, "sec", SecurityAdmin))
 	if _, err := f.m.RotateBreakGlass(f.ctx, sec); !errors.Is(err, ErrForbidden) {
@@ -92,6 +95,7 @@ func TestBreakGlassRefused(t *testing.T) {
 }
 
 func TestBreakGlassChangesNoPassword(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	secret, err := f.m.CreateBreakGlass(f.ctx, f.root)
 	if err != nil {
@@ -109,6 +113,7 @@ func TestBreakGlassChangesNoPassword(t *testing.T) {
 // TestDisableRevokesTokens checks that disabling a user revokes every token of the user, and that enabling the user
 // again restores none.
 func TestDisableRevokesTokens(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	tokens := []IssuedToken{

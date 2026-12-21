@@ -26,6 +26,7 @@ func samplePublishTime() PublishTime {
 }
 
 func TestPublishTimePutOnce(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	p := samplePublishTime()
@@ -65,6 +66,7 @@ func TestPublishTimePutOnce(t *testing.T) {
 }
 
 func TestPublishTimePerFile(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	version := PublishTime{
@@ -94,6 +96,7 @@ func TestPublishTimePerFile(t *testing.T) {
 }
 
 func TestPublishTimeRefusesInput(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	edit := func(f func(*PublishTime)) PublishTime {
 		p := samplePublishTime()
@@ -128,6 +131,7 @@ func TestPublishTimeRefusesInput(t *testing.T) {
 }
 
 func TestPublishTimeOnAClosedStore(t *testing.T) {
+	t.Parallel()
 	s, _ := rawStore(t)
 	if err := s.db.Close(); err != nil {
 		t.Fatal(err)
@@ -141,6 +145,7 @@ func TestPublishTimeOnAClosedStore(t *testing.T) {
 // TestSeenVersions: the publish times and hash records of the named packages, a row per file, and nothing of
 // another package or type.
 func TestSeenVersions(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	p := samplePublishTime()
 	other := p
@@ -183,6 +188,7 @@ func TestSeenVersions(t *testing.T) {
 
 // TestVersionSights: a sight is stored once and found by its type, version, and any of the names.
 func TestVersionSights(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	at := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
@@ -221,6 +227,7 @@ func TestVersionSights(t *testing.T) {
 // TestVersionSightGuards: the guard triggers refuse a change, a deletion, an oversized row, and a package with too
 // many sights.
 func TestVersionSightGuards(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	at := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 	put := func(v VersionSight) error {

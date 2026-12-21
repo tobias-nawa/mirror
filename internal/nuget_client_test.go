@@ -235,6 +235,7 @@ func (c *nugetClient) refused(pkg, version string) string {
 // fake NuGet V3 feed as its upstream. The pull token reaches dotnet as the environment variable of the nuget.config
 // that the client setup shows, and dotnet sends it with HTTP Basic after the 401 of the mirror.
 func TestNuGetClientThroughMirror(t *testing.T) {
+	t.Parallel()
 	bin, err := exec.LookPath("dotnet")
 	if errors.Is(err, exec.ErrNotFound) {
 		t.Skip("dotnet is not installed")

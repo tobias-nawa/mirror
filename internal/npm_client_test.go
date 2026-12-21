@@ -223,6 +223,7 @@ func (c *npmClient) refused(what string) string {
 // registry as its upstream. The pull token reaches npm as the environment variable of the .npmrc that the client
 // setup shows, and npm sends it as a bearer token.
 func TestNPMClientThroughMirror(t *testing.T) {
+	t.Parallel()
 	bin, err := exec.LookPath("npm")
 	if errors.Is(err, exec.ErrNotFound) {
 		t.Skip("npm is not installed")

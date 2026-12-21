@@ -12,6 +12,7 @@ import (
 )
 
 func TestNames(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	alice := createUser(t, s, localUser("alice", "admin"))
@@ -47,6 +48,7 @@ func TestNames(t *testing.T) {
 }
 
 func TestNamesOnAClosedStore(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	mustClose(t, s)

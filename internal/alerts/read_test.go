@@ -20,6 +20,7 @@ import (
 // TestViewHasNoAcknowledgment checks that the view a token reads has no field for who acknowledged or the note
 // (docs/concepts/12-alerts-and-metrics.md, "Who sees an acknowledgment").
 func TestViewHasNoAcknowledgment(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	f.raise(Event{Kind: "hash-mismatch", Subject: pkg("m", "p", "1")})
@@ -42,6 +43,7 @@ func TestViewHasNoAcknowledgment(t *testing.T) {
 
 // TestListAndGet checks the list, newest first, with filters and pages, and Get of an unknown or malformed id.
 func TestListAndGet(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	for i := range 5 {
@@ -86,6 +88,7 @@ func checkGet(t *testing.T, f *fixture, id string) {
 // TestActiveOrder checks the order of the status: the most severe first, then the oldest, with the bound, and the
 // state of each check.
 func TestActiveOrder(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.raise(Event{Kind: "default-opened", Subject: Subject{Setting: "a"}})
 	f.advance(time.Second)
@@ -121,6 +124,7 @@ func TestActiveOrder(t *testing.T) {
 // TestCheckStates checks the state of a check as it changes: critical over warning, the count of every active
 // alert past the bound of Active, an unknown kind in the cluster check, and the time a check went back to off.
 func TestCheckStates(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.raise(Event{Kind: "feed-record-unreadable", Subject: Subject{Type: "0"}})
 	f.advance(time.Second)
@@ -186,6 +190,7 @@ func (f *fixture) insertRow(r store.Alert) {
 // TestSweepKeepsEnded checks alerts.keep_ended: an ended alert stays for the time and is then deleted with its
 // links, an active one stays, and the audit log entries stay.
 func TestSweepKeepsEnded(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	keep := 30 * 24 * time.Hour
@@ -227,6 +232,7 @@ func TestSweepKeepsEnded(t *testing.T) {
 // TestDamagedRow checks that a stored subject that stored would not write shows empty and marked refused, once in
 // the log, and does not hide the other alerts of Active, List, and Get.
 func TestDamagedRow(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	f.raise(Event{Kind: "blob-damaged", Subject: pkg("m", "p", "1")})
@@ -263,6 +269,7 @@ func TestDamagedRow(t *testing.T) {
 // TestEndedContext checks that every operation returns the error of a database call that fails, here because the
 // context ended, and changes nothing.
 func TestEndedContext(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.raise(Event{Kind: "blob-damaged", Subject: pkg("m", "p", "1")})
 	id := f.only().ID
@@ -310,6 +317,7 @@ func TestEndedContext(t *testing.T) {
 // TestClearExceptKeepsNodeAlerts checks that ClearExcept keeps the node alert of a subject in keep and clears the
 // one that is not.
 func TestClearExceptKeepsNodeAlerts(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	keep := Subject{Setting: "user.tls", Port: "user"}
 	f.raise(Event{Kind: "default-opened", Subject: keep})
@@ -324,6 +332,7 @@ func TestClearExceptKeepsNodeAlerts(t *testing.T) {
 
 // TestRunReportsFailures checks that Run calls failed for a sweep that fails while its context runs.
 func TestRunReportsFailures(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	// The database takes no time past the year 9999, so the deletion of the sweep fails.
 	f.a.now = func() time.Time { return time.Date(10001, 1, 1, 0, 0, 0, 0, time.UTC) }
@@ -344,6 +353,7 @@ func TestRunReportsFailures(t *testing.T) {
 // TestRunSweepsEachInterval checks that Run sweeps again after each interval: an alert that ended long ago is gone
 // after the second sweep.
 func TestRunSweepsEachInterval(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.raise(Event{Kind: "feed-update-failed", Subject: Subject{Type: "npm"}})
 	if err := f.a.Clear(context.Background(), "feed-update-failed", Subject{Type: "npm"}); err != nil {
@@ -375,6 +385,7 @@ func TestRunSweepsEachInterval(t *testing.T) {
 // TestDamagedRowFoldsAndEnds checks that an alert whose stored subject this version cannot read still takes a
 // higher severity and ends: its entries then name every field refused.
 func TestDamagedRowFoldsAndEnds(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	r := store.Alert{ID: newID(), Kind: "feed-update-failed", Severity: "warning", Scope: string(NodeScope),

@@ -13,6 +13,7 @@ import (
 // TestTokenWritesAtomic checks that a token write that fails at any step leaves nothing behind: the next run finds
 // the state from before, so it succeeds once and only once.
 func TestTokenWritesAtomic(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	owner := createUser(t, s, localUser("alice", "developer"))
 	tk := sampleToken("t1", owner, "pull", "pull")
@@ -51,6 +52,7 @@ func TestTokenWritesAtomic(t *testing.T) {
 
 // TestUserReadsFail checks that the reads of users report a failing database.
 func TestUserReadsFail(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	createUser(t, s, localUser("alice", "developer"))
 	sweep(t, "Users", func(ctx context.Context) error { _, err := s.Users(ctx); return err })
@@ -59,6 +61,7 @@ func TestUserReadsFail(t *testing.T) {
 
 // TestSettingWritesAtomic checks the same for the settings.
 func TestSettingWritesAtomic(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	set := Setting{Key: "policy.cooldown", Value: `"5d"`, ChangedBy: "alice", ChangedAt: created}
 	sweep(t, "SetSetting", func(ctx context.Context) error {
@@ -79,6 +82,7 @@ func TestSettingWritesAtomic(t *testing.T) {
 // TestAuditFails checks that an audit log write that fails leaves no entry behind, so the chain stays whole, and
 // that the reads and the check of the chain report a failing database instead of a result.
 func TestAuditFails(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	mixedAudit(t, s)
 	sweep(t, "Append", func(ctx context.Context) error {
@@ -124,6 +128,7 @@ func TestAuditFails(t *testing.T) {
 
 // TestCanceledCommit checks that a transaction whose context ends before the commit does not commit.
 func TestCanceledCommit(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	err := s.WriteAgreed(ctx, func(a *Agreed) error {
@@ -141,6 +146,7 @@ func TestCanceledCommit(t *testing.T) {
 
 // TestHashRecordWritesAtomic checks that a hash record write that fails leaves no record behind.
 func TestHashRecordWritesAtomic(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	r := sampleRecord()
 	sweep(t, "PutHashRecord", func(ctx context.Context) error {
@@ -157,6 +163,7 @@ func TestHashRecordWritesAtomic(t *testing.T) {
 
 // TestVerifyAuditCounts: the count of checked entries reaches the reader of progress, and ends at Checked.
 func TestVerifyAuditCounts(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	mixedAudit(t, s)
 	var progress atomic.Int64

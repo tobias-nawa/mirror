@@ -38,6 +38,7 @@ func (r *running) portOpen(name string) bool {
 // every request gets the answer of one of the two files, and the request after the last reload gets the answer of
 // the last file.
 func TestConfigReloadUnderLoad(t *testing.T) {
+	t.Parallel()
 	r, path, write := reloadMirror(t, pullWithoutToken)
 	demo := r.url("repository", "/npm/npmjs/demo")
 	stop := make(chan struct{})
@@ -79,6 +80,7 @@ func TestConfigReloadUnderLoad(t *testing.T) {
 }
 
 func TestConfigReloadPorts(t *testing.T) {
+	t.Parallel()
 	r, path, write := reloadMirror(t, "")
 	r.want(r.url("user", "/livez"), "", http.StatusOK, "")
 	me := r.url("user", "/api/v1/me")
@@ -125,6 +127,7 @@ func TestConfigReloadPorts(t *testing.T) {
 }
 
 func TestConfigReloadTLSNames(t *testing.T) {
+	t.Parallel()
 	r, path, _ := reloadMirror(t, "")
 	text, err := os.ReadFile(path)
 	if err != nil {
@@ -163,6 +166,7 @@ func TestConfigReloadTLSNames(t *testing.T) {
 }
 
 func TestConfigReloadLog(t *testing.T) {
+	t.Parallel()
 	r, path, write := reloadMirror(t, "")
 	if r.n.log.Enabled(context.Background(), -4) {
 		t.Fatal("debug is on before the reload")
@@ -175,6 +179,7 @@ func TestConfigReloadLog(t *testing.T) {
 }
 
 func TestConfigReloadLocalAccounts(t *testing.T) {
+	t.Parallel()
 	r, path, write := reloadMirror(t, "")
 	ctx := context.Background()
 	ops := auth.LocalActor("ops").From(auth.Origin{Notes: []auth.Note{{Name: "uid", Value: "1000"},

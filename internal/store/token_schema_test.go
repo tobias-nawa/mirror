@@ -22,6 +22,7 @@ func createToken(t *testing.T, tx *sql.Tx, id, kind, owner, secret string) {
 // TestTokenScopesFit writes scopes in the transaction that creates the tokens: a scope that does not fit the kind
 // and the owner is refused there too.
 func TestTokenScopesFit(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	if _, err := s.db.writable.Exec(insertUser + "(1, 'alice', 'admin', 'local', x'01', NULL, NULL, 0, 1)"); err != nil {
 		t.Fatal(err)
@@ -72,6 +73,7 @@ func TestTokenScopesFit(t *testing.T) {
 // TestTokenScopesCloseBeforeCommit checks that a transaction cannot commit a token whose scopes are still open, so
 // no later transaction can add a scope.
 func TestTokenScopesCloseBeforeCommit(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	tx, err := s.db.writable.Begin()
 	if err != nil {

@@ -101,6 +101,7 @@ func (f *fixture) in(ctx context.Context, kind string, fn func(w *store.AuditWri
 // TestWritesFailClosed fails each database call of each write once: the write then changes nothing, and the next
 // run succeeds.
 func TestWritesFailClosed(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	raiseIn := func(ev Event) func(context.Context) error {
 		return func(ctx context.Context) error {
@@ -157,6 +158,7 @@ func TestWritesFailClosed(t *testing.T) {
 
 // TestReadsFailClosed fails each database call of each read once: the read then returns the error.
 func TestReadsFailClosed(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.raise(Event{Kind: "local-socket-unavailable"})
 	if err := f.a.Clear(context.Background(), "local-socket-unavailable", Subject{}); err != nil {

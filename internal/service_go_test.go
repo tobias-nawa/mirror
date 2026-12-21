@@ -102,6 +102,7 @@ func (w goWorld) publish(u *fakeUpstream, pkg string, rs []release) {
 }
 
 func TestServiceWithGo(t *testing.T) {
+	t.Parallel()
 	runScenarios(t, "go", newGoWorld(t), "example.com/corp")
 	// A module in a private namespace that this mirror serves has no checksum database record: its first download
 	// decides the hash record (decision 0042), and later bytes that differ are blocked.

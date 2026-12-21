@@ -45,6 +45,7 @@ func reloadEvent(changes ...Change) Event {
 }
 
 func TestAppendParts(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	if err := appendParts(l, reloadEvent(Change{Key: "policy.cooldown", Old: `"3d"`, New: `"7d"`})); err != nil {
 		t.Fatal(err)
@@ -84,6 +85,7 @@ func TestAppendParts(t *testing.T) {
 }
 
 func TestAppendPartsRefuses(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	for name, c := range map[string]struct {
 		change Change

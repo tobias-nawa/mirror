@@ -58,6 +58,7 @@ func TestConfigReloadConfirmation(t *testing.T) {
 // TestReloadConfigRefusesUnconfirmedStops checks the rule in the server: a call without the confirmation, or with a
 // confirmation of other lines, stops nothing.
 func TestReloadConfigRefusesUnconfirmedStops(t *testing.T) {
+	t.Parallel()
 	r, path, write := reloadMirror(t, "")
 	write(apiOff + "\n[auth]\nlocal_accounts = false\n")
 	file := resolvedPath(path)
@@ -83,6 +84,7 @@ func TestReloadConfigRefusesUnconfirmedStops(t *testing.T) {
 }
 
 func TestStopsOf(t *testing.T) {
+	t.Parallel()
 	r, _, _ := reloadMirror(t, "\n[mirrors.lab]\ntype = \"pypi\"\nupstream = \"https://pypi.example/simple/\"\n",
 		func(o *startOptions) { o.upstreams = nil })
 	old := r.n.settings()
@@ -111,6 +113,7 @@ func TestStopsOf(t *testing.T) {
 // TestConfigReloadFileContents checks that a renewed certificate shows as the change of its fingerprint, and a new
 // private key only as a change of its content, in --check and in the audit log entry.
 func TestConfigReloadFileContents(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	crt, key := filepath.Join(dir, "user.crt"), filepath.Join(dir, "user.key")
 	install := func() [sha256.Size]byte { return installPair(t, crt, key) }
@@ -170,6 +173,7 @@ func installPair(t *testing.T, crt, key string) [sha256.Size]byte {
 // TestShutdownWaitsForAReloadUntilItsEnd checks that a stop does not wait past its own end for a reload that holds
 // the lock.
 func TestShutdownWaitsForAReloadUntilItsEnd(t *testing.T) {
+	t.Parallel()
 	r, _, _ := reloadMirror(t, "")
 	r.n.reloadMu.Lock()
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -190,6 +194,7 @@ func TestShutdownWaitsForAReloadUntilItsEnd(t *testing.T) {
 // TestConfigReloadReadsTheResolvedFile checks that the reload reads the file that the link names at the call, and
 // names that file in its findings and in the audit log.
 func TestConfigReloadReadsTheResolvedFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	target := testConfig(t, root, fmt.Sprintf("\n[host]\nsocket_dir = %q\n", filepath.ToSlash(socketDir(t))))
 	link := filepath.Join(t.TempDir(), "link.toml")
@@ -219,6 +224,7 @@ func TestConfigReloadReadsTheResolvedFile(t *testing.T) {
 }
 
 func TestConfigReloadLogsWarningsAsAttributes(t *testing.T) {
+	t.Parallel()
 	r, path, write := reloadMirror(t, "")
 	write(expiredExemption)
 	logged := len(r.stderr.String())

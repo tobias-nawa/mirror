@@ -20,6 +20,7 @@ import (
 )
 
 func TestNewRefuses(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	cases := []struct {
 		name   string
@@ -46,6 +47,7 @@ func TestNewRefuses(t *testing.T) {
 }
 
 func TestNewDefaults(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	f, err := New(context.Background(), Options{Store: e.st, Client: http.DefaultClient, MaxAge: time.Hour,
 		Audit: e, TempDir: e.tmp})
@@ -68,6 +70,7 @@ func TestNewDefaults(t *testing.T) {
 }
 
 func TestNewReadError(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	o := e.options("npm")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -78,6 +81,7 @@ func TestNewReadError(t *testing.T) {
 }
 
 func TestNewClient(t *testing.T) {
+	t.Parallel()
 	c, err := NewClient(DefaultMaxArchiveSize)
 	if err != nil || c == nil {
 		t.Fatalf("NewClient = %v, %v", c, err)
@@ -86,6 +90,7 @@ func TestNewClient(t *testing.T) {
 }
 
 func TestRun(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	o := e.options("npm")
@@ -112,6 +117,7 @@ func TestRun(t *testing.T) {
 }
 
 func TestUpdateStops(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	e.feed.opts.Logger = slog.New(slog.DiscardHandler)
@@ -130,6 +136,7 @@ func TestUpdateStops(t *testing.T) {
 // TestBadBaseURL also checks the level of the alert feed-update-failed: it is a warning, and a warning logs at warn
 // (docs/concepts/12-alerts-and-metrics.md, Severities).
 func TestBadBaseURL(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	e.feed.opts.BaseURL = "http://a b"
 	var logs bytes.Buffer
@@ -147,6 +154,7 @@ func TestBadBaseURL(t *testing.T) {
 
 // TestAlertsLogged checks that the feed writes no alert line of its own when its Auditor logs the alerts.
 func TestAlertsLogged(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	e.feed.opts.BaseURL = "http://a b"
 	e.feed.opts.AlertsLogged = true
@@ -163,6 +171,7 @@ func TestAlertsLogged(t *testing.T) {
 // TestAlertsLoggedWhenNotStored checks that the feed logs the alerts of an update itself when the transaction of
 // its feed.update entry fails: the alerts that Audit keeps in it are not stored.
 func TestAlertsLoggedWhenNotStored(t *testing.T) {
+	t.Parallel()
 	// Built at run time, so no scanner takes it for a token.
 	odd := "MAL-2025-" + strings.Join([]string{"MIRROR", "API", "x"}, "_")
 	e := newEnv(t, "npm")
@@ -191,6 +200,7 @@ func TestAlertsLoggedWhenNotStored(t *testing.T) {
 // TestBrokenStoredEntry covers data in the database that does not decode: Lookup and the check of the cache refuse
 // it, and the version stays blocked.
 func TestBrokenStoredEntry(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	e.cache("npm", "chalk", "5.6.1", 1)
 	err := e.st.PutFeedRecords(context.Background(), []store.FeedRecord{{Ecosystem: "npm", ID: "MAL-1", Modified: t1,
@@ -209,6 +219,7 @@ func TestBrokenStoredEntry(t *testing.T) {
 }
 
 func TestLookupReadError(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -218,6 +229,7 @@ func TestLookupReadError(t *testing.T) {
 }
 
 func TestStoreErrorsDuringUpdate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	e.feed.opts.Logger = slog.New(slog.DiscardHandler)
@@ -230,6 +242,7 @@ func TestStoreErrorsDuringUpdate(t *testing.T) {
 }
 
 func TestStoredEntryRoundTrip(t *testing.T) {
+	t.Parallel()
 	in := Entry{ID: "MAL-1", Type: "npm", Versions: []string{"1.0.0"},
 		Ranges: []Range{{Type: RangeSemver, Events: []Event{{Kind: Introduced, Version: "0"}}}}}
 	out, unreadable, err := decodeEntry("npm", store.FeedMatch{ID: "MAL-1", Data: encodeEntry(in, false)})
@@ -245,6 +258,7 @@ func TestStoredEntryRoundTrip(t *testing.T) {
 }
 
 func TestNameKey(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ typ, in, want string }{
 		{"pypi", "Some_.Package", "some-package"},
 		{"pypi", "*", "*"},
@@ -264,6 +278,7 @@ func TestNameKey(t *testing.T) {
 // TestDatabaseFailsDuringUpdate closes the database while the export answers: after the list, the read of the stored
 // records fails; after a record, the write of the fetched records fails. Neither moves the read time.
 func TestDatabaseFailsDuringUpdate(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"/npm/modified_id.csv", "/npm/all.zip"} {
 		t.Run(path, func(t *testing.T) {
 			e := newEnv(t, "npm")

@@ -14,6 +14,7 @@ import (
 // The operations of Ops reach the API of internal/service, whose tests cover them; the contract test in internal/
 // runs them through the routes. This test covers what the package adds: the helpers that the routes use.
 func TestHelpers(t *testing.T) {
+	t.Parallel()
 	if _, err := ParseQuery("a=1", "a"); err != nil {
 		t.Errorf("ParseQuery: %v", err)
 	}
@@ -33,6 +34,7 @@ func TestHelpers(t *testing.T) {
 
 // TestMeChecksTheCaller: Me reaches the API, which refuses a caller that it did not check before it reads anything.
 func TestMeChecksTheCaller(t *testing.T) {
+	t.Parallel()
 	if _, err := New(&service.API{}).Me(context.Background(), Caller{}); AsProblem(err).Code != service.ProblemForbidden {
 		t.Errorf("Me: %v", err)
 	}
@@ -41,6 +43,7 @@ func TestMeChecksTheCaller(t *testing.T) {
 // TestRequestOpsCheckTheCaller: the operations on requests for an exemption reach the API, which refuses a caller
 // that it did not check.
 func TestRequestOpsCheckTheCaller(t *testing.T) {
+	t.Parallel()
 	o, ctx, who := New(&service.API{}), context.Background(), Caller{}
 	for name, call := range map[string]func() error{
 		"ListMyRequests":    func() error { _, err := o.ListMyRequests(ctx, who, Query{}); return err },
@@ -59,6 +62,7 @@ func TestRequestOpsCheckTheCaller(t *testing.T) {
 
 // TestSessionViewer: a context that passed no session check has no person.
 func TestSessionViewer(t *testing.T) {
+	t.Parallel()
 	if v, ok := SessionViewer(context.Background()); ok {
 		t.Errorf("SessionViewer = %+v", v)
 	}

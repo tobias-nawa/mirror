@@ -6,6 +6,7 @@ package feed
 import "testing"
 
 func TestVersionKey(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		typ, version, want string
 		ok                 bool

@@ -15,6 +15,7 @@ import (
 )
 
 func TestCreateAndAuthenticate(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	pull := f.token(t, PersonActor(dev), TokenRequest{Kind: PullToken, Port: UserPort})
@@ -34,6 +35,7 @@ func TestCreateAndAuthenticate(t *testing.T) {
 }
 
 func TestCreateMachineToken(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := f.user(t, "admin", Admin)
 	machine := f.token(t, PersonActor(admin), TokenRequest{Kind: APIToken, Machine: true, Name: "siem-export",
@@ -57,6 +59,7 @@ func TestCreateMachineToken(t *testing.T) {
 }
 
 func TestCreateTokenRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	reader := PersonActor(f.user(t, "reader", Reader))
 	dev := PersonActor(f.user(t, "dev", Developer))
@@ -121,6 +124,7 @@ func TestCreateTokenRefused(t *testing.T) {
 }
 
 func TestAuthenticateRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	tk := f.token(t, PersonActor(dev), TokenRequest{Kind: PullToken, Lifetime: day})
@@ -157,6 +161,7 @@ func TestAuthenticateRefused(t *testing.T) {
 }
 
 func TestRevokeToken(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
 	other := PersonActor(f.user(t, "other", Developer))
@@ -199,6 +204,7 @@ func TestRevokeToken(t *testing.T) {
 }
 
 func TestRotateRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
 	admin := PersonActor(f.user(t, "admin", Admin))
@@ -223,6 +229,7 @@ func TestRotateRefused(t *testing.T) {
 // TestRotationWindow rotates a personal token: the old token works for 24 hours more, then it is refused, and the
 // new one keeps working.
 func TestRotationWindow(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	devPerson := f.user(t, "dev", Developer)
 	dev, devID := PersonActor(devPerson), devPerson.ID
@@ -269,6 +276,7 @@ func checkSuccessor(t *testing.T, f *fixture, personal, next IssuedToken, devID 
 // TestRotateMachineToken: an admin and the operator rotate a machine token, and a revocation during the overlap
 // stops the old one at once.
 func TestRotateMachineToken(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := PersonActor(f.user(t, "admin", Admin))
 	machine := f.token(t, admin, TokenRequest{Kind: APIToken, Machine: true, Scopes: []Scope{StatusRead}})
@@ -289,6 +297,7 @@ func TestRotateMachineToken(t *testing.T) {
 }
 
 func TestRotateRefusedState(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	sec := f.user(t, "sec", SecurityAdmin)
 	tk := f.token(t, PersonActor(sec), TokenRequest{Kind: APIToken, Port: AdminPort,
@@ -350,6 +359,7 @@ func TestCompareOncePerCheck(t *testing.T) {
 }
 
 func TestParseScopesRefusesWhole(t *testing.T) {
+	t.Parallel()
 	if _, err := parseScopes("t", []string{"status.read", "status.write"}); !errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("a token with an unknown scope: %v", err)
 	}

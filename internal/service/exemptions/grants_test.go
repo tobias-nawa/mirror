@@ -19,6 +19,7 @@ import (
 // TestApprove: another user approves; the exemption covers the version of the request, belongs to the requester,
 // and the request names it.
 func TestApprove(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := f.ask(f.bob, "a", "1.0.0")
 	f.now = f.now.Add(time.Hour)
@@ -47,6 +48,7 @@ func TestApprove(t *testing.T) {
 // TestOwnApproval: the requester approves only while policy.approve_own_request is on; that approval raises the
 // alert own-approval and is marked as an own approval in the audit log.
 func TestOwnApproval(t *testing.T) {
+	t.Parallel()
 	f := newPlainFixture(t)
 	r := f.ask(f.alice, "a", "1.0.0")
 	before := f.auditCount()
@@ -74,6 +76,7 @@ func TestOwnApproval(t *testing.T) {
 }
 
 func TestApproveRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := f.ask(f.bob, "a", "1.0.0")
 	for _, c := range []struct {
@@ -130,6 +133,7 @@ func TestApproveRefused(t *testing.T) {
 }
 
 func TestReject(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := f.ask(f.bob, "a", "1.0.0")
 	for _, c := range []struct {
@@ -170,6 +174,7 @@ func TestReject(t *testing.T) {
 }
 
 func TestListRequests(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	a := f.ask(f.bob, "a", "1.0.0")
 	f.now = f.now.Add(time.Minute)
@@ -225,6 +230,7 @@ func TestListRequests(t *testing.T) {
 // TestOwnApprovalAlert checks decision 0051 for the stored alert own-approval: an own approval and a grant without
 // a request each raise it, linked to their entry, and the approver cannot acknowledge it; another admin can.
 func TestOwnApprovalAlert(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.allowOwn(true)
 	if _, err := f.approve(f.alice, f.ask(f.alice, "a", "1.0.0"), f.now.Add(time.Hour)); err != nil {

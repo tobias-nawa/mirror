@@ -128,6 +128,7 @@ func (e *env) setMaxEntries(t *testing.T, n int) {
 }
 
 func TestArchiveTooLargeWhileRead(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	e.bucket.put("npm", "MAL-2025-1", t1, "npm", "chalk", `"versions":["1.0.0"]`)
 	e.feed.retune(func(t *tuning) { t.maxArchiveSize = 100 })
@@ -148,6 +149,7 @@ func TestArchiveTooLargeWhileRead(t *testing.T) {
 // TestArchiveLimitDuringReload checks that a download keeps the limit it started with: a reload that lowers
 // feed.max_archive_size while the archive is on its way counts from the next download.
 func TestArchiveLimitDuringReload(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	e.bucket.put("npm", "MAL-2025-1", t1, "npm", "chalk", `"versions":["1.0.0"]`)
 	e.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +163,7 @@ func TestArchiveLimitDuringReload(t *testing.T) {
 }
 
 func TestArchiveOlderThanList(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	e.bucket.put("npm", "MAL-2025-1", t2, "npm", "chalk", `"versions":["1.0.0","2.0.0"]`)
 	e.bucket.put("npm", "MAL-2025-2", t1, "npm", "debug", `"versions":["1.0.0"]`)
@@ -176,6 +179,7 @@ func TestArchiveOlderThanList(t *testing.T) {
 }
 
 func TestManyChangesTakeTheArchive(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	e.feed.retune(func(t *tuning) { t.maxChanged = 2 })
 	loadNPM(e)
@@ -203,6 +207,7 @@ func TestManyChangesTakeTheArchive(t *testing.T) {
 }
 
 func TestUnreadableRecord(t *testing.T) {
+	t.Parallel()
 	// Schema version 2 is refused by ParseRecord; the package names are still read.
 	unreadable := func(id, eco, name string) string {
 		return `{"id":"` + id + `","modified":"` + t1.Format(time.RFC3339Nano) + `","schema_version":"2.0.0",` +
@@ -257,6 +262,7 @@ func TestUnreadableRecord(t *testing.T) {
 }
 
 func TestUnreadableRecordRules(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, data string
 		listed     time.Time
@@ -279,6 +285,7 @@ func TestUnreadableRecordRules(t *testing.T) {
 }
 
 func TestLeftoverArchivesRemoved(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	left := filepath.Join(e.tmp, archivePrefix+"x.zip")
 	other := filepath.Join(e.tmp, "keep")
@@ -307,6 +314,7 @@ func TestLeftoverArchivesRemoved(t *testing.T) {
 }
 
 func TestArchiveConnectionLost(t *testing.T) {
+	t.Parallel()
 	for name, header := range map[string]bool{"before the answer": false, "in the body": true} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, "npm")
@@ -338,6 +346,7 @@ func TestArchiveConnectionLost(t *testing.T) {
 }
 
 func TestArchiveDatabaseFails(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	for i := range batchSize + 1 {
 		e.bucket.put("npm", fmt.Sprintf("MAL-2025-%d", i+10), t1, "npm", fmt.Sprintf("p%d", i), `"versions":["1"]`)
@@ -355,6 +364,7 @@ func TestArchiveDatabaseFails(t *testing.T) {
 }
 
 func TestSourceWriteFails(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	st := newStoreFile(t)

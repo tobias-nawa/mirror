@@ -215,6 +215,7 @@ func clientAddress(next http.Handler) http.Handler {
 // (cmd/go/internal/web/http.go, Go 1.27.5), and a test server with TLS needs a CA that the go command trusts, which
 // SSL_CERT_FILE sets only on Unix systems other than macOS (https://pkg.go.dev/crypto/x509#SystemCertPool).
 func TestGoClientThroughMirror(t *testing.T) {
+	t.Parallel()
 	bin, err := exec.LookPath("go")
 	if errors.Is(err, exec.ErrNotFound) {
 		t.Skip("the go command is not installed")

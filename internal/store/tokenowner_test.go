@@ -14,6 +14,7 @@ import (
 
 // TestBreakGlassHoldsNoToken checks that the schema refuses a token that the break-glass admin owns or creates.
 func TestBreakGlassHoldsNoToken(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	glass := createUser(t, s, User{Name: "glass", Role: "admin", Kind: UserBreakGlass, PasswordHash: "$g",
 		CreatedAt: created})
@@ -31,6 +32,7 @@ func TestBreakGlassHoldsNoToken(t *testing.T) {
 // TestRevokeTokensOf checks that RevokeTokensOf revokes every token of one user that is not revoked yet, and no
 // other token.
 func TestRevokeTokensOf(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	alice := createUser(t, s, localUser("alice", "developer"))
@@ -79,6 +81,7 @@ func TestRevokeTokensOf(t *testing.T) {
 // TestAgreedCanceled checks that every write of users and tokens reports an error, and writes nothing, when the
 // context of its transaction ends in the middle.
 func TestAgreedCanceled(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	id := createUser(t, s, localUser("alice", "developer"))
 	err := write(s, func(ctx context.Context, a *Agreed) error {
@@ -139,6 +142,7 @@ func TestAgreedCanceled(t *testing.T) {
 // TestDamagedTokenLists checks that a scope or mirror list that the database cannot read makes the read of the
 // token fail, instead of returning a token with fewer limits.
 func TestDamagedTokenLists(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	owner := createUser(t, s, localUser("alice", "developer"))

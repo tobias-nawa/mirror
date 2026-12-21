@@ -44,6 +44,7 @@ func mustWriteAlerts(t *testing.T, s *Store, fn func(w *AlertWriter) error) {
 
 // TestAlertLifecycle writes an alert, folds an event into it, links entries and causes, ends it, and deletes it.
 func TestAlertLifecycle(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	a := sampleAlert(alertID(1), `{"mirror":"npm-main","package":"left-pad"}`)
@@ -130,6 +131,7 @@ func checkDeleted(t *testing.T, s *Store, id string) {
 // TestAlertRules checks the rules of the tables: one active alert per subject key, no change of an ended alert, no
 // lower severity, no deletion of an active alert, and at most 100 links.
 func TestAlertRules(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	a := sampleAlert(alertID(1), `{"mirror":"m"}`)
@@ -216,6 +218,7 @@ func checkConstraints(t *testing.T, s *Store, a Alert) {
 
 // TestAlertReads checks the list with its filters and cursor, and the active alerts of a node.
 func TestAlertReads(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	mustWriteAlerts(t, s, func(w *AlertWriter) error { return fourAlerts(ctx, w) })
@@ -287,6 +290,7 @@ func fourAlerts(ctx context.Context, w *AlertWriter) error {
 
 // TestHasUnreadableFeedRecord checks the query of the feed alert on entries with and without the mark.
 func TestHasUnreadableFeedRecord(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	err := s.WriteAgreed(ctx, func(a *Agreed) error {
@@ -313,6 +317,7 @@ func TestHasUnreadableFeedRecord(t *testing.T) {
 // TestAlertReadErrors checks that each read and write returns the error of a database call that fails: an ended
 // context for the reads of the store, and a dropped table in a transaction that is rolled back for the writer.
 func TestAlertReadErrors(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -370,6 +375,7 @@ func TestAlertReadErrors(t *testing.T) {
 
 // TestAlertReadFaults fails each step of each read of the alerts once, also while the rows are read.
 func TestAlertReadFaults(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	mustWriteAlerts(t, s, func(w *AlertWriter) error {

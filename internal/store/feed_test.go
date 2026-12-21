@@ -26,6 +26,7 @@ func sampleFeedRecords() []FeedRecord {
 }
 
 func TestFeedSource(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	if _, err := s.FeedSource(ctx, "npm"); !errors.Is(err, ErrNotFound) {
@@ -55,6 +56,7 @@ func TestFeedSource(t *testing.T) {
 }
 
 func TestFeedRecords(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	if err := s.PutFeedRecords(ctx, sampleFeedRecords()); err != nil {
@@ -79,6 +81,7 @@ func TestFeedRecords(t *testing.T) {
 
 // TestFeedRecordsReplaced: a record put again replaces its entries; a removed record takes its entries along.
 func TestFeedRecordsReplaced(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	if err := s.PutFeedRecords(ctx, sampleFeedRecords()); err != nil {
@@ -111,6 +114,7 @@ func TestFeedRecordsReplaced(t *testing.T) {
 }
 
 func TestFeedRecordsRefused(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	good := sampleFeedRecords()[0]
@@ -155,6 +159,7 @@ func putMark(s *Store, m QuarantineMark) (bool, error) {
 }
 
 func TestQuarantineMarks(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	m := QuarantineMark{SHA256: [32]byte{1}, Type: "npm", Package: "chalk", Version: "5.6.1", Report: "MAL-2025-1",
@@ -194,6 +199,7 @@ func TestQuarantineMarks(t *testing.T) {
 }
 
 func TestFeedCandidates(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	for i, p := range []struct{ pkg, version string }{{"chalk", "5.6.1"}, {"chalk", "5.6.0"}, {"debug", "4.4.2"}} {

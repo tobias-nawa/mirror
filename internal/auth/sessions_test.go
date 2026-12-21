@@ -15,6 +15,7 @@ import (
 // TestLogout checks that a logout ends the session of its port only, with a logout entry by its user, and that an
 // id of the other port, an unknown id, and a malformed one end nothing.
 func TestLogout(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	p := f.user(t, "admin", Admin)
 	_, user := f.session(t, UserPort, "admin", strongPassword)
@@ -51,6 +52,7 @@ func TestLogout(t *testing.T) {
 // TestEndSessions checks who ends sessions: the person of a session their own, an admin and an operator on the host
 // those of any user, and nobody else; each end writes a session.end entry, and ending no session writes nothing.
 func TestEndSessions(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	adminP := f.user(t, "admin", Admin)
 	dev := f.user(t, "dev", Developer)
@@ -87,6 +89,7 @@ func TestEndSessions(t *testing.T) {
 
 // TestEndOneSession checks the list of sessions and the end of one session by its reference.
 func TestEndOneSession(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := PersonActor(f.user(t, "admin", Admin))
 	dev := f.user(t, "dev", Developer)
@@ -158,6 +161,7 @@ func endOneSession(t *testing.T, f *fixture, c endCase) {
 // actions on one's own password, sessions, and tokens need the person of a session, and a token of that person,
 // personal or machine, is refused with ErrForbidden, as is every action on the sessions of others.
 func TestSessionOnlyRefusesTokens(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	adminP := f.user(t, "admin", Admin)
 	admin := PersonActor(adminP).From(Origin{Port: AdminPort, Address: testAddr})
@@ -208,6 +212,7 @@ func TestSessionOnlyRefusesTokens(t *testing.T) {
 }
 
 func TestSessionSettings(t *testing.T) {
+	t.Parallel()
 	for _, edit := range []func(*Settings){
 		func(s *Settings) { s.MaxSessionAge = 14 * time.Minute },
 		func(s *Settings) { s.MaxSessionAge = 13 * time.Hour },

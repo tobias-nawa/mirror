@@ -21,6 +21,7 @@ import (
 )
 
 func TestPrintCreated(t *testing.T) {
+	t.Parallel()
 	until := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	tk := hostcall.TokenCreated{ID: "0a0a0a0a0a0a0a0a", Token: fakeToken("api"), Expires: until,
 		RotatedFrom: "0b0b0b0b0b0b0b0b", OldWorksUntil: &until}
@@ -40,6 +41,7 @@ func TestPrintCreated(t *testing.T) {
 }
 
 func TestTokenRow(t *testing.T) {
+	t.Parallel()
 	used := time.Date(2026, 12, 18, 11, 52, 0, 0, time.UTC)
 	for _, c := range []struct {
 		info hostcall.TokenInfo
@@ -61,6 +63,7 @@ func TestTokenRow(t *testing.T) {
 }
 
 func TestTokenHelp(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"token", "create", "-h"}, {"token", "list", "-h"}, {"token", "revoke", "-h"},
 		{"token", "rotate", "-h"}} {
 		if code, _, errOut := cli(args...); code != exitOK || !strings.Contains(errOut, "-config") {
@@ -93,6 +96,7 @@ func oddCalls() map[string]hostapi.Call {
 }
 
 func TestTokenOddAnswers(t *testing.T) {
+	t.Parallel()
 	_, path := tokenMirror(t, oddCalls())
 	for _, c := range []struct {
 		args []string
@@ -132,6 +136,7 @@ func closedOps(t *testing.T) (tokenOps, *bytes.Buffer) {
 }
 
 func TestTokenOpsOnAClosedDatabase(t *testing.T) {
+	t.Parallel()
 	ops, log := closedOps(t)
 	ctx := context.Background()
 	by := hostcall.Caller{Name: "ops", ID: "1000", IDKind: "uid", PID: 9}
@@ -153,6 +158,7 @@ func TestTokenOpsOnAClosedDatabase(t *testing.T) {
 }
 
 func TestTokenInfoNames(t *testing.T) {
+	t.Parallel()
 	names := map[int64]string{1: "carol"}
 	for _, c := range []struct {
 		owner     int64

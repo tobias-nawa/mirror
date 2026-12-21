@@ -67,6 +67,7 @@ func entryNotes(t *testing.T, e audit.Entry) []audit.Note {
 // TestAuthAuditEntries writes changes of accounts and tokens through the real audit log: each entry names the actor,
 // the port, the client address, and the facts of the change, with the notes of the origin first, and holds no secret.
 func TestAuthAuditEntries(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	m, log := accounts(t, st)
 	ctx := context.Background()
@@ -138,6 +139,7 @@ func (w wantEntry) check(t *testing.T, i int, e audit.Entry, secrets []string) {
 
 // TestAuthAuditRefusedRollsBack gives the audit log entries it refuses: the change is undone with the entry.
 func TestAuthAuditRefusedRollsBack(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	m, log := accounts(t, st)
 	ctx := context.Background()
@@ -197,6 +199,7 @@ func TestAuthAuditRefusedRollsBack(t *testing.T) {
 }
 
 func TestAuthKindsAreAuditKinds(t *testing.T) {
+	t.Parallel()
 	for _, k := range auth.RecordKinds() {
 		if !audit.Kind(k).Known() {
 			t.Errorf("auth writes the kind %s, which the audit log does not know", k)
@@ -224,6 +227,7 @@ func (f *failSecond) Record(ctx context.Context, w *store.AuditWriter, r auth.Re
 // TestAuthAuditLaterEntryFails disables a user with a token: the entry user.disable goes to the audit log first, the
 // token.revoke after it fails, and the whole change goes, with the entry already appended.
 func TestAuthAuditLaterEntryFails(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	m, log := accounts(t, st)
 	ctx := context.Background()
@@ -263,6 +267,7 @@ func TestAuthAuditLaterEntryFails(t *testing.T) {
 // TestAuthAuditHoldsNoPassword writes every change of a password or a secret through the real audit log and checks
 // the bytes of each entry, as the export writes them: no password, no break-glass secret, and no password hash.
 func TestAuthAuditHoldsNoPassword(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	m, log := accounts(t, st)
 	ctx := context.Background()

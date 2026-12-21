@@ -49,6 +49,7 @@ func addr() context.Context {
 // TestAuthenticateBeforeSetup: the admin routes reach the checks of the API, which refuses every call on a
 // database without users until the setup is done.
 func TestAuthenticateBeforeSetup(t *testing.T) {
+	t.Parallel()
 	o := New(freshAPI(t, nil))
 	cred := Credentials{Port: AdminPort, Authorization: []string{"Bearer x"}}
 	if _, err := o.Authenticate(addr(), cred); AsProblem(err).Code != service.ProblemSetupMode {

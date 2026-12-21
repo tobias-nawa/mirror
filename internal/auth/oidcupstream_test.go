@@ -31,6 +31,7 @@ import (
 // TestOIDCTargetsDefaultPort checks that an endpoint with the port 443 written out and one without it are one
 // origin: the client of internal/upstream refuses an origin named twice, which would end every login.
 func TestOIDCTargetsDefaultPort(t *testing.T) {
+	t.Parallel()
 	const issuer = "https://idp.example.com"
 	fake := fakeProvider{
 		issuer + "/.well-known/openid-configuration": map[string]any{
@@ -113,6 +114,7 @@ func testCA(t *testing.T, ip net.IP) (string, tls.Certificate) {
 // TestOIDCThroughUpstream discovers a provider on a private address through the real client of internal/upstream,
 // with the CA from a file, and refuses a key set behind a redirect.
 func TestOIDCThroughUpstream(t *testing.T) {
+	t.Parallel()
 	ip := privateAddr(t)
 	caFile, cert := testCA(t, ip)
 	ln, err := net.Listen("tcp", net.JoinHostPort(ip.String(), "0"))

@@ -15,6 +15,7 @@ import (
 // TestVerifyAuditFindsTampering plays an attacker who holds the key and the database file: SQL can drop the
 // triggers and change or delete entries. VerifyAudit names the first entry that no longer fits.
 func TestVerifyAuditFindsTampering(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		// tamper runs after five entries; entries[i] has id and seq i+1.
@@ -85,6 +86,7 @@ func TestVerifyAuditFindsTampering(t *testing.T) {
 }
 
 func TestVerifyAuditRange(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	entries := appendAudit(t, s, 5)
 	ctx := context.Background()
@@ -108,6 +110,7 @@ func TestVerifyAuditRange(t *testing.T) {
 
 // TestVerifyAuditInPages checks a chain longer than one page.
 func TestVerifyAuditInPages(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	err := s.WriteAudit(ctx, func(w *AuditWriter) error {
@@ -128,6 +131,7 @@ func TestVerifyAuditInPages(t *testing.T) {
 }
 
 func TestAuditHeads(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	entries := appendAudit(t, s, 5)
@@ -149,6 +153,7 @@ func TestAuditHeads(t *testing.T) {
 // TestVerifyAuditFindsTruncation removes the newest entries and puts the trigger back, as someone with the key and
 // the file can. The chain that is left is whole; the heads of an earlier export show the cut.
 func TestVerifyAuditFindsTruncation(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	entries := appendAudit(t, s, 5)
@@ -170,6 +175,7 @@ func TestVerifyAuditFindsTruncation(t *testing.T) {
 }
 
 func TestVerifyAuditOtherHead(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	entries := appendAudit(t, s, 3)
@@ -189,6 +195,7 @@ func TestVerifyAuditOtherHead(t *testing.T) {
 // TestVerifyAuditEarliestBreak changes an entry of two nodes: the break with the earlier time is reported, whatever
 // the order of the nodes.
 func TestVerifyAuditEarliestBreak(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	err := s.WriteAudit(ctx, func(w *AuditWriter) error {

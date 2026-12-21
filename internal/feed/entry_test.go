@@ -10,6 +10,7 @@ import (
 )
 
 func TestPackageType(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		ecosystem, want string
 		ok              bool
@@ -44,6 +45,7 @@ func TestPackageType(t *testing.T) {
 }
 
 func TestMalware(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	two := `"affected":[{"package":{"ecosystem":"npm","name":"a"},"versions":["1"]},` +
 		`{"package":{"ecosystem":"RubyGems","name":"b"},"versions":["1"]},` +
@@ -85,6 +87,7 @@ func TestMalware(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		members []string
@@ -151,6 +154,7 @@ func TestCheck(t *testing.T) {
 }
 
 func TestCheckVersionKeys(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		ecosystem, listed, asked string
 		want                     Status
@@ -205,6 +209,7 @@ func TestCheckVersionKeys(t *testing.T) {
 }
 
 func TestCheckGoRange(t *testing.T) {
+	t.Parallel()
 	r, err := ParseRecord(rec(affected("Go", "example.com/m", ranges("SEMVER", "introduced:1.0.0", "fixed:2.0.0"))))
 	if err != nil {
 		t.Fatal(err)

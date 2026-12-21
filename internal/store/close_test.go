@@ -17,6 +17,7 @@ import (
 // transaction back in a goroutine of its own, which can still hold the connection, and with it the database file and
 // its journal, when Close runs.
 func TestCloseAfterCanceledWrite(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	key := writeKey(t, dir, "database.key")
 	errStop := errors.New("stop")

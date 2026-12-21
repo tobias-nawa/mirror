@@ -78,6 +78,7 @@ func TestTokenRevokeOfAPastedToken(t *testing.T) {
 // TestTokenRevokeNeedsTheConfirmation sends token.revoke over the socket without "confirmed": true, as a client
 // other than the command could: the server refuses it and the token stays active.
 func TestTokenRevokeNeedsTheConfirmation(t *testing.T) {
+	t.Parallel()
 	r, path := tokenMirror(t, nil)
 	s := &session{t: t, r: r, path: path}
 	_, id := s.issue("create", "--kind", "pull", "--name", "ci")
@@ -102,6 +103,7 @@ func TestTokenRevokeNeedsTheConfirmation(t *testing.T) {
 // TestStdinTerminal runs revoke with stdin on the null device, a character device that is not a terminal, and on
 // a pipe: neither is asked, both need --yes.
 func TestStdinTerminal(t *testing.T) {
+	t.Parallel()
 	null, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)

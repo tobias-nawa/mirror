@@ -77,6 +77,7 @@ func sampleRecord() HashRecord {
 }
 
 func TestHashRecordPutOnce(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	r := sampleRecord()
@@ -133,6 +134,7 @@ func TestHashRecordPutOnce(t *testing.T) {
 // TestGoModuleTrustOnFirstUse stores the h1 hash of the first download of a private Go module, so a later
 // download, or a go.sum line, is compared with it (decision 0042).
 func TestGoModuleTrustOnFirstUse(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	r := HashRecord{
 		HashKey:     HashKey{Type: "go", Package: "corp.example/lib", Version: "v1.0.0", File: "v1.0.0.zip"},
@@ -163,6 +165,7 @@ func TestGoModuleTrustOnFirstUse(t *testing.T) {
 }
 
 func TestHashRecordNotFound(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	key := sampleRecord().HashKey
 	if _, err := s.HashRecord(context.Background(), key); !errors.Is(err, ErrNotFound) {
@@ -185,6 +188,7 @@ func TestHashRecordNotFound(t *testing.T) {
 }
 
 func TestHashRecordRefusesInput(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	edit := func(f func(*HashRecord)) HashRecord {
 		r := sampleRecord()
@@ -223,6 +227,7 @@ func TestHashRecordRefusesInput(t *testing.T) {
 }
 
 func TestHashRecordTriggers(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	r := sampleRecord()
 	if err := putHashRecord(s, r); err != nil {
@@ -252,6 +257,7 @@ func TestHashRecordTriggers(t *testing.T) {
 }
 
 func TestWriteAgreedRollsBack(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	stop := errors.New("stop")

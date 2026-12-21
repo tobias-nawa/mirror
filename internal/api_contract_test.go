@@ -42,6 +42,7 @@ func (e *apiEnv) builtRoutes() []builtRoute {
 }
 
 func TestSchemaUsesKnownKeywords(t *testing.T) {
+	t.Parallel()
 	s := loadSchema(t)
 	schemas := s.doc["components"].(map[string]any)["schemas"].(map[string]any)
 	for name, sc := range schemas {
@@ -95,6 +96,7 @@ func checkKeywords(at string, v any) error {
 }
 
 func TestRoutesMatchSchema(t *testing.T) {
+	t.Parallel()
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
 	built := map[string]bool{}
@@ -129,6 +131,7 @@ func TestRoutesMatchSchema(t *testing.T) {
 // TestAdminRoutesOnlyOnTheAdminPort sends every operation of the admin API to the user port and to the repository
 // port, and every operation of the user API to the repository port: none of them may be served there.
 func TestAdminRoutesOnlyOnTheAdminPort(t *testing.T) {
+	t.Parallel()
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
 	tok := e.token(t, "all", allScopes()...)
@@ -152,6 +155,7 @@ func TestAdminRoutesOnlyOnTheAdminPort(t *testing.T) {
 // TestAnswersMatchSchema calls every built operation with a token that has every scope and checks the answer, and
 // every problem it can give here, against the schema.
 func TestAnswersMatchSchema(t *testing.T) {
+	t.Parallel()
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
 	tok := e.token(t, "all", allScopes()...)
@@ -218,6 +222,7 @@ func (s *schema) checkAnswer(op schemaOp, status int, contentType string, body [
 }
 
 func TestScopesOfEveryOperation(t *testing.T) {
+	t.Parallel()
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
 	for _, r := range e.builtRoutes() {
@@ -274,6 +279,7 @@ func problemCode(body []byte) string {
 
 // TestEveryOperationRefusesCrossOrigin sends every built operation as a browser sends a request from another site.
 func TestEveryOperationRefusesCrossOrigin(t *testing.T) {
+	t.Parallel()
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
 	tok := e.token(t, "all", allScopes()...)
@@ -297,6 +303,7 @@ func TestEveryOperationRefusesCrossOrigin(t *testing.T) {
 // TestNoSecretInAnswers calls every built operation and looks for every secret the node holds in the answers:
 // token values, hashes of token secrets, password hashes, and the paths of the data folder.
 func TestNoSecretInAnswers(t *testing.T) {
+	t.Parallel()
 	e := newAPIEnv(t, true)
 	tok := e.token(t, "all", allScopes()...)
 	_ = e.pullToken(t)
@@ -319,6 +326,7 @@ func TestNoSecretInAnswers(t *testing.T) {
 
 // TestSetupModeOnEveryRoute checks that every route answers setup-mode while no user exists.
 func TestSetupModeOnEveryRoute(t *testing.T) {
+	t.Parallel()
 	e := newAPIEnv(t, false)
 	tok := e.token(t, "all", machineScopes()...)
 	for _, r := range e.builtRoutes() {
@@ -338,6 +346,7 @@ var problemHeading = regexp.MustCompile(`(?m)^## ([a-z][a-z-]*)$`)
 // TestProblemCodesAgree compares the codes of the code, the enum of the schema, and the headings of
 // docs/use/api-problems.md, which the type URIs point at.
 func TestProblemCodesAgree(t *testing.T) {
+	t.Parallel()
 	s := loadSchema(t)
 	var inSchema []string
 	codes := s.doc["components"].(map[string]any)["schemas"].(map[string]any)["ProblemCode"].(map[string]any)
@@ -370,6 +379,7 @@ func TestProblemCodesAgree(t *testing.T) {
 // TestCookiesThatAParserSkips: a session cookie after the parts that http.Request.Cookies reads, and a Cookie
 // header without a name, are refused on every route; a path that is not clean gets 404 and no redirect.
 func TestCookiesThatAParserSkips(t *testing.T) {
+	t.Parallel()
 	e := newAPIEnv(t, true)
 	tok := e.token(t, "all", allScopes()...)
 	flood := "mirror_admin=abc" + strings.Repeat(";", 4000)

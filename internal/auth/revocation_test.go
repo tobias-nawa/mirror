@@ -23,6 +23,7 @@ func wantEnd(t *testing.T, f *fixture, tk IssuedToken, end End) {
 // TestRevokedAfterClockStepBack checks that a revocation is in effect at once, also when the clock of the node
 // stepped back after it and the revocation time lies in the future.
 func TestRevokedAfterClockStepBack(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
 	tk := f.token(t, dev, TokenRequest{Kind: PullToken})
@@ -35,6 +36,7 @@ func TestRevokedAfterClockStepBack(t *testing.T) {
 }
 
 func TestBreakGlassCreatesNoToken(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := PersonActor(f.user(t, "admin", Admin))
 	machine := f.token(t, admin, TokenRequest{Kind: PullToken, Machine: true})
@@ -63,6 +65,7 @@ func TestBreakGlassCreatesNoToken(t *testing.T) {
 // TestRevokeEndsRotationChain checks that revoking a token also revokes the tokens before it that still work in
 // the overlap of their rotation, and leaves one past its overlap as it is.
 func TestRevokeEndsRotationChain(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
 	chain := []IssuedToken{f.token(t, dev, TokenRequest{Kind: PullToken})}
@@ -87,6 +90,7 @@ func TestRevokeEndsRotationChain(t *testing.T) {
 // TestMustChangePasswordCreatesNoToken checks that a user whose password an admin set creates and rotates no token
 // until the user changed it.
 func TestMustChangePasswordCreatesNoToken(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := PersonActor(f.user(t, "admin", Admin))
 	p := f.user(t, "dev", Developer)
@@ -110,6 +114,7 @@ func TestMustChangePasswordCreatesNoToken(t *testing.T) {
 // TestDisabledOwnerWithoutRevocation checks that a token whose owner is disabled is refused even when the
 // revocation of the tokens is missing, as for a user that a direct write to the store disabled.
 func TestDisabledOwnerWithoutRevocation(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	tk := f.token(t, PersonActor(dev), TokenRequest{Kind: PullToken})

@@ -32,6 +32,7 @@ func auditKinds(p Page[AuditView]) string {
 const accountsAudit = "token.create,token.create,user.create,user.create,user.create"
 
 func TestListAudit(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	alice := "user:" + strconv.FormatInt(x.admin.ID, 10)
@@ -76,6 +77,7 @@ func TestListAudit(t *testing.T) {
 }
 
 func TestListAuditRefuses(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	for _, raw := range []string{"kind=made.up", "code=A", "mirror=-x", "actor=nobody", "address=x",
@@ -104,6 +106,7 @@ func TestListAuditRefuses(t *testing.T) {
 }
 
 func TestAuditEntry(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	e, err := x.api.AuditEntry(ctx, x.who, "node-1", "1")
@@ -121,6 +124,7 @@ func TestAuditEntry(t *testing.T) {
 }
 
 func TestAuditReadsRefuse(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	q := query(t, "", AuditListParams)
@@ -145,6 +149,7 @@ func TestAuditReadsRefuse(t *testing.T) {
 // TestActorsReadOnlyThePage: the names of the actors of a page are read by the ids on the page, with the owners of
 // its tokens, and no other user or token.
 func TestActorsReadOnlyThePage(t *testing.T) {
+	t.Parallel()
 	r := &recordNames{users: map[int64]string{1: "alice", 2: "bob"},
 		tokens: map[string]store.TokenName{"t1": {Name: "ci", OwnerID: 2}, "t2": {Name: "box"}}}
 	entries := []audit.Entry{{Actor: "user:1"}, {Actor: "token:t1"}, {Actor: "token:t2"}, {Actor: "user:1"},
@@ -196,6 +201,7 @@ func waitJob(t *testing.T, x *accountsTest, id string) AuditVerification {
 }
 
 func TestVerifyAudit(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	heads, err := x.st.AuditHeads(ctx, 0)
@@ -218,6 +224,7 @@ func TestVerifyAudit(t *testing.T) {
 // TestVerifyAuditFindsARemovedEntry: a head past the end of the chain shows entries that were removed, and the
 // check writes no entry of the audit log.
 func TestVerifyAuditFindsARemovedEntry(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	heads, err := x.st.AuditHeads(ctx, 0)
@@ -241,6 +248,7 @@ func TestVerifyAuditFindsARemovedEntry(t *testing.T) {
 }
 
 func TestVerifyAuditRefuses(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	good := AuditHeadText{Record: "head", Node: "node-1", Seq: 1, SHA256: strings.Repeat("a", 64)}
@@ -290,6 +298,7 @@ func TestVerifyAuditRefuses(t *testing.T) {
 // TestVerifyAuditOneAtATime: a second check while one runs gets job-running with the path of the running one, and
 // a job of another kind is not a chain check.
 func TestVerifyAuditOneAtATime(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	release := make(chan struct{})
@@ -317,6 +326,7 @@ func TestVerifyAuditOneAtATime(t *testing.T) {
 // TestVerifyAuditOnAClosedDatabase: the range check fails with internal before a job starts, and the job itself
 // fails when the database cannot be read.
 func TestVerifyAuditOnAClosedDatabase(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	if err := x.st.Close(); err != nil {
 		t.Fatal(err)
@@ -337,6 +347,7 @@ func TestVerifyAuditOnAClosedDatabase(t *testing.T) {
 // TestVerifyAuditEnds: a check past its time limit fails with time-limit and logs that, not a database failure; a
 // check that a stop of the node ends fails with node-stopping and logs nothing.
 func TestVerifyAuditEnds(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	var logged bytes.Buffer
 	x.api.logger = slog.New(slog.NewTextHandler(&logged, nil))
@@ -362,6 +373,7 @@ func TestVerifyAuditEnds(t *testing.T) {
 
 // TestVerifyAuditTimeLimit: a chain check runs with the time limit of the API and shows its reason.
 func TestVerifyAuditTimeLimit(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	// A limit that has passed already: Windows clocks can tick in steps of several milliseconds, so a limit of one
 	// nanosecond could still lie ahead when a check of five entries is done.

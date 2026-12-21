@@ -19,6 +19,7 @@ import (
 // last-seen time grow, the first event names the alert's audit entry, and only the raise writes alert.raise and a
 // log line.
 func TestRaiseAndFold(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	first := f.event(audit.PackageBlock, audit.Token("ci"))
 	f.raise(Event{Kind: "hash-mismatch", Subject: pkg("npm-main", "lodash", "4.18.1"), Entry: first})
@@ -52,6 +53,7 @@ func TestRaiseAndFold(t *testing.T) {
 
 // TestLinksStopAt100 checks that an alert links the entries of its first 100 events, while the count goes on.
 func TestLinksStopAt100(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	for range store.MaxAlertEvents + 5 {
 		f.raise(Event{Kind: "blob-damaged", Subject: pkg("npm-main", "a", "1.0.0"),
@@ -67,6 +69,7 @@ func TestLinksStopAt100(t *testing.T) {
 // TestCapAndSummary checks the cap of 100 active alerts of one kind per mirror: the further events fold into one
 // summary alert that names the mirror only, another mirror has its own cap, and a kind that folds nothing has none.
 func TestCapAndSummary(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	for i := range MaxActive + 3 {
 		f.raise(Event{Kind: "own-approval", Subject: pkg("npm-main", "p"+strconv.Itoa(i), "1.0.0")})
@@ -108,6 +111,7 @@ func TestCapAndSummary(t *testing.T) {
 // TestSummaryOfClearedKind checks that a summary of a measured kind ends with a clear of a key it counted, once no
 // other alert of its kind and mirror is active.
 func TestSummaryOfClearedKind(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	setting := func(i int) Subject { return Subject{Setting: "s" + strconv.Itoa(i)} }
@@ -133,6 +137,7 @@ func TestSummaryOfClearedKind(t *testing.T) {
 // TestSeverityGoesUp checks that an alert keeps its id when its severity rises, writes alert.raise again, and never
 // goes down.
 func TestSeverityGoesUp(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	s := Subject{Setting: "policy.dry_run"}
 	f.raise(Event{Kind: "default-opened", Subject: s})
@@ -154,6 +159,7 @@ func TestSeverityGoesUp(t *testing.T) {
 // TestClear checks the clear of a measured alert: alert.clear in the audit log, the next event raises a new alert,
 // and a kind that ends with an acknowledgment is never cleared.
 func TestClear(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	s := Subject{Type: "go"}
@@ -191,6 +197,7 @@ func TestClear(t *testing.T) {
 
 // TestClearExcept checks that the clear of the settings no longer in force keeps the ones that are.
 func TestClearExcept(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	keep := Subject{Setting: "policy.dry_run"}
 	f.raise(Event{Kind: "default-opened", Subject: keep})
@@ -209,6 +216,7 @@ func TestClearExcept(t *testing.T) {
 
 // TestNodeScope checks that a node alert carries the node in its key, and default-opened is a node alert for a port.
 func TestNodeScope(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.raise(Event{Kind: "default-opened", Subject: Subject{Setting: "admin.tls", Port: "admin"}})
 	f.raise(Event{Kind: "local-socket-unavailable"})
@@ -227,6 +235,7 @@ func TestNodeScope(t *testing.T) {
 
 // TestHeldInMemory checks that a raise that cannot be written is kept and written by the next sweep.
 func TestHeldInMemory(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -259,6 +268,7 @@ func TestHeldInMemory(t *testing.T) {
 
 // TestNewNeedsOptions checks the required options.
 func TestNewNeedsOptions(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	for _, o := range []Options{{}, {Store: f.st}, {Store: f.st, Audit: f.log}} {
 		if _, err := New(o); err == nil {
@@ -274,6 +284,7 @@ func TestNewNeedsOptions(t *testing.T) {
 // TestWriteFailsInTheTransaction checks that a write that the database refuses inside the transaction, here a time
 // past the year 9999, fails the whole raise, fold, clear, or acknowledgment and changes nothing.
 func TestWriteFailsInTheTransaction(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	damaged := pkg("m", "p", "1")
 	f.raise(Event{Kind: "blob-damaged", Subject: damaged})

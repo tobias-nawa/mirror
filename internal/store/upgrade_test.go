@@ -17,6 +17,7 @@ import (
 // (decision 0030); internal/auth refuses such a token when it is used or rotated. A new token with the scope is
 // refused.
 func TestUpgradeWithAlertsWriteToken(t *testing.T) {
+	t.Parallel()
 	s, dir := rawStore(t)
 	ctx := context.Background()
 	ms, err := loadMigrations(migrationFiles, "migrations")
@@ -70,6 +71,7 @@ func TestUpgradeWithAlertsWriteToken(t *testing.T) {
 // that the upgrade keeps their tokens, takes settings.read, users.read, and tokens.read, and still refuses a scope
 // that no token holds.
 func TestUpgradeAddsTheReadScopes(t *testing.T) {
+	t.Parallel()
 	for _, from := range []int{6, 7} {
 		t.Run(strconv.Itoa(from), func(t *testing.T) { upgradeAddsTheReadScopes(t, from) })
 	}
@@ -148,6 +150,7 @@ const v8Entry = " (id, level, scope, package, version, reason, created_by, creat
 // upgrade keeps them with their ids and their type; from then on an entry is never changed, a new one gets an id
 // above every id so far, and the count of entry changes starts at 0.
 func TestUpgradeRebuildsPolicyEntries(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path, key := schema8(t,
 		"INSERT INTO deny_entries"+v8Entry+"(7, 'type', 'npm', 'axios', '1.14.1', 'r', 'system', 1)",
@@ -190,6 +193,7 @@ func TestUpgradeRebuildsPolicyEntries(t *testing.T) {
 // TestUpgradeRefusesMirrorEntryWithoutType: an entry on a mirror from schema version 8 has no package type, and no
 // build wrote one. The upgrade stops and names the constraint instead of reading it by the rules of a guessed type.
 func TestUpgradeRefusesMirrorEntryWithoutType(t *testing.T) {
+	t.Parallel()
 	path, key := schema8(t, "INSERT INTO deny_entries"+v8Entry+"(1, 'mirror', 'm', 'axios', NULL, 'r', 'system', 1)")
 	if s, err := Open(path, key, testOptions); err == nil || !strings.Contains(err.Error(), "entry_has_package_type") {
 		if s != nil {
@@ -202,6 +206,7 @@ func TestUpgradeRefusesMirrorEntryWithoutType(t *testing.T) {
 // TestUpgradeRefusesExemptionWithoutType: schema version 9 had no writer for exemptions, so a row from it has no
 // known package type, and the upgrade stops with the name of the constraint.
 func TestUpgradeRefusesExemptionWithoutType(t *testing.T) {
+	t.Parallel()
 	path, key := schema8(t, "INSERT INTO exemptions (mirror, package, version, owner, reason, expires_at, "+
 		"requested_by, approved_by, approved_at) VALUES ('m', 'axios', '1.0.0', 'o', 'r', 9, 'system', 'system', 1)")
 	if s, err := Open(path, key, testOptions); err == nil || !strings.Contains(err.Error(), "exemption_has_package_type") {

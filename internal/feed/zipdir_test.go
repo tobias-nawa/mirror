@@ -59,6 +59,7 @@ func patch(b []byte, off int, v any) []byte {
 }
 
 func TestCheckDirectory(t *testing.T) {
+	t.Parallel()
 	good := smallZip(t, 3)
 	dirSize := binary.LittleEndian.Uint32(good[len(good)-10:])
 	dirOff := uint64(len(good) - endLen - int(dirSize))

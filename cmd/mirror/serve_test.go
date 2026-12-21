@@ -262,6 +262,7 @@ func (r *running) pullToken() string {
 }
 
 func TestServeInstallsThroughTheRepositoryPort(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	up := newFakeRegistry(t)
 	path := testConfig(t, root, "")

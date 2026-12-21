@@ -16,6 +16,7 @@ import (
 )
 
 func TestParseQuery(t *testing.T) {
+	t.Parallel()
 	known := []string{"version", "name", "limit"}
 	for raw, want := range map[string]string{
 		"":                                      "",
@@ -53,6 +54,7 @@ func TestParseQuery(t *testing.T) {
 // TestUnknownParameterEcho: the name of an unknown parameter goes back only when it has the form of a parameter
 // of the API; the detail of a bad value never holds the value.
 func TestUnknownParameterEcho(t *testing.T) {
+	t.Parallel()
 	for raw, echo := range map[string]bool{
 		"unknown_name=1":               true,
 		"Unknown=1":                    false,
@@ -79,6 +81,7 @@ func TestUnknownParameterEcho(t *testing.T) {
 }
 
 func TestQueryGetters(t *testing.T) {
+	t.Parallel()
 	q, err := ParseQuery("s=abc&e=b&n=42&b=true&f=false&tm=2026-12-18T14:05:00Z&bad=x&neg=-1&lead=007"+
 		"&tl=2026-12-18T14:05:00%2B01:00", "s", "e", "n", "b", "f", "tm", "bad", "neg", "lead", "tl")
 	if err != nil {
@@ -107,6 +110,7 @@ func TestQueryGetters(t *testing.T) {
 }
 
 func TestQueryValues(t *testing.T) {
+	t.Parallel()
 	q, err := ParseQuery("e=b&n=42&b=true&f=false&tm=2026-12-18T14:05:00Z", "e", "n", "b", "f", "tm")
 	if err != nil {
 		t.Fatal(err)
@@ -158,6 +162,7 @@ func listOf(n int) []sortable[string] {
 }
 
 func TestPaging(t *testing.T) {
+	t.Parallel()
 	for _, desc := range []bool{false, true} {
 		var seen []string
 		cursor := ""
@@ -190,6 +195,7 @@ func TestPaging(t *testing.T) {
 }
 
 func TestPageLimits(t *testing.T) {
+	t.Parallel()
 	q, _ := ParseQuery("")
 	if p, err := q.Page(50, ""); err != nil || p.Limit != 50 {
 		t.Errorf("default limit with a smaller max: %+v %v", p, err)
@@ -216,6 +222,7 @@ func TestPageLimits(t *testing.T) {
 // TestPageLongKey: a key or an id that a cursor cannot hold fails the page that would make the cursor, never the
 // request that sends it back. A key at the bound still pages.
 func TestPageLongKey(t *testing.T) {
+	t.Parallel()
 	a := &API{logger: slog.New(slog.DiscardHandler)}
 	fit, over := strings.Repeat("k", maxCursorPart), strings.Repeat("k", maxCursorPart+1)
 	for _, c := range []struct {
@@ -254,6 +261,7 @@ func TestPageLongKey(t *testing.T) {
 }
 
 func TestCursorRefused(t *testing.T) {
+	t.Parallel()
 	var b, other [8]byte
 	other[0] = 1
 	good := encodeCursor(b, "k", "i")
@@ -287,6 +295,7 @@ func TestCursorRefused(t *testing.T) {
 }
 
 func TestSortKeys(t *testing.T) {
+	t.Parallel()
 	if sortKeyInt(-5) != strings.Repeat("0", 20) || len(sortKeyInt(1<<62)) != 20 {
 		t.Error("sortKeyInt")
 	}
@@ -370,6 +379,7 @@ func FuzzEntryRequestParts(f *testing.F) {
 }
 
 func TestSortKeyText(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("a", maxCursorPart-1) + "\u00e9b"
 	if got := sortKeyText(long); len(got) != maxCursorPart-1 || sortKeyText("ab") != "ab" {
 		t.Errorf("%d bytes", len(got))
@@ -377,6 +387,7 @@ func TestSortKeyText(t *testing.T) {
 }
 
 func TestEntryEdges(t *testing.T) {
+	t.Parallel()
 	x := newEntriesTest(t)
 	ctx := addrCtx("192.0.2.1")
 	if _, err := x.api.GetEntry(ctx, x.read, DenyList, "a/b"); codeOf(err) != ProblemInvalidRequest {

@@ -45,6 +45,7 @@ func activeAlerts(t *testing.T, n *node) []alerts.View {
 // TestDefaultOpenedIsStored checks that each opened setting raises a stored default-opened linked to its
 // config.start entry, a port as a node alert, and that a start without the setting clears it.
 func TestDefaultOpenedIsStored(t *testing.T) {
+	t.Parallel()
 	n, log := alertNode(t)
 	s, err := config.Load("m.toml", []byte(everyOpener))
 	if err != nil {
@@ -101,6 +102,7 @@ func checkOpenedAlerts(t *testing.T, n *node, want int) {
 
 // TestNodeAlertHooks checks the hooks of the Go checksum database and the local socket: a raise and a clear each.
 func TestNodeAlertHooks(t *testing.T) {
+	t.Parallel()
 	n, _ := alertNode(t)
 	for _, c := range []struct {
 		kind         string
@@ -124,6 +126,7 @@ func TestNodeAlertHooks(t *testing.T) {
 // TestSweepsRunTheAlerts checks that the node starts the sweep of the alerts with the sweep of sessions: a raise
 // held in memory is written at once, and stopSweeps stops both.
 func TestSweepsRunTheAlerts(t *testing.T) {
+	t.Parallel()
 	n, log := alertNode(t)
 	var err error
 	if n.accounts, err = auth.NewManager(n.st, auth.DefaultSettings(), service.AuthAudit(log)); err != nil {
@@ -152,6 +155,7 @@ func TestSweepsRunTheAlerts(t *testing.T) {
 
 // TestFeedLogsWithoutAlerts checks that the feed of a node without the alert state logs its alerts itself.
 func TestFeedLogsWithoutAlerts(t *testing.T) {
+	t.Parallel()
 	n, log := alertNode(t)
 	n.alerts = nil
 	var logs bytes.Buffer
@@ -172,6 +176,7 @@ func TestFeedLogsWithoutAlerts(t *testing.T) {
 // TestSweepsFail checks that a sweep that fails is logged and the next one runs, that stopSweeps gives up when its
 // context ends, and that the alert state needs the node id.
 func TestSweepsFail(t *testing.T) {
+	t.Parallel()
 	n, log := alertNode(t)
 	var err error
 	if n.accounts, err = auth.NewManager(n.st, auth.DefaultSettings(), service.AuthAudit(log)); err != nil {
@@ -227,6 +232,7 @@ func (s *syncLog) String() string {
 // TestShutdownLate checks that a stop whose context ends reports each part that did not stop: a port that a reload
 // closed, the feed updater, and the sweeps, and still closes the database.
 func TestShutdownLate(t *testing.T) {
+	t.Parallel()
 	n := openNode(t)
 	n.draining = []chan struct{}{make(chan struct{})}
 	n.updater = &feedRunner{cancel: func() {}, done: make(chan struct{})}

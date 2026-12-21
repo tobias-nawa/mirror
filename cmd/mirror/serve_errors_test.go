@@ -28,6 +28,7 @@ func serveOnce(t *testing.T, path string) (int, string) {
 }
 
 func TestServeFlags(t *testing.T) {
+	t.Parallel()
 	runCases(t, []cmdCase{
 		{name: "help", args: []string{"serve", "-h"}, wantCode: exitOK, wantStderr: "-config path"},
 		{name: "unknown flag", args: []string{"serve", "--port", "1"}, wantCode: exitUsage,
@@ -40,6 +41,7 @@ func TestServeFlags(t *testing.T) {
 }
 
 func TestServeRefusesToStart(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		extra string
@@ -95,6 +97,7 @@ func writeAt(t *testing.T, path, content string) {
 }
 
 func TestServeRefusesAPortInUse(t *testing.T) {
+	t.Parallel()
 	r := startServe(t, testConfig(t, t.TempDir(), ""), newFakeRegistry(t))
 	used := strconv.Itoa(int(r.n.servers[0].srv.Addrs()[0].Port()))
 	path := testConfig(t, t.TempDir(), "\n[repository]\nport = "+used+"\n\n[user]\nweb_ui = false\napi = false\n\n"+
@@ -107,6 +110,7 @@ func TestServeRefusesAPortInUse(t *testing.T) {
 }
 
 func TestServeTLSModes(t *testing.T) {
+	t.Parallel()
 	// The CA of a first start is a certificate and key pair that the second start uses as the operator's.
 	first := t.TempDir()
 	if code, stderr := serveOnce(t, testConfig(t, first, "")); code != exitOK {
@@ -132,6 +136,7 @@ func TestServeTLSModes(t *testing.T) {
 }
 
 func TestServeWithoutPorts(t *testing.T) {
+	t.Parallel()
 	path := testConfig(t, t.TempDir(), "\n[user]\nweb_ui = false\napi = false\n\n[admin]\nweb_ui = false\napi = false\n"+
 		"\n[log]\nformat = \"json\"\nlevel = \"debug\"\n")
 	code, stderr := serveOnce(t, path)
@@ -143,6 +148,7 @@ func TestServeWithoutPorts(t *testing.T) {
 // TestServeNotReadyWithoutFeed: without feed data every version is blocked, so /readyz says not ready and a load
 // balancer sends no client to this node. /livez still answers.
 func TestServeNotReadyWithoutFeed(t *testing.T) {
+	t.Parallel()
 	path := testConfig(t, t.TempDir(), "")
 	ctx, cancel := context.WithCancel(context.Background())
 	started, code := make(chan *node, 1), make(chan int, 1)
@@ -167,6 +173,7 @@ func TestServeNotReadyWithoutFeed(t *testing.T) {
 // TestServeRefusesBrokenData: a data file or folder that cannot be used stops the start, and the start closes what
 // it opened.
 func TestServeRefusesBrokenData(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		prep func(t *testing.T, data string)
@@ -209,6 +216,7 @@ func TestServeRefusesBrokenData(t *testing.T) {
 // TestServeClosesOpenPortsOnFailure: a port that cannot be opened stops the start, and the ports that opened before
 // it close again. 192.0.2.1 is a documentation address (RFC 5737) that no host has.
 func TestServeClosesOpenPortsOnFailure(t *testing.T) {
+	t.Parallel()
 	path := testConfig(t, t.TempDir(), "\n[user]\naddresses = [\"192.0.2.1\"]\n")
 	code, stderr := serveOnce(t, path)
 	if code != exitFail || !strings.Contains(stderr, "port user") || !strings.Contains(stderr, "port listens") {

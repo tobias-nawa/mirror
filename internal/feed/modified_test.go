@@ -18,6 +18,7 @@ const modifiedList = "2026-12-18T17:45:05.137326299Z,MAL-2026-3\n" +
 	"2025-01-29T16:47:14.527876Z,PYSEC-2022-15\n"
 
 func TestReadModifiedIDs(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		list  string
@@ -52,6 +53,7 @@ func TestReadModifiedIDs(t *testing.T) {
 }
 
 func TestReadModifiedIDsTime(t *testing.T) {
+	t.Parallel()
 	got, err := ReadModifiedIDs(strings.NewReader(modifiedList), time.Time{})
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +65,7 @@ func TestReadModifiedIDsTime(t *testing.T) {
 }
 
 func TestReadModifiedIDsRefuses(t *testing.T) {
+	t.Parallel()
 	const ok = "2026-12-18T10:00:00Z,MAL-1\n"
 	tests := []struct {
 		name, list, want string
@@ -112,6 +115,7 @@ func TestReadModifiedIDsLineLimit(t *testing.T) {
 }
 
 func TestReadModifiedIDsReadError(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("connection reset")
 	_, err := ReadModifiedIDs(iotest.ErrReader(cause), time.Time{})
 	if !errors.Is(err, cause) {

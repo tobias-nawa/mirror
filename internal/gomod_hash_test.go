@@ -44,6 +44,7 @@ type goFile struct {
 // record, and what internal/archive computes from the bytes must equal them. The core passes the module and the
 // version of the request to GoZipHash, so the zip of another version fails.
 func TestGomodHashesMatchArchive(t *testing.T) {
+	t.Parallel()
 	files := []goFile{
 		{"quote-v1.5.2", "rsc.io/quote", "v1.5.2",
 			"rsc.io/quote v1.5.2 h1:w5fcysjrx7yqtD/aO+QwRjYZOKnaM9Uh2b40tElTs3Y=\n" +

@@ -27,6 +27,7 @@ func (e *env) withMirror(name string) (*config.Settings, map[string]Doer) {
 }
 
 func TestCoreReload(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "demo-1.0.tar.gz", content: "one"}}})
 	second := func() int {
@@ -60,6 +61,7 @@ func TestCoreReload(t *testing.T) {
 // TestCoreReloadUnderLoad runs requests while reloads put two settings in force in turn. Run it with -race: every
 // request must see one of the two, and none may race the swap.
 func TestCoreReloadUnderLoad(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "demo-1.0.tar.gz", content: "one"}}})
 	with, withDoers := e.withMirror("second")
@@ -98,6 +100,7 @@ func TestCoreReloadUnderLoad(t *testing.T) {
 }
 
 func TestAPIReload(t *testing.T) {
+	t.Parallel()
 	x := newAPITest(t, false, nil)
 	s := config.Defaults()
 	for _, rate := range []int{0, 1001} {
@@ -124,6 +127,7 @@ func TestAPIReload(t *testing.T) {
 // TestChangeMirrors checks the frame of a change of the mirrors of the database: without the hook of cmd/mirror it
 // puts the settings in force only after the change is stored, and the test request passes only its own problems.
 func TestChangeMirrors(t *testing.T) {
+	t.Parallel()
 	x := newAPITest(t, false, nil)
 	ctx := context.Background()
 	refused := errors.New("refused")

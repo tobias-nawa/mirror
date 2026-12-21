@@ -17,6 +17,7 @@ import (
 )
 
 func TestNewToken(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []TokenKind{PullToken, APIToken} {
 		id, secret, sum, err := newToken(rand.Reader, kind)
 		if err != nil {
@@ -42,6 +43,7 @@ func TestNewToken(t *testing.T) {
 }
 
 func TestParseToken(t *testing.T) {
+	t.Parallel()
 	id := "0123456789abcdef"
 	secret := strings.Repeat("ab", 32)
 	good := "mirror_api_" + id + "_" + secret
@@ -75,6 +77,7 @@ func TestParseToken(t *testing.T) {
 }
 
 func TestSecretRedacted(t *testing.T) {
+	t.Parallel()
 	s := Secret{v: "mirror_api_0123456789abcdef_" + strings.Repeat("ab", 32)}
 	var logged bytes.Buffer
 	slog.New(slog.NewTextHandler(&logged, nil)).Info("x", "s", s)

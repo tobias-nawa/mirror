@@ -19,6 +19,7 @@ import (
 // TestVersionNotSeen: a version that mirror holds no record of can be neither asked for nor granted, and the
 // refusal writes nothing.
 func TestVersionNotSeen(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.allowOwn(true)
 	before := f.auditCount()
@@ -40,6 +41,7 @@ func TestVersionNotSeen(t *testing.T) {
 // TestExpiryCaps: an expiry is at most policy.exemption_max_lifetime ahead and, for a version in its cooldown, not
 // after the end of the cooldown; a version without a publish time has only the first cap.
 func TestExpiryCaps(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.allowOwn(true)
 	day := 24 * time.Hour
@@ -96,6 +98,7 @@ func detailOf(err error) string {
 // TestOwnRequestByToken: a request made with a machine token is the own request of each user who created or rotated
 // that token, not only of the user the token stands for now.
 func TestOwnRequestByToken(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	// A second admin, who changed the password the first one set, so that he may hold a token.
 	id, err := f.m.CreateUser(f.ctx, operator(), auth.NewUser{Name: "dave", Role: auth.Admin,
@@ -159,6 +162,7 @@ func (f *fixture) authenticate(secret string) service.APICaller {
 // TestMineOfAMachineToken: a machine token sees and withdraws only the requests it made, not those of its creator
 // or of the creator's other tokens; a personal token sees every request of its user.
 func TestMineOfAMachineToken(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	other := f.machine(f.m, carolActor(f), "nightly", auth.ExemptionsRequest)
 	byCI := f.ask(f.ci, "a", "1.0.0")
@@ -186,6 +190,7 @@ func TestMineOfAMachineToken(t *testing.T) {
 // TestNotFoundTellsNothing: an id that does not exist gets the same answer as a request of another user, so the
 // answers do not tell which ids exist.
 func TestNotFoundTellsNothing(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := f.ask(f.carol, "a", "1.0.0")
 	_, other := f.ops.GetMine(f.ctx, f.bob, r.ID)
@@ -213,6 +218,7 @@ func problemText(err error) string {
 
 // TestETagOfFullPrecision: two answers whose times differ below a second have two ETags.
 func TestETagOfFullPrecision(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 	a := exemptionView(store.Exemption{ID: 1, Expires: at, ApprovedAt: at}, at)
 	b := exemptionView(store.Exemption{ID: 1, Expires: at.Add(500 * time.Millisecond), ApprovedAt: at}, at)

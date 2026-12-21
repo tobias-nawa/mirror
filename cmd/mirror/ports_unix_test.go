@@ -16,6 +16,7 @@ import (
 // TestReadLimitedFIFO checks that a FIFO in place of a TLS or CA file is refused at once: an open that waits for a
 // writer would stop a start, and a reload while it holds the reload lock.
 func TestReadLimitedFIFO(t *testing.T) {
+	t.Parallel()
 	p := filepath.Join(t.TempDir(), "fifo.crt")
 	if err := syscall.Mkfifo(p, 0o600); err != nil {
 		t.Fatal(err)

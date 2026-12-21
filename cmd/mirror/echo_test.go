@@ -10,6 +10,7 @@ import (
 )
 
 func TestSecretLike(t *testing.T) {
+	t.Parallel()
 	for s, want := range map[string]bool{
 		"0123456789abcdef":            false,
 		strings.Repeat("a", 31):       false,
@@ -31,6 +32,7 @@ func TestSecretLike(t *testing.T) {
 // TestNoEcho runs commands that mirror refuses with a token, the secret of a token, or a bad switch value in an
 // argument, and checks that the message never repeats it.
 func TestNoEcho(t *testing.T) {
+	t.Parallel()
 	tok := fakeToken("pull")
 	secret := tok[len(tok)-64:]
 	for _, c := range []struct {
@@ -63,6 +65,7 @@ func TestNoEcho(t *testing.T) {
 // token, an API token, or the secret of a token, alone and as the value of a switch. The flag package would repeat
 // it in "flag provided but not defined: -<argument>" (issue #271); no message may hold it.
 func TestNoFlagEcho(t *testing.T) {
+	t.Parallel()
 	values := []string{
 		"-Zm9vYmFyLXNlc3Npb24tc2VjcmV0LWZvci10ZXN0cw", // a session secret, base64url
 		"-" + fakeToken("pull"),
@@ -86,6 +89,7 @@ func TestNoFlagEcho(t *testing.T) {
 
 // TestFlagHelp: -h still prints the flags of a command, and a wrong flag says how to see them.
 func TestFlagHelp(t *testing.T) {
+	t.Parallel()
 	code, _, errOut := cli("config", "check", "-h")
 	if code != exitOK || !strings.Contains(errOut, "Usage of mirror config check:") ||
 		!strings.Contains(errOut, "-skip-secrets") {

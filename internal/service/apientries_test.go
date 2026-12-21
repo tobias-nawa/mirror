@@ -92,6 +92,7 @@ func auditText(e store.AuditEntry) string {
 }
 
 func TestCreateEntry(t *testing.T) {
+	t.Parallel()
 	x := newEntriesTest(t)
 	deny, err := x.create(DenyList, EntryRequest{Type: "pypi", Package: "Requests", Version: "v2.0", Reason: "incident"})
 	if got := entryText(deny); err != nil || got != `1 pypi/ requests@v2.0 "incident" database true` {
@@ -122,6 +123,7 @@ func TestCreateEntry(t *testing.T) {
 }
 
 func TestCreateEntryRefuses(t *testing.T) {
+	t.Parallel()
 	x := newEntriesTest(t)
 	long := strings.Repeat("p", 1025)
 	for _, c := range []struct {
@@ -171,6 +173,7 @@ func TestCreateEntryRefuses(t *testing.T) {
 }
 
 func TestCreateEntryChecksTheScopeFirst(t *testing.T) {
+	t.Parallel()
 	x := newEntriesTest(t)
 	called := false
 	body := func(*EntryRequest) error {
@@ -202,6 +205,7 @@ func TestCreateEntryChecksTheScopeFirst(t *testing.T) {
 }
 
 func TestDeleteEntry(t *testing.T) {
+	t.Parallel()
 	x := newEntriesTest(t)
 	ctx := addrCtx("192.0.2.1")
 	e, err := x.create(DenyList, EntryRequest{Mirror: "npm-main", Package: "axios", Version: "1.14.1", Reason: "r"})
@@ -246,6 +250,7 @@ func TestDeleteEntry(t *testing.T) {
 }
 
 func TestEntriesIgnored(t *testing.T) {
+	t.Parallel()
 	x := newEntriesTest(t)
 	e, err := x.create(AllowList, EntryRequest{Type: "npm", Package: "next", Reason: "r"})
 	if err != nil {
@@ -269,6 +274,7 @@ func TestEntriesIgnored(t *testing.T) {
 
 // TestEntryCap: a list takes no more entries on one scope than the cap; another scope still takes one.
 func TestEntryCap(t *testing.T) {
+	t.Parallel()
 	x := newEntriesTest(t)
 	x.api.maxEntries = 1
 	for _, c := range []struct {
@@ -284,6 +290,7 @@ func TestEntryCap(t *testing.T) {
 }
 
 func TestListAndGetEntries(t *testing.T) {
+	t.Parallel()
 	x := newEntriesTest(t)
 	ctx := addrCtx("192.0.2.1")
 	for _, req := range []EntryRequest{{Type: "npm", Package: "b-pkg", Reason: "r"},
@@ -333,6 +340,7 @@ func TestListAndGetEntries(t *testing.T) {
 }
 
 func TestListAndGetEntriesRefuse(t *testing.T) {
+	t.Parallel()
 	x := newEntriesTest(t)
 	ctx := addrCtx("192.0.2.1")
 	file, err := x.api.GetEntry(ctx, x.read, DenyList, "f"+strings.Repeat("0", 32))
@@ -415,6 +423,7 @@ func (x *requestTest) remove(list EntryList, id string) {
 // when its file is in the cache; removing it serves the cached file again. An allow entry lets a version in its
 // cooldown through. With database.ignore_settings the core reads no entry.
 func TestEntryBlocksFromTheNextRequest(t *testing.T) {
+	t.Parallel()
 	x := newRequestTest(t)
 	x.file("1.0", "", http.StatusOK)
 	fetched := x.up.count("/files/demo/demo.tar.gz")
@@ -439,6 +448,7 @@ func TestEntryBlocksFromTheNextRequest(t *testing.T) {
 // type, blocks every version of the mirror with policy-unavailable; the log names it once per change, and it can
 // still be removed. A start with an entry of another type is refused.
 func TestBadEntryBlocksTheMirror(t *testing.T) {
+	t.Parallel()
 	x := newRequestTest(t)
 	logs := &logBuffer{}
 	x.core.logger = slog.New(slog.NewTextHandler(logs, nil))

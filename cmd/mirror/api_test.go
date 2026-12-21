@@ -24,6 +24,7 @@ import (
 )
 
 func TestPortHandler(t *testing.T) {
+	t.Parallel()
 	api := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	for name, c := range map[string]struct {
 		on             bool
@@ -51,6 +52,7 @@ func TestPortHandler(t *testing.T) {
 }
 
 func TestOpenAPIRefusesABadRate(t *testing.T) {
+	t.Parallel()
 	n := openNode(t)
 	n.settings().API.RateLimit = 0
 	if err := n.openCore(startOptions{}); err == nil || !strings.Contains(err.Error(), "api.rate_limit") {
@@ -85,6 +87,7 @@ func problemCode(err error) string {
 }
 
 func TestTestUpstream(t *testing.T) {
+	t.Parallel()
 	const failed, unavailable = service.ProblemUpstreamCheckFailed, service.ProblemUpstreamUnavailable
 	for _, c := range []struct {
 		typ, upstream string
@@ -143,6 +146,7 @@ func TestTestUpstream(t *testing.T) {
 // TestCheckUpstreamRefusesAPrivateAddress checks that the test request goes through the SSRF-safe client: a
 // private address that the mirror does not name is refused before any connection.
 func TestCheckUpstreamRefusesAPrivateAddress(t *testing.T) {
+	t.Parallel()
 	n := &node{live: config.NewLive(config.Defaults())}
 	// The addresses are built at run time: the gate of private data refuses them as literals.
 	loopback, private := net.IPv4(127, 0, 0, 1), net.IPv4(10, 0, 0, 1)
@@ -157,6 +161,7 @@ func TestCheckUpstreamRefusesAPrivateAddress(t *testing.T) {
 // TestApplyMirrors adds a mirror of the database to a running mirror: it is served from the next request, stays
 // after a reload of the config file, and a change that fails puts nothing in force.
 func TestApplyMirrors(t *testing.T) {
+	t.Parallel()
 	r, path, write := reloadMirror(t, "", func(o *startOptions) {
 		o.upstreams["added"] = o.upstreams["npmjs"]
 	})
@@ -272,6 +277,7 @@ func checkFileWins(t *testing.T, r *running, path string, write func(string)) {
 
 // TestWebUIOff checks that a port with web_ui off has no route of its web UI (decision 0002).
 func TestWebUIOff(t *testing.T) {
+	t.Parallel()
 	n := openNode(t)
 	if err := n.openCore(startOptions{feed: notListed{}}); err != nil {
 		t.Fatal(err)
@@ -294,6 +300,7 @@ func TestWebUIOff(t *testing.T) {
 // TestWebUIOn checks that a port with web_ui on has the routes of its web UI behind the cross-origin protection and
 // the security headers, next to its API.
 func TestWebUIOn(t *testing.T) {
+	t.Parallel()
 	n := openNode(t)
 	if err := n.openCore(startOptions{feed: notListed{}}); err != nil {
 		t.Fatal(err)
@@ -333,6 +340,7 @@ func send(h http.Handler, method, target string, headers ...string) *httptest.Re
 }
 
 func TestPlainHTTPNotice(t *testing.T) {
+	t.Parallel()
 	n := &node{path: "/etc/mirror/mirror.toml"}
 	loop := []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("::1")}
 	lan := append(loop, netip.MustParseAddr("192.0.2.10"))
@@ -354,6 +362,7 @@ func TestPlainHTTPNotice(t *testing.T) {
 
 // TestServeWebUI checks the web UI on a running mirror; TestConfigReloadPorts turns it off with a reload.
 func TestServeWebUI(t *testing.T) {
+	t.Parallel()
 	r := startServe(t, testConfig(t, t.TempDir(), ""), newFakeRegistry(t))
 	r.want(r.url("admin", "/login"), "", http.StatusServiceUnavailable, "no account exists yet")
 	r.want(r.url("user", "/static/htmx.min.js"), "", http.StatusOK, "htmx")
@@ -361,6 +370,7 @@ func TestServeWebUI(t *testing.T) {
 
 // TestWebUIsErrors checks that a web UI that cannot be built is an error of the start or the reload.
 func TestWebUIsErrors(t *testing.T) {
+	t.Parallel()
 	n := openNode(t)
 	if err := n.openCore(startOptions{feed: notListed{}}); err != nil {
 		t.Fatal(err)

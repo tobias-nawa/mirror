@@ -88,6 +88,7 @@ func allReloadEntries(t *testing.T, r *running) []reloadLine {
 }
 
 func TestConfigReload(t *testing.T) {
+	t.Parallel()
 	r, path, write := reloadMirror(t, pullWithoutToken)
 	demo := r.url("repository", "/npm/npmjs/demo")
 	r.want(demo, "", 200, `"1.0.0"`)
@@ -175,6 +176,7 @@ func TestConfigReloadRefusesABrokenFile(t *testing.T) {
 }
 
 func TestConfigReloadRestartKeys(t *testing.T) {
+	t.Parallel()
 	r, path, _ := reloadMirror(t, "")
 	original, err := os.ReadFile(path)
 	if err != nil {
@@ -227,6 +229,7 @@ func wantRestart(t *testing.T, r *running, path, key string) {
 }
 
 func TestConfigReloadRestartCommand(t *testing.T) {
+	t.Parallel()
 	r, path, _ := reloadMirror(t, "")
 	original, err := os.ReadFile(path)
 	if err != nil {
@@ -279,6 +282,7 @@ func TestConfigReloadOtherFileAndUsage(t *testing.T) {
 }
 
 func TestConfigReloadNotRunning(t *testing.T) {
+	t.Parallel()
 	path := testConfig(t, t.TempDir(), fmt.Sprintf("\n[host]\nsocket_dir = %q\n", filepath.ToSlash(socketDir(t))))
 	for _, args := range [][]string{{"config", "reload", "--config", path}, {"config", "reload", "--check",
 		"--config", path}} {
@@ -290,6 +294,7 @@ func TestConfigReloadNotRunning(t *testing.T) {
 }
 
 func TestReloadCallerUnknown(t *testing.T) {
+	t.Parallel()
 	r, path, _ := reloadMirror(t, "")
 	_, cerr := r.n.ReloadConfig(context.Background(), hostcall.Caller{Name: "x"},
 		hostcall.ConfigReloadArgs{File: resolvedPath(path)}, false)
@@ -305,6 +310,7 @@ func TestReloadCallerUnknown(t *testing.T) {
 }
 
 func TestReloadPrintsWarnings(t *testing.T) {
+	t.Parallel()
 	_, path, write := reloadMirror(t, "")
 	write(expiredExemption)
 	code, out, errOut := cli("config", "reload", "--config", path)

@@ -18,6 +18,7 @@ import (
 )
 
 func TestAppendRefuses(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	cases := []struct {
 		name   string
@@ -80,6 +81,7 @@ func TestAppendRefuses(t *testing.T) {
 // TestNoSecretInTheLog feeds a token to every field that takes text. No row may hold it: the event is refused, or
 // the change marked secret is stored as (secret).
 func TestNoSecretInTheLog(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	secret := strings.Repeat("Zm9v", 11)
 	token := "mirror_" + "api_t42_" + secret
@@ -161,6 +163,7 @@ func FuzzEventText(f *testing.F) {
 // TestFailedLoginHidesThePassword is the pattern for the login code: a failed login records the user name that was
 // tried and that a password was given, as a note marked secret. The password is in no row and in no export.
 func TestFailedLoginHidesThePassword(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	password := "correct horse battery staple"
 	addr := netip.MustParseAddr("192.0.2.15")
@@ -189,6 +192,7 @@ func TestFailedLoginHidesThePassword(t *testing.T) {
 }
 
 func TestCheckField(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, s string
 		ok      bool

@@ -34,6 +34,7 @@ func (e *apiEnv) alertID(t *testing.T) string {
 // TestTokensNeverSeeTheAcknowledgment acknowledges an alert as a person with a note and reads it with a token
 // through every operation that shows alerts: no answer names who acknowledged or holds the note.
 func TestTokensNeverSeeTheAcknowledgment(t *testing.T) {
+	t.Parallel()
 	e := newAPIEnv(t, true)
 	id := e.alertID(t)
 	by, err := alerts.Person(1, "security-admin", netip.MustParseAddr("192.0.2.7"))
@@ -67,6 +68,7 @@ func TestTokensNeverSeeTheAcknowledgment(t *testing.T) {
 // TestNoRouteAcknowledges checks that no operation of either API port changes an alert: a token never holds
 // alerts.write and a person acknowledges in the admin web UI or on the local socket (decision 0051).
 func TestNoRouteAcknowledges(t *testing.T) {
+	t.Parallel()
 	e := newAPIEnv(t, true)
 	id := e.alertID(t)
 	for _, r := range e.builtRoutes() {

@@ -23,6 +23,7 @@ import (
 )
 
 func TestUpstreamClient(t *testing.T) {
+	t.Parallel()
 	ca, err := certs.LoadOrCreate(filepath.Join(t.TempDir(), "ca"), []string{"localhost"}, certs.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +82,7 @@ func TestUpstreamClient(t *testing.T) {
 }
 
 func TestMaxArtifactSize(t *testing.T) {
+	t.Parallel()
 	size := func(v config.Size) *config.Size { return &v }
 	s := config.Defaults()
 	mc := &config.Mirror{Type: "npm"}
@@ -102,6 +104,7 @@ func TestMaxArtifactSize(t *testing.T) {
 }
 
 func TestPortConfig(t *testing.T) {
+	t.Parallel()
 	n := &node{}
 	l := config.Listener{Addresses: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, Port: 6477}
 	for _, tt := range []struct {
@@ -141,6 +144,7 @@ func TestPortConfig(t *testing.T) {
 }
 
 func TestOperatorCertificate(t *testing.T) {
+	t.Parallel()
 	newCA := func() string {
 		dir := filepath.Join(t.TempDir(), "ca")
 		if _, err := certs.LoadOrCreate(dir, []string{"localhost", "127.0.0.1", "::1"}, certs.Options{}); err != nil {
@@ -196,6 +200,7 @@ type closer struct {
 func (c *closer) CloseIdleConnections() { c.closed++ }
 
 func TestUpstreamHealth(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 	h := newUpstreamHealth(func() time.Time { return at })
 	up := &closer{answer: answer{status: 200}}
@@ -247,6 +252,7 @@ func TestUpstreamHealth(t *testing.T) {
 }
 
 func TestTestAndRecord(t *testing.T) {
+	t.Parallel()
 	n := &node{health: newUpstreamHealth(time.Now)}
 	m := &config.Mirror{Type: "go", Upstream: "https://proxy.example/"}
 	if err := n.testAndRecord(context.Background(), "g", &answer{status: 500}, m); err == nil {

@@ -21,6 +21,7 @@ func grant(pkg, version string, expires time.Time) GrantRequest {
 // with it on marked as one and alerted. Without an alert state its entry is the last one; TestOwnApprovalAlert
 // checks the stored alert.
 func TestGrant(t *testing.T) {
+	t.Parallel()
 	f := newPlainFixture(t)
 	ends := f.now.Add(time.Hour)
 	_, err := f.ops.Grant(f.ctx, f.alice, body(grant("a", "1.0.0", ends)))
@@ -45,6 +46,7 @@ func TestGrant(t *testing.T) {
 }
 
 func TestGrantRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.allowOwn(true)
 	ends := f.now.Add(time.Hour)
@@ -84,6 +86,7 @@ func TestGrantRefused(t *testing.T) {
 
 // TestShortenAndRevoke: an exemption only gets an earlier expiry that is still ahead, and a revoked one is gone.
 func TestShortenAndRevoke(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.allowOwn(true)
 	ends := f.now.Add(48 * time.Hour)
@@ -141,6 +144,7 @@ func TestShortenAndRevoke(t *testing.T) {
 
 // TestFileExemptions: the exemptions of the config file are listed with the others and are read only.
 func TestFileExemptions(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.allowOwn(true)
 	f.set(func(s *config.Settings) {

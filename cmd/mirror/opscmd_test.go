@@ -45,6 +45,7 @@ func (h *hostTest) raiseAlerts(events ...alerts.Event) map[string]string {
 }
 
 func TestAlertCommands(t *testing.T) {
+	t.Parallel()
 	h := newHostTest(t)
 	ids := h.raiseAlerts(alerts.Event{Kind: "own-approval", Subject: alerts.Subject{Mirror: "npmjs", Type: "npm",
 		Package: "demo\x1b[31m", Version: "1.0.0"}},
@@ -115,6 +116,7 @@ func (h *hostTest) checkAckRefusals() {
 // TestAlertOps checks the operations behind the alert commands: the own-action rule for the operator of the host,
 // the checks of the caller and the ids, and a database that fails.
 func TestAlertOps(t *testing.T) {
+	t.Parallel()
 	h := newHostTest(t)
 	ops := h.r.n.hostOps()
 	ctx := context.Background()
@@ -155,6 +157,7 @@ func TestAlertOps(t *testing.T) {
 }
 
 func TestAckReason(t *testing.T) {
+	t.Parallel()
 	for err, want := range map[error]string{nil: "", alerts.ErrNotFound: hostcall.AckNotFound,
 		alerts.ErrEnded: hostcall.AckEnded, alerts.ErrMeasured: hostcall.AckMeasured,
 		alerts.ErrOwnAction: hostcall.AckOwnAction} {
@@ -170,6 +173,7 @@ func TestAckReason(t *testing.T) {
 }
 
 func TestCacheCommands(t *testing.T) {
+	t.Parallel()
 	h := newHostTest(t)
 	out, _ := h.run(exitOK, "cache", "show")
 	if !strings.HasPrefix(out, "mirror ") || !strings.Contains(out, "(all)") ||
@@ -208,6 +212,7 @@ func TestCacheCommands(t *testing.T) {
 // TestCacheItems checks the items of the cache: the mode and the limit of a mirror over the global level, and a
 // mirror whose uses outlive its config.
 func TestCacheItems(t *testing.T) {
+	t.Parallel()
 	size, free := config.Size(2e9), config.Percent(10)
 	s := &config.Settings{Cache: config.Cache{Mode: "on", MaxSize: &size, MinFreeDisk: &free},
 		Mirrors: map[string]*config.Mirror{"pypi": {Cache: config.Cache{Mode: "keep", MaxSize: &size}}, "npmjs": {}}}
@@ -269,6 +274,7 @@ func (h *hostTest) recordBlocks(blocks ...block) {
 }
 
 func TestBlockedCommands(t *testing.T) {
+	t.Parallel()
 	h := newHostTest(t)
 	h.recordBlocks(block{"npmjs", "old", "1.0.0", "cooldown", 10 * 24 * time.Hour},
 		block{"npmjs", "demo", "2.0.0", "cooldown", 2 * time.Hour},
@@ -334,6 +340,7 @@ func (h *hostTest) checkBlockedOps() {
 // TestBlockedBounds checks the bound of the versions listed: the repeats of a version do not count, and one more
 // version than the bound ends the list with an error after the bound.
 func TestBlockedBounds(t *testing.T) {
+	t.Parallel()
 	h := newHostTest(t)
 	blocks := make([]block, 0, maxBlocked+3)
 	for i := range maxBlocked + 1 {
@@ -350,6 +357,7 @@ func TestBlockedBounds(t *testing.T) {
 
 // TestEndList checks that the lines of a list read before an error are printed, then the error.
 func TestEndList(t *testing.T) {
+	t.Parallel()
 	var out, errOut strings.Builder
 	tw := tabwriter.NewWriter(&out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "id\tkind")

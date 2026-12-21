@@ -34,6 +34,7 @@ func openNode(t *testing.T) *node {
 }
 
 func TestOpenCoreErrors(t *testing.T) {
+	t.Parallel()
 	n := openNode(t)
 	n.nodeID = "Not An Id"
 	if err := n.openCore(startOptions{}); err == nil || !strings.Contains(err.Error(), "node id") {
@@ -48,6 +49,7 @@ func TestOpenCoreErrors(t *testing.T) {
 }
 
 func TestOpenPortsErrors(t *testing.T) {
+	t.Parallel()
 	for name, edit := range map[string]func(*config.Settings){
 		"port":         func(s *config.Settings) { s.Repository.Port = 0 },
 		"no addresses": func(s *config.Settings) { s.Repository.Addresses = nil },
@@ -66,6 +68,7 @@ func TestOpenPortsErrors(t *testing.T) {
 }
 
 func TestFirstStartErrors(t *testing.T) {
+	t.Parallel()
 	n := openNode(t)
 	n.paths.database = filepath.Join(t.TempDir(), "missing", "mirror.db")
 	if err := n.firstStart(); err == nil || !strings.Contains(err.Error(), setupCodeFile) {

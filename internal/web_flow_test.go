@@ -107,6 +107,7 @@ func checkCSP(t *testing.T, name string, w *httptest.ResponseRecorder) {
 }
 
 func TestWebLoginFlow(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	for _, m := range []string{http.MethodGet, http.MethodHead} {
 		w := webSend(e.user, m, "/", nil)
@@ -153,6 +154,7 @@ func (e *webEnv) logout(t *testing.T, cookie string) {
 
 // TestWebCrossOrigin checks the protection of docs/concepts/05-roles-and-auth.md, "Sessions", on the web routes.
 func TestWebCrossOrigin(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	cookie := e.login(t, e.user, "dev", "__Host-mirror_user")
 	tests := []struct {
@@ -178,6 +180,7 @@ func TestWebCrossOrigin(t *testing.T) {
 }
 
 func TestWebWaits(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	form := url.Values{"name": {"dev"}, "password": {"wrong password!!"}}
 	var w *httptest.ResponseRecorder
@@ -195,6 +198,7 @@ func TestWebWaits(t *testing.T) {
 }
 
 func TestWebAdminPort(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	w := webSend(e.admin, http.MethodPost, "/login", url.Values{"name": {"dev"}, "password": {webPassword}},
 		"Sec-Fetch-Site", "same-origin")
@@ -232,6 +236,7 @@ func TestWebAdminPort(t *testing.T) {
 }
 
 func TestWebGerman(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	w := webSend(e.user, http.MethodGet, "/login", nil, "Accept-Language", "de-AT,en;q=0.5")
 	if w.Header().Get("Content-Language") != "de" || !strings.Contains(w.Body.String(), "<h1>Anmelden</h1>") {
@@ -250,6 +255,7 @@ func TestWebGerman(t *testing.T) {
 }
 
 func TestWebSetupNotDone(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, false)
 	for name, h := range map[string]http.Handler{"user": e.user, "admin": e.admin} {
 		w := webSend(h, http.MethodGet, "/login", nil)

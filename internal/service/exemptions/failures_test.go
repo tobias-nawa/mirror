@@ -16,6 +16,7 @@ import (
 // TestDatabaseFails closes the database under the operations: each one fails closed with internal and changes
 // nothing. The callers were checked before, so the checks of the tokens do not reach the database.
 func TestDatabaseFails(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.allowOwn(true)
 	r := f.ask(f.bob, "a", "1.0.0")
@@ -59,6 +60,7 @@ func TestDatabaseFails(t *testing.T) {
 // TestUnknownType: a mirror whose package type has no rules for names takes no request; a reload refuses such a
 // config, so this guards a bug only.
 func TestUnknownType(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.set(func(s *config.Settings) { s.Mirrors = map[string]*config.Mirror{"npm-main": {Type: "nope"}} })
 	_, err := f.ops.Ask(f.ctx, f.bob, body(AskRequest{Mirror: "npm-main", Package: "a", Version: "1", Reason: "r"}))
@@ -129,6 +131,7 @@ func (c countdown) Err() error {
 // the operation gets through: each earlier run fails closed with internal and leaves the object as it was. A run
 // whose change was written before a later read failed ends the loop: the next one finds the change made.
 func TestCanceledAtEveryStep(t *testing.T) {
+	t.Parallel()
 	for name, setup := range map[string]func(f *fixture) func(ctx context.Context) error{
 		"Ask": func(f *fixture) func(ctx context.Context) error {
 			return func(ctx context.Context) error {

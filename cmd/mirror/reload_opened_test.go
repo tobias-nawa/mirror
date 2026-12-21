@@ -41,6 +41,7 @@ func namespaces(list string) string {
 // start does (decision 0029): a config.reload entry with the mirror, the key, and the value, and the alert
 // default-opened with the setting and the mirror. A change of the reason or the owner alone opens nothing new.
 func TestReloadOpensAnew(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, before, after, key, mirror string
 	}{
@@ -86,6 +87,7 @@ func TestReloadOpensAnew(t *testing.T) {
 }
 
 func TestReloadOwnerOpensNothing(t *testing.T) {
+	t.Parallel()
 	r, path, write := reloadMirror(t, "upstream_file_hosts = [\"files.example\"]\n"+
 		opener("upstream_file_hosts", "bob"))
 	write("upstream_file_hosts = [\"files.example\"]\n" + opener("upstream_file_hosts", "carol"))
@@ -115,6 +117,7 @@ func mirrorOf(t *testing.T, line string) string {
 // entries of the database were added on it for the old type: the finding names the entry ids, the exit code is 1,
 // and the mirror keeps its type. Without the entries, the same file reloads.
 func TestReloadRefusesAnotherMirrorType(t *testing.T) {
+	t.Parallel()
 	second := func(typ string) string {
 		return "\n[mirrors.second]\ntype = \"" + typ + "\"\nupstream = \"https://registry.example/simple/\"\n"
 	}

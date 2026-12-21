@@ -49,6 +49,7 @@ func addr() context.Context {
 // TestBeforeSetup: the routes reach the checks of the API. A request without a client address is refused, since
 // its failures cannot be counted, and a database without users refuses every call until the setup is done.
 func TestBeforeSetup(t *testing.T) {
+	t.Parallel()
 	o := New(freshAPI(t, []byte("pem")))
 	cred := Credentials{Port: UserPort, Authorization: []string{"Bearer x"}}
 	if p := AsProblem(o.Public(context.Background(), cred)); p.Code != ProblemUnauthenticated {
@@ -64,6 +65,7 @@ func TestBeforeSetup(t *testing.T) {
 
 // TestCACertificate: the CA certificate is public and served as given; a node without one refuses to serve it.
 func TestCACertificate(t *testing.T) {
+	t.Parallel()
 	if got, err := New(freshAPI(t, []byte("pem"))).CACertificate(addr()); err != nil || string(got) != "pem" {
 		t.Errorf("CACertificate = %q, %v", got, err)
 	}

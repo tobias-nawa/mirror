@@ -54,6 +54,7 @@ type mirrorCall struct {
 // TestMirrorRules sends the changes that the rules of docs/concepts/08-api.md and 07-configuration.md refuse, and
 // checks that no answer and no audit log entry holds the secret of a request.
 func TestMirrorRules(t *testing.T) {
+	t.Parallel()
 	e := newAPIEnv(t, true)
 	tok := e.token(t, "all", allScopes()...)
 	// Built at run time, so that no secret scanner takes the test for a leak.
@@ -134,6 +135,7 @@ func (e *apiEnv) mirrorSend(t *testing.T, tok string, c mirrorCall) *httptest.Re
 // TestMirrorLifecycle adds a mirror, reads it on both ports, changes it, and removes it, with the audit log entry of
 // each change.
 func TestMirrorLifecycle(t *testing.T) {
+	t.Parallel()
 	e := newAPIEnv(t, true)
 	tok := e.token(t, "all", allScopes()...)
 	name := e.mirrorTarget(t, "/api/v1/mirrors/{mirror}/config")

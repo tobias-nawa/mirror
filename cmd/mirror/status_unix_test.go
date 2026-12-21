@@ -15,6 +15,7 @@ import (
 )
 
 func TestServeRefusesAnOpenSocketFolder(t *testing.T) {
+	t.Parallel()
 	open := filepath.Join(filepath.Dir(socketDir(t)), "open")
 	if err := os.Mkdir(open, 0o777); err != nil {
 		t.Fatal(err)

@@ -10,6 +10,7 @@ import (
 )
 
 func TestSumDBLatest(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := t.Context()
 	const name = "sum.golang.org"
@@ -54,6 +55,7 @@ func TestSumDBLatest(t *testing.T) {
 // TestSumDBLatestNotReplaced checks that an insert cannot replace the stored tree head: REPLACE deletes the row
 // without the delete trigger and inserts a new one without the update trigger.
 func TestSumDBLatestNotReplaced(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := t.Context()
 	want := []byte("tree 20")
@@ -79,6 +81,7 @@ func TestSumDBLatestNotReplaced(t *testing.T) {
 var errAny = errors.New("any error")
 
 func TestSumDBCache(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := t.Context()
 	const file = "sum.golang.org/tile/8/0/001"
@@ -96,6 +99,7 @@ func TestSumDBCache(t *testing.T) {
 }
 
 func TestSumDBClosed(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := t.Context()
 	if err := s.Close(); err != nil {

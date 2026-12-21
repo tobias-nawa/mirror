@@ -106,6 +106,7 @@ func newSumdbWorld(t *testing.T) (sumdbWorld, *sumdbServer) {
 // record, a private module is never looked up, a database that is down blocks with hash-missing, and a verified
 // record that differs from the hash record blocks with hash-mismatch.
 func TestServiceGoChecksumDatabase(t *testing.T) {
+	t.Parallel()
 	t.Run("verified record", func(t *testing.T) {
 		w, srv := newSumdbWorld(t)
 		e := newE2E(t, "go", w, nil)

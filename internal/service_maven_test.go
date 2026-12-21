@@ -54,5 +54,6 @@ func (w mavenWorld) publish(u *fakeUpstream, pkg string, rs []release) {
 }
 
 func TestServiceWithMaven(t *testing.T) {
+	t.Parallel()
 	runScenarios(t, "maven", mavenWorld{t}, "org.example:corp")
 }

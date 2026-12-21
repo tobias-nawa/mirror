@@ -24,6 +24,7 @@ func failOnce() context.Context {
 // TestQueueKeepsOrder checks that a clear after a raise held in memory waits behind it: the alert ends cleared, not
 // raised, and keeps the time of its event, not the time it was written.
 func TestQueueKeepsOrder(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	raisedAt := f.clock().UTC()
@@ -52,6 +53,7 @@ func TestQueueKeepsOrder(t *testing.T) {
 
 // TestQueueWaitsBehind checks that a raise behind one that still fails waits in memory, in order.
 func TestQueueWaitsBehind(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.a.pending = append(f.a.pending, pendingWrite{kind: "blob-damaged", run: func(context.Context) (Change,
 		error) {
@@ -68,6 +70,7 @@ func TestQueueWaitsBehind(t *testing.T) {
 // TestQueueDropsRefused checks that a write held in memory that the table refuses is dropped with a log line, and
 // the ones behind it are written.
 func TestQueueDropsRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.a.pending = append(f.a.pending, pendingWrite{kind: "blob-damaged", run: func(ctx context.Context) (Change,
 		error) {
@@ -87,6 +90,7 @@ func TestQueueDropsRefused(t *testing.T) {
 
 // TestRefusedIsNotHeld checks that a raise that can never succeed is not held in memory: a cause that is a token.
 func TestRefusedIsNotHeld(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	err := f.a.Raise(context.Background(), Event{Kind: "own-approval", Subject: pkg("m", "p", "1"),
 		Cause: audit.Token("t1")})
@@ -100,6 +104,7 @@ func TestRefusedIsNotHeld(t *testing.T) {
 
 // TestOlderEvent checks that an event older than the last one of its alert, as from memory, still folds and clears.
 func TestOlderEvent(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	f.raise(Event{Kind: "feed-update-failed", Subject: Subject{Type: "go"}})
@@ -123,6 +128,7 @@ func TestOlderEvent(t *testing.T) {
 
 // TestKeepEndedHasAFloor checks that a keep_ended below 30 days keeps an ended alert for 30 days.
 func TestKeepEndedHasAFloor(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	f.a.keep = func() time.Duration { return time.Hour }
@@ -143,6 +149,7 @@ func TestKeepEndedHasAFloor(t *testing.T) {
 // TestLoginFoldsOffTheAdminPort checks that tries of a break-glass login on another port fold into one alert of the
 // port, while each login on the admin port stays an alert of its own.
 func TestLoginFoldsOffTheAdminPort(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	for range 3 {
 		f.raise(Event{Kind: "break-glass-login", Subject: Subject{Port: "user"}})
@@ -173,6 +180,7 @@ func (f *fixture) down() (up func()) {
 // TestQueueMergesIdentical checks that tries of a login on the user port while the database is down merge into one
 // raise held in memory with their count and first and last time, so an alert of another kind after them still fits.
 func TestQueueMergesIdentical(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	repo := Event{Kind: "break-glass-login", Subject: Subject{Port: "repository"}}
 	f.raise(repo)
@@ -206,6 +214,7 @@ func TestQueueMergesIdentical(t *testing.T) {
 // TestQueueMergeKeepsOrder checks what does not merge: a raise before a clear of its kind, an event with another
 // severity or cause or an entry, and a kind that folds nothing. A raise merges past the ones that do not.
 func TestQueueMergeKeepsOrder(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.down()
 	ctx := context.Background()

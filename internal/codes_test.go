@@ -74,6 +74,7 @@ func documentedCodes(t *testing.T) []string {
 }
 
 func TestEveryCodeHasAStatus(t *testing.T) {
+	t.Parallel()
 	codes := documentedCodes(t)
 	for _, c := range codes {
 		if _, ok := refusalStatus[c]; !ok {

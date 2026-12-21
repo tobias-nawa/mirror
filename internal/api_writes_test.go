@@ -196,6 +196,7 @@ func (e *apiEnv) lastAudit(t *testing.T) int64 {
 // TestWritesRecordTheirAuditKind calls every built write: one whose x-mirror-audit-kind is none writes no audit
 // log entry, and every other writes an entry of its kind.
 func TestWritesRecordTheirAuditKind(t *testing.T) {
+	t.Parallel()
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
 	tok := e.token(t, "all", allScopes()...)
@@ -229,6 +230,7 @@ func TestWritesRecordTheirAuditKind(t *testing.T) {
 // TestWriteBodies sends every built operation that takes a body a body of another type, an unknown member, a
 // member twice, and a body over 1 MiB; each answer is the problem of the schema.
 func TestWriteBodies(t *testing.T) {
+	t.Parallel()
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
 	tok := e.token(t, "all", allScopes()...)
@@ -295,6 +297,7 @@ func objectPath(op schemaOp, target string) string {
 
 // TestChangesDeclareIfMatch: every operation of needsIfMatch declares If-Match in the schema, and no other does.
 func TestChangesDeclareIfMatch(t *testing.T) {
+	t.Parallel()
 	s := loadSchema(t)
 	actions := 0
 	for _, op := range s.ops {
@@ -315,6 +318,7 @@ func TestChangesDeclareIfMatch(t *testing.T) {
 // TestStaleIfMatch sends every built operation that takes If-Match a stale ETag: it gets precondition-failed,
 // changes nothing, and the ETag of the object stays; without If-Match it gets precondition-required.
 func TestStaleIfMatch(t *testing.T) {
+	t.Parallel()
 	s := loadSchema(t)
 	e := newAPIEnv(t, true)
 	tok := e.token(t, "all", allScopes()...)
@@ -356,6 +360,7 @@ func TestStaleIfMatch(t *testing.T) {
 // TestETagIsTheHashOfTheAnswer: the ETag of an entry, a request, or an exemption is the first 32 hex digits of the sha256 of the answer of its
 // GET without the member etag (docs/concepts/08-api.md, "Changes"), and the answer carries it as etag too.
 func TestETagIsTheHashOfTheAnswer(t *testing.T) {
+	t.Parallel()
 	e := newAPIEnv(t, true)
 	for _, pattern := range []string{"/api/v1/deny-entries/{id}", "/api/v1/allow-entries/{id}",
 		"/api/v1/me/exemption-requests/{id}", "/api/v1/exemption-requests/{id}", "/api/v1/exemptions/{id}"} {

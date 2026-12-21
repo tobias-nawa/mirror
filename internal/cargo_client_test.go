@@ -213,6 +213,7 @@ func (c *cargoClient) refused(dep string) {
 // token from CARGO_REGISTRIES_MIRROR_TOKEN as the whole Authorization header, because the config.json of the mirror
 // has auth-required.
 func TestCargoClientThroughMirror(t *testing.T) {
+	t.Parallel()
 	bin, err := exec.LookPath("cargo")
 	if errors.Is(err, exec.ErrNotFound) {
 		t.Skip("cargo is not installed")
@@ -242,6 +243,7 @@ func TestCargoClientThroughMirror(t *testing.T) {
 // TestCargoBareToken sends the pull token as the whole Authorization header, as cargo does, also where cargo is not
 // installed. It keeps the token format that the repository port reads equal to the one the auth package makes.
 func TestCargoBareToken(t *testing.T) {
+	t.Parallel()
 	w := cargoWorld{t}
 	e := newE2E(t, "cargo", w, nil)
 	for _, tc := range []struct {

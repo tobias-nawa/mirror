@@ -14,6 +14,7 @@ import (
 // The schema refuses some values that the Go code passes on without a check of its own. These cases go through the
 // exported methods, so a refusal of the schema reaches the caller as an error and the write leaves nothing behind.
 func TestSchemaRefusalsReachTheCaller(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	id := createUser(t, s, localUser("alice", "developer"))
@@ -69,6 +70,7 @@ func TestSchemaRefusalsReachTheCaller(t *testing.T) {
 
 // An approved request names the exemption it granted, is no longer open, and takes no second decision.
 func TestExemptionRequestApproved(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	var req ExemptionRequest
@@ -109,6 +111,7 @@ func TestExemptionRequestApproved(t *testing.T) {
 
 // Only names that backupPath writes count as backups, so a prune never removes another file of the folder.
 func TestParseBackupName(t *testing.T) {
+	t.Parallel()
 	const stamp = "20261201T000000.000000000Z"
 	tests := []struct {
 		name    string

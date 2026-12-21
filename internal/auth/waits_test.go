@@ -15,6 +15,7 @@ import (
 const wrongPassword = "wrong password, long enough"
 
 func TestWaitAfter(t *testing.T) {
+	t.Parallel()
 	for fails, want := range map[int]time.Duration{0: 0, 4: 0, 5: 30 * time.Second, 6: time.Minute,
 		7: 2 * time.Minute, 11: 32 * time.Minute, 12: time.Hour, 13: time.Hour, 100: time.Hour} {
 		if got := waitAfter(fails); got != want {
@@ -28,6 +29,7 @@ func TestWaitAfter(t *testing.T) {
 // and a login with the right password ends the series. A name that is no account gets the same answers, without
 // regard to ASCII case.
 func TestLoginWaits(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.user(t, "dev", Developer)
 	for _, name := range []string{"dev", "nobody"} {
@@ -78,6 +80,7 @@ func wantWait(t *testing.T, what string, err error, fails int, wait time.Duratio
 // entry by the client, that the right password then fails too, and that a password an admin sets works at once,
 // without the wait of the old series. A name that is no account is never disabled and gets the same answers.
 func TestHundredFailuresDisable(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	admin := PersonActor(f.user(t, "admin", Admin)).From(Origin{Port: AdminPort, Address: testAddr})
@@ -107,6 +110,7 @@ func TestHundredFailuresDisable(t *testing.T) {
 
 // TestBreakGlassWaits checks that the break-glass admin gets the same waits, and the same limit of 100.
 func TestBreakGlassWaits(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	secret, err := f.m.CreateBreakGlass(f.ctx, f.root)
 	if err != nil {
@@ -141,6 +145,7 @@ func newTestWaits(t *testing.T) *loginWaits {
 // TestConcurrentTry checks that a try that starts while another try of the same name runs is refused without a
 // check, so tries sent at the same moment do not get around the wait.
 func TestConcurrentTry(t *testing.T) {
+	t.Parallel()
 	w := newTestWaits(t)
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	k := w.nameKey("dev")
@@ -167,6 +172,7 @@ func TestConcurrentTry(t *testing.T) {
 // ASCII case, two processes put a name in different buckets, names of one bucket share a streak, and a spray of
 // names drops nothing.
 func TestUnknownBuckets(t *testing.T) {
+	t.Parallel()
 	w, other := newTestWaits(t), newTestWaits(t)
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	if len(w.unknown) != 1<<16 {
@@ -223,6 +229,7 @@ func bucketPair(t *testing.T, w, other *loginWaits) (string, string, int) {
 // others nothing, and the end of the wait one entry by mirror itself with their count, at the next try or at the
 // sweep.
 func TestRefusedTriesEntries(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	for range freeTries {
@@ -266,6 +273,7 @@ func TestRefusedTriesEntries(t *testing.T) {
 
 // TestChangePasswordWaits checks that a wrong current password counts as a failed login of the account.
 func TestChangePasswordWaits(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
 	next := "another long passphrase here"
@@ -286,6 +294,7 @@ func TestChangePasswordWaits(t *testing.T) {
 // account only when it exists, a success names the user and the session by its reference, and none holds the
 // session id.
 func TestLoginEntries(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	f.user(t, "reader", Reader)
@@ -317,6 +326,7 @@ func TestLoginEntries(t *testing.T) {
 
 // TestLoginRefusals checks the logins that are refused before a password is checked.
 func TestLoginRefusals(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.user(t, "dev", Developer)
 	if _, _, err := f.m.Login(f.ctx, Origin{Port: UserPort}, "dev", strongPassword); err == nil {
@@ -333,6 +343,7 @@ func TestLoginRefusals(t *testing.T) {
 // TestSucceedKeepsRefused checks that a try refused while another try ran is counted after that try succeeds, so its
 // entry is written as after a wait.
 func TestSucceedKeepsRefused(t *testing.T) {
+	t.Parallel()
 	w := newTestWaits(t)
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	k := accountKey(3)
@@ -356,6 +367,7 @@ func TestSucceedKeepsRefused(t *testing.T) {
 
 // TestWaitEndPutBack checks that the count of a wait whose entry could not be written is kept for the next sweep.
 func TestWaitEndPutBack(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	for range freeTries {

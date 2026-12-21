@@ -13,6 +13,7 @@ import (
 // TestAuthenticateDatabaseFails checks that a database that fails while a token is checked refuses the request as
 // unavailable, never as a wrong credential and never as a success.
 func TestAuthenticateDatabaseFails(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
 	tk := f.token(t, dev, TokenRequest{Kind: PullToken, Mirrors: []string{"npm"}})
@@ -28,6 +29,7 @@ func TestAuthenticateDatabaseFails(t *testing.T) {
 // TestTokenWritesAtomic checks that a token write that fails at any step leaves nothing behind: the next run finds
 // the state from before, so it succeeds once and only once.
 func TestTokenWritesAtomic(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
 	sweep(t, "CreateToken", func(ctx context.Context) error {
@@ -53,6 +55,7 @@ func TestTokenWritesAtomic(t *testing.T) {
 
 // TestUserWritesAtomic checks the same for the writes of users.
 func TestUserWritesAtomic(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := PersonActor(f.user(t, "admin", Admin))
 	f.user(t, "other", Admin)
@@ -91,6 +94,7 @@ func TestUserWritesAtomic(t *testing.T) {
 // TestBreakGlassWritesAtomic checks the same for the break-glass admin: only the secret of the run that succeeded
 // logs in.
 func TestBreakGlassWritesAtomic(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.user(t, "admin", Admin)
 	var secret Secret

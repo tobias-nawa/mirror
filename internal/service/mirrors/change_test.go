@@ -15,6 +15,7 @@ import (
 )
 
 func TestUpdate(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	v := f.create(npm("x", Keys{"pull_without_token": true, "pull_without_token_reason": "lab",
 		"pull_without_token_owner": "bob"}))
@@ -46,6 +47,7 @@ func TestUpdate(t *testing.T) {
 }
 
 func TestUpdateRefuses(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	tag := f.create(npm("x", nil)).ETag
 	fileTag := mustConfig(t, f, "npm-main").ETag
@@ -115,6 +117,7 @@ func mustConfig(t *testing.T, f *fixture, name string) ConfigView {
 
 // TestCurrent checks the second check of a change, under the lock, against settings that changed since the read.
 func TestCurrent(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	v := f.create(npm("x", nil))
 	tg := target{name: "x", tag: v.ETag}
@@ -146,6 +149,7 @@ func TestCurrent(t *testing.T) {
 // TestStoreRefusesAChangedRow checks that a change whose rows another node changed since the read gets
 // precondition-failed and writes nothing.
 func TestStoreRefusesAChangedRow(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	v := f.create(npm("x", nil))
 	if _, err := f.ops.Update(f.ctx, f.admin, "x", []string{v.ETag},

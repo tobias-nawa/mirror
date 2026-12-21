@@ -91,6 +91,7 @@ const (
 )
 
 func TestLookup(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		prepare func(t *testing.T, s setup)
@@ -161,6 +162,7 @@ func TestLookup(t *testing.T) {
 // TestFork checks that a tree head that does not extend the stored one blocks every lookup and raises one alert,
 // and that the stored tree head stays.
 func TestFork(t *testing.T) {
+	t.Parallel()
 	s := newSetup(t)
 	s.f.add(mod, ver, "demo")
 	st := newStore(t)
@@ -207,6 +209,7 @@ func TestFork(t *testing.T) {
 // TestForkLeavesNoTiles checks that the tiles of a forked tree are not stored: they have the names of the tiles of
 // the real log, and would break every later lookup against it.
 func TestForkLeavesNoTiles(t *testing.T) {
+	t.Parallel()
 	s := newSetup(t)
 	s.f.add(mod, ver, "demo")
 	dir := t.TempDir()
@@ -234,6 +237,7 @@ func TestForkLeavesNoTiles(t *testing.T) {
 // TestInvalidPath checks that a module path or version the database cannot name sends no request and is logged as
 // such.
 func TestInvalidPath(t *testing.T) {
+	t.Parallel()
 	for _, c := range [][2]string{{"example.com/x?y", ver}, {"../x", ver}, {mod, "v1.0.0/../../tile"}} {
 		s := newSetup(t)
 		_, err := s.reader(t, newStore(t), s.f).Lookup(t.Context(), c[0], c[1])
@@ -250,6 +254,7 @@ func TestInvalidPath(t *testing.T) {
 // TestRestart checks that the tree head and the answers are kept in the database: after a restart a lookup that
 // was verified before needs no request, and a fork is still found.
 func TestRestart(t *testing.T) {
+	t.Parallel()
 	s := newSetup(t)
 	s.f.add(mod, ver, "demo")
 	dir := t.TempDir()
@@ -282,6 +287,7 @@ func TestRestart(t *testing.T) {
 // TestNoRollback checks that an older tree head of the same log is accepted for its record and does not replace the
 // stored one.
 func TestNoRollback(t *testing.T) {
+	t.Parallel()
 	s := newSetup(t)
 	s.f.add("example.com/first", ver, "first")
 	s.f.add(mod, ver, "demo")
@@ -307,6 +313,7 @@ func TestNoRollback(t *testing.T) {
 // TestNewRecordOfAVersion checks that a later record of the same version in the same log is returned: the core then
 // compares it with the hash record.
 func TestNewRecordOfAVersion(t *testing.T) {
+	t.Parallel()
 	s := newSetup(t)
 	s.f.add(mod, ver, "demo")
 	d := s.reader(t, newStore(t), s.f)
@@ -323,6 +330,7 @@ func TestNewRecordOfAVersion(t *testing.T) {
 }
 
 func TestCanceled(t *testing.T) {
+	t.Parallel()
 	s := newSetup(t)
 	s.f.add(mod, ver, "demo")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -334,6 +342,7 @@ func TestCanceled(t *testing.T) {
 }
 
 func TestPinnedKeys(t *testing.T) {
+	t.Parallel()
 	d, err := New(Options{State: newStore(t), Client: newFakeDB(t).srv.Client()})
 	if err != nil {
 		t.Fatal(err)
@@ -352,6 +361,7 @@ func TestPinnedKeys(t *testing.T) {
 }
 
 func TestNewRefuses(t *testing.T) {
+	t.Parallel()
 	s := newSetup(t)
 	st, c := newStore(t), s.f.srv.Client()
 	tests := []Options{

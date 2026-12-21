@@ -53,6 +53,7 @@ func appendAudit(t *testing.T, s *Store, n int) []AuditEntry {
 }
 
 func TestAuditAppendLinksTheChain(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	got := appendAudit(t, s, 3)
 	for i, e := range got {
@@ -69,6 +70,7 @@ func TestAuditAppendLinksTheChain(t *testing.T) {
 }
 
 func TestAuditChainPerNode(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	appendAudit(t, s, 3)
 	var second AuditEntry
@@ -96,6 +98,7 @@ func TestAuditChainPerNode(t *testing.T) {
 
 // TestAuditSumEncoding pins the encoding of the hash: an export checked by another program depends on it.
 func TestAuditSumEncoding(t *testing.T) {
+	t.Parallel()
 	e := sampleAudit(0)
 	e.Seq = 1
 	sum := auditSum(e)
@@ -131,6 +134,7 @@ func TestAuditSumEncoding(t *testing.T) {
 }
 
 func TestAuditAppendRefuses(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	cases := []struct {
 		name   string
@@ -172,6 +176,7 @@ func TestAuditAppendRefuses(t *testing.T) {
 
 // TestAuditWithTheChange writes an entry in the transaction of a change: a failed change leaves no entry.
 func TestAuditWithTheChange(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	stop := errors.New("stop")
@@ -190,6 +195,7 @@ func TestAuditWithTheChange(t *testing.T) {
 }
 
 func TestAuditTriggers(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	entries := appendAudit(t, s, 2)
 	zero := "x'" + strings.Repeat("00", 32) + "'"
@@ -240,6 +246,7 @@ func TestAuditTriggers(t *testing.T) {
 // TestAuditNeverReplaced checks the trigger that stops a replace on its own, without the triggers of the order and
 // the chain, which refuse a replace first.
 func TestAuditNeverReplaced(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	entries := appendAudit(t, s, 2)
 	if _, err := s.db.writable.Exec("DROP TRIGGER audit_log_in_order; DROP TRIGGER audit_log_chain"); err != nil {
@@ -261,6 +268,7 @@ func TestAuditNeverReplaced(t *testing.T) {
 // TestOpenRefusesChangedGuards drops a guard trigger, or puts one of the same name in its place that guards
 // nothing, as someone with the key and the file can.
 func TestOpenRefusesChangedGuards(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, stmt, want string }{
 		{"dropped", "DROP TRIGGER audit_log_never_deleted", "audit_log_never_deleted are missing"},
 		{"no-op audit trigger", "DROP TRIGGER audit_log_never_changed; CREATE TRIGGER audit_log_never_changed " +
@@ -291,6 +299,7 @@ func TestOpenRefusesChangedGuards(t *testing.T) {
 // TestGuardSQL checks that every guard trigger has its text in a migration, and that the text found in a new
 // database is that text.
 func TestGuardSQL(t *testing.T) {
+	t.Parallel()
 	ms, err := loadMigrations(migrationFiles, "migrations")
 	if err != nil {
 		t.Fatal(err)
@@ -311,6 +320,7 @@ func TestGuardSQL(t *testing.T) {
 }
 
 func TestCreateKey(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	key := filepath.Join(dir, "database.key")
 	if err := CreateKey(key); err != nil {

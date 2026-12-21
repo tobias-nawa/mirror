@@ -26,6 +26,7 @@ import (
 // TestWaiterChecksItsOwnHashes: a request that waits for a download another request started compares the bytes
 // with the hash its own metadata states, and blocks them on a difference.
 func TestWaiterChecksItsOwnHashes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "AAAA"}}})
 	e.up.mu.Lock()
@@ -57,6 +58,7 @@ func TestWaiterChecksItsOwnHashes(t *testing.T) {
 // TestNewAlgorithmChecked: the upstream states another algorithm than the hash record holds. mirror computes it
 // from the cached file and blocks on a difference; an algorithm nobody checked is no match.
 func TestNewAlgorithmChecked(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "maven", nil)
 	e.publish("g:a", ver{v: "1.0", published: old, files: []upFile{{name: "a.jar", content: "AAAA",
 		hashes: []string{algSHA256}}}})
@@ -79,6 +81,7 @@ func TestNewAlgorithmChecked(t *testing.T) {
 // TestQuarantinedNotFetchedAgain: a file in quarantine is refused with quarantined once the feed withdraws the
 // report, and fetched again only for a released version.
 func TestQuarantinedNotFetchedAgain(t *testing.T) {
+	t.Parallel()
 	yes := true
 	e := newEnv(t, "pypi", func(s *config.Settings) {
 		s.Policy.AllowMalwareRelease = &yes
@@ -122,6 +125,7 @@ func sha(s string) []byte {
 
 // TestFactLimits: a document whose facts take too many reads is refused with size-limit.
 func TestFactLimits(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.core.lim.MaxFactReads = 3
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "a"}}})
@@ -130,6 +134,7 @@ func TestFactLimits(t *testing.T) {
 }
 
 func TestLogErr(t *testing.T) {
+	t.Parallel()
 	secret := "sig" + "=abc"
 	at := "@"
 	inner := &url.Error{Op: "Get", URL: "https://user:pw" + at + "files.example/a.tar.gz?" + secret + "#frag",
@@ -185,6 +190,7 @@ func storedBlob(t *testing.T, e *env, content string) (*blob.File, store.HashRec
 // TestCheckAndSendFailures covers a blob whose stated hash cannot be computed: an archive over a limit, bytes
 // that cannot be read, and a record of other bytes.
 func TestCheckAndSendFailures(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "go", nil)
 	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter, now: testNow}
 	vf := &versionFacts{v: ecosystem.Version{Package: "example.com/m", Version: "v1.0.0"}}

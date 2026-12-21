@@ -53,6 +53,7 @@ func (c *parsingCore) Serve(_ context.Context, req repoapi.Request) repoapi.Answ
 }
 
 func TestRepoapiWithGomod(t *testing.T) {
+	t.Parallel()
 	const zip = "example.com/m/@v/v1.0.0.zip"
 	core := &parsingCore{blocked: map[string]bool{"example.com/m/@v/v1.0.1.zip": true}}
 	h := repoapi.New(core, repoapi.Options{Adapters: []ecosystem.Adapter{gomod.New(gomod.Options{})}})

@@ -27,6 +27,7 @@ const sqliteBusy = 5
 // begin waits until the first ends. Each step waits for the one before it, never for a time, so the test does not
 // depend on the speed of the disk.
 func TestReadThenWriteTransactions(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	defer mustClose(t, s)
@@ -131,6 +132,7 @@ func isBusy(err error) bool {
 }
 
 func TestPoolIsBounded(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	defer mustClose(t, s)
@@ -146,6 +148,7 @@ func TestPoolIsBounded(t *testing.T) {
 // can lose every try until its busy timeout runs out (issue #196). So the writes of one process must take their turn
 // before they reach SQLite.
 func TestParallelWritesTakeTurns(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	defer mustClose(t, s)

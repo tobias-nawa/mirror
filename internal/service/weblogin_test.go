@@ -22,6 +22,7 @@ const wrongPassword = "wrong password, long enough"
 
 // TestLoginHandler checks the answers of POST /login.
 func TestLoginHandler(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, false)
 	if rec := serve(e.user.Login(), webRequest(http.MethodGet, LoginPath, "192.0.2.1", nil)); rec.Code !=
 		http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodPost {
@@ -63,6 +64,7 @@ func TestLoginHandler(t *testing.T) {
 
 // TestLoginHandlerWaits checks that the 5th failure of a name answers 429 with the wait in Retry-After.
 func TestLoginHandlerWaits(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, false)
 	for i := range 4 {
 		if rec := e.login(e.user, "192.0.2.1", "dev", wrongPassword); rec.Code != http.StatusUnauthorized {
@@ -83,6 +85,7 @@ func TestLoginHandlerWaits(t *testing.T) {
 // TestLoginLockout checks the lockout of an address after 10 failed credentials in a minute: 429 for 5 minutes
 // without a check, also for the right password; another address is not locked out.
 func TestLoginLockout(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, false)
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	e.api.now = func() time.Time { return now }
@@ -108,6 +111,7 @@ func TestLoginLockout(t *testing.T) {
 // TestBreakGlassForm checks the break-glass form: the secret alone logs in on the admin port, and on the user port
 // it fails like a wrong password. Every try raises the alert break-glass-login.
 func TestBreakGlassForm(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, false)
 	var logged strings.Builder
 	e.user.log = slog.New(slog.NewTextHandler(&logged, nil))
@@ -136,6 +140,7 @@ func TestBreakGlassForm(t *testing.T) {
 // TestBreakGlassAlertLimit checks that the alert lines of a flood of break-glass tries come at most once in each
 // period: the first try at once, the rest of the period in one line with their count at its end.
 func TestBreakGlassAlertLimit(t *testing.T) {
+	t.Parallel()
 	l := newAlertLimit(50 * time.Millisecond)
 	lines := make(chan [2]int, 10)
 	write := func(tries, failed int) { lines <- [2]int{tries, failed} }
@@ -166,6 +171,7 @@ func TestBreakGlassAlertLimit(t *testing.T) {
 // failed login names the client address as the actor, on its port; an end by a sweep is by mirror itself, on no
 // port.
 func TestLoginEntriesInAuditLog(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, false)
 	e.login(e.user, "192.0.2.1", "nobody", wrongPassword)
 	ck := cookieOf(t, e.login(e.admin, "192.0.2.5", "admin", testPassword))
@@ -186,6 +192,7 @@ func TestLoginEntriesInAuditLog(t *testing.T) {
 // the host, and one by mirror itself, on the port of the request that found the session over or on no port for a
 // sweep.
 func TestSessionEndEntries(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, false)
 	ctx := context.Background()
 	e.login(e.user, "192.0.2.1", "dev", testPassword)
@@ -222,6 +229,7 @@ func TestSessionEndEntries(t *testing.T) {
 
 // TestProtect checks the protection against requests from another origin around every route of a web port.
 func TestProtect(t *testing.T) {
+	t.Parallel()
 	reached := false
 	h := Protect(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
 		reached = true
@@ -283,6 +291,7 @@ func TestProtect(t *testing.T) {
 // TestMayHoldSession checks the Cookie header lines that the cross-origin check treats as a session: every name of a
 // session cookie of mirror, and a part that cannot be read.
 func TestMayHoldSession(t *testing.T) {
+	t.Parallel()
 	for _, n := range sessionCookies {
 		if !mayHoldSession([]string{"a=1; " + n + "=x"}) {
 			t.Errorf("cookie %s is not a session cookie", n)
@@ -297,6 +306,7 @@ func TestMayHoldSession(t *testing.T) {
 }
 
 func TestNewWebRefused(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	m, log := accounts(t, st)
 	api := webAPI(t, st, m, log)
@@ -317,6 +327,7 @@ func TestNewWebRefused(t *testing.T) {
 // TestLoginReplacesCookie checks that a login with the session cookie of the port ends that session, so a cookie
 // copied before the login is worthless after it.
 func TestLoginReplacesCookie(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, false)
 	page := e.user.RequireSession(http.NotFoundHandler())
 	old := cookieOf(t, e.login(e.user, "192.0.2.1", "dev", testPassword))
@@ -340,6 +351,7 @@ func TestLoginReplacesCookie(t *testing.T) {
 
 // TestLocalPath checks the rule of a path that a web UI sends the browser back to.
 func TestLocalPath(t *testing.T) {
+	t.Parallel()
 	for p, ok := range map[string]bool{
 		"/": true, "/mirrors": true, "/packages/npm-main/next": true, "/a?b=c": true,
 		"/" + strings.Repeat("a", maxLocalPath-1): true,
@@ -357,6 +369,7 @@ func TestLocalPath(t *testing.T) {
 // TestLoginReturnPath checks that a page without a session sends its path to the login page, and that the login
 // goes back to a local path only.
 func TestLoginReturnPath(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, false)
 	page := e.user.RequireSession(http.NotFoundHandler())
 	for target, want := range map[string]string{
@@ -384,6 +397,7 @@ func TestLoginReturnPath(t *testing.T) {
 
 // TestTryLoginCodes checks the code of each way a login ends.
 func TestTryLoginCodes(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, false)
 	try := func(w *Web, addr string, form url.Values) LoginResult {
 		return w.TryLogin(httptest.NewRecorder(), webRequest(http.MethodPost, LoginPath, addr, form))
@@ -424,6 +438,7 @@ func TestTryLoginCodes(t *testing.T) {
 
 // TestWebSetLanguage checks the language choice of a session and the person it gives the next request.
 func TestWebSetLanguage(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, false)
 	ctx := context.Background()
 	if err := e.user.SetLanguage(ctx, "de"); err == nil {

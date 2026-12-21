@@ -16,6 +16,7 @@ import (
 )
 
 func TestKeyFileRights(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		mode os.FileMode
 		ok   bool
@@ -52,6 +53,7 @@ func TestKeyFileRights(t *testing.T) {
 }
 
 func TestDatabaseFileMode(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	path := filepath.Join(dir, "mirror.db")
 	mustClose(t, mustOpen(t, path, writeKey(t, dir, "database.key")))
@@ -67,6 +69,7 @@ func TestDatabaseFileMode(t *testing.T) {
 // TestKeyFileFIFO puts a FIFO in place of the key file. An open of a FIFO for reading waits for a writer, so Open
 // must refuse it without opening it.
 func TestKeyFileFIFO(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	fifo := filepath.Join(dir, "database.key")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
@@ -94,6 +97,7 @@ func TestKeyFileFIFO(t *testing.T) {
 // TestDatabaseFileRights refuses an existing database file that others can read or change: the encryption hides
 // the content, but whoever can write the file can damage it or put back an older copy (concept 03, Database file).
 func TestDatabaseFileRights(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		mode os.FileMode
 		ok   bool
@@ -134,6 +138,7 @@ func TestDatabaseFileRights(t *testing.T) {
 }
 
 func TestDatabaseFileLink(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	keyFile := writeKey(t, dir, "database.key")
 	target := filepath.Join(dir, "target.db")
@@ -151,6 +156,7 @@ func TestDatabaseFileLink(t *testing.T) {
 // TestDataFolderRights opens a database in an existing folder that gives rights to the group or others. Open must
 // refuse it before it creates the database file: another user could swap a journal file there.
 func TestDataFolderRights(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []os.FileMode{0o750, 0o705, 0o770, 0o755} {
 		t.Run(mode.String(), func(t *testing.T) {
 			base := tempDir(t)
@@ -178,6 +184,7 @@ func TestDataFolderRights(t *testing.T) {
 // TestDataFolderNotReadable opens a database in a folder that mirror may enter but not read. Its rights cannot be
 // checked on an open handle, so Open refuses it, names the folder, and creates no database file.
 func TestDataFolderNotReadable(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a folder without read rights")
 	}

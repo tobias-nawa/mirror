@@ -14,6 +14,7 @@ import (
 // lowered after the login, and the break-glass sessions past their shorter limits, with one entry by mirror itself
 // that counts them, and keeps the others.
 func TestSweepSessions(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	f.user(t, "admin", Admin)
@@ -75,6 +76,7 @@ func sweepLowerAge(t *testing.T, f *fixture, id int64) {
 
 // TestSweepLoop checks that the loop sweeps at once and at each tick, reports an error, and ends with its context.
 func TestSweepLoop(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.user(t, "dev", Developer)
 	f.session(t, UserPort, "dev", strongPassword)
@@ -113,6 +115,7 @@ func TestSweepLoop(t *testing.T) {
 
 // TestRunSweepsStops checks that RunSweeps returns when its context ends.
 func TestRunSweepsStops(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx, cancel := context.WithCancel(f.ctx)
 	cancel()
@@ -122,6 +125,7 @@ func TestRunSweepsStops(t *testing.T) {
 // TestLocalAccountsOff checks that turning auth.local_accounts off ends the sessions of local accounts with an
 // entry by mirror itself, at the reload, at the next request, and at a sweep, and keeps the break-glass admin.
 func TestLocalAccountsOff(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	secret, err := f.m.CreateBreakGlass(f.ctx, f.root)
@@ -189,6 +193,7 @@ func TestLocalAccountsOff(t *testing.T) {
 
 // TestSessionLimit checks that the 11th login of a user ends the oldest session, with an entry by the user.
 func TestSessionLimit(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	_, first := f.session(t, UserPort, "dev", strongPassword)
@@ -213,6 +218,7 @@ func TestSessionLimit(t *testing.T) {
 // TestLoginReplaces checks that a login ends the session of the cookie it replaces, with an entry, and leaves a
 // cookie of the other port, an unknown id, or a malformed one alone.
 func TestLoginReplaces(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	f.user(t, "admin", Admin)
@@ -250,6 +256,7 @@ func TestLoginReplaces(t *testing.T) {
 }
 
 func TestSettingsCheck(t *testing.T) {
+	t.Parallel()
 	bad := DefaultSettings()
 	bad.IdleTimeout = time.Hour
 	if bad.Check() == nil || DefaultSettings().Check() != nil {

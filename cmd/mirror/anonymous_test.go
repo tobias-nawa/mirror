@@ -37,6 +37,7 @@ func auditEntries(t *testing.T, r *running, kind audit.Kind) []audit.Entry {
 }
 
 func TestServePullsWithoutToken(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	up := newFakeRegistry(t)
 	r := startServe(t, testConfig(t, root, pullWithoutToken), up)
@@ -69,6 +70,7 @@ func TestServePullsWithoutToken(t *testing.T) {
 }
 
 func TestServeWritesTheOpenerAtEveryStart(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	up := newFakeRegistry(t)
 	path := testConfig(t, root, pullWithoutToken)
@@ -81,6 +83,7 @@ func TestServeWritesTheOpenerAtEveryStart(t *testing.T) {
 }
 
 func TestServeWritesNoOpenerWithoutTheSetting(t *testing.T) {
+	t.Parallel()
 	r := startServe(t, testConfig(t, t.TempDir(), ""), newFakeRegistry(t))
 	if got := auditEntries(t, r, audit.ConfigStart); len(got) != 0 {
 		t.Errorf("config.start entries = %+v, want none", got)
@@ -88,6 +91,7 @@ func TestServeWritesNoOpenerWithoutTheSetting(t *testing.T) {
 }
 
 func TestOpenCoreRefusesAnOpenerItCannotRecord(t *testing.T) {
+	t.Parallel()
 	n := openNode(t)
 	// A reason with the form of a token cannot enter the audit log, so the start stops.
 	n.settings().Mirrors["npmjs"] = &config.Mirror{Type: "npm", Upstream: "https://registry.example/",
@@ -210,6 +214,7 @@ func auditEveryOpener(t *testing.T) (*config.Settings, map[string]audit.Entry, s
 }
 
 func TestAuditOpenersNamesEverySetting(t *testing.T) {
+	t.Parallel()
 	s, named, _ := auditEveryOpener(t)
 	opened := s.Opened()
 	if len(named) != len(opened) || len(opened) != 14 {
@@ -234,6 +239,7 @@ func TestAuditOpenersNamesEverySetting(t *testing.T) {
 }
 
 func TestAuditOpenersNamesReleasesAndProxies(t *testing.T) {
+	t.Parallel()
 	_, named, _ := auditEveryOpener(t)
 	release := named["malware_releases[0]"]
 	if release.Mirror != "m" || release.Package != "undici" || release.Version != "8.14.1" ||
@@ -249,6 +255,7 @@ func TestAuditOpenersNamesReleasesAndProxies(t *testing.T) {
 // TestAuditOpenersRaisesDefaultOpened checks one alert default-opened at level INFO for each opened setting, a port
 // behind a proxy included.
 func TestAuditOpenersRaisesDefaultOpened(t *testing.T) {
+	t.Parallel()
 	s, _, logs := auditEveryOpener(t)
 	alerts := map[string]string{}
 	for line := range strings.Lines(logs) {
@@ -280,6 +287,7 @@ func TestAuditOpenersRaisesDefaultOpened(t *testing.T) {
 }
 
 func TestAuditOpenersWritesAllOrNothing(t *testing.T) {
+	t.Parallel()
 	n := openNode(t)
 	n.settings().Repository.TLS = config.TLSOff
 	// The second entry cannot enter the audit log, so the first one is not written either.

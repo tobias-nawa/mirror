@@ -50,6 +50,7 @@ var (
 // TestWebTextKeys checks that every key the web UIs use is in the English source file, and that every key of the
 // file is used (docs/concepts/13-languages.md, "Checks").
 func TestWebTextKeys(t *testing.T) {
+	t.Parallel()
 	c, err := i18n.LoadEmbedded(func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +98,7 @@ var externalScript = regexp.MustCompile(`(?i)<script src="/static/[a-z0-9.-]+\.j
 
 // TestWebTemplatesHaveNoInlineCode scans every template for code that would need an unsafe-* source in the CSP.
 func TestWebTemplatesHaveNoInlineCode(t *testing.T) {
+	t.Parallel()
 	scripts := 0
 	for path, text := range webFiles(t, ".html") {
 		scripts += len(externalScript.FindAllString(text, -1))

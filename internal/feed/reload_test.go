@@ -12,6 +12,7 @@ import (
 )
 
 func TestReload(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	e.mustUpdate()
@@ -51,6 +52,7 @@ func TestReload(t *testing.T) {
 }
 
 func TestReloadFewerTypes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm", "pypi")
 	// Fewer types start no update.
 	commit, err := e.feed.PrepareReload(context.Background(), Settings{Types: []string{"npm"}, MaxAge: time.Hour,
@@ -66,6 +68,7 @@ func TestReloadFewerTypes(t *testing.T) {
 }
 
 func TestReloadRefuses(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -88,6 +91,7 @@ func TestReloadRefuses(t *testing.T) {
 }
 
 func TestRunAfterKick(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	e.feed.opts.Interval = time.Hour

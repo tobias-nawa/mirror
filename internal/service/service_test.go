@@ -32,6 +32,7 @@ func wantStatus(t *testing.T, got int, body string, want int, code string) {
 }
 
 func TestMetadataHidesYoungVersions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo",
 		ver{v: "1.0", published: old, files: []upFile{{name: "demo-1.0.tar.gz", content: "one"}}},
@@ -58,6 +59,7 @@ func TestMetadataHidesYoungVersions(t *testing.T) {
 }
 
 func TestMetadataEveryVersionHidden(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo",
 		ver{v: "1.0", published: young.Add(-time.Hour), files: []upFile{{name: "a.tar.gz", content: "a"}}},
@@ -70,6 +72,7 @@ func TestMetadataEveryVersionHidden(t *testing.T) {
 }
 
 func TestMetadataWithoutFiles(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old}, ver{v: "2.0", published: young},
 		ver{v: "3.0"})
@@ -81,6 +84,7 @@ func TestMetadataWithoutFiles(t *testing.T) {
 }
 
 func TestMetadataWithoutPackage(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	status, body := e.get("root", goodToken)
 	wantStatus(t, status, body, http.StatusOK, "")
@@ -90,6 +94,7 @@ func TestMetadataWithoutPackage(t *testing.T) {
 }
 
 func TestMetadataRaw(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.adapter.rewrites = false
 	e.publish("demo", ver{v: "1.0", published: old})
@@ -101,6 +106,7 @@ func TestMetadataRaw(t *testing.T) {
 }
 
 func TestMetadataErrors(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("broken", ver{v: "1.0", published: old})
 	e.up.set("/doc/down", upDoc{status: http.StatusBadGateway})
@@ -127,6 +133,7 @@ func TestMetadataErrors(t *testing.T) {
 }
 
 func TestFileServedOnceFetched(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old,
 		files: []upFile{{name: "demo-1.0.tar.gz", content: "payload", hashes: []string{algSHA256, algSHA512}}}})
@@ -156,6 +163,7 @@ func TestFileServedOnceFetched(t *testing.T) {
 }
 
 func TestChangedUpstreamHashBlocked(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "first"}}})
 	status, body := e.get("file/demo@1.0/a.tar.gz", goodToken)
@@ -175,6 +183,7 @@ func TestChangedUpstreamHashBlocked(t *testing.T) {
 }
 
 func TestDownloadDiffersFromStatedHash(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "stated"}}})
 	e.up.set("/files/demo/a.tar.gz", upDoc{body: []byte("sent")})
@@ -191,6 +200,7 @@ func TestDownloadDiffersFromStatedHash(t *testing.T) {
 }
 
 func TestHashMissing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{
 		{name: "none.tar.gz", content: "x", hashes: []string{"none"}},
@@ -209,6 +219,7 @@ func TestHashMissing(t *testing.T) {
 }
 
 func TestPrivateNamespaceNeverAsksUpstream(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", func(s *config.Settings) {
 		s.Types["pypi"] = &config.TypeSettings{PrivateNamespaces: []string{"acme-tool"}}
 	})
@@ -223,6 +234,7 @@ func TestPrivateNamespaceNeverAsksUpstream(t *testing.T) {
 }
 
 func TestExternalSourceBlocked(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm", nil)
 	e.publish("demo",
 		ver{v: "1.0.0", published: old, files: []upFile{{name: "a.tgz", content: "a"}}},
@@ -237,6 +249,7 @@ func TestExternalSourceBlocked(t *testing.T) {
 }
 
 func TestPublishTimePinned(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: young, files: []upFile{{name: "a.tar.gz", content: "a"}}})
 	status, body := e.get("file/demo@1.0/a.tar.gz", goodToken)
@@ -266,6 +279,7 @@ func TestPublishTimePinned(t *testing.T) {
 }
 
 func TestFilePublishTime(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{
 		{name: "old.whl", content: "o", published: old},
@@ -283,6 +297,7 @@ func TestFilePublishTime(t *testing.T) {
 }
 
 func TestPublishTimeMissing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", files: []upFile{{name: "a.tar.gz", content: "a"}}})
 	status, body := e.get("file/demo@1.0/a.tar.gz", goodToken)
@@ -290,6 +305,7 @@ func TestPublishTimeMissing(t *testing.T) {
 }
 
 func TestDeletedBlobFetchedAgain(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "a"}}})
 	path := "file/demo@1.0/a.tar.gz"
@@ -309,6 +325,7 @@ func TestDeletedBlobFetchedAgain(t *testing.T) {
 }
 
 func TestDamagedBlobFetchedAgain(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "abc"}}})
 	path := "file/demo@1.0/a.tar.gz"
@@ -329,6 +346,7 @@ func TestDamagedBlobFetchedAgain(t *testing.T) {
 // TestGoFirstDownload checks decision 0042: a Go module in a private namespace has no stated hash, and its first
 // download decides the record. Later bytes that differ are blocked.
 func TestGoFirstDownload(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "go", func(s *config.Settings) {
 		s.Types["go"] = &config.TypeSettings{PrivateNamespaces: []string{"corp.example/tool"}}
 		s.Mirrors["main"].Policy.ServePrivateNamespaces = []string{"corp.example/tool"}
@@ -359,6 +377,7 @@ func TestGoFirstDownload(t *testing.T) {
 }
 
 func TestConcurrentRequestsFetchOnce(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "shared"}}})
 	e.up.mu.Lock()
@@ -389,6 +408,7 @@ func TestConcurrentRequestsFetchOnce(t *testing.T) {
 }
 
 func TestMalwareQuarantine(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "a"}}})
 	path := "file/demo@1.0/a.tar.gz"
@@ -410,6 +430,7 @@ func TestMalwareQuarantine(t *testing.T) {
 }
 
 func TestSizeLimit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", func(s *config.Settings) {
 		limit := config.Size(4)
 		s.Mirrors["main"].Cache.MaxArtifactSize = &limit
@@ -420,6 +441,7 @@ func TestSizeLimit(t *testing.T) {
 }
 
 func TestFileUpstreamFailure(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "a"}}})
 	e.up.set("/files/demo/a.tar.gz", upDoc{status: http.StatusInternalServerError})

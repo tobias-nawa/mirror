@@ -56,6 +56,7 @@ func (w npmWorld) publish(u *fakeUpstream, pkg string, rs []release) {
 }
 
 func TestServiceWithNPM(t *testing.T) {
+	t.Parallel()
 	runScenarios(t, "npm", npmWorld{}, "corp")
 	t.Run("external source", func(t *testing.T) {
 		e := newE2E(t, "npm", npmWorld{}, nil)

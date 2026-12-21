@@ -17,6 +17,7 @@ import (
 // TestActorIsSystem checks that only mirror itself is the system actor: an operator on the host or a person who
 // could pass for it would write audit log entries in the name of mirror.
 func TestActorIsSystem(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		a    Actor
@@ -37,6 +38,7 @@ func TestActorIsSystem(t *testing.T) {
 // TestSucceedOnNameKeyFreesBucket checks that the end of a try on a name that is no account frees its bucket for
 // the next try and keeps the count of the tries refused while it ran, so their entry is still written.
 func TestSucceedOnNameKeyFreesBucket(t *testing.T) {
+	t.Parallel()
 	w := newTestWaits(t)
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	k := w.nameKey("nobody")
@@ -61,6 +63,7 @@ var errRandom = errors.New("the random source failed")
 // TestLoginRandomFails checks that a login whose session id cannot be made fails without a session and without a
 // login entry: an id from a broken source could be guessed.
 func TestLoginRandomFails(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	f.rec.start(0)
@@ -83,6 +86,7 @@ func TestLoginRandomFails(t *testing.T) {
 // at each step in turn: no failing run is answered as a wrong password, and the run that succeeds finds the old
 // session open and ends it, so a failed run left neither a new session nor an ended old one behind.
 func TestLoginReplacesDatabaseFails(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	_, old := f.session(t, UserPort, "dev", strongPassword)
@@ -105,6 +109,7 @@ func TestLoginReplacesDatabaseFails(t *testing.T) {
 // TestLoginEntryFails checks that a login whose audit log entry inside the transaction fails writes nothing: no new
 // hash, no session, and no ended session (decision 0027).
 func TestLoginEntryFails(t *testing.T) {
+	t.Parallel()
 	t.Run("rehash", func(t *testing.T) {
 		f := newFixture(t)
 		dev := f.user(t, "dev", Developer)
@@ -149,6 +154,7 @@ func TestLoginEntryFails(t *testing.T) {
 // TestNoAdminRoleEntryFails checks that a reader on the admin port is refused also when the entry of the refusal
 // cannot be written, and that the answer says the audit log is unavailable.
 func TestNoAdminRoleEntryFails(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.user(t, "reader", Reader)
 	f.rec.start(1)
@@ -164,6 +170,7 @@ func TestNoAdminRoleEntryFails(t *testing.T) {
 // fails at each step in turn: a failing read is ErrUnavailable, never an empty list or a refusal, and the end of a
 // session happens once.
 func TestSessionAdminDatabaseFails(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	f.token(t, PersonActor(dev), TokenRequest{Kind: PullToken})
@@ -214,6 +221,7 @@ func TestSessionAdminDatabaseFails(t *testing.T) {
 // TestLocalAccountsOffWithoutSessions checks that turning local accounts off with no open session of a local
 // account writes no session.end entry: an entry that ended nothing would mislead an investigation.
 func TestLocalAccountsOffWithoutSessions(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.user(t, "dev", Developer)
 	f.rec.start(0)
@@ -233,6 +241,7 @@ func TestLocalAccountsOffWithoutSessions(t *testing.T) {
 // TestChangePasswordDuringWait checks that a change of the password during the wait after wrong current passwords
 // is refused without a check, also with the right current password, and changes nothing.
 func TestChangePasswordDuringWait(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	p := f.user(t, "dev", Developer)
 	dev := PersonActor(p)

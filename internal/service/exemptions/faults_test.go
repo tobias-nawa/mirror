@@ -93,6 +93,7 @@ func (f *fixture) sweep(name string, op func(context.Context) error) {
 // TestDecisionsFailClosed: a decision whose reads or writes fail at any step, such as the check of the token that
 // asked or the write of the exemption after the request was decided, is internal and changes nothing.
 func TestDecisionsFailClosed(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.allowOwn(true)
 	approver := f.carol

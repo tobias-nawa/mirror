@@ -12,6 +12,7 @@ import (
 )
 
 func TestRetrySeconds(t *testing.T) {
+	t.Parallel()
 	for d, want := range map[time.Duration]int{
 		0:                       1,
 		-time.Second:            1,
@@ -26,6 +27,7 @@ func TestRetrySeconds(t *testing.T) {
 }
 
 func TestRateLimiter(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 	l := newRateLimiter(2, 4)
 	if l.take("a", 4, now) != 0 {
@@ -50,6 +52,7 @@ func TestRateLimiter(t *testing.T) {
 }
 
 func TestRateLimiterFullTable(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 	l := newRateLimiter(1, 2)
 	for i := range maxBuckets {
@@ -65,6 +68,7 @@ func TestRateLimiterFullTable(t *testing.T) {
 }
 
 func TestGate(t *testing.T) {
+	t.Parallel()
 	g := newGate(2)
 	if !g.enter("a") || !g.enter("a") || g.enter("a") || !g.enter("b") {
 		t.Fatal("the gate does not count per key")
@@ -82,6 +86,7 @@ func TestGate(t *testing.T) {
 }
 
 func TestLockKey(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"192.0.2.7":           "192.0.2.7/32",
 		"::ffff:192.0.2.7":    "192.0.2.7/32",
@@ -99,6 +104,7 @@ func TestLockKey(t *testing.T) {
 }
 
 func TestLockoutWindow(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 	l := newLockout()
 	a := netip.MustParseAddr("192.0.2.1")
@@ -131,6 +137,7 @@ func TestLockoutWindow(t *testing.T) {
 // TestLockoutTable: a full table drops an address that is not locked first, so a flood of single failures from
 // many addresses does not free a locked one; it drops a lock only when it has ended or every entry is locked.
 func TestLockoutTable(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 	l := newLockout()
 	first := netip.MustParseAddr("198.18.0.0")
@@ -165,6 +172,7 @@ func TestLockoutTable(t *testing.T) {
 
 // TestLockoutAllLocked: when every entry is locked, the lock that ends first is dropped.
 func TestLockoutAllLocked(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 	l := newLockout()
 	addr := netip.MustParseAddr("198.18.0.0")

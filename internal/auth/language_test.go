@@ -13,6 +13,7 @@ import (
 // TestSetLanguage checks the language choice of decision 0067: a person sets their own, the entry has the old and
 // the new value, the same value again writes nothing, and the next session carries the choice.
 func TestSetLanguage(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	p := f.user(t, "dev", Developer)
 	dev := PersonActor(p).From(Origin{Port: UserPort, Address: testAddr})
@@ -54,6 +55,7 @@ func TestSetLanguage(t *testing.T) {
 }
 
 func TestSetLanguageRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
 	for _, c := range []struct {

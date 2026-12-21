@@ -76,6 +76,7 @@ func (h *hostTest) checkNoSecret() {
 }
 
 func TestAuditExportCommand(t *testing.T) {
+	t.Parallel()
 	h := newHostTest(t)
 	out, errOut := h.run(exitOK, "audit", "export", "--package", "demo", "--since", "1h")
 	actor := "token:" + h.tokenID + " (laptop, carol)"
@@ -104,6 +105,7 @@ func TestAuditExportCommand(t *testing.T) {
 }
 
 func TestAuditExportRefuses(t *testing.T) {
+	t.Parallel()
 	h := newHostTest(t)
 	for _, c := range []struct {
 		code int
@@ -209,6 +211,7 @@ func (h *hostTest) endWithJSON() {
 }
 
 func TestSessionCommandsRefuse(t *testing.T) {
+	t.Parallel()
 	h := newHostTest(t)
 	for _, c := range []struct {
 		code int
@@ -239,6 +242,7 @@ func TestSessionCommandsRefuse(t *testing.T) {
 // TestHostOpsFail: a caller without an account runs nothing, and a closed database fails each call with internal
 // and a log line that names the call and no value.
 func TestHostOpsFail(t *testing.T) {
+	t.Parallel()
 	h := newHostTest(t)
 	ops := h.r.n.hostOps()
 	ctx := context.Background()
@@ -282,6 +286,7 @@ var localCaller = hostcall.Caller{Name: "ops", ID: "1000", IDKind: "uid", PID: 1
 func second[T any](_ T, err *hostcall.Error) *hostcall.Error { return err }
 
 func TestAuditRows(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		line, name, owner, want string
 		entry                   bool

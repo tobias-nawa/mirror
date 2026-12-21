@@ -26,6 +26,7 @@ func createSession(t *testing.T, s *Store, v Session) {
 
 // TestSessionLifecycle stores a session, records its last request on this node, reads it back, and ends it.
 func TestSessionLifecycle(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	id := createUser(t, s, localUser("alice", "admin"))
@@ -90,6 +91,7 @@ func endSession(t *testing.T, s *Store, one Session, seen time.Time) {
 
 // TestSessionRefused checks the sessions that the store refuses before the database sees them.
 func TestSessionRefused(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	id := createUser(t, s, localUser("alice", "admin"))
 	good := sampleSession("x", id, SessionUserPort)
@@ -126,6 +128,7 @@ func TestSessionRefused(t *testing.T) {
 
 // TestSessionReadsFail checks that a database that cannot be read gives an error, never an empty answer.
 func TestSessionReadsFail(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	id := createUser(t, s, localUser("alice", "admin"))
 	v := sampleSession("x", id, SessionUserPort)
@@ -150,6 +153,7 @@ func TestSessionReadsFail(t *testing.T) {
 // TestPasswordDisabled checks the mark of a password disabled after failed logins: set for a local or break-glass
 // user, cleared by a new hash, never on an OIDC user or a new user.
 func TestPasswordDisabled(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	id := createUser(t, s, localUser("alice", "admin"))
@@ -200,6 +204,7 @@ func TestPasswordDisabled(t *testing.T) {
 // login time, or their last request, with the shorter limits of the break-glass admin, and the sessions of one kind
 // of user. SessionsOf lists the sessions of a user, the newest first.
 func TestSessionSweeps(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	alice := createUser(t, s, localUser("alice", "admin"))
@@ -288,6 +293,7 @@ func sessionsOf(s *Store, id int64) ([]Session, error) {
 
 // TestUserByNameErrors checks that the errors of a lookup by name never hold the name, which may be a password.
 func TestUserByNameErrors(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	name := "Secret-Typed-Into-Name-" + strings.Repeat("x", 4)
 	if _, err := s.UserByName(context.Background(), name); !errors.Is(err, ErrNotFound) ||

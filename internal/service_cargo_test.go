@@ -60,6 +60,7 @@ func (w cargoWorld) publish(u *fakeUpstream, pkg string, rs []release) {
 }
 
 func TestServiceWithCargo(t *testing.T) {
+	t.Parallel()
 	runScenarios(t, "cargo", cargoWorld{t}, "corp")
 	t.Run("external source", func(t *testing.T) {
 		w := cargoWorld{t}

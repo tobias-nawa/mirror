@@ -48,6 +48,7 @@ func (f *fixture) sessionsOf(t *testing.T, id int64) []store.Session {
 }
 
 func TestSessionIDForm(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.user(t, "dev", Developer)
 	_, a := f.session(t, UserPort, "dev", strongPassword)
@@ -75,6 +76,7 @@ func TestSessionIDForm(t *testing.T) {
 }
 
 func TestParseSessionID(t *testing.T) {
+	t.Parallel()
 	good := strings.Repeat("A", 42) + "E"
 	if _, ok := parseSessionID(good); !ok {
 		t.Fatal("a well-formed id is refused")
@@ -112,6 +114,7 @@ func FuzzParseSessionID(f *testing.F) {
 
 // TestSessionBoundToPort checks that a session works on the port of its login only, also for an admin.
 func TestSessionBoundToPort(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.user(t, "admin", Admin)
 	p, user := f.session(t, UserPort, "admin", strongPassword)
@@ -147,6 +150,7 @@ func TestSessionBoundToPort(t *testing.T) {
 // TestSessionIdle checks auth.idle_timeout: each request moves the last use, and 30 minutes without one end the
 // session with a session.end entry by mirror itself.
 func TestSessionIdle(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	_, id := f.session(t, UserPort, "dev", strongPassword)
@@ -183,6 +187,7 @@ func TestSessionIdle(t *testing.T) {
 // TestSessionMaxAge checks auth.max_session_age: a session in use ends 12 hours after its login, and a setting
 // lowered after the login counts too.
 func TestSessionMaxAge(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.user(t, "dev", Developer)
 	_, id := f.session(t, UserPort, "dev", strongPassword)
@@ -213,6 +218,7 @@ func TestSessionMaxAge(t *testing.T) {
 
 // TestBreakGlassSession checks the limits of the break-glass admin: 1 hour at most, 15 minutes idle.
 func TestBreakGlassSession(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	secret, err := f.m.CreateBreakGlass(f.ctx, f.root)
 	if err != nil {
@@ -244,6 +250,7 @@ func TestBreakGlassSession(t *testing.T) {
 // the role, disabling the user, and a new break-glass secret end every session of the user on both ports, and the
 // entry of the change counts them.
 func TestSessionsEndOnChanges(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := PersonActor(f.user(t, "admin", Admin))
 	f.user(t, "sec", SecurityAdmin)
@@ -298,6 +305,7 @@ func TestSessionsEndOnChanges(t *testing.T) {
 // that did not end the session, as one that races with a request: a disabled user, and a role that no longer fits
 // the admin port.
 func TestSessionAfterRaceChange(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	p := f.user(t, "admin", Admin)
 	_, id := f.session(t, AdminPort, "admin", strongPassword)
@@ -344,6 +352,7 @@ func wantEntry(t *testing.T, recs []Record, kind, actor string, notes ...Note) {
 // TestSessionReadFails checks that a database that cannot be read while a session is checked refuses the request
 // as unavailable, never as a missing session and never as a success.
 func TestSessionReadFails(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.user(t, "dev", Developer)
 	_, id := f.session(t, UserPort, "dev", strongPassword)

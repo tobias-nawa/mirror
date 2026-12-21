@@ -12,6 +12,7 @@ import (
 )
 
 func TestParseRecordFields(t *testing.T) {
+	t.Parallel()
 	data := rec(
 		`"schema_version":"1.7.3"`,
 		`"published":"2025-09-08T17:11:19Z"`,
@@ -57,6 +58,7 @@ func equalAffected(a, b Affected) bool {
 }
 
 func TestParseRecordAccepts(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		data []byte
@@ -94,6 +96,7 @@ func nest(n int) string {
 }
 
 func TestParseRecordRefuses(t *testing.T) {
+	t.Parallel()
 	checkRefused(t, []refusal{
 		{"over the size limit", padTo(rec(), MaxRecordSize+1), "limit is"},
 		{"invalid UTF-8", rec(`"summary":"a` + "\xff" + `"`), "UTF-8"},
@@ -134,6 +137,7 @@ func TestParseRecordRefuses(t *testing.T) {
 }
 
 func TestParseRecordRefusesAffected(t *testing.T) {
+	t.Parallel()
 	checkRefused(t, []refusal{
 		{"affected is an object", rec(`"affected":{}`), "affected is not an array"},
 		{"affected is null", rec(`"affected":null`), "affected is not an array"},
@@ -157,6 +161,7 @@ func TestParseRecordRefusesAffected(t *testing.T) {
 // TestParseRecordKeepsBrokenElement checks that an element with a valid package and any other error keeps the
 // package, with Err set and Check answering NotEvaluated, and that the other elements of the record stay.
 func TestParseRecordKeepsBrokenElement(t *testing.T) {
+	t.Parallel()
 	tests := []refusal{
 		{"versions is a string", rec(affected("npm", "a", `"versions":"1.0.0"`)), "versions is not an array"},
 		{"version is a number", rec(affected("npm", "a", `"versions":[1]`)), "versions[0] is not a string"},
@@ -213,6 +218,7 @@ func TestParseRecordKeepsBrokenElement(t *testing.T) {
 }
 
 func TestParseRecordRefusesBrokenElementWithoutPackage(t *testing.T) {
+	t.Parallel()
 	checkRefused(t, []refusal{{
 		"GIT element without repo",
 		rec(`"affected":[{"ranges":[{"type":"GIT","events":[{"introduced":"0"}]}]},` +

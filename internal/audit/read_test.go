@@ -52,6 +52,7 @@ func ids(p Page) []int64 {
 }
 
 func TestQueryFilters(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	incident(t, l)
 	cases := []struct {
@@ -86,6 +87,7 @@ func TestQueryFilters(t *testing.T) {
 
 // TestLatest reads the newest entry of each version: 2 to 5 are one version of axios.
 func TestLatest(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	incident(t, l)
 	ctx := context.Background()
@@ -102,6 +104,7 @@ func TestLatest(t *testing.T) {
 }
 
 func TestQueryRefuses(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	cases := []struct {
 		name string
@@ -141,6 +144,7 @@ func TestQueryRefuses(t *testing.T) {
 // TestQueryPagesStayWhileAppending reads every page, older and then newer, while other goroutines append. Each
 // entry that existed before the first read is seen once, in order.
 func TestQueryPagesStayWhileAppending(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	ctx := context.Background()
 	for i := range 25 {
@@ -194,6 +198,7 @@ func TestQueryPagesStayWhileAppending(t *testing.T) {
 }
 
 func TestExport(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	incident(t, l)
 	var out bytes.Buffer
@@ -268,6 +273,7 @@ func TestExportLimit(t *testing.T) {
 
 // TestExportInPages exports more entries than one read of the store returns.
 func TestExportInPages(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	ctx := context.Background()
 	err := l.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
@@ -301,6 +307,7 @@ type failWriter struct{}
 func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
 
 func TestExportWriteFails(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	mustRecord(t, l, serve(0))
 	if _, err := l.Export(context.Background(), Filter{}, failWriter{}); err == nil ||
@@ -310,6 +317,7 @@ func TestExportWriteFails(t *testing.T) {
 }
 
 func TestVerify(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	incident(t, l)
 	r, err := l.Verify(context.Background(), Filter{From: start.Add(time.Minute), To: start.Add(4 * time.Minute),
@@ -325,6 +333,7 @@ func TestVerify(t *testing.T) {
 }
 
 func TestReadsOnAClosedStore(t *testing.T) {
+	t.Parallel()
 	dir := privateDir(t)
 	key := filepath.Join(filepath.Dir(dir), "database.key")
 	st := openCopy(t, filepath.Join(dir, "mirror.db"), key)
@@ -351,6 +360,7 @@ func TestReadsOnAClosedStore(t *testing.T) {
 }
 
 func TestEntry(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	written := mustRecord(t, l, serve(1), serve(2))
 	got, err := l.Entry(context.Background(), "node-1", 2)

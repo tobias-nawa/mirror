@@ -85,6 +85,7 @@ func mustRecord(t *testing.T, l *Log, es ...Event) []Entry {
 }
 
 func TestAppendAndRead(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	change := Event{
 		Time: start, Kind: SettingChange, Actor: User(2), Port: AdminPort,
@@ -115,6 +116,7 @@ func TestAppendAndRead(t *testing.T) {
 
 // TestAppendWithTheChange writes an entry in the transaction of a change of agreed state: both commit, or neither.
 func TestAppendWithTheChange(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	ctx := context.Background()
 	stop := errors.New("stop")
@@ -145,6 +147,7 @@ func TestAppendWithTheChange(t *testing.T) {
 }
 
 func TestNewRefuses(t *testing.T) {
+	t.Parallel()
 	st := newStore(t)
 	for _, node := range []string{"", "Node-1", "node_1", strings.Repeat("n", 65)} {
 		if _, err := New(context.Background(), st, node); err == nil {
@@ -163,6 +166,7 @@ func TestNewRefuses(t *testing.T) {
 }
 
 func TestKinds(t *testing.T) {
+	t.Parallel()
 	ks := Kinds()
 	if !slices.IsSorted(ks) || len(slices.Compact(slices.Clone(ks))) != len(ks) {
 		t.Errorf("the kinds are not sorted or not unique: %v", ks)

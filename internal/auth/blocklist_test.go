@@ -16,6 +16,7 @@ import (
 
 // TestCommonPasswordsPin fails when the embedded list changes without a new pin and a new decision record.
 func TestCommonPasswordsPin(t *testing.T) {
+	t.Parallel()
 	sum := sha256.Sum256([]byte(commonPasswords))
 	if got := hex.EncodeToString(sum[:]); got != commonListSHA256 {
 		t.Fatalf("common-passwords.txt has SHA-256 %s, the pin is %s: a changed list needs a new decision record",
@@ -25,6 +26,7 @@ func TestCommonPasswordsPin(t *testing.T) {
 
 // TestCommonPasswordsFormat checks the form that the binary search relies on.
 func TestCommonPasswordsFormat(t *testing.T) {
+	t.Parallel()
 	if !strings.HasSuffix(commonPasswords, "\n") {
 		t.Fatal("the list does not end in LF")
 	}
@@ -74,6 +76,7 @@ func cardShaped(s string) bool {
 }
 
 func TestCardShaped(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		s    string
 		want bool
@@ -92,6 +95,7 @@ func TestCardShaped(t *testing.T) {
 }
 
 func TestInSortedLines(t *testing.T) {
+	t.Parallel()
 	const data = "bbb\nddd\nfff\nhhh\n"
 	for _, c := range []struct {
 		data, key string
@@ -121,6 +125,7 @@ func TestInSortedLines(t *testing.T) {
 
 // TestEveryEntryIsFound runs the search for each entry of the list, and for each entry with one more character.
 func TestEveryEntryIsFound(t *testing.T) {
+	t.Parallel()
 	for _, line := range strings.Split(strings.TrimSuffix(commonPasswords, "\n"), "\n") {
 		if !onCommonList(foldCase(line)) {
 			t.Fatalf("entry %q is not found", line)
@@ -132,6 +137,7 @@ func TestEveryEntryIsFound(t *testing.T) {
 }
 
 func TestCheckPasswordRefusesCommonPasswords(t *testing.T) {
+	t.Parallel()
 	for _, pw := range []string{
 		"qwertyuiop12345",
 		"QWERTYUIOP12345",
@@ -160,6 +166,7 @@ func TestCheckPasswordRefusesCommonPasswords(t *testing.T) {
 // TestUserNameRuleWholePassword follows docs/concepts/05-roles-and-auth.md: the whole password is compared with the
 // user name, in any case; a password that only holds the name passes this rule.
 func TestUserNameRuleWholePassword(t *testing.T) {
+	t.Parallel()
 	const name = "build-server-07"
 	for _, c := range []struct {
 		pw string

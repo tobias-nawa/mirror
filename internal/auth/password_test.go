@@ -14,6 +14,7 @@ import (
 
 // TestDefaultParams checks the values of decision 0024 and that a hash with them names them.
 func TestDefaultParams(t *testing.T) {
+	t.Parallel()
 	want := HashParams{Memory: 19456, Time: 2, Threads: 1, SaltLen: 16, KeyLen: 32}
 	if defaultParams != want {
 		t.Fatalf("defaultParams = %+v, want %+v", defaultParams, want)
@@ -33,6 +34,7 @@ func TestDefaultParams(t *testing.T) {
 
 // TestHashKnownValue checks the encoding against a fixed salt, so a change of the format is seen.
 func TestHashKnownValue(t *testing.T) {
+	t.Parallel()
 	salt := bytes.NewReader(bytes.Repeat([]byte{1}, 16))
 	h, err := hashPassword(salt, "password", fastParams)
 	if err != nil {
@@ -45,6 +47,7 @@ func TestHashKnownValue(t *testing.T) {
 }
 
 func TestVerifyPassword(t *testing.T) {
+	t.Parallel()
 	h, err := hashPassword(rand.Reader, strongPassword, fastParams)
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +75,7 @@ func TestVerifyPassword(t *testing.T) {
 }
 
 func TestDecodeHashRefuses(t *testing.T) {
+	t.Parallel()
 	good := "$argon2id$v=19$m=64,t=1,p=1$AQEBAQEBAQEBAQEBAQEBAQ$" + strings.Repeat("A", 43)
 	if _, err := decodeHash(good); err != nil {
 		t.Fatalf("good hash: %v", err)
@@ -110,6 +114,7 @@ func TestDecodeHashRefuses(t *testing.T) {
 }
 
 func TestHashPasswordRefuses(t *testing.T) {
+	t.Parallel()
 	for _, p := range []HashParams{
 		{Memory: 64, Time: 0, Threads: 1, SaltLen: 16, KeyLen: 32},
 		{Memory: 7, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32},
@@ -128,6 +133,7 @@ func TestHashPasswordRefuses(t *testing.T) {
 }
 
 func TestCheckPassword(t *testing.T) {
+	t.Parallel()
 	// Non-ASCII input is built from escapes (docs/contribute/testing.md).
 	umlaut := "\u00e4"
 	for _, c := range []struct {
@@ -161,6 +167,7 @@ func TestCheckPassword(t *testing.T) {
 }
 
 func TestCheckName(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		ok   bool
@@ -205,6 +212,7 @@ func FuzzDecodeHash(f *testing.F) {
 // TestStoredHashBounds checks the bounds of a stored hash: a hash below the values of decision 0024 is a damaged
 // record and never a match, and the upper bounds are 256 MiB, 16 iterations, 16 threads, and a 64-byte key.
 func TestStoredHashBounds(t *testing.T) {
+	t.Parallel()
 	salt := bytes.NewReader(bytes.Repeat([]byte{1}, 64))
 	for _, weaker := range []HashParams{
 		{Memory: 19*1024 - 1, Time: 2, Threads: 1, SaltLen: 16, KeyLen: 32},

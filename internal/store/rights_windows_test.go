@@ -20,6 +20,7 @@ import (
 // TestKeyFileOpenToEveryone gives the key file an entry that lets Everyone read it. Open must refuse it before it
 // creates the database file.
 func TestKeyFileOpenToEveryone(t *testing.T) {
+	t.Parallel()
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +45,7 @@ func TestKeyFileOpenToEveryone(t *testing.T) {
 // The new folder must not inherit that entry, and a file that SQLite creates in it without a security descriptor,
 // such as the journal file, inherits only private entries.
 func TestDataFolderPrivate(t *testing.T) {
+	t.Parallel()
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +87,7 @@ func TestDataFolderPrivate(t *testing.T) {
 // TestDataFolderOpenToUsers opens a database in an existing folder that lets Users read. Open must refuse it before
 // it creates the database file.
 func TestDataFolderOpenToUsers(t *testing.T) {
+	t.Parallel()
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +113,7 @@ func TestDataFolderOpenToUsers(t *testing.T) {
 // TestDataFolderWithoutInheritance gives the folder of the database private entries that new files do not inherit.
 // A journal file would get the default access list of the process, so Open must refuse the folder.
 func TestDataFolderWithoutInheritance(t *testing.T) {
+	t.Parallel()
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		t.Fatal(err)

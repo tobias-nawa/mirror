@@ -14,6 +14,7 @@ import (
 // The operations of Ops reach the API of internal/service, whose tests cover them; the contract test in internal/
 // runs them through the routes. This test covers what the package adds: the helpers that the routes use.
 func TestHelpers(t *testing.T) {
+	t.Parallel()
 	if _, err := ParseQuery("a=1", "a"); err != nil {
 		t.Errorf("ParseQuery: %v", err)
 	}
@@ -43,6 +44,7 @@ func TestHelpers(t *testing.T) {
 // TestOpsCheckTheCaller: every operation of Ops reaches the API, which refuses a caller that it did not check before
 // it reads anything.
 func TestOpsCheckTheCaller(t *testing.T) {
+	t.Parallel()
 	o, ctx, who := New(&service.API{}), context.Background(), Caller{}
 	body := func(*EntryRequest) error { return nil }
 	for name, call := range map[string]func() error{

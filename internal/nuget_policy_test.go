@@ -24,6 +24,7 @@ func newNuGet(t *testing.T) *nuget.Adapter {
 }
 
 func TestNuGetWithPolicyRules(t *testing.T) {
+	t.Parallel()
 	a := newNuGet(t)
 	tests := []struct {
 		path, pkg, version string
@@ -58,6 +59,7 @@ func TestNuGetWithPolicyRules(t *testing.T) {
 // TestNuGetDenyEntryMeetsEveryPath decides the versions of .nupkg paths against a deny entry written in another
 // spelling of the ID and the version.
 func TestNuGetDenyEntryMeetsEveryPath(t *testing.T) {
+	t.Parallel()
 	a := newNuGet(t)
 	l := policy.Layers{Global: policy.DefaultGlobal(), Type: policy.TypeLayer{Kind: policy.TypeWithCooldown,
 		Normalize: policy.NormalizeNuGet, DenyKey: version.NuGetKey, ExactKey: version.NuGetKey,

@@ -15,6 +15,7 @@ import (
 )
 
 func TestFileHostRefused(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{
 		{name: "here.tar.gz", content: "a"},
@@ -48,6 +49,7 @@ func TestFileHostRefused(t *testing.T) {
 }
 
 func TestFileHostsAllowed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", func(s *config.Settings) {
 		s.Mirrors["main"].UpstreamFileHosts = []string{"files.example.com"}
 	})
@@ -66,6 +68,7 @@ func TestFileHostsAllowed(t *testing.T) {
 }
 
 func TestFileHostAllowedURLs(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", func(s *config.Settings) {
 		s.Mirrors["main"].UpstreamFileHosts = []string{"files.example.com"}
 	})

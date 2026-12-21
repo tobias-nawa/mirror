@@ -26,6 +26,7 @@ func (s faultState) SumDBCache(context.Context, string) ([]byte, error)  { retur
 func (s faultState) PutSumDBCache(context.Context, string, []byte) error { return s.err }
 
 func TestStateErrors(t *testing.T) {
+	t.Parallel()
 	s := newSetup(t)
 	s.f.add(mod, ver, "demo")
 	d := s.reader(t, faultState{errors.New("disk failed")}, s.f)
@@ -56,6 +57,7 @@ func TestStateErrors(t *testing.T) {
 }
 
 func TestOpsRefuse(t *testing.T) {
+	t.Parallel()
 	s := newSetup(t)
 	s.f.add(mod, ver, "demo")
 	d := s.reader(t, newStore(t), s.f)

@@ -20,6 +20,7 @@ func sampleToken(id string, owner int64, kind string, scopes ...string) Token {
 }
 
 func TestTokenRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	owner := createUser(t, s, localUser("alice", "admin"))
@@ -55,6 +56,7 @@ func equalTokens(a, b Token) bool {
 }
 
 func TestTokenRevoke(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	tk := sampleToken("m1", 0, "api", "status.read")
@@ -108,6 +110,7 @@ func TestTokenRevoke(t *testing.T) {
 
 // TestTokenRefused checks the rules of the store and of the schema for a new token.
 func TestTokenRefused(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	owner := createUser(t, s, localUser("alice", "admin"))
 	if err := write(s, func(ctx context.Context, a *Agreed) error {
@@ -161,6 +164,7 @@ func TestTokenRefused(t *testing.T) {
 }
 
 func TestClosedStoreReads(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	mustClose(t, s)
@@ -182,6 +186,7 @@ func TestClosedStoreReads(t *testing.T) {
 }
 
 func TestTokenMirrors(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	limited := sampleToken("p1", 0, "pull", "pull")
@@ -223,6 +228,7 @@ func TestTokenMirrors(t *testing.T) {
 // TestTokenAlertsWriteScope checks that the database refuses a token with alerts.write, machine or personal, and
 // keeps nothing of it (decision 0051).
 func TestTokenAlertsWriteScope(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	owner := createUser(t, s, localUser("alice", "admin"))
 	for _, tk := range []Token{sampleToken("m1", 0, "api", "alerts.write"),
@@ -238,6 +244,7 @@ func TestTokenAlertsWriteScope(t *testing.T) {
 }
 
 func TestMarkRotated(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	old, next := sampleToken("m1", 0, "api", "status.read"), sampleToken("m2", 0, "api", "status.read")

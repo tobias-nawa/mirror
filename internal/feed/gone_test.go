@@ -35,6 +35,7 @@ func wantKept(t *testing.T, e *env, err error, want string, read time.Time) {
 }
 
 func TestListWithoutMALKeepsRecords(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	e.mustUpdate()
@@ -44,6 +45,7 @@ func TestListWithoutMALKeepsRecords(t *testing.T) {
 }
 
 func TestListLeavesOutTooMany(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	var ids []string
 	for i := range 300 {
@@ -70,6 +72,7 @@ func TestListLeavesOutTooMany(t *testing.T) {
 }
 
 func TestRecordLeftOutButThere(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	e.mustUpdate()
@@ -89,6 +92,7 @@ func TestRecordLeftOutButThere(t *testing.T) {
 }
 
 func TestRemoveGoneConnectionFails(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	e.mustUpdate()
@@ -107,6 +111,7 @@ func TestRemoveGoneConnectionFails(t *testing.T) {
 }
 
 func TestTokenLikeIDSkipped(t *testing.T) {
+	t.Parallel()
 	// Built at run time, so no scanner takes it for a token.
 	odd := "MAL-2025-" + strings.Join([]string{"MIRROR", "API", "x"}, "_")
 	e := newEnv(t, "npm")
@@ -127,6 +132,7 @@ func TestTokenLikeIDSkipped(t *testing.T) {
 }
 
 func TestRemovalNeedsTheAuditEntry(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	e.mustUpdate()
@@ -150,6 +156,7 @@ func TestRemovalNeedsTheAuditEntry(t *testing.T) {
 }
 
 func TestArchiveWithRecordsTheListLeavesOut(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	e.mustUpdate()

@@ -13,6 +13,7 @@ import (
 )
 
 func TestListTokens(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	// The developer comes first: a user created while an admin exists must change the password before a token.
 	dev := f.user(t, "dev", Developer)
@@ -82,6 +83,7 @@ func byID(t *testing.T, list []ListedToken, want map[string]TokenState) map[stri
 }
 
 func TestStateOf(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	later := now.Add(time.Hour)
 	for _, c := range []struct {
@@ -100,6 +102,7 @@ func TestStateOf(t *testing.T) {
 }
 
 func TestInvalidInput(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	for name, req := range map[string]TokenRequest{
 		"name":     {Kind: PullToken, Machine: true, Name: "a b"},

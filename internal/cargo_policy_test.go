@@ -25,6 +25,7 @@ func newCargo(t *testing.T) *cargo.Adapter {
 }
 
 func TestCargoWithPolicyRules(t *testing.T) {
+	t.Parallel()
 	a := newCargo(t)
 	tests := []struct {
 		path, pkg, version string
@@ -57,6 +58,7 @@ func TestCargoWithPolicyRules(t *testing.T) {
 // TestCargoDenyEntryMeetsEverySpelling decides the crate names the adapter reads from requests against a deny
 // entry written as Foo_Bar 1.0.0: every spelling of the name, and the version with build metadata, is blocked.
 func TestCargoDenyEntryMeetsEverySpelling(t *testing.T) {
+	t.Parallel()
 	a := newCargo(t)
 	l := policy.Layers{Global: policy.DefaultGlobal(), Type: policy.TypeLayer{Kind: policy.TypeCargo,
 		Normalize: policy.NormalizeCargo, DenyKey: version.SemVerKey, ExactKey: version.SemVerKey,

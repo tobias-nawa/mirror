@@ -23,6 +23,7 @@ type stateFeed struct {
 func (f *stateFeed) LastRead(context.Context) (time.Time, error) { return f.read, f.err }
 
 func TestReady(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		feed Feed
@@ -49,6 +50,7 @@ func TestReady(t *testing.T) {
 }
 
 func TestReadyAfterClose(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm", nil)
 	e.core.feed = &stateFeed{read: testNow}
 	if !e.core.Ready() {
@@ -72,6 +74,7 @@ func TestReadyAfterClose(t *testing.T) {
 
 // TestFlightsClose: close waits for a running download, and a new download is refused from then on.
 func TestFlightsClose(t *testing.T) {
+	t.Parallel()
 	fs := newFlights(Limits{FileTimeout: time.Minute, DownloadGrace: time.Hour, MaxDownloads: 4})
 	release, started := make(chan struct{}), make(chan struct{})
 	result := make(chan outcome, 1)
@@ -110,6 +113,7 @@ func TestFlightsClose(t *testing.T) {
 
 // TestFlightsCloseDeadline: at the deadline close cancels the running downloads and waits until they ended.
 func TestFlightsCloseDeadline(t *testing.T) {
+	t.Parallel()
 	fs := newFlights(Limits{FileTimeout: time.Hour, DownloadGrace: time.Hour, MaxDownloads: 4})
 	started, ended := make(chan struct{}), make(chan struct{})
 	go fs.do(context.Background(), "a", func(fctx context.Context) outcome {
@@ -134,6 +138,7 @@ func TestFlightsCloseDeadline(t *testing.T) {
 // TestNoDownloadAfterClose: a closed core starts no download, and the client is told to retry. The fake adapter
 // answers every refusal with 403.
 func TestNoDownloadAfterClose(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "demo-1.0.tar.gz", content: "one"}}})
 	if err := e.core.Close(context.Background()); err != nil {
@@ -148,6 +153,7 @@ func TestNoDownloadAfterClose(t *testing.T) {
 
 // TestDownloadWithoutStorage: a temp file that cannot be created ends the download with storage-full.
 func TestDownloadWithoutStorage(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "demo-1.0.tar.gz", content: "one"}}})
 	if err := e.blobs.Close(); err != nil {

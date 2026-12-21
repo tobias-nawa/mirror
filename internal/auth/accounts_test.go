@@ -12,6 +12,7 @@ import (
 // TestBreakGlassIsNotTheLastAdmin checks that the break-glass admin does not count for the last-admin rule: at least
 // one enabled ordinary admin stays.
 func TestBreakGlassIsNotTheLastAdmin(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	alice := f.user(t, "alice", Admin)
 	if _, err := f.m.CreateBreakGlass(f.ctx, f.root); err != nil {
@@ -33,6 +34,7 @@ func TestBreakGlassIsNotTheLastAdmin(t *testing.T) {
 }
 
 func TestTokenMirrors(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
 	tk := f.token(t, dev, TokenRequest{Kind: PullToken, Mirrors: []string{"pypi-main", "npm-main"}})
@@ -70,6 +72,7 @@ func TestTokenMirrors(t *testing.T) {
 // TestMustChangePassword checks the mark of a password that an admin set: the first admin keeps its own password,
 // every later user and every reset gets the mark, and the user's own change clears it.
 func TestMustChangePassword(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	first := f.user(t, "first", Admin)
 	dev := f.user(t, "dev", Developer)
@@ -101,6 +104,7 @@ func TestMustChangePassword(t *testing.T) {
 }
 
 func TestResetPasswordRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := f.user(t, "admin", Admin)
 	sec := f.user(t, "sec", SecurityAdmin)

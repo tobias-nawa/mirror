@@ -66,6 +66,7 @@ func socketDir(t *testing.T) string {
 }
 
 func TestStatusOfARunningMirror(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := socketDir(t)
 	path := testConfig(t, root, fmt.Sprintf("\n[host]\nsocket_dir = %q\n", filepath.ToSlash(dir)))
@@ -109,6 +110,7 @@ func TestStatusOfARunningMirror(t *testing.T) {
 }
 
 func TestStatusUsage(t *testing.T) {
+	t.Parallel()
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"status", "extra"}, &stdout, &stderr); code != exitUsage {
 		t.Errorf("an argument: %d", code)
@@ -119,6 +121,7 @@ func TestStatusUsage(t *testing.T) {
 }
 
 func TestStatusRefusesAFolderOfLinks(t *testing.T) {
+	t.Parallel()
 	dir := socketDir(t)
 	// On Windows the client reads the file pipe before it checks the folder, and the closed server removed it.
 	name := `\\.\pipe\mirror-` + strings.Repeat("0", 32)
@@ -138,6 +141,7 @@ func TestStatusRefusesAFolderOfLinks(t *testing.T) {
 }
 
 func TestUptime(t *testing.T) {
+	t.Parallel()
 	for d, want := range map[time.Duration]string{
 		-time.Second: "0 minutes", time.Minute: "1 minute", 90 * time.Minute: "90 minutes", 3 * time.Hour: "3 hours",
 		12 * 24 * time.Hour: "12 days", 24 * time.Hour: "24 hours",
@@ -166,6 +170,7 @@ func (*fakeLocalConn) SetWriteDeadline(time.Time) error { return nil }
 func (c *fakeLocalConn) Caller() (server.Peer, error)   { return c.peer, c.err }
 
 func TestLocalAdapter(t *testing.T) {
+	t.Parallel()
 	c := &fakeLocalConn{peer: server.Peer{ID: "1000", IDKind: "uid", Name: "ops", PID: 7}}
 	got, err := localConn{c}.Caller()
 	if err != nil || got != (hostcall.Caller{Name: "ops", ID: "1000", IDKind: "uid", PID: 7}) {
@@ -181,6 +186,7 @@ func TestLocalAdapter(t *testing.T) {
 }
 
 func TestStatusOfABrokenAnswer(t *testing.T) {
+	t.Parallel()
 	answer := func(items int) hostapi.Call {
 		return hostapi.Call{Run: func(_ context.Context, _ hostapi.Request, out *hostapi.Out) (int, *hostcall.Error) {
 			for range items {

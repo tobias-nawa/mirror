@@ -14,6 +14,7 @@ import (
 )
 
 func TestAsk(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	v := f.ask(f.bob, "left-pad", "1.0.0")
 	f.want("request", reqLine(v), "1|npm-main|left-pad|1.0.0|bob|open|cooldown-active|2026-12-21T09:00:00Z||||"+
@@ -35,6 +36,7 @@ func TestAsk(t *testing.T) {
 // TestAskNormalizes: the name is kept in the normal form of its package type, so a second request in another
 // spelling is the same request.
 func TestAskNormalizes(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	py := AskRequest{Mirror: "pypi-main", Package: "Foo_Bar", Version: "1.0", Reason: "r"}
 	v, err := f.ops.Ask(f.ctx, f.bob, body(py))
@@ -45,6 +47,7 @@ func TestAskNormalizes(t *testing.T) {
 }
 
 func TestAskRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.decisions["6.6.6"] = policy.Decision{Action: policy.ActionBlock, Code: policy.CodeMalware}
 	f.decisions["1.1.1"] = policy.Decision{Action: policy.ActionBlock, Code: policy.CodeDenyList}
@@ -108,6 +111,7 @@ func fieldsOf(p *service.Problem) string {
 }
 
 func TestMyRequests(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	first := f.ask(f.bob, "a", "1.0.0")
 	f.now = f.now.Add(time.Minute)
@@ -139,6 +143,7 @@ func TestMyRequests(t *testing.T) {
 }
 
 func TestWithdraw(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := f.ask(f.bob, "a", "1.0.0")
 	for _, c := range []struct {
@@ -174,6 +179,7 @@ func TestWithdraw(t *testing.T) {
 }
 
 func TestRequestCloses(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := f.ask(f.bob, "a", "1.0.0")
 	f.now = f.now.Add(7 * 24 * time.Hour)

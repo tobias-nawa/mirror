@@ -18,6 +18,7 @@ import (
 // TestAcknowledgeOwnApproval checks decision 0051: the approver of an own approval cannot acknowledge its alert,
 // another admin can, the entry alert.acknowledge names the person and holds the note, and the state is acknowledged.
 func TestAcknowledgeOwnApproval(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	approver := audit.User(3)
@@ -61,6 +62,7 @@ func (f *fixture) checkAcknowledged(t *testing.T, id, actor, note string) {
 // TestAcknowledgeChecksEveryEvent checks that the own-action check looks at every folded event, also past the 100
 // links, and that a pull causes nothing: an admin whose token pulled the file acknowledges its hash-mismatch.
 func TestAcknowledgeChecksEveryEvent(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	s := pkg("npm-main", "a", "1.0.0")
@@ -91,6 +93,7 @@ func TestAcknowledgeChecksEveryEvent(t *testing.T) {
 // TestAcknowledgeRules checks the refusals of one call with several ids: each refused alert is named with its
 // reason while the others are acknowledged, and a bad note or no id refuses the whole call.
 func TestAcknowledgeRules(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	f.raise(Event{Kind: "break-glass-login", Subject: Subject{Port: "admin"}, Cause: audit.User(1)})
@@ -143,6 +146,7 @@ func TestAcknowledgeRules(t *testing.T) {
 // TestBreakGlassAdminCannotAcknowledge checks that the break-glass admin cannot acknowledge the alert of its own
 // login, and another admin can.
 func TestBreakGlassAdminCannotAcknowledge(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.raise(Event{Kind: "break-glass-login", Subject: Subject{Port: "admin"},
 		Entry: f.event(audit.Login, audit.User(9)), Cause: audit.User(9)})
@@ -156,6 +160,7 @@ func TestBreakGlassAdminCannotAcknowledge(t *testing.T) {
 // TestNoTokenAcknowledges checks that only a person with an admin role or an operator is an acknowledger: no
 // constructor takes a token, a reader or developer is refused, and a forged acknowledger with a token actor fails.
 func TestNoTokenAcknowledges(t *testing.T) {
+	t.Parallel()
 	addr := netip.MustParseAddr("192.0.2.1")
 	for _, c := range []struct {
 		id   int64

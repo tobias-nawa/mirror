@@ -81,6 +81,7 @@ func addrCtx(a string) context.Context {
 }
 
 func TestNewAPIRefuses(t *testing.T) {
+	t.Parallel()
 	x := newAPITest(t, false, nil)
 	good := APIOptions{Store: x.st, Accounts: x.m, Audit: x.api.log, Settings: config.Defaults(), NodeID: "n"}
 	for name, edit := range map[string]func(*APIOptions){
@@ -109,6 +110,7 @@ func TestNewAPIRefuses(t *testing.T) {
 }
 
 func TestAuthenticateChecks(t *testing.T) {
+	t.Parallel()
 	x := newAPITest(t, true, nil)
 	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "api", Scopes: []auth.Scope{auth.StatusRead},
 		Port: auth.AdminPort})
@@ -142,6 +144,7 @@ func TestAuthenticateChecks(t *testing.T) {
 }
 
 func TestAuthenticateFailures(t *testing.T) {
+	t.Parallel()
 	x := newAPITest(t, false, nil)
 	if _, err := x.api.Authenticate(addrCtx("192.0.2.1"), Credentials{}); codeOf(err) != ProblemSetupMode {
 		t.Errorf("without a user: %v", err)
@@ -181,6 +184,7 @@ func (failingAccounts) Authenticate(context.Context, string) (auth.Actor, error)
 
 // TestLockout locks an address after 10 failed credentials, and only failed ones count.
 func TestLockout(t *testing.T) {
+	t.Parallel()
 	x := newAPITest(t, true, nil)
 	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "api", Scopes: []auth.Scope{auth.StatusRead},
 		Port: auth.AdminPort})
@@ -217,6 +221,7 @@ func TestLockout(t *testing.T) {
 // TestLockoutCounts: a token that ended but whose secret is right does not count toward the lockout; a pull token
 // on the API does. A request without a client address is refused before any count.
 func TestLockoutCounts(t *testing.T) {
+	t.Parallel()
 	x := newAPITest(t, true, nil)
 	req := auth.TokenRequest{Kind: auth.APIToken, Name: "api", Scopes: []auth.Scope{auth.StatusRead},
 		Port: auth.AdminPort}
@@ -253,6 +258,7 @@ func TestLockoutCounts(t *testing.T) {
 }
 
 func TestTokenRate(t *testing.T) {
+	t.Parallel()
 	x := newAPITest(t, true, func(o *APIOptions) { o.Settings.API.RateLimit = 1 })
 	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "api", Scopes: []auth.Scope{auth.StatusRead},
 		Port: auth.AdminPort})
@@ -279,6 +285,7 @@ func TestTokenRate(t *testing.T) {
 }
 
 func TestRequire(t *testing.T) {
+	t.Parallel()
 	x := newAPITest(t, true, nil)
 	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "api", Scopes: []auth.Scope{auth.StatusRead},
 		Port: auth.AdminPort})
@@ -304,6 +311,7 @@ func TestRequire(t *testing.T) {
 }
 
 func TestMe(t *testing.T) {
+	t.Parallel()
 	x := newAPITest(t, true, nil)
 	ctx := addrCtx("192.0.2.1")
 	machine := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "ci", Scopes: []auth.Scope{auth.StatusRead},
@@ -333,6 +341,7 @@ func TestMe(t *testing.T) {
 }
 
 func TestMeFailures(t *testing.T) {
+	t.Parallel()
 	x := newAPITest(t, true, nil)
 	ctx := addrCtx("192.0.2.1")
 	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "ci", Scopes: []auth.Scope{auth.StatusRead},
@@ -356,6 +365,7 @@ func TestMeFailures(t *testing.T) {
 }
 
 func TestViewTokenStates(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 	live := store.Token{ExpiresAt: now.Add(time.Hour)}
 	for want, tk := range map[string]store.Token{
@@ -371,6 +381,7 @@ func TestViewTokenStates(t *testing.T) {
 }
 
 func TestCACertificate(t *testing.T) {
+	t.Parallel()
 	x := newAPITest(t, true, nil)
 	if pem, err := x.api.CACertificate(); err != nil || string(pem) != "pem" {
 		t.Errorf("%q, %v", pem, err)
@@ -382,6 +393,7 @@ func TestCACertificate(t *testing.T) {
 }
 
 func TestStatus(t *testing.T) {
+	t.Parallel()
 	x := newAPITest(t, true, nil)
 	ctx := addrCtx("192.0.2.1")
 	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "mon", Scopes: []auth.Scope{auth.StatusRead},
@@ -426,6 +438,7 @@ func TestStatus(t *testing.T) {
 
 // TestEntryFromTheUserPort: a change through the user port is recorded with that port.
 func TestEntryFromTheUserPort(t *testing.T) {
+	t.Parallel()
 	x := newEntriesTest(t)
 	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "user", Port: auth.UserPort,
 		Scopes: []auth.Scope{auth.PackagesBlock}})

@@ -64,6 +64,7 @@ func newTestOIDC(f *fakeFlow, c *clock) *OIDC {
 // TestOIDCLoginRole checks the role of a login by its groups and port: the highest mapped role counts, no mapped
 // group refuses the login, and the admin port needs an admin role.
 func TestOIDCLoginRole(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		port   Port
@@ -104,6 +105,7 @@ func TestOIDCLoginRole(t *testing.T) {
 // TestOIDCCallbackRefuses checks that a callback works once, only before the record expires, and only on the port
 // and with the callback address where the login started.
 func TestOIDCCallbackRefuses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cases := []struct {
 		name  string
@@ -165,6 +167,7 @@ var errProvider = errors.New("provider refused")
 // TestOIDCStartAndFinishFail checks a start on a port without OIDC login, and that the errors of the protocol end
 // the login.
 func TestOIDCStartAndFinishFail(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	if _, _, err := newTestOIDC(&fakeFlow{}, c).Start(ctx, Origin{Port: RepositoryPort, Address: testAddr}, userCallback); err == nil {
@@ -187,6 +190,7 @@ func TestOIDCStartAndFinishFail(t *testing.T) {
 // TestPendingLoginsBound fills the open logins from one client. Another client is refused before the provider is
 // asked; the same client pushes out its own oldest login; expired logins make room for anyone.
 func TestPendingLoginsBound(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	f := &fakeFlow{}
 	o := newTestOIDC(f, c)
@@ -255,6 +259,7 @@ func ecKey(t *testing.T) map[string]any {
 // TestOIDCTargets checks the origins that the clients to the provider may reach: the issuer for the discovery,
 // then each origin of the endpoints once. Only the exact private host may be private and use the CA file.
 func TestOIDCTargets(t *testing.T) {
+	t.Parallel()
 	const issuer = "https://idp.corp.example:8443/realms/main"
 	fake := fakeProvider{
 		issuer + "/.well-known/openid-configuration": map[string]any{
@@ -289,6 +294,7 @@ func TestOIDCTargets(t *testing.T) {
 
 // TestNewOIDCRefuses checks the settings that NewOIDC refuses, and that good settings send no request.
 func TestNewOIDCRefuses(t *testing.T) {
+	t.Parallel()
 	good := OIDCSettings{Issuer: "https://idp.example.com/", ClientID: "mirror", Scopes: []string{"openid"},
 		RoleClaim: "groups", RoleMap: testRoleMap}
 	if _, err := NewOIDC(good, time.Now); err != nil {
@@ -313,6 +319,7 @@ func TestNewOIDCRefuses(t *testing.T) {
 // TestCheckOIDCOnly checks that OIDC cannot be the only way in: with local accounts off it needs the break-glass
 // admin.
 func TestCheckOIDCOnly(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	if err := f.m.CheckOIDCOnly(f.ctx, true); err != nil {
 		t.Errorf("with local accounts: %v", err)

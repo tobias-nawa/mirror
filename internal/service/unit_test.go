@@ -22,6 +22,7 @@ import (
 )
 
 func TestTokenOutcomes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", func(s *config.Settings) {
 		s.Mirrors["open"] = &config.Mirror{Type: "pypi", Upstream: "https://pypi.example/", PullWithoutToken: true}
 	})
@@ -53,6 +54,7 @@ func TestTokenOutcomes(t *testing.T) {
 }
 
 func TestAnonymousPullNamesAddress(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", func(s *config.Settings) { s.Mirrors["main"].PullWithoutToken = true })
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "a"}}})
 	status, body := e.get("file/demo@1.0/a.tar.gz", "")
@@ -71,6 +73,7 @@ func TestAnonymousPullNamesAddress(t *testing.T) {
 // TestPullFromZonedAddress serves a link-local client: the zone names an interface of this host, and the audit log
 // refuses an address with a zone, so the core drops it.
 func TestPullFromZonedAddress(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", func(s *config.Settings) { s.Mirrors["main"].PullWithoutToken = true })
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "a"},
 		{name: "b.tar.gz", content: "b"}}})
@@ -96,6 +99,7 @@ func TestPullFromZonedAddress(t *testing.T) {
 }
 
 func TestNew(t *testing.T) {
+	t.Parallel()
 	st, bs, _ := openStores(t)
 	log, err := audit.New(context.Background(), st, "node-1")
 	if err != nil {
@@ -140,6 +144,7 @@ func TestNew(t *testing.T) {
 // TestCheckPolicies: the check of `mirror config check` finds what stops the start in the policy of each mirror,
 // names the mirrors in order, and passes a file that starts.
 func TestCheckPolicies(t *testing.T) {
+	t.Parallel()
 	s := config.Defaults()
 	s.Mirrors["b-go"] = &config.Mirror{Type: "go"}
 	s.Mirrors["b-go"].Policy.Deny = []config.Rule{{Package: "github.com/!burnt!sushi/toml", Reason: "r"}}
@@ -159,6 +164,7 @@ func TestCheckPolicies(t *testing.T) {
 }
 
 func TestMirrorLayers(t *testing.T) {
+	t.Parallel()
 	yes := true
 	until := config.DryRunEnd{Time: testNow.Add(time.Hour)}
 	cooldown := time.Hour
@@ -216,6 +222,7 @@ func (j joined) Done() <-chan struct{} {
 }
 
 func TestFlights(t *testing.T) {
+	t.Parallel()
 	fs := newFlights(Limits{FileTimeout: time.Minute, DownloadGrace: time.Minute, MaxDownloads: 4})
 	release := make(chan struct{})
 	started := make(chan struct{})
@@ -266,6 +273,7 @@ func TestFlights(t *testing.T) {
 }
 
 func TestResolve(t *testing.T) {
+	t.Parallel()
 	base, _ := url.Parse("https://up.example/root/")
 	tests := []struct {
 		source, want string
@@ -316,6 +324,7 @@ type doerFunc func(*http.Request) (*http.Response, error)
 func (d doerFunc) Do(r *http.Request) (*http.Response, error) { return d(r) }
 
 func TestFetcher(t *testing.T) {
+	t.Parallel()
 	up := newUpstream(t)
 	modified := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	up.set("/root/a", upDoc{body: []byte("a"), modTime: modified})
@@ -359,6 +368,7 @@ func TestFetcher(t *testing.T) {
 }
 
 func TestReason(t *testing.T) {
+	t.Parallel()
 	codes := []policy.Code{policy.CodePublishTimeMissing, policy.CodePrivateNamespace, policy.CodeDenyList,
 		policy.CodeMalware, policy.CodeFeedUnavailable, policy.CodeHashMissing, policy.CodeHashMismatch,
 		policy.CodeInstallScript, policy.CodeExternalSource, policy.CodePolicyUnavailable}

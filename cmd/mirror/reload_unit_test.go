@@ -24,6 +24,7 @@ import (
 )
 
 func TestLogSwitch(t *testing.T) {
+	t.Parallel()
 	var a, b bytes.Buffer
 	sw := newLogSwitch(slog.NewTextHandler(&a, nil))
 	log := slog.New(sw).With("node", "n1").WithGroup("g")
@@ -39,6 +40,7 @@ func TestLogSwitch(t *testing.T) {
 }
 
 func TestSwapHandler(t *testing.T) {
+	t.Parallel()
 	h := newSwapHandler(http.NotFoundHandler())
 	h.set(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
 	var rec recorder
@@ -64,6 +66,7 @@ func (r *recorder) Write(b []byte) (int, error) { return len(b), nil }
 func (r *recorder) WriteHeader(code int)        { r.code = code }
 
 func TestReloadHelpers(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	n := &node{log: slog.New(slog.NewTextHandler(&logs, nil))}
 	if e := n.unrecorded(fmt.Errorf("write: %w", audit.ErrSecret)); e.Code != hostcall.CodeInvalid ||
@@ -98,6 +101,7 @@ func TestReloadHelpers(t *testing.T) {
 }
 
 func TestReloadAnswer(t *testing.T) {
+	t.Parallel()
 	head, _ := json.Marshal(hostcall.ConfigReloadHead{File: "/m.toml", Keys: 1})
 	change, _ := json.Marshal(hostcall.ConfigChange{Key: "log.level"})
 	var a reloadAnswer
@@ -117,6 +121,7 @@ func TestReloadAnswer(t *testing.T) {
 }
 
 func TestWaitDraining(t *testing.T) {
+	t.Parallel()
 	n := &node{draining: []chan struct{}{make(chan struct{})}}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -136,6 +141,7 @@ func (d *idleDoer) Do(*http.Request) (*http.Response, error) { return nil, io.EO
 func (d *idleDoer) CloseIdleConnections()                    { d.closed++ }
 
 func TestCloseIdle(t *testing.T) {
+	t.Parallel()
 	kept, replaced := &idleDoer{}, &idleDoer{}
 	n := &node{doers: map[string]service.Doer{"a": kept, "b": replaced}}
 	n.closeIdle(map[string]service.Doer{"a": kept, "b": &idleDoer{}})
@@ -145,6 +151,7 @@ func TestCloseIdle(t *testing.T) {
 }
 
 func TestConfigReloadFeed(t *testing.T) {
+	t.Parallel()
 	export := newFakeExport(t)
 	close(export.release)
 	root := t.TempDir()
@@ -172,6 +179,7 @@ func TestConfigReloadFeed(t *testing.T) {
 // TestPrepareReloadRefuses checks that each part of a reload refuses settings that it cannot put in force, and that
 // nothing changes. The config file cannot hold most of these values: the checks of the parts stay as a second line.
 func TestPrepareReloadRefuses(t *testing.T) {
+	t.Parallel()
 	export := newFakeExport(t)
 	close(export.release)
 	r := startServe(t, testConfig(t, t.TempDir(), ""), newFakeRegistry(t), func(o *startOptions) {

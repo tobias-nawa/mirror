@@ -17,6 +17,7 @@ import (
 // TestWebLanguageChoice checks the language menu on a real core: every language of the UI is a row of the table
 // user_languages, a choice decides the pages of both ports over the header, and browser gives the header back.
 func TestWebLanguageChoice(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	cookie := e.login(t, e.user, "alice", "__Host-mirror_user")
 	choose := func(h http.Handler, cookie, choice, back string) *http.Response {
@@ -62,6 +63,7 @@ func TestWebLanguageChoice(t *testing.T) {
 // path only. The session check puts the path into the query (internal/service, TestLoginReturnPath); today the
 // start page is the only page.
 func TestWebReturnPath(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, true)
 	page := webSend(e.user, http.MethodGet, "/login?next=%2Fexemptions", nil)
 	if !strings.Contains(page.Body.String(), `<input type="hidden" name="next" value="/exemptions">`) {
@@ -79,6 +81,7 @@ func TestWebReturnPath(t *testing.T) {
 
 // TestWebLoginCodesAgree checks that the web UIs know every code of a login of the core.
 func TestWebLoginCodesAgree(t *testing.T) {
+	t.Parallel()
 	known := map[string]bool{web.LoginOK: true, web.LoginWrong: true, web.LoginWait: true,
 		web.LoginNoAdminRole: true, web.LoginUnknownRole: true, web.LoginAddressLocked: true,
 		web.LoginUnavailable: true, web.LoginFormUnreadable: true, web.LoginToken: true}

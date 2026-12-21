@@ -65,6 +65,7 @@ var tokenTable = map[Scope][4]bool{
 }
 
 func TestTablesCoverEveryScope(t *testing.T) {
+	t.Parallel()
 	if len(roleTable) != len(Scopes()) || len(tokenTable) != len(Scopes()) {
 		t.Fatalf("the tables have %d and %d scopes; the package has %d", len(roleTable), len(tokenTable),
 			len(Scopes()))
@@ -80,6 +81,7 @@ func TestTablesCoverEveryScope(t *testing.T) {
 }
 
 func TestRoleAllows(t *testing.T) {
+	t.Parallel()
 	for _, row := range roleTable {
 		for i, r := range roles {
 			got := Allow(PersonActor(Person{ID: 1, Name: "p", Role: r}), row.scope, "npm-main") == nil
@@ -100,6 +102,7 @@ func TestRoleAllows(t *testing.T) {
 // TestTokenAllows gives each kind of token every scope, with an owner of each role, and checks that it may use
 // exactly the scopes that its kind may hold and that its owner's role grants now.
 func TestTokenAllows(t *testing.T) {
+	t.Parallel()
 	kinds := []struct {
 		kind    TokenKind
 		machine bool
@@ -126,6 +129,7 @@ func TestTokenAllows(t *testing.T) {
 }
 
 func TestAllowEdges(t *testing.T) {
+	t.Parallel()
 	pull := Credential{ID: "tok1", Name: "t", Kind: PullToken, Scopes: []Scope{Pull},
 		Mirrors: []string{"npm-main"}}
 	api := Credential{ID: "tok1", Name: "t", Kind: APIToken, Scopes: []Scope{StatusRead}}
@@ -150,6 +154,7 @@ func TestAllowEdges(t *testing.T) {
 }
 
 func TestTokenUsableOn(t *testing.T) {
+	t.Parallel()
 	pull := tokenActor(Credential{ID: "a", Kind: PullToken, Scopes: []Scope{Pull}})
 	api := tokenActor(Credential{ID: "b", Kind: APIToken, Scopes: []Scope{StatusRead}})
 	metrics := tokenActor(Credential{ID: "c", Kind: APIToken, Scopes: []Scope{MetricsRead}})
@@ -179,6 +184,7 @@ func TestTokenUsableOn(t *testing.T) {
 }
 
 func TestActorNames(t *testing.T) {
+	t.Parallel()
 	owner := Person{ID: 7, Name: "alice", Role: Developer}
 	tok := tokenActor(Credential{ID: "tok1", Owner: &owner})
 	for _, c := range []struct {
@@ -209,6 +215,7 @@ func TestActorNames(t *testing.T) {
 }
 
 func TestParseRole(t *testing.T) {
+	t.Parallel()
 	for _, r := range roles {
 		if got, err := ParseRole(string(r)); err != nil || got != r {
 			t.Errorf("ParseRole(%s) = %s, %v", r, got, err)

@@ -69,6 +69,7 @@ func userNames(p Page[UserView]) string {
 }
 
 func TestListUsers(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	for raw, want := range map[string]string{
@@ -99,6 +100,7 @@ func TestListUsers(t *testing.T) {
 }
 
 func TestListUsersRefuses(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	for _, raw := range []string{"role=root", "state=x", "kind=x", "sort=x", "prefix=" + strings.Repeat("a", 301)} {
@@ -109,6 +111,7 @@ func TestListUsersRefuses(t *testing.T) {
 }
 
 func TestGetUser(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	id := strconv.FormatInt(x.admin.ID, 10)
@@ -135,6 +138,7 @@ func TestGetUser(t *testing.T) {
 
 // TestUserSessions counts the sessions of a user that have not reached their end, from the sessions of the store.
 func TestUserSessions(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	for i, end := range []time.Duration{time.Hour, 2 * time.Hour, -time.Minute} {
@@ -165,6 +169,7 @@ func tokenNames(p Page[TokenView]) string {
 }
 
 func TestListTokens(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	owner := strconv.FormatInt(x.admin.ID, 10)
@@ -211,6 +216,7 @@ func tokenOrderByExpiry(t *testing.T, x *accountsTest) string {
 }
 
 func TestGetToken(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	if v, err := x.api.GetToken(ctx, x.who, x.personal); err != nil || v.Name != "laptop" || v.Owner == nil {
@@ -243,6 +249,7 @@ func refusedFor(err error, scope string) bool {
 }
 
 func TestAccountReadsRefuse(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	q := query(t, "", nil)
@@ -279,6 +286,7 @@ func TestAccountReadsRefuse(t *testing.T) {
 // TestListLongestNames pages one entry at a time through users and tokens with names of the longest length that
 // internal/auth accepts, so the cursor holds every name the store can get.
 func TestListLongestNames(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	long := strings.Repeat("z", 64)
@@ -329,6 +337,7 @@ func walk[T any](t *testing.T, list func(raw string) (Page[T], error), raw strin
 
 // TestOwnersReadOnlyThePage: the owners of a page of tokens are read by their ids, and no other user.
 func TestOwnersReadOnlyThePage(t *testing.T) {
+	t.Parallel()
 	r := &recordNames{users: map[int64]string{7: "alice", 8: "bob"}}
 	got, err := ownersOf(context.Background(), r, []store.Token{{ID: "a", OwnerID: 7}, {ID: "b"}, {ID: "c", OwnerID: 7}})
 	if err != nil || len(got) != 1 || got[7].Name != "alice" || fmt.Sprint(r.askedUsers) != "[[7]]" {

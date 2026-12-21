@@ -13,6 +13,7 @@ import (
 )
 
 func TestOpenAppliesTheSchema(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	path := filepath.Join(dir, "mirror.db")
 	key := writeKey(t, dir, "database.key")
@@ -37,6 +38,7 @@ func TestOpenAppliesTheSchema(t *testing.T) {
 }
 
 func TestOpenRefuses(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		// prepare changes the database after the schema was applied; nil leaves a new, empty file.
@@ -154,6 +156,7 @@ func fixtureStore(t *testing.T) *Store {
 // TestSchemaConstraints runs statements that must fail on a database that holds the fixture. Each case is a bug
 // that the schema stops on its own, whatever code writes the row.
 func TestSchemaConstraints(t *testing.T) {
+	t.Parallel()
 	s := fixtureStore(t)
 	for _, c := range constraintCases() {
 		t.Run(c.name, func(t *testing.T) {
@@ -167,6 +170,7 @@ func TestSchemaConstraints(t *testing.T) {
 
 // TestLogoutDropsLastSeen deletes a session: its last request on this node goes with it.
 func TestLogoutDropsLastSeen(t *testing.T) {
+	t.Parallel()
 	s := fixtureStore(t)
 	if _, err := s.db.writable.Exec("DELETE FROM sessions"); err != nil {
 		t.Fatal(err)
@@ -312,6 +316,7 @@ const insertUser = "INSERT INTO users (id, name, role, kind, password_hash, oidc
 // TestCacheUse reads the use of the cache of the fixture: one present blob of 10 bytes, used by npm-main, and a
 // blob that is absent, which counts for nothing.
 func TestCacheUse(t *testing.T) {
+	t.Parallel()
 	s := fixtureStore(t)
 	if _, err := s.db.writable.Exec("INSERT INTO blobs VALUES ('" + hexB + "', 99, 'absent', 1)"); err != nil {
 		t.Fatal(err)

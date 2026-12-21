@@ -10,6 +10,7 @@ import (
 )
 
 func TestActorForms(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		a    Actor
 		want string
@@ -42,6 +43,7 @@ func TestActorForms(t *testing.T) {
 }
 
 func TestParseActorRefuses(t *testing.T) {
+	t.Parallel()
 	for _, s := range []string{
 		"", "root", "user:", "user:0", "user:-1", "user:007", "user:x", "group:1", "address:1.2.3", "address:::ffff:1.2.3.4",
 		"address:fe80::1%eth0", "token:" + strings.Repeat("t", maxActorID+1), "local:a\nb", "token:" + "mirror_" + "api_x",

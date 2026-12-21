@@ -35,6 +35,7 @@ func addEntry(t *testing.T, s *Store, list EntryList, e PolicyEntry) PolicyEntry
 }
 
 func TestPolicyEntries(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	typeEntry := addEntry(t, s, DenyEntries, sampleEntry(LevelType, "npm", "evil-*", ""))
@@ -70,6 +71,7 @@ func TestPolicyEntries(t *testing.T) {
 }
 
 func TestRemovePolicyEntry(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	other := addEntry(t, s, DenyEntries, sampleEntry(LevelMirror, "npm-other", "axios", ""))
@@ -94,6 +96,7 @@ func TestRemovePolicyEntry(t *testing.T) {
 }
 
 func TestPolicyEntryRefused(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	addEntry(t, s, DenyEntries, sampleEntry(LevelType, "npm", "evil", "1.0.0"))
 	for _, c := range []struct {
@@ -139,6 +142,7 @@ func TestPolicyEntryRefused(t *testing.T) {
 
 // TestPolicyEntriesFail: every read and write of entries reports a database that fails.
 func TestPolicyEntriesFail(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	e := addEntry(t, s, DenyEntries, sampleEntry(LevelType, "npm", "evil", ""))
 	sweep(t, "PolicyEntries", func(ctx context.Context) error {
@@ -171,6 +175,7 @@ func TestPolicyEntriesFail(t *testing.T) {
 // TestPolicyEntryIDsNeverReused: the id of a removed entry is not given to the next one, so an id in the audit log
 // names one entry forever.
 func TestPolicyEntryIDsNeverReused(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	first := addEntry(t, s, DenyEntries, sampleEntry(LevelType, "npm", "a", ""))
 	err := write(s, func(ctx context.Context, a *Agreed) error { return a.RemovePolicyEntry(ctx, DenyEntries, first.ID) })
@@ -185,6 +190,7 @@ func TestPolicyEntryIDsNeverReused(t *testing.T) {
 // TestEntryChanges: every add and every removal counts up, at the commit and not before; a transaction that fails
 // counts nothing, and Open reads the count of the database.
 func TestEntryChanges(t *testing.T) {
+	t.Parallel()
 	s, dir := rawStore(t)
 	ms, err := loadMigrations(migrationFiles, "migrations")
 	if err != nil {
@@ -236,6 +242,7 @@ func TestEntryChanges(t *testing.T) {
 
 // TestEntryChangesOfAClosedDatabase: a failed read of the count keeps the count the store holds.
 func TestEntryChangesOfAClosedDatabase(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	s.noteEntryChanges(3)
 	if err := s.Close(); err != nil {
@@ -248,6 +255,7 @@ func TestEntryChangesOfAClosedDatabase(t *testing.T) {
 
 // TestPolicyEntryCap: a list holds at most MaxEntriesPerScope entries on one scope; another scope still takes one.
 func TestPolicyEntryCap(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	_, err := s.db.writable.Exec("WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < ?) "+
 		"INSERT INTO deny_entries (level, scope, type, package, reason, created_by, created_at) "+

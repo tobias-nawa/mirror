@@ -249,6 +249,7 @@ func pyCommands(t *testing.T) (python, uv string) {
 // mirror started in the test with a fake index as its upstream. Each client gets the pull token as the password in
 // the index URL, which both send to the host of the index and to its files on the same host.
 func TestPyPIClientsThroughMirror(t *testing.T) {
+	t.Parallel()
 	python, uv := pyCommands(t)
 	clients := map[string]string{"pip": ""}
 	if uv != "" {

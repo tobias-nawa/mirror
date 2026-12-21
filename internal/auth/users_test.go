@@ -15,6 +15,7 @@ import (
 )
 
 func TestCreateUser(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	admin := PersonActor(f.user(t, "admin", Admin))
 	sec := PersonActor(f.user(t, "sec", SecurityAdmin))
@@ -52,6 +53,7 @@ func TestCreateUser(t *testing.T) {
 }
 
 func TestLogin(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.user(t, "reader", Reader)
 	sec := f.user(t, "sec", SecurityAdmin)
@@ -108,6 +110,7 @@ func createOIDC(t *testing.T, f *fixture, name string) int64 {
 // TestRehashOnLogin changes the values of the hash and checks that the next successful login stores a new hash,
 // and that a failed login does not.
 func TestRehashOnLogin(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.user(t, "dev", Developer)
 	f.m.params.Time = 2
@@ -140,6 +143,7 @@ func TestRehashOnLogin(t *testing.T) {
 }
 
 func TestBreakGlass(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	sec := PersonActor(f.user(t, "sec", SecurityAdmin))
 	if _, err := f.m.CreateBreakGlass(f.ctx, sec); !errors.Is(err, ErrForbidden) {
@@ -172,6 +176,7 @@ func TestBreakGlass(t *testing.T) {
 }
 
 func TestRotateBreakGlass(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	secret, err := f.m.CreateBreakGlass(f.ctx, f.root)
 	if err != nil {
@@ -194,6 +199,7 @@ func TestRotateBreakGlass(t *testing.T) {
 }
 
 func TestLastAdmin(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	alice := f.user(t, "alice", Admin)
 	bob := f.user(t, "bob", Admin)
@@ -232,6 +238,7 @@ func TestLastAdmin(t *testing.T) {
 }
 
 func TestUserChangesRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	carol := createOIDC(t, f, "carol")
@@ -255,6 +262,7 @@ func TestUserChangesRefused(t *testing.T) {
 
 // TestPersonalTokenFollowsOwner checks that a personal token stops working when its owner is disabled.
 func TestPersonalTokenFollowsOwner(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	tk := f.token(t, PersonActor(dev), TokenRequest{Kind: PullToken})
@@ -267,6 +275,7 @@ func TestPersonalTokenFollowsOwner(t *testing.T) {
 }
 
 func TestChangePassword(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
 	next := "another long passphrase here"
@@ -298,6 +307,7 @@ func TestChangePassword(t *testing.T) {
 }
 
 func TestSettings(t *testing.T) {
+	t.Parallel()
 	if _, err := NewManager(nil, DefaultSettings(), &recorder{}); err == nil {
 		t.Error("a manager without a store")
 	}
@@ -328,6 +338,7 @@ func TestSettings(t *testing.T) {
 // TestStoreClosed checks that every call fails when the database cannot be read, and that a credential check then
 // gives ErrUnavailable and never a pass.
 func TestStoreClosed(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	key := filepath.Join(dir, "database.key")
 	st := openCopy(t, filepath.Join(dir, "data", "mirror.db"), key)

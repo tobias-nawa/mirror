@@ -55,6 +55,7 @@ func activeOf(t *testing.T, al *alerts.Alerts) map[string][]alerts.View {
 // package.block entry and folded on the next try, blob-damaged, and publish-time-changed. The core writes no alert
 // line of its own then.
 func TestRequestAlertsAreStored(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	al := withAlerts(t, e)
 	logs := &logBuffer{}
@@ -82,6 +83,7 @@ func TestRequestAlertsAreStored(t *testing.T) {
 // log refuses an event without a package: the client gets audit-unavailable, the core logs the alert, and a raise
 // of its own stores it.
 func TestHashAlertWithoutTheEntry(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	al := withAlerts(t, e)
 	logs := &logBuffer{}
@@ -162,6 +164,7 @@ func breakGlassWebs(t *testing.T) (*store.Store, *auth.Manager, *alerts.Alerts, 
 // TestBreakGlassLoginIsStored checks that each break-glass login on the admin port, failed or not, is an alert of
 // its own raised with the login entry, and that the tries on another port fold into one alert of the port.
 func TestBreakGlassLoginIsStored(t *testing.T) {
+	t.Parallel()
 	st, m, al, webs := breakGlassWebs(t)
 	secret, err := m.CreateBreakGlass(context.Background(), operator("root"))
 	if err != nil {
@@ -220,6 +223,7 @@ func checkOwnLogin(t *testing.T, st *store.Store, al *alerts.Alerts, id string) 
 // TestFeedAlertsAreStored checks the feed alerts: a failed update raises feed-update-failed and the next update
 // clears it; skipped and unreadable records raise their alerts.
 func TestFeedAlertsAreStored(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	ctx := context.Background()
 	log, err := audit.New(ctx, st, "node-1")
@@ -257,6 +261,7 @@ func TestFeedAlertsAreStored(t *testing.T) {
 // TestAlertReadsOfTheAPI checks the status with stored alerts, the check states they set, and listAlerts and
 // getAlert: status.read reads them, the filters and the cursor work, and a bad parameter or id is refused.
 func TestAlertReadsOfTheAPI(t *testing.T) {
+	t.Parallel()
 	var al *alerts.Alerts
 	x := newAPITest(t, true, func(o *APIOptions) {
 		var err error
@@ -369,6 +374,7 @@ func checkAlertRefusals(t *testing.T, x *apiTest, who APICaller, id string) {
 
 // TestAlertReadsWithoutState checks the reads of an API without an alert state: an empty list and no alert.
 func TestAlertReadsWithoutState(t *testing.T) {
+	t.Parallel()
 	x := newAPITest(t, true, nil)
 	ctx := addrCtx("192.0.2.1")
 	tok := issue(t, x.m, auth.TokenRequest{Kind: auth.APIToken, Name: "mon", Scopes: []auth.Scope{auth.StatusRead},
@@ -386,6 +392,7 @@ func TestAlertReadsWithoutState(t *testing.T) {
 // TestAlertReadsFail checks the status and the alert reads when the database of the alert state cannot be read:
 // each answers internal.
 func TestAlertReadsFail(t *testing.T) {
+	t.Parallel()
 	other, _, _ := openStores(t)
 	log, err := audit.New(context.Background(), other, "node-1")
 	if err != nil {

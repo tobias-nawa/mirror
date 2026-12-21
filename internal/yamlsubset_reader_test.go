@@ -10,6 +10,7 @@ import (
 )
 
 func TestYAMLSubsetReads(t *testing.T) {
+	t.Parallel()
 	doc := `# a comment
 openapi: "3.1.1"
 info:
@@ -65,6 +66,7 @@ paths:
 }
 
 func TestYAMLSubsetRefuses(t *testing.T) {
+	t.Parallel()
 	for name, doc := range map[string]string{
 		"empty":               "# only a comment\n",
 		"not UTF-8":           "a: \"\xff\"\n",
@@ -133,6 +135,7 @@ func deepYAML(n int) string {
 }
 
 func TestYAMLSubsetRendersWhatItReads(t *testing.T) {
+	t.Parallel()
 	for _, doc := range []string{yamlSeedDoc, "a:\n  - b: 1\n    c:\n      - \"x\"\n      - y\n  - [1, \"2\"]\n  - []\n"} {
 		checkRoundTrip(t, []byte(doc))
 	}

@@ -18,6 +18,7 @@ import (
 // TestWriteWaitsForItsTurn holds the turn of the writes and starts each kind of write with a context that ends: the
 // write waits for the turn, not for the lock of SQLite, and fails with the error of its context.
 func TestWriteWaitsForItsTurn(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	defer mustClose(t, s)
@@ -55,6 +56,7 @@ func TestWriteWaitsForItsTurn(t *testing.T) {
 // TestTurnWaitIsBounded starts a write inside the transaction of another, which waits for its own turn: it fails
 // after the bound of the wait instead of hanging, and the store writes again afterward.
 func TestTurnWaitIsBounded(t *testing.T) {
+	t.Parallel()
 	if got := newWriteTurn().wait; got != maxTurnWait {
 		t.Errorf("the wait for the turn is bounded at %v, want %v", got, maxTurnWait)
 	}
@@ -79,6 +81,7 @@ func TestTurnWaitIsBounded(t *testing.T) {
 // its own (Tx.awaitDone, https://go.dev/src/database/sql/sql.go), so the turn must not end before the rollback
 // released the lock of SQLite.
 func TestCanceledWriteEndsBeforeTheNext(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	defer mustClose(t, s)
@@ -108,6 +111,7 @@ func TestCanceledWriteEndsBeforeTheNext(t *testing.T) {
 // TestCanceledWriteDoesNotCommit ends the context of a transaction whose function returns nil: the transaction
 // begins without the cancellation of its context, so inTx itself must refuse to commit it.
 func TestCanceledWriteDoesNotCommit(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
 	defer mustClose(t, s)
@@ -129,6 +133,7 @@ func TestCanceledWriteDoesNotCommit(t *testing.T) {
 // methods of pool; the field writable is the one way around them that the compiler cannot see, because a field is
 // open to the whole package.
 func TestWritesTakeTheTurn(t *testing.T) {
+	t.Parallel()
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)

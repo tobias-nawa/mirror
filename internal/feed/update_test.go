@@ -37,6 +37,7 @@ func wantStatus(t *testing.T, got Answer, status Status, reports ...string) {
 }
 
 func TestFirstLoad(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm", "oci", "npm")
 	if a := e.lookup("npm", "express", "5.3.0"); a.Status != Unavailable || !a.ReadAt.IsZero() {
 		t.Errorf("before the first update: %+v, want Unavailable", a)
@@ -84,6 +85,7 @@ func checkFirstFetches(t *testing.T, e *env) {
 }
 
 func TestIncrementalUpdate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	e.mustUpdate()
@@ -120,6 +122,7 @@ func TestIncrementalUpdate(t *testing.T) {
 }
 
 func TestBrokenFeedKeepsState(t *testing.T) {
+	t.Parallel()
 	big := `{"id":"MAL-2025-1","modified":"2025-09-08T18:00:00Z","x":"` + strings.Repeat("a", MaxRecordSize) + `"}`
 	cases := []struct {
 		name   string
@@ -170,6 +173,7 @@ func TestBrokenFeedKeepsState(t *testing.T) {
 }
 
 func TestFirstLoadFails(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	for i := range 2 * batchSize {
 		e.bucket.put("npm", fmt.Sprintf("MAL-2025-%d", i+10), t1, "npm", fmt.Sprintf("p%d", i), `"versions":["1.0.0"]`)
@@ -197,6 +201,7 @@ func TestFirstLoadFails(t *testing.T) {
 }
 
 func TestStaleFeedIsUnavailable(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	e.mustUpdate()
@@ -215,6 +220,7 @@ func TestStaleFeedIsUnavailable(t *testing.T) {
 }
 
 func TestNewReportQuarantinesCachedVersion(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	e.cache("npm", "chalk", "5.6.0", 1)
 	e.cache("npm", "chalk", "5.6.1", 2)
@@ -243,6 +249,7 @@ func TestNewReportQuarantinesCachedVersion(t *testing.T) {
 }
 
 func TestMarkFailureKeepsNoMark(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	e.cache("npm", "chalk", "5.6.1", 2)
 	loadNPM(e)
@@ -262,6 +269,7 @@ func TestMarkFailureKeepsNoMark(t *testing.T) {
 }
 
 func TestUpdateAuditFailure(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	loadNPM(e)
 	e.auditErr = errors.New("audit down")
@@ -272,6 +280,7 @@ func TestUpdateAuditFailure(t *testing.T) {
 }
 
 func TestWithdrawnAndNotEvaluated(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm")
 	e.cache("npm", "old", "1.0.0", 1)
 	e.cache("npm", "later", "1.0.0", 2)
@@ -295,6 +304,7 @@ func TestWithdrawnAndNotEvaluated(t *testing.T) {
 }
 
 func TestNamesOfEachType(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", "cargo", "nuget", "go", "maven")
 	e.bucket.put("PyPI", "MAL-1", t1, "PyPI", "Some_.Package", `"versions":["1.0"]`)
 	e.bucket.put("crates.io", "MAL-2", t1, "crates.io", "Foo_Bar", `"versions":["1.0.0"]`)
@@ -315,6 +325,7 @@ func TestNamesOfEachType(t *testing.T) {
 }
 
 func TestOneTypeFails(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "npm", "pypi")
 	loadNPM(e)
 	e.bucket.put("PyPI", "MAL-2025-3", t1, "PyPI", "chalk", `"versions":["5.6.0"]`)

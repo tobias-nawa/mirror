@@ -79,6 +79,7 @@ const (
 )
 
 func TestEmbeddedMigrations(t *testing.T) {
+	t.Parallel()
 	ms, err := loadMigrations(migrationFiles, "migrations")
 	if err != nil {
 		t.Fatal(err)
@@ -89,6 +90,7 @@ func TestEmbeddedMigrations(t *testing.T) {
 }
 
 func TestLoadMigrationsRefuses(t *testing.T) {
+	t.Parallel()
 	file := &fstest.MapFile{Data: []byte(createA)}
 	cases := []struct {
 		name  string
@@ -117,6 +119,7 @@ func TestLoadMigrationsRefuses(t *testing.T) {
 }
 
 func TestMigrateInOrder(t *testing.T) {
+	t.Parallel()
 	s, dir := rawStore(t)
 	ctx := context.Background()
 	ms := testMigrations(createA, alterA, fillA)
@@ -155,6 +158,7 @@ func TestMigrateInOrder(t *testing.T) {
 }
 
 func TestFailedMigrationRollsBack(t *testing.T) {
+	t.Parallel()
 	s, _ := rawStore(t)
 	ctx := context.Background()
 	if err := s.migrate(ctx, testMigrations(createA), testOptions); err != nil {
@@ -173,6 +177,7 @@ func TestFailedMigrationRollsBack(t *testing.T) {
 }
 
 func TestFailedFirstMigrationLeavesNothing(t *testing.T) {
+	t.Parallel()
 	s, _ := rawStore(t)
 	if err := s.migrate(context.Background(), testMigrations(failing), testOptions); err == nil {
 		t.Fatal("a failing first migration passed")
@@ -183,6 +188,7 @@ func TestFailedFirstMigrationLeavesNothing(t *testing.T) {
 }
 
 func TestMigrationWithBrokenReference(t *testing.T) {
+	t.Parallel()
 	s, _ := rawStore(t)
 	broken := "PRAGMA defer_foreign_keys = ON; CREATE TABLE p (id INTEGER PRIMARY KEY); " +
 		"CREATE TABLE c (pid INTEGER REFERENCES p (id)); INSERT INTO c VALUES (5);"
@@ -196,6 +202,7 @@ func TestMigrationWithBrokenReference(t *testing.T) {
 }
 
 func TestRefusedDatabases(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		applied []string
@@ -232,6 +239,7 @@ func TestRefusedDatabases(t *testing.T) {
 }
 
 func TestAppliedMigrationsWithAGap(t *testing.T) {
+	t.Parallel()
 	s, _ := rawStore(t)
 	if err := s.migrate(context.Background(), testMigrations(createA, alterA), testOptions); err != nil {
 		t.Fatal(err)
@@ -251,6 +259,7 @@ func TestAppliedMigrationsWithAGap(t *testing.T) {
 }
 
 func TestSchemaVersionOnlyMovesForward(t *testing.T) {
+	t.Parallel()
 	s, _ := rawStore(t)
 	if err := s.migrate(context.Background(), testMigrations(createA), testOptions); err != nil {
 		t.Fatal(err)
@@ -273,6 +282,7 @@ func TestSchemaVersionOnlyMovesForward(t *testing.T) {
 }
 
 func TestBackupBeforeMigration(t *testing.T) {
+	t.Parallel()
 	s, dir := rawStore(t)
 	ctx := context.Background()
 	if err := s.migrate(ctx, testMigrations("CREATE TABLE secret (v TEXT);"), testOptions); err != nil {
@@ -331,6 +341,7 @@ func checkBackup(t *testing.T, path, keyFile string) {
 }
 
 func TestFailedBackupStopsMigration(t *testing.T) {
+	t.Parallel()
 	s, dir := rawStore(t)
 	ctx := context.Background()
 	if err := s.migrate(ctx, testMigrations(createA), testOptions); err != nil {
@@ -353,6 +364,7 @@ func TestFailedBackupStopsMigration(t *testing.T) {
 }
 
 func TestFailedBackupLeavesNoFile(t *testing.T) {
+	t.Parallel()
 	s, dir := rawStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -365,6 +377,7 @@ func TestFailedBackupLeavesNoFile(t *testing.T) {
 }
 
 func TestPruneBackups(t *testing.T) {
+	t.Parallel()
 	dir := tempDir(t)
 	path := filepath.Join(dir, "mirror.db")
 	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
@@ -411,6 +424,7 @@ func TestPruneBackups(t *testing.T) {
 
 // TestFailedMigrationKeepsBackups checks that old backups are removed only after the migrations succeeded.
 func TestFailedMigrationKeepsBackups(t *testing.T) {
+	t.Parallel()
 	s, dir := rawStore(t)
 	ctx := context.Background()
 	if err := s.migrate(ctx, testMigrations(createA), testOptions); err != nil {
@@ -431,6 +445,7 @@ func TestFailedMigrationKeepsBackups(t *testing.T) {
 }
 
 func TestBackupsKeepTheNewestThree(t *testing.T) {
+	t.Parallel()
 	s, dir := rawStore(t)
 	ctx := context.Background()
 	sqls := []string{createA}

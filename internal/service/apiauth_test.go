@@ -16,6 +16,7 @@ import (
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
 func TestBearerOrBasic(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		in            []string
 		want          string
@@ -82,6 +83,7 @@ func FuzzBearerOrBasic(f *testing.F) {
 }
 
 func TestHasSessionCookie(t *testing.T) {
+	t.Parallel()
 	for _, n := range sessionCookies {
 		if !hasSessionCookie([]string{"a", n}) {
 			t.Errorf("%s is not seen", n)
@@ -93,6 +95,7 @@ func TestHasSessionCookie(t *testing.T) {
 }
 
 func TestProblems(t *testing.T) {
+	t.Parallel()
 	codes := ProblemCodes()
 	if len(codes) != 34 {
 		t.Errorf("%d codes, want the 34 of docs/concepts/08-api.md", len(codes))

@@ -101,6 +101,7 @@ func cookieOf(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 
 // TestCookieAttributes checks the session cookie of both ports with TLS and in plain HTTP mode.
 func TestCookieAttributes(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		plain  bool
 		port   auth.Port
@@ -165,6 +166,7 @@ func withCookie(r *http.Request, cs ...*http.Cookie) *http.Request {
 // person; no session, a session of the other port, two cookies of the name, and an API token do not. Without a
 // session a GET or HEAD goes to the login page and every other method gets 401.
 func TestRequireSession(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, false)
 	var seen auth.Actor
 	page := e.user.RequireSession(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -211,6 +213,7 @@ func TestRequireSession(t *testing.T) {
 // TestLogoutHandler checks that a logout ends the session on the server, also when the cookie was copied, and that
 // a logout needs POST.
 func TestLogoutHandler(t *testing.T) {
+	t.Parallel()
 	e := newWebEnv(t, false)
 	page := e.user.RequireSession(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
 		rw.WriteHeader(http.StatusNoContent)
@@ -257,6 +260,7 @@ func wantKinds(t *testing.T, log *audit.Log, want ...audit.Kind) {
 // TestRequireSessionEnded checks that a session past its idle timeout goes to the login page with the reason, and
 // that its cookie is cleared.
 func TestRequireSessionEnded(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	m, log := accounts(t, st)
 	w, err := NewWeb(m, WebOptions{Port: auth.UserPort, API: webAPI(t, st, m, log)})
@@ -290,6 +294,7 @@ func TestRequireSessionEnded(t *testing.T) {
 // TestWebDatabaseDown checks that the handlers refuse with 503 when the database cannot be read, never let a
 // request through and never answer as for a wrong credential.
 func TestWebDatabaseDown(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	m, log := accounts(t, st)
 	api := webAPI(t, st, m, log)
@@ -319,6 +324,7 @@ func TestWebDatabaseDown(t *testing.T) {
 }
 
 func TestCookieValue(t *testing.T) {
+	t.Parallel()
 	const name = "__Host-mirror_user"
 	for _, c := range []struct {
 		lines []string
@@ -366,6 +372,7 @@ func FuzzCookieValue(f *testing.F) {
 
 // TestLoginState checks the setup, the local accounts, and the break-glass admin as the login page reads them.
 func TestLoginState(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	m, log := accounts(t, st)
 	api := webAPI(t, st, m, log)
@@ -410,6 +417,7 @@ func TestLoginState(t *testing.T) {
 
 // TestLoginStateUnreadable checks that a database that cannot be read before the first user is an error.
 func TestLoginStateUnreadable(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	m, log := accounts(t, st)
 	w, err := NewWeb(m, WebOptions{Port: auth.UserPort, API: webAPI(t, st, m, log)})
@@ -424,6 +432,7 @@ func TestLoginStateUnreadable(t *testing.T) {
 
 // TestSessionViewer checks the person that the header of a page shows.
 func TestSessionViewer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	if _, ok := SessionViewer(ctx); ok {
 		t.Error("a context without a session has a viewer")

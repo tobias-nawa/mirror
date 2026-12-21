@@ -18,6 +18,7 @@ func agreed(s *Store, fn func(context.Context, *Agreed) error) error {
 }
 
 func TestStoredSettings(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	at := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
@@ -64,6 +65,7 @@ func TestStoredSettings(t *testing.T) {
 }
 
 func TestSettingsEmpty(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	all, err := s.Settings(context.Background())
 	if err != nil || len(all) != 0 {
@@ -72,6 +74,7 @@ func TestSettingsEmpty(t *testing.T) {
 }
 
 func TestSettingRefusesInput(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	at := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
@@ -100,6 +103,7 @@ func TestSettingRefusesInput(t *testing.T) {
 
 // TestSettingsOnAClosedStore covers the errors of a database that cannot be read.
 func TestSettingsOnAClosedStore(t *testing.T) {
+	t.Parallel()
 	s, _ := rawStore(t)
 	if err := s.db.Close(); err != nil {
 		t.Fatal(err)
@@ -120,6 +124,7 @@ func TestSettingsOnAClosedStore(t *testing.T) {
 }
 
 func TestSettingsUnderAPrefix(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	at := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
@@ -167,6 +172,7 @@ func TestSettingsUnderAPrefix(t *testing.T) {
 }
 
 func TestSettingsUnderRefusesAnEmptyPrefix(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	if _, err := s.SettingsUnder(ctx, ""); err == nil {
@@ -182,6 +188,7 @@ func TestSettingsUnderRefusesAnEmptyPrefix(t *testing.T) {
 }
 
 func TestSettingsUnderAClosedStore(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -230,6 +237,7 @@ func fillMirror(ctx context.Context, a *Agreed, name, sha string) error {
 // TestRemoveMirror: the removal takes every row of the mirror and nothing of another, closes the open request,
 // and revokes a pull token only when the mirror was its last.
 func TestRemoveMirror(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	sha := strings.Repeat("ab", 32)
@@ -266,6 +274,7 @@ func TestRemoveMirror(t *testing.T) {
 }
 
 func TestRemoveMirrorRefusesABadTime(t *testing.T) {
+	t.Parallel()
 	err := write(newStore(t), func(ctx context.Context, a *Agreed) error {
 		_, err := a.RemoveMirror(ctx, "kept", "token:t", time.Time{}.AddDate(-1, 0, 0))
 		return err

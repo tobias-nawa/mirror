@@ -14,6 +14,7 @@ import (
 )
 
 func TestRun(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		args       []string
@@ -54,6 +55,7 @@ func TestRun(t *testing.T) {
 // TestInstalledConfigLoads checks that the config file of every installation loads and names the paths of its
 // layout. The config check takes the paths of the system it runs on as absolute.
 func TestInstalledConfigLoads(t *testing.T) {
+	t.Parallel()
 	modes := []installer.Mode{installer.LinuxSystem, installer.LinuxUser, installer.Darwin}
 	if runtime.GOOS == "windows" {
 		modes = []installer.Mode{installer.Windows}

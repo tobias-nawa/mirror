@@ -26,6 +26,7 @@ func newPyPI(t *testing.T) *pypi.Adapter {
 }
 
 func TestPyPIWithPolicyRules(t *testing.T) {
+	t.Parallel()
 	a := newPyPI(t)
 	tests := []struct {
 		path, pkg, version string
@@ -61,6 +62,7 @@ func TestPyPIWithPolicyRules(t *testing.T) {
 // against a deny entry written in another spelling: "1.0" blocks the files of 1.0.0 and of its local variants, and
 // nothing else.
 func TestPyPIDenyEntryMeetsEverySpelling(t *testing.T) {
+	t.Parallel()
 	a := newPyPI(t)
 	l := policy.Layers{Global: policy.DefaultGlobal(), Type: policy.TypeLayer{Kind: policy.TypeWithCooldown,
 		Normalize: policy.NormalizePyPI, DenyKey: version.PEP440Key, ExactKey: version.PEP440Key,

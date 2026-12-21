@@ -14,6 +14,7 @@ import (
 // flood of tries there neither makes the break-glass admin wait nor disables its secret, and the entries do not name
 // the account.
 func TestBreakGlassNameOffAdminPort(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	secret, err := f.m.CreateBreakGlass(f.ctx, f.root)
 	if err != nil {
@@ -41,6 +42,7 @@ func TestBreakGlassNameOffAdminPort(t *testing.T) {
 // TestLoginRace checks that a login whose account changed between the check of the password and the write of the
 // session starts no session and writes login.fail: a new password, a disabled user, and a new role.
 func TestLoginRace(t *testing.T) {
+	t.Parallel()
 	for name, change := range map[string]func(f *fixture, id int64) error{
 		"new password": func(f *fixture, id int64) error {
 			return f.m.ResetPassword(f.ctx, f.root, id, "a password the admin set here")
@@ -72,6 +74,7 @@ func TestLoginRace(t *testing.T) {
 // TestChangePasswordRace checks that a change of one's own password that raced with a password an admin set keeps
 // the admin's password.
 func TestChangePasswordRace(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	p := f.user(t, "dev", Developer)
 	set := "a password the admin set here"
@@ -93,6 +96,7 @@ func TestChangePasswordRace(t *testing.T) {
 // TestChangePasswordFailures checks that a wrong current password is a failed login: it writes login.fail by the
 // person, and the 100th in a row disables the password.
 func TestChangePasswordFailures(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	p := f.user(t, "dev", Developer)
 	by := PersonActor(p).From(Origin{Port: UserPort, Address: testAddr})
@@ -119,6 +123,7 @@ func TestChangePasswordFailures(t *testing.T) {
 // TestFailureEntriesOutliveHangUp checks that the entry of a failed login and the disable at the 100th failure are
 // written when the client has hung up and its context has ended.
 func TestFailureEntriesOutliveHangUp(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	u, err := f.st.User(f.ctx, dev.ID)
@@ -154,6 +159,7 @@ func TestFailureEntriesOutliveHangUp(t *testing.T) {
 // TestSessionLimitKeepsNew checks that the cap of sessions never ends the session that the login creates, also when
 // the clock stepped back and the others look newer.
 func TestSessionLimitKeepsNew(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dev := f.user(t, "dev", Developer)
 	f.clock.advance(time.Hour)

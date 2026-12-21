@@ -19,6 +19,7 @@ import (
 )
 
 func TestEffective(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.create(npm("good", Keys{"policy.cooldown": "7d"}))
 	at := time.Now()
@@ -86,6 +87,7 @@ func checkDrop(t *testing.T, f *fixture, taken []string) {
 }
 
 func TestDecodeValue(t *testing.T) {
+	t.Parallel()
 	for raw, want := range map[string]any{`"a"`: "a", `true`: true, `["a","b"]`: []string{"a", "b"}, `[]`: []string{}} {
 		if v, err := decodeValue(raw); err != nil || !reflect.DeepEqual(v, want) {
 			t.Errorf("%s: %v %v", raw, v, err)
@@ -118,6 +120,7 @@ func TestDecodeValue(t *testing.T) {
 }
 
 func TestKeysOf(t *testing.T) {
+	t.Parallel()
 	type table struct {
 		Cooldown *string `json:"cooldown,omitempty"`
 	}
@@ -152,6 +155,7 @@ func TestKeysOf(t *testing.T) {
 }
 
 func TestList(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.create(CreateRequest{Name: "a-go", Keys: Keys{"type": "go", "upstream": "https://proxy.golang.org/"}})
 	f.create(npm("z-npm", nil))
@@ -207,6 +211,7 @@ func query(m map[string]string) service.Query {
 
 // TestConfigOfTheFile checks the sources and levels of the keys of a mirror of the file.
 func TestConfigOfTheFile(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	v, err := f.ops.Config(f.ctx, f.reader, "npm-main")
 	if err != nil {
@@ -233,6 +238,7 @@ func TestConfigOfTheFile(t *testing.T) {
 }
 
 func TestLevels(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.create(CreateRequest{Name: "o", Keys: Keys{"type": "go", "upstream": "https://proxy.golang.org/",
 		"policy.dry_run": true, "policy.reason": "trial", "policy.dry_run_until": "never", "policy.dry_run_until_reason": "r",
@@ -259,6 +265,7 @@ func TestLevels(t *testing.T) {
 }
 
 func TestCheckCA(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	ca := string(f.api.CACertificatePEM())
 	key := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte{1}}))
@@ -290,6 +297,7 @@ func TestCheckCA(t *testing.T) {
 }
 
 func TestTomlString(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{`a"b\c`: `"a\"b\\c"`, "a\nb": `"a\u000Ab"`, "\U000E0001": `"\U000E0001"`,
 		"a b": `"a b"`} {
 		if got := tomlString(in); got != want {
@@ -300,6 +308,7 @@ func TestTomlString(t *testing.T) {
 
 // TestLoadPointsAtTheMember checks that a finding of the config file names the member of the request.
 func TestLoadPointsAtTheMember(t *testing.T) {
+	t.Parallel()
 	cur, err := config.Load("mirror.toml", []byte(fileText))
 	if err != nil {
 		t.Fatal(err)
@@ -316,6 +325,7 @@ func TestLoadPointsAtTheMember(t *testing.T) {
 }
 
 func TestUpstreamState(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	at := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
@@ -342,6 +352,7 @@ func TestUpstreamState(t *testing.T) {
 // TestLoadComparesTheCacheInForce: a mirror whose max_artifact_size is larger than the max_size in force is
 // refused, as the file refuses it.
 func TestLoadComparesTheCacheInForce(t *testing.T) {
+	t.Parallel()
 	cur, err := config.Load("mirror.toml", []byte(fileText+"\n[cache]\nmax_size = \"1GiB\"\nmax_artifact_size = \"512MiB\"\n"+
 		"\n[types.go.cache]\nmax_artifact_size = \"256MiB\"\n"))
 	if err != nil {
@@ -379,6 +390,7 @@ serve_private_namespaces_owner = "bob"
 // TestOneMirrorPerNamespace: no mirror of the API serves a private namespace that another mirror serves, from the
 // file or the API, at a change and at the start.
 func TestOneMirrorPerNamespace(t *testing.T) {
+	t.Parallel()
 	cur, err := config.Load("mirror.toml", []byte(namespaceFile))
 	if err != nil {
 		t.Fatal(err)

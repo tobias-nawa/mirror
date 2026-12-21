@@ -76,6 +76,7 @@ func refusals(path, personal, tok string) []refusal {
 }
 
 func TestTokenRefusals(t *testing.T) {
+	t.Parallel()
 	r, path := tokenMirror(t, nil)
 	personal := personalToken(t, r)
 	before, _ := tokenEntries(t, r)
@@ -117,6 +118,7 @@ func checkRefusal(t *testing.T, c refusal, tok string) {
 }
 
 func TestTokenWhileMirrorIsStopped(t *testing.T) {
+	t.Parallel()
 	r, path := tokenMirror(t, nil)
 	r.stop()
 	for _, args := range [][]string{{"token", "list"}, {"token", "create", "--kind", "pull", "--name", "x"},

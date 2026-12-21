@@ -36,6 +36,7 @@ func exportHeads(t *testing.T, l *Log) []Head {
 }
 
 func TestVerifyWithHeads(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	incident(t, l)
 	heads := exportHeads(t, l)
@@ -63,6 +64,7 @@ func TestVerifyWithHeads(t *testing.T) {
 }
 
 func TestHeadJSON(t *testing.T) {
+	t.Parallel()
 	h := Head{Node: "node-1", Seq: 7, Hash: [32]byte{0xab}}
 	b, err := json.Marshal(h)
 	want := `{"record":"head","node":"node-1","seq":7,"sha256":"ab` + strings.Repeat("0", 62) + `"}`

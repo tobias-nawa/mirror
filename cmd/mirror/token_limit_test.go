@@ -31,6 +31,7 @@ func holdCall(entered chan<- struct{}, release <-chan struct{}) hostapi.Call {
 }
 
 func TestTokenCallsAtTheLimit(t *testing.T) {
+	t.Parallel()
 	entered, release := make(chan struct{}, server.MaxLocalCalls), make(chan struct{})
 	r, path := tokenMirror(t, map[string]hostapi.Call{"test.hold": holdCall(entered, release)})
 	held := holdAll(t, path, entered)

@@ -186,6 +186,7 @@ func loadsToDefaults(t *testing.T, p string) []byte {
 }
 
 func TestWriteNewRemovesTheFileOnFailure(t *testing.T) {
+	t.Parallel()
 	p := filepath.Join(t.TempDir(), "mirror.toml")
 	failed := errors.New("disk full")
 	err := writeNew(p, func(w io.Writer) error {
@@ -274,6 +275,7 @@ func TestStartWithoutAFileUsesTheDefaultFile(t *testing.T) {
 }
 
 func TestQuotedValue(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		line, want string
 		version    bool
@@ -300,6 +302,7 @@ func newCAConfig(t *testing.T, extra string) (path, caDir string) {
 }
 
 func TestCertsNewCA(t *testing.T) {
+	t.Parallel()
 	path, caDir := newCAConfig(t, "")
 	old, err := certs.LoadOrCreate(caDir, []string{"localhost"}, certs.Options{})
 	if err != nil {
@@ -363,6 +366,7 @@ func TestCertsNewCAConfirmation(t *testing.T) {
 }
 
 func TestCertsNewCARefusesWhileRunning(t *testing.T) {
+	t.Parallel()
 	r, path, _ := reloadMirror(t, "")
 	before := r.n.ca.Fingerprint()
 	var stdout, stderr bytes.Buffer
@@ -431,6 +435,7 @@ func TestCertsNewCAChecksTheLockOfTheFolder(t *testing.T) {
 }
 
 func TestCertsCommandErrors(t *testing.T) {
+	t.Parallel()
 	path, _ := newCAConfig(t, "")
 	file := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {

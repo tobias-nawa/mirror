@@ -34,6 +34,7 @@ func exportAll(t *testing.T, a *API, by auth.Actor, x AuditExport) ([]ExportLine
 }
 
 func TestExportAudit(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	err := x.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
@@ -69,6 +70,7 @@ func TestExportAudit(t *testing.T) {
 }
 
 func TestExportAuditRefuses(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	for _, c := range []struct {
 		name string
@@ -107,6 +109,7 @@ func TestExportAuditRefuses(t *testing.T) {
 // TestExportError: an export over the limit and a filter that the audit log refuses are the fault of the request; any
 // other error is internal.
 func TestExportError(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	for _, c := range []struct {
 		err  error
@@ -127,6 +130,7 @@ func TestExportError(t *testing.T) {
 // TestExportLinesNames: each actor is read once while the cache holds it, a full cache is cleared and read again, a
 // failed read ends the export, and a line that is no JSON is refused.
 func TestExportLinesNames(t *testing.T) {
+	t.Parallel()
 	r := &recordNames{users: map[int64]string{1: "alice"},
 		tokens: map[string]store.TokenName{"t1": {Name: "ci", OwnerID: 1}}}
 	var got []ExportLine
@@ -158,6 +162,7 @@ func TestExportLinesNames(t *testing.T) {
 // TestExportAuditUserWithManyTokens: the filter of a user reads the tokens of the user in the query, so a user with
 // more tokens than a list of arguments takes is exported whole.
 func TestExportAuditUserWithManyTokens(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	const many = store.MaxAuditList + 1

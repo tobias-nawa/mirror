@@ -11,6 +11,7 @@ import (
 // TestMirrorsNeedACaller: each mirror operation reaches the check of the caller, which refuses a call without a
 // token.
 func TestMirrorsNeedACaller(t *testing.T) {
+	t.Parallel()
 	o := New(freshAPI(t, nil))
 	ctx := context.Background()
 	_, err1 := o.ListMirrors(ctx, Caller{}, Query{})

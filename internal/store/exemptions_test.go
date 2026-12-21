@@ -74,6 +74,7 @@ func addTwo(t *testing.T, s *Store) (first, second Exemption) {
 }
 
 func TestExemptionRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	first, _ := addTwo(t, s)
 	before := s.EntryChanges()
@@ -99,6 +100,7 @@ func TestExemptionRoundTrip(t *testing.T) {
 
 // TestExemptionRemoved: a revoked exemption is gone, and a new one never gets its id.
 func TestExemptionRemoved(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	_, second := addTwo(t, s)
 	if err := write(s, func(ctx context.Context, a *Agreed) error { return a.RemoveExemption(ctx, second.ID) }); err != nil {
@@ -124,6 +126,7 @@ func TestExemptionRemoved(t *testing.T) {
 }
 
 func TestExemptionRefusals(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	cases := map[string]func(*Exemption){
 		"no owner":      func(e *Exemption) { e.Owner = "" },
@@ -174,6 +177,7 @@ func sampleRequest(version string) ExemptionRequest {
 }
 
 func TestExemptionRequestRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	var open, missing ExemptionRequest
@@ -242,6 +246,7 @@ func decidedOnce(t *testing.T, s *Store, open ExemptionRequest) {
 }
 
 func TestExemptionRequestRefusals(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	for name, change := range map[string]func(*ExemptionRequest){
 		"no reason":         func(r *ExemptionRequest) { r.Reason = "" },
@@ -289,6 +294,7 @@ func TestExemptionRequestRefusals(t *testing.T) {
 // TestExemptionRequestClosed: an open request whose block ended is stored as closed by system, with no exemption
 // and no rejection reason, and no longer counts as open.
 func TestExemptionRequestClosed(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	err := write(s, func(ctx context.Context, a *Agreed) error {
 		r, err := a.AddExemptionRequest(ctx, sampleRequest("1.0.0"))

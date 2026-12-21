@@ -15,6 +15,7 @@ import (
 // TestExportFails checks that an export whose database read fails at any step returns the error, and that a full
 // export after the failures holds every entry and every head.
 func TestExportFails(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	incident(t, l)
 	var out bytes.Buffer
@@ -43,6 +44,7 @@ func (w *failAfter) Write(p []byte) (int, error) {
 
 // TestExportHeadWriteFails checks that an export reports a writer that fails while it writes the heads.
 func TestExportHeadWriteFails(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	entries := mustRecord(t, l, serve(0), serve(1))
 	if _, err := l.Export(context.Background(), Filter{}, &failAfter{n: len(entries)}); err == nil {
@@ -52,6 +54,7 @@ func TestExportHeadWriteFails(t *testing.T) {
 
 // TestAppendFails checks that Append reports a database that fails and writes no entry.
 func TestAppendFails(t *testing.T) {
+	t.Parallel()
 	l := newLog(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	err := l.st.WriteAudit(ctx, func(w *store.AuditWriter) error {

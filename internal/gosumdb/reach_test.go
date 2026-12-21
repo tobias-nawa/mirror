@@ -26,6 +26,7 @@ type step struct {
 func at(minute float64) time.Time { return t0.Add(time.Duration(minute * float64(time.Minute))) }
 
 func TestReach(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		steps []step
@@ -70,6 +71,7 @@ func TestReach(t *testing.T) {
 // TestLookupRaisesUnavailable checks the alert through Lookup: unreachable lookups raise it once at level WARN, a
 // lookup answered from the stored answers changes nothing, and answered lookups clear it.
 func TestLookupRaisesUnavailable(t *testing.T) {
+	t.Parallel()
 	s := newSetup(t)
 	s.f.add(mod, ver, "demo")
 	d := s.reader(t, newStore(t), s.f)
@@ -120,6 +122,7 @@ func (c cancelingDoer) Do(req *http.Request) (*http.Response, error) {
 // TestCanceledLookupDoesNotCount checks that lookups whose context ended while the database answers 503 neither
 // count toward the alert nor start a run.
 func TestCanceledLookupDoesNotCount(t *testing.T) {
+	t.Parallel()
 	s := newSetup(t)
 	s.f.set(func(f *fakeDB) { f.status = 503 })
 	d := s.reader(t, newStore(t), s.f)
@@ -156,6 +159,7 @@ func alertLines(logs string) []string {
 
 // TestAlertHook checks that with Options.Alert the raise and the clear go to the hook and write no line here.
 func TestAlertHook(t *testing.T) {
+	t.Parallel()
 	s := newSetup(t)
 	d := s.reader(t, newStore(t), s.f)
 	var got []string

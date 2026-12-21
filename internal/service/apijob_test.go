@@ -21,6 +21,7 @@ func (c *jobClock) now() time.Time { return c.t }
 func jobPath(id string) string { return "/api/v1/jobs/" + id }
 
 func TestJobs(t *testing.T) {
+	t.Parallel()
 	c := &jobClock{t: time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)}
 	j := newJobs(c.now, slog.New(slog.DiscardHandler))
 	release := make(chan struct{})
@@ -46,6 +47,7 @@ func TestJobs(t *testing.T) {
 }
 
 func TestJobFails(t *testing.T) {
+	t.Parallel()
 	j := newJobs(time.Now, slog.New(slog.DiscardHandler))
 	failed, err := j.start("export", "token:a", time.Hour, jobPath, func(context.Context, *atomic.Int64) (any, error) {
 		return nil, errors.New("x")
@@ -70,6 +72,7 @@ func TestJobFails(t *testing.T) {
 
 // TestJobPanics: a panic in a job marks it failed and logs the stack, never the panic value, and the node runs on.
 func TestJobPanics(t *testing.T) {
+	t.Parallel()
 	var logged bytes.Buffer
 	j := newJobs(time.Now, slog.New(slog.NewTextHandler(&logged, nil)))
 	job, err := j.start("verify", "token:a", time.Hour, jobPath, func(context.Context, *atomic.Int64) (any, error) {
@@ -91,6 +94,7 @@ func TestJobPanics(t *testing.T) {
 }
 
 func TestJobsPrune(t *testing.T) {
+	t.Parallel()
 	c := &jobClock{t: time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)}
 	j := newJobs(c.now, slog.New(slog.DiscardHandler))
 	done := func(context.Context, *atomic.Int64) (any, error) { return nil, nil }
@@ -119,6 +123,7 @@ func TestJobsPrune(t *testing.T) {
 }
 
 func TestJobsCloseWaits(t *testing.T) {
+	t.Parallel()
 	j := newJobs(time.Now, slog.New(slog.DiscardHandler))
 	release := make(chan struct{})
 	if _, err := j.start("a", "x", time.Hour, jobPath, func(context.Context, *atomic.Int64) (any, error) {
@@ -139,6 +144,7 @@ func TestJobsCloseWaits(t *testing.T) {
 // TestJobProgressAndEnds: a running job shows what it counted so far; a job past its time limit fails with
 // time-limit, and one that a stop of the node ends fails with node-stopping.
 func TestJobProgressAndEnds(t *testing.T) {
+	t.Parallel()
 	j := newJobs(time.Now, slog.New(slog.DiscardHandler))
 	counted, release := make(chan struct{}), make(chan struct{})
 	job, err := j.start("verify", "token:a", time.Hour, jobPath, func(_ context.Context, p *atomic.Int64) (any, error) {

@@ -17,6 +17,7 @@ import (
 )
 
 func TestCreate(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	v := f.create(npm("npm-two", Keys{"policy.cooldown": "7d", "cache.mode": "keep",
 		"upstream_file_hosts": []string{"files.example"}, "upstream_file_hosts_reason": "cdn",
@@ -58,6 +59,7 @@ func checkInForce(t *testing.T, f *fixture, v ConfigView) {
 }
 
 func TestCreateRefuses(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	secret := func(s string) CreateRequest { r := npm("x", nil); r.Secret = &s; return r }
 	for name, c := range map[string]struct {
@@ -100,6 +102,7 @@ func TestCreateRefuses(t *testing.T) {
 }
 
 func TestCreateUpstreamFails(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.upstream = service.NewProblem(service.ProblemUpstreamCheckFailed, "not npm")
 	if _, err := f.ops.Create(f.ctx, f.admin, body(npm("x", nil))); code(err) != service.ProblemUpstreamCheckFailed {
@@ -117,6 +120,7 @@ func TestCreateUpstreamFails(t *testing.T) {
 }
 
 func TestCreateWithIgnoredSettings(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.set(func(s *config.Settings) { s.Database.IgnoreSettings = true })
 	if _, err := f.ops.Create(f.ctx, f.admin, body(npm("x", nil))); code(err) != service.ProblemSettingsIgnored {
@@ -127,6 +131,7 @@ func TestCreateWithIgnoredSettings(t *testing.T) {
 // TestCreateRaces checks the second check under the lock: a name that a change took after the first check, and
 // settings that a reload changed.
 func TestCreateRaces(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.create(npm("x", nil))
 	cur := f.api.Settings()
@@ -143,6 +148,7 @@ func TestCreateRaces(t *testing.T) {
 }
 
 func TestCAIsAuditedAsItsHash(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	pem := string(f.api.CACertificatePEM())
 	f.create(npm("x", Keys{"upstream": "https://npm.internal.example/", "upstream_private_host": "npm.internal.example",
@@ -171,6 +177,7 @@ func TestCAIsAuditedAsItsHash(t *testing.T) {
 // TestCreateOverEntriesOfAnotherType: a new mirror whose name has deny entries of another package type, left from a
 // mirror of that name, is refused with wrong-state, and the answer names the entry.
 func TestCreateOverEntriesOfAnotherType(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	var id int64
 	if err := f.st.WriteAgreed(f.ctx, func(a *store.Agreed) error {

@@ -40,6 +40,7 @@ func (w privateGoWorld) adapter(*fakeUpstream) ecosystem.Adapter {
 // TestServiceGoPrivateNotLookedUp checks decision 0042: a module in a private namespace that the mirror serves is
 // never looked up in the checksum database. Its first download decides its hash record.
 func TestServiceGoPrivateNotLookedUp(t *testing.T) {
+	t.Parallel()
 	gw := newGoWorld(t)
 	w := privateGoWorld{goWorld: gw, cs: &countingSums{inner: gw.sums}}
 	e := newE2E(t, "go", w, func(s *config.Settings) {

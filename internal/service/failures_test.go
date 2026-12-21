@@ -28,6 +28,7 @@ import (
 )
 
 func TestFillFailure(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter}
 	done, cancel := context.WithCancel(context.Background())
@@ -53,6 +54,7 @@ func TestFillFailure(t *testing.T) {
 }
 
 func TestArchiveFailure(t *testing.T) {
+	t.Parallel()
 	if got := archiveFailure(fmt.Errorf("zip: %w", &archive.LimitError{Limit: "entries"})); got.fail.code !=
 		ecosystem.CodeSizeLimit || got.fail.msg != "the archive is over a limit of mirror: entries" {
 		t.Errorf("limit: %+v", got.fail)
@@ -63,6 +65,7 @@ func TestArchiveFailure(t *testing.T) {
 }
 
 func TestFirstDownloadAlg(t *testing.T) {
+	t.Parallel()
 	f := firstDownloadAlg["go"]
 	for path, want := range map[string]string{"m/@v/v1.0.0.zip": algH1, "m/@v/v1.0.0.mod": algH1Mod,
 		"m/@v/v1.0.0.info": ""} {
@@ -73,6 +76,7 @@ func TestFirstDownloadAlg(t *testing.T) {
 }
 
 func TestHashers(t *testing.T) {
+	t.Parallel()
 	if _, err := newHashers([]string{algSHA256, "md5"}); err == nil {
 		t.Error("an unknown algorithm gives hashers")
 	}
@@ -93,6 +97,7 @@ func TestHashers(t *testing.T) {
 }
 
 func TestRefuseError(t *testing.T) {
+	t.Parallel()
 	req := ecosystem.Request{}
 	if got := refuseError(req, &upstream.TooLargeError{Limit: 1}, ""); got.Code != ecosystem.CodeSizeLimit {
 		t.Errorf("too large: %s", got.Code)
@@ -126,6 +131,7 @@ func (b *logBuffer) String() string {
 // TestHashMismatchLogsAtError checks the level of the alert hash-mismatch: it is critical, and a critical alert
 // logs at error (docs/concepts/12-alerts-and-metrics.md, Severities).
 func TestHashMismatchLogsAtError(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	logs := &logBuffer{}
 	e.core.logger = slog.New(slog.NewTextHandler(logs, nil))
@@ -150,6 +156,7 @@ func TestHashMismatchLogsAtError(t *testing.T) {
 }
 
 func TestEntriesOnABrokenDatabase(t *testing.T) {
+	t.Parallel()
 	x := newEntriesTest(t)
 	ctx := addrCtx("192.0.2.1")
 	if err := x.st.Close(); err != nil {
@@ -172,6 +179,7 @@ func TestEntriesOnABrokenDatabase(t *testing.T) {
 // refused for its unknown length (issue #204): the client gets upstream-unavailable with a message that names the
 // cause, and the log has a line of its own for the operator, without the text of the error.
 func TestUnknownLengthIsNamed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	var logged bytes.Buffer
 	e.core.logger = slog.New(slog.NewTextHandler(&logged, nil))
@@ -281,6 +289,7 @@ func sweepAPI(t *testing.T, name string, op func(context.Context) error) {
 }
 
 func TestAccountReadsFailClosed(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	user := strconv.FormatInt(x.admin.ID, 10)
 	for name, op := range map[string]func(context.Context) error{
@@ -311,6 +320,7 @@ func TestAccountReadsFailClosed(t *testing.T) {
 // TestEntryChangesFailClosed: a change of a deny entry that fails at any step of its transaction changes nothing
 // and writes no audit log entry.
 func TestEntryChangesFailClosed(t *testing.T) {
+	t.Parallel()
 	x := newEntriesTest(t)
 	ctx := context.Background()
 	before := x.lastKind(t).ID
@@ -362,6 +372,7 @@ func (e *env) serveCtx(ctx context.Context, path string) (ecosystem.Outcome, str
 // TestServeFailsClosed: a file request whose database steps fail at any point, on the first download and from the
 // cache, is refused with a code that names the failure, never served and never blamed on the package.
 func TestServeFailsClosed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "verified"}}})
 	// A blob store whose read ends with the context answers blob-damaged: the open failed, so nothing is served.
@@ -398,6 +409,7 @@ func TestServeFailsClosed(t *testing.T) {
 // TestFillFailureDiskFull checks that a full disk while a file is filled is storage-full. blob.DiskFull reads ENOSPC
 // on Unix; Windows reports a full disk with its own error codes.
 func TestFillFailureDiskFull(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows reports a full disk with its own error codes")
 	}

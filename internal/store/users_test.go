@@ -42,6 +42,7 @@ func write(s *Store, fn func(context.Context, *Agreed) error) error {
 }
 
 func TestUserRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	id := createUser(t, s, localUser("alice", "admin"))
@@ -81,6 +82,7 @@ func TestUserRoundTrip(t *testing.T) {
 // TestPasswordHashSealed checks that the column holds no plain hash, and that a sealed hash copied to another row
 // does not open there.
 func TestPasswordHashSealed(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	a := createUser(t, s, localUser("alice", "admin"))
@@ -112,6 +114,7 @@ func TestPasswordHashSealed(t *testing.T) {
 // TestPasswordHashBindsID checks that a sealed hash belongs to the id of its row, not to the user name: a rename
 // keeps the hash readable, and a hash moved to another row under the old name does not open.
 func TestPasswordHashBindsID(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	a := createUser(t, s, localUser("alice", "admin"))
@@ -132,6 +135,7 @@ func TestPasswordHashBindsID(t *testing.T) {
 }
 
 func TestUserCheck(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	for _, c := range []struct {
 		name string
@@ -167,6 +171,7 @@ func TestUserCheck(t *testing.T) {
 }
 
 func TestUserChanges(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	id := createUser(t, s, localUser("alice", "admin"))
@@ -241,6 +246,7 @@ func refuseChanges(t *testing.T, s *Store, id, oidcID int64) {
 }
 
 func TestPasswordHashRedacted(t *testing.T) {
+	t.Parallel()
 	h := PasswordHash("$argon2id$secret")
 	var logged bytes.Buffer
 	slog.New(slog.NewTextHandler(&logged, nil)).Info("x", "h", h)
@@ -260,6 +266,7 @@ func TestPasswordHashRedacted(t *testing.T) {
 // TestUserLanguage checks the language column: NULL means "browser", a known tag is stored, an unknown one is
 // refused by the foreign key, and the rows of user_languages are put once.
 func TestUserLanguage(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	ctx := context.Background()
 	id := createUser(t, s, localUser("alice", "admin"))

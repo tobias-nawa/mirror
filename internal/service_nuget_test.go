@@ -75,5 +75,6 @@ func mustJSON(v any) []byte {
 }
 
 func TestServiceWithNuGet(t *testing.T) {
+	t.Parallel()
 	runScenarios(t, "nuget", nugetWorld{t}, "corp")
 }

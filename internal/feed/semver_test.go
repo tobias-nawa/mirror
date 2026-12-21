@@ -9,6 +9,7 @@ import (
 )
 
 func TestParseSemver(t *testing.T) {
+	t.Parallel()
 	valid := []string{
 		"0.0.0", "1.2.3", "10.20.30", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-0.3.7", "1.0.0-x.7.z.92",
 		"1.0.0-x-y-z.--", "1.0.0-alpha+001", "1.0.0+20130313144700", "1.0.0-beta+exp.sha.5114f85",
@@ -32,6 +33,7 @@ func TestParseSemver(t *testing.T) {
 }
 
 func TestCompareSemver(t *testing.T) {
+	t.Parallel()
 	// The order from https://semver.org/#spec-item-11, then larger numbers.
 	order := []string{
 		"1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11",

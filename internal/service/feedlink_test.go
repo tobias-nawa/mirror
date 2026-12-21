@@ -30,6 +30,7 @@ func (noExport) Do(*http.Request) (*http.Response, error) {
 }
 
 func TestFeedLink(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	dir := t.TempDir()
 	ctx := context.Background()
@@ -82,6 +83,7 @@ func TestFeedLink(t *testing.T) {
 }
 
 func TestFeedAudit(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	ctx := context.Background()
 	log, err := audit.New(ctx, st, "node-1")
@@ -138,6 +140,7 @@ func longIDs(prefix string, n int) []string {
 }
 
 func TestFeedAuditNamesEveryRecord(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		r       feed.Result
@@ -179,6 +182,7 @@ func TestFeedAuditNamesEveryRecord(t *testing.T) {
 }
 
 func TestFeedAuditRefusedPartUndoesTheUpdate(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	ctx := context.Background()
 	log, err := audit.New(ctx, st, "node-1")
@@ -228,6 +232,7 @@ func removedIn(t *testing.T, list []store.AuditEntry) map[string][]string {
 }
 
 func TestPackIDs(t *testing.T) {
+	t.Parallel()
 	lists := []idNote{{"r", []string{"aaaa", "bbbb"}}, {"u", []string{"cccc"}}, {"e", nil}}
 	// Each id costs its bytes and a space, and each note noteOverhead and its name: 24 bytes for these.
 	cases := []struct {
@@ -267,6 +272,7 @@ func sweepFaults(t *testing.T, name string, op func(context.Context) error) {
 // TestFeedAlertFaults fails each database call of the feed.update transaction with its alerts once: an update that
 // fails, skips, and keeps an unreadable record, then one that clears them.
 func TestFeedAlertFaults(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	log, err := audit.New(context.Background(), st, "node-1")
 	if err != nil {

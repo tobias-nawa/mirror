@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -25,9 +26,11 @@ var (
 	schemaAnnotations = []string{"description", "examples", "default", "format", "writeOnly", "contentMediaType"}
 )
 
-// validator checks JSON values against the schemas of one OpenAPI document.
+// validator checks JSON values against the schemas of one OpenAPI document. Tests that run in parallel share it, so
+// mu guards the compiled patterns.
 type validator struct {
 	doc     map[string]any
+	mu      sync.Mutex
 	regexps map[string]*regexp.Regexp
 }
 
@@ -191,6 +194,8 @@ func (v *validator) checkString(at string, val any, s map[string]any) error {
 }
 
 func (v *validator) regexp(p string) (*regexp.Regexp, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	if re, ok := v.regexps[p]; ok {
 		return re, nil
 	}

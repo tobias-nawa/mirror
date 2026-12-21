@@ -21,6 +21,7 @@ import (
 // TestExportRefusedOnTheServer: the server refuses what the command refuses, for a client that skips its checks: a
 // user and a token together, and a time outside the years of the audit log.
 func TestExportRefusedOnTheServer(t *testing.T) {
+	t.Parallel()
 	h := newHostTest(t)
 	ops := h.r.n.hostOps()
 	year0 := time.Date(0, 6, 1, 0, 0, 0, 0, time.UTC)
@@ -49,6 +50,7 @@ func TestExportRefusedOnTheServer(t *testing.T) {
 // TestExportClientLeft: a client that leaves during an export is logged as information, not as a failure of the
 // database.
 func TestExportClientLeft(t *testing.T) {
+	t.Parallel()
 	h := newHostTest(t)
 	err := h.r.n.hostOps().ExportAudit(context.Background(), localCaller, hostcall.AuditExportArgs{},
 		func(hostcall.AuditLine) error { return errors.New("broken pipe") })
@@ -63,6 +65,7 @@ func TestExportClientLeft(t *testing.T) {
 
 // TestSessionListOfManyUsers: more users with a session than one read of names takes are listed with their names.
 func TestSessionListOfManyUsers(t *testing.T) {
+	t.Parallel()
 	h := newHostTest(t)
 	ctx := context.Background()
 	now := time.Now()
@@ -114,6 +117,7 @@ func sendItems(items ...any) hostapi.Call {
 
 // TestHostOddAnswers: an answer that is not what the call sends ends the command with 1, and prints none of it.
 func TestHostOddAnswers(t *testing.T) {
+	t.Parallel()
 	ref := hostcall.SessionEnded{Ref: "0123456789abcdef"}
 	_, path := tokenMirror(t, map[string]hostapi.Call{
 		hostcall.CallSessionList: sendItems(map[string]string{"ref": "1", "cookie": "x"}),
@@ -139,6 +143,7 @@ func TestHostOddAnswers(t *testing.T) {
 
 // TestStatusTwoAnswers: a status call that answers twice ends with 1.
 func TestStatusTwoAnswers(t *testing.T) {
+	t.Parallel()
 	st := hostcall.Status{Node: "a", NodeID: "b", Version: "v"}
 	_, path := tokenMirror(t, map[string]hostapi.Call{hostcall.CallStatus: sendItems(st, st)})
 	if code, _, errOut := cli("status", "--config", path); code != exitFail || !strings.Contains(errOut,
@@ -154,6 +159,7 @@ func (failWriter) Write([]byte) (int, error) { return 0, errors.New("closed") }
 
 // TestHostCommandsWriteFails: a command whose stdout fails ends with 1.
 func TestHostCommandsWriteFails(t *testing.T) {
+	t.Parallel()
 	h := newHostTest(t)
 	for _, args := range [][]string{{"session", "list"}, {"status", "--json"}, {"token", "list"}, {"config", "show"},
 		{"token", "create", "--kind", "pull", "--name", "w1"}, {"token", "create", "--kind", "pull", "--name", "w2",

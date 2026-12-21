@@ -29,6 +29,7 @@ func issue(t *testing.T, m *auth.Manager, req auth.TokenRequest) string {
 }
 
 func TestTokenCheckOfAuth(t *testing.T) {
+	t.Parallel()
 	st, bs, _ := openStores(t)
 	ctx := context.Background()
 	m, log := accounts(t, st)
@@ -83,6 +84,7 @@ func TestTokenCheckOfAuth(t *testing.T) {
 // TestListCursorOfAnotherList: a cursor is bound to its list and its filters, so a cursor of the token list does
 // not page the user list, and a cursor of the user list does not page the token list.
 func TestListCursorOfAnotherList(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	users, err := x.api.ListUsers(ctx, x.who, query(t, "limit=1", UserListParams))
@@ -107,6 +109,7 @@ func TestListCursorOfAnotherList(t *testing.T) {
 // by a later version, can hold a longer one. A page that ends on such a name fails with internal instead of handing
 // out a cursor that the next request refuses; a page that does not end on it is served.
 func TestListTokensNameOverCursor(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := context.Background()
 	row, err := x.st.Token(ctx, x.personal)
@@ -130,6 +133,7 @@ func TestListTokensNameOverCursor(t *testing.T) {
 // TestPersonFailsClosed: the user behind a machine token is read from the database; a read that fails is internal,
 // never a person.
 func TestPersonFailsClosed(t *testing.T) {
+	t.Parallel()
 	x := newAccountsTest(t)
 	ctx := addrCtx("192.0.2.1")
 	alice := auth.PersonActor(x.admin).From(auth.Origin{Port: auth.AdminPort,

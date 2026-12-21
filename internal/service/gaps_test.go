@@ -22,6 +22,7 @@ import (
 )
 
 func TestBlockedWithoutDecision(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter}
 	if got := r.blocked(context.Background(), subject{}, policy.Decision{Action: policy.ActionNone}); got.Code !=
@@ -37,6 +38,7 @@ func TestBlockedWithoutDecision(t *testing.T) {
 }
 
 func TestDiffersFromTypeHash(t *testing.T) {
+	t.Parallel()
 	rec := store.HashRecord{TypeHashAlg: algH1, TypeHash: "h1:a="}
 	if !differsFromRecord(ecosystem.File{Hashes: []ecosystem.Hash{{Algorithm: algH1, Value: "h1:b="}}}, rec) {
 		t.Error("another h1 hash is no difference")
@@ -50,6 +52,7 @@ func TestDiffersFromTypeHash(t *testing.T) {
 }
 
 func TestDownloadWithoutHash(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter}
 	vf := &versionFacts{v: ecosystem.Version{Package: "demo", Version: "1.0"}}
@@ -59,12 +62,14 @@ func TestDownloadWithoutHash(t *testing.T) {
 }
 
 func TestNoFeed(t *testing.T) {
+	t.Parallel()
 	if f, err := (noFeed{}).Lookup(context.Background(), "pypi", "demo", "1.0"); err != nil || !f.ReadAt.IsZero() {
 		t.Errorf("noFeed = %+v, %v", f, err)
 	}
 }
 
 func TestReportedTimesBounded(t *testing.T) {
+	t.Parallel()
 	var rt reportedTimes
 	now := time.Now()
 	for i := range maxReported + 1 {
@@ -78,6 +83,7 @@ func TestReportedTimesBounded(t *testing.T) {
 // TestStoreUnreadable closes the database under the core: a request it cannot decide is refused, never served. The
 // fake adapter answers every refusal but not-found with 403.
 func TestStoreUnreadable(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", func(s *config.Settings) { delete(s.Types, "pypi") })
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "demo.tar.gz", content: "a"}}})
 	if err := e.st.Close(); err != nil {
@@ -90,6 +96,7 @@ func TestStoreUnreadable(t *testing.T) {
 }
 
 func TestTokensWithoutDatabase(t *testing.T) {
+	t.Parallel()
 	st, _, _ := openStores(t)
 	m, _ := accounts(t, st)
 	pull := issue(t, m, auth.TokenRequest{Kind: auth.PullToken, Name: "ci"})
@@ -105,6 +112,7 @@ func TestTokensWithoutDatabase(t *testing.T) {
 // TestAuditRefused gives the audit log events it refuses, which have no package: a block, a serve, and a first
 // download then answer audit-unavailable and send nothing.
 func TestAuditRefused(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "pypi", nil)
 	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter, now: time.Now()}
 	ctx := context.Background()
@@ -154,6 +162,7 @@ func grantRow(t *testing.T, st *store.Store, e store.Exemption) store.Exemption 
 // TestExemptionServesUntilItEnds: an exemption of the database lets exactly its version through its cooldown from
 // the next request, never another version, never past a deny entry, and not from the moment it ends.
 func TestExemptionServesUntilItEnds(t *testing.T) {
+	t.Parallel()
 	x := newRequestTest(t)
 	x.file("2.0", "cooldown-active", http.StatusForbidden)
 	ends := testNow.Add(time.Hour)
@@ -180,6 +189,7 @@ func TestExemptionServesUntilItEnds(t *testing.T) {
 
 // TestStoredDecision decides from what the node stored: the publish times of the versions it fetched.
 func TestStoredDecision(t *testing.T) {
+	t.Parallel()
 	x := newRequestTest(t)
 	ctx := context.Background()
 	x.file("1.0", "", http.StatusOK)
@@ -218,6 +228,7 @@ func TestStoredDecision(t *testing.T) {
 // TestFrame covers the frame that internal/service/exemptions uses: the caller as a person, the decision without a
 // Decider, and the audit log entry of a change on the port of the call.
 func TestFrame(t *testing.T) {
+	t.Parallel()
 	x := newRequestTest(t)
 	ctx := addrCtx("192.0.2.1")
 	if d, err := x.api.Decide(ctx, "main", "demo", "demo", "1.0"); err != nil ||
@@ -264,6 +275,7 @@ func TestFrame(t *testing.T) {
 
 // TestFrameHelpers covers the accessors and helpers of the frame.
 func TestFrameHelpers(t *testing.T) {
+	t.Parallel()
 	x := newRequestTest(t)
 	if x.api.Store() != x.st || x.api.Logger() == nil || x.api.Settings() != x.settings ||
 		!x.api.Now().Equal(testNow) {
@@ -294,6 +306,7 @@ func TestFrameHelpers(t *testing.T) {
 
 // TestFramePage: PageOf sorts and cuts a list as the lists of the core do.
 func TestFramePage(t *testing.T) {
+	t.Parallel()
 	x := newRequestTest(t)
 	q, err := ParseQuery("limit=1", "limit")
 	if err != nil {
@@ -313,6 +326,7 @@ func TestFramePage(t *testing.T) {
 // TestFrameWithoutDatabase: the frame decides with the Decider it was given, and a read of a closed database is
 // internal.
 func TestFrameWithoutDatabase(t *testing.T) {
+	t.Parallel()
 	x := newRequestTest(t)
 	ctx := addrCtx("192.0.2.1")
 	x.api.decider = x.core
@@ -333,6 +347,7 @@ func TestFrameWithoutDatabase(t *testing.T) {
 // TestStoredDecisionPerFile: a version with a publish time for each file decides by the latest one, a time of the
 // whole version counts first, and a version with only a hash record is seen without a publish time.
 func TestStoredDecisionPerFile(t *testing.T) {
+	t.Parallel()
 	x := newRequestTest(t)
 	ctx := context.Background()
 	err := x.st.WriteAgreed(ctx, func(a *store.Agreed) error {
@@ -370,6 +385,7 @@ func TestStoredDecisionPerFile(t *testing.T) {
 // the database does not hold names no one, and a closed database is internal. MachineToken names only a machine
 // token.
 func TestTokenUsers(t *testing.T) {
+	t.Parallel()
 	x := newRequestTest(t)
 	ctx := addrCtx("192.0.2.1")
 	m, _ := accounts(t, x.st)
@@ -414,6 +430,7 @@ func TestTokenUsers(t *testing.T) {
 // pull, so it can be asked for, as docs/concepts/04-policy-model.md says; a version the upstream never listed stays
 // without a record.
 func TestSightOfAVersion(t *testing.T) {
+	t.Parallel()
 	x := newRequestTest(t)
 	ctx := context.Background()
 	x.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "demo.tar.gz", content: "a"}}},

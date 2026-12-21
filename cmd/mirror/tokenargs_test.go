@@ -21,6 +21,7 @@ import (
 func onlyNpm(name string) bool { return name == "npmjs" }
 
 func TestTokenRequest(t *testing.T) {
+	t.Parallel()
 	req, err := tokenRequest(hostcall.TokenCreateArgs{Kind: "api", Name: "siem", Scopes: []string{"audit.read"},
 		Expires: "12h"}, onlyNpm)
 	if err != nil || !req.Machine || req.Lifetime != 12*time.Hour || req.Scopes[0] != auth.AuditRead {
@@ -52,6 +53,7 @@ func TestTokenRequest(t *testing.T) {
 }
 
 func TestLocalActor(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		caller hostcall.Caller
 		want   string
@@ -94,6 +96,7 @@ func TestLocalActor(t *testing.T) {
 }
 
 func TestRefusal(t *testing.T) {
+	t.Parallel()
 	var log bytes.Buffer
 	ops := tokenOps{log: slog.New(slog.NewTextHandler(&log, nil))}
 	secret := "the name ci-" + "x"

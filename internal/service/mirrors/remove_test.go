@@ -18,6 +18,7 @@ import (
 // TestDeleteTakesWhatBelongsToTheMirror: a removal takes the entries of the mirror and its limits of pull tokens in
 // the same transaction, revokes a token that it limited alone, and the entries of the audit log name both.
 func TestDeleteTakesWhatBelongsToTheMirror(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	tag := f.create(npm("x", nil)).ETag
 	f.create(npm("y", nil))
@@ -63,6 +64,7 @@ func TestDeleteTakesWhatBelongsToTheMirror(t *testing.T) {
 }
 
 func TestListNote(t *testing.T) {
+	t.Parallel()
 	many := make([]string, maxListedIDs+3)
 	for i := range many {
 		many[i] = "1"

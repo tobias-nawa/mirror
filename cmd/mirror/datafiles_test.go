@@ -17,6 +17,7 @@ import (
 )
 
 func TestServeSetupCode(t *testing.T) {
+	t.Parallel()
 	path := testConfig(t, t.TempDir(), "")
 	up := newFakeRegistry(t)
 	r := startServe(t, path, up)
@@ -52,6 +53,7 @@ func TestServeSetupCode(t *testing.T) {
 }
 
 func TestEnsureKey(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db, key := filepath.Join(dir, "mirror.db"), filepath.Join(dir, "keys", "database.key")
 	created, err := ensureKey(db, key)
@@ -69,6 +71,7 @@ func TestEnsureKey(t *testing.T) {
 }
 
 func TestLoadNodeID(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), nodeIDFile)
 	id, created, err := loadNodeID(path)
 	if err != nil || !created || !validNodeID(id) {
@@ -84,6 +87,7 @@ func TestLoadNodeID(t *testing.T) {
 }
 
 func TestValidNodeID(t *testing.T) {
+	t.Parallel()
 	for id, want := range map[string]bool{
 		"0f3a-b9": true, "": false, strings.Repeat("a", 65): false, "Node": false, "a b": false, "a_b": false,
 	} {
@@ -96,6 +100,7 @@ func TestValidNodeID(t *testing.T) {
 // TestServeWithOpenParents: only the folders mirror owns must be private. A parent that others may open, such as
 // /srv with mode 0755, does not stop the start.
 func TestServeWithOpenParents(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the folder rights on Windows are access lists; internal/fileperm tests them")
 	}
@@ -119,6 +124,7 @@ func TestServeWithOpenParents(t *testing.T) {
 }
 
 func TestEnsureFolderNamesTheFolder(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "file")
 	writeAt(t, file, "")
 	dir := filepath.Join(file, "sub")
@@ -131,6 +137,7 @@ func TestEnsureFolderNamesTheFolder(t *testing.T) {
 }
 
 func TestPathless(t *testing.T) {
+	t.Parallel()
 	err := &fs.PathError{Op: "open", Path: "/secret/place", Err: fs.ErrPermission}
 	if got := pathless(err); got != fs.ErrPermission {
 		t.Errorf("pathless = %v", got)
@@ -142,6 +149,7 @@ func TestPathless(t *testing.T) {
 }
 
 func TestDataFileErrors(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "file")
 	writeAt(t, file, "")
 	below := filepath.Join(file, "x")
@@ -170,6 +178,7 @@ func TestDataFileErrors(t *testing.T) {
 }
 
 func TestWritePrivateNeverReplaces(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "file")
 	if err := writePrivate(path, "one"); err != nil {
 		t.Fatal(err)
@@ -183,6 +192,7 @@ func TestWritePrivateNeverReplaces(t *testing.T) {
 }
 
 func TestBelowFolder(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "file")
 	writeAt(t, file, "")
@@ -198,6 +208,7 @@ func TestBelowFolder(t *testing.T) {
 
 // TestUnreadableFolder: a folder mirror may not search is an error, not a missing file.
 func TestUnreadableFolder(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a folder mode that the user cannot search")
 	}
