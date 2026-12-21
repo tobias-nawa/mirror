@@ -49,7 +49,7 @@ var guardTriggers = [][2]string{
 	{"token_mirrors_fit", "token_mirrors"},
 	{"token_mirrors_at_creation", "token_mirrors"},
 	{"token_mirrors_fixed", "token_mirrors"},
-	{"token_mirrors_never_deleted", "token_mirrors"},
+	{"token_mirrors_never_unlimited", "token_mirrors"},
 	{"tokens_rotation_final", "tokens"},
 	{"tokens_not_rotated_at_creation", "tokens"},
 	{"tokens_not_break_glass", "tokens"},
@@ -105,6 +105,9 @@ var guardTriggers = [][2]string{
 	{"settings_fit_update", "settings"},
 	{"settings_mirror_type_insert", "settings"},
 	{"settings_mirror_type_update", "settings"},
+	{"user_languages_never_replaced", "user_languages"},
+	{"user_languages_never_changed", "user_languages"},
+	{"user_languages_never_deleted", "user_languages"},
 }
 
 // checkGuards refuses a database in which a trigger of guardTriggers is missing, sits on another table, or has

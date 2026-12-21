@@ -105,10 +105,10 @@ END;
 -- body of one request. 10000 settings bound what every start and every change reads.
 -- The package type of the mirror that a setting of one mirror (a key under mirrors.<name>.) was saved for. A
 -- setting is applied only to a mirror of that name and type, so a mirror that comes back with another package type
--- does not get the settings of the old one (docs/concepts/07-configuration.md, "Which value wins"). A row from an
--- earlier schema version has none and applies to the mirror of its name.
+-- does not get the settings of the old one (docs/concepts/07-configuration.md, "Which value wins").
 ALTER TABLE settings ADD COLUMN mirror_type TEXT
     CHECK (mirror_type IN ('go', 'pypi', 'npm', 'oci', 'cargo', 'maven', 'nuget', 'rpm', 'apt', 'apk', 'pacman'));
+
 
 CREATE TRIGGER settings_mirror_type_insert BEFORE INSERT ON settings
 WHEN (NEW.key GLOB 'mirrors.*') <> (NEW.mirror_type IS NOT NULL)
@@ -121,6 +121,14 @@ WHEN (NEW.key GLOB 'mirrors.*') <> (NEW.mirror_type IS NOT NULL)
 BEGIN
     SELECT RAISE(ABORT, 'a setting of a mirror names the package type of the mirror, and no other setting does');
 END;
+
+-- Before this version, the only rows under mirrors. are those of the mirrors added through the API, each with its
+-- row mirrors.<name>.type, whose JSON string is the package type. A row without that type, or with a type that is
+-- not one, fails the check of the column or the trigger above, so the upgrade stops instead of guessing.
+UPDATE settings SET mirror_type = (
+    SELECT json_extract(t.value, '$') FROM settings t
+    WHERE t.key = 'mirrors.' || substr(settings.key, 9, instr(substr(settings.key, 9), '.') - 1) || '.type')
+WHERE key GLOB 'mirrors.*';
 
 CREATE TRIGGER settings_fit_insert BEFORE INSERT ON settings
 WHEN length(CAST(NEW.key AS BLOB)) > 400 OR length(CAST(NEW.value AS BLOB)) > 65536

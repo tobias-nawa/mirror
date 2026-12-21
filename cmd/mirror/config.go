@@ -201,7 +201,7 @@ func configCheck(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, findings)
 		return exitFail
 	}
-	for _, w := range s.Warnings(time.Now()) {
+	for _, w := range s.FileWarnings(time.Now()) {
 		fmt.Fprintln(stderr, w)
 	}
 	fmt.Fprintf(stdout, "ok: %s, version %d, %d mirrors\n", path, s.Version, len(s.Mirrors))

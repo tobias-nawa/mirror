@@ -42,6 +42,9 @@ func contractSettings() *config.Settings {
 	if err != nil {
 		panic(err)
 	}
+	// The contract tests send every operation in quick succession with one token; the largest rate keeps them clear
+	// of rate-limited, which tests of their own cover.
+	s.API.RateLimit = 1000
 	return s
 }
 

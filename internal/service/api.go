@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -60,6 +61,14 @@ type APIOptions struct {
 	// MaxEntries bounds the entries of one list on one scope; 0 means store.MaxEntriesPerScope, a value above it
 	// is cut to it. Tests make it small.
 	MaxEntries int
+	// ApplyMirrors puts a change of the mirrors of the database in force on this node (see ApplyMirrors). Nil
+	// changes only the settings of the API, which is what a test without a core needs.
+	ApplyMirrors ApplyMirrors
+	// CheckUpstream sends the test request of a mirror to its upstream. Nil refuses every new upstream with
+	// upstream-unavailable: no mirror is stored without its test request.
+	CheckUpstream CheckUpstream
+	// UpstreamHealth reports the last fetch from the upstream of each mirror on this node. Nil reports none.
+	UpstreamHealth UpstreamHealth
 	// Now is the clock. Nil means time.Now.
 	Now    func() time.Time
 	Logger *slog.Logger
@@ -82,6 +91,12 @@ type API struct {
 	started  time.Time
 	decider  Decider
 	applier  Applier
+	// applyMirrors and checkUpstream are the hooks of APIOptions; mirrorsMu runs one change of the mirrors at a
+	// time when applyMirrors is nil.
+	applyMirrors  ApplyMirrors
+	checkUpstream CheckUpstream
+	health        UpstreamHealth
+	mirrorsMu     sync.Mutex
 	// settings is the config in force; a reload replaces it.
 	settings atomic.Pointer[config.Settings]
 
@@ -112,7 +127,8 @@ func NewAPI(opts APIOptions) (*API, error) {
 	}
 	a := &API{st: opts.Store, accounts: opts.Accounts, log: opts.Audit,
 		ready: opts.Ready, node: opts.NodeID, version: opts.Version, caCert: opts.CACertificate, alerts: opts.Alerts,
-		now: opts.Now, logger: opts.Logger, decider: opts.Decider, applier: opts.Applier}
+		now: opts.Now, logger: opts.Logger, decider: opts.Decider, applier: opts.Applier, applyMirrors: opts.ApplyMirrors,
+		checkUpstream: opts.CheckUpstream, health: opts.UpstreamHealth}
 	a.settings.Store(opts.Settings)
 	if a.now == nil {
 		a.now = time.Now

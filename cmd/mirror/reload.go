@@ -52,7 +52,7 @@ func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostca
 	if args.File != file || file == "" {
 		return hostapi.Reloaded{}, invalid(n.otherFile(file, args.File))
 	}
-	next, data, err := n.reloadSettings(ctx, file)
+	next, data, taken, err := n.fileSettings(ctx, file)
 	if err != nil {
 		return hostapi.Reloaded{}, invalid(err.Error() + "\nNothing changed.")
 	}
@@ -89,7 +89,26 @@ func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostca
 	}
 	r.commit(ctx)
 	n.file = data
+	n.dropTaken(ctx, n.audit, taken)
 	return res, nil
+}
+
+// fileSettings reads and checks the config file as reloadSettings does, adds the settings and the private
+// namespaces of the database to it, and then the mirrors of the database. It also returns the bytes of the file and
+// the names of the mirrors of the database that the file now defines.
+func (n *node) fileSettings(ctx context.Context, file string) (*config.Settings, []byte, []string, error) {
+	s, data, err := reloadSettings(file)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if s, err = n.withStored(ctx, file, data, s); err != nil {
+		return nil, nil, nil, err
+	}
+	s, taken, err := n.withDatabaseMirrors(ctx, s)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return s, data, taken, nil
 }
 
 // reloadSettings opens the config file once by its resolved path, so the file that is checked, put in force, and
@@ -107,19 +126,6 @@ func reloadSettings(file string) (*config.Settings, []byte, error) {
 		return nil, nil, err
 	}
 	if err := checkMetrics(s); err != nil {
-		return nil, nil, err
-	}
-	return s, data, nil
-}
-
-// reloadSettings reads and checks the config file as the function reloadSettings does, and adds the settings and the private
-// namespaces of the database to it.
-func (n *node) reloadSettings(ctx context.Context, file string) (*config.Settings, []byte, error) {
-	s, data, err := reloadSettings(file)
-	if err != nil {
-		return nil, nil, err
-	}
-	if s, err = n.withStored(ctx, file, data, s); err != nil {
 		return nil, nil, err
 	}
 	return s, data, nil
@@ -247,12 +253,17 @@ func authSettings(a config.Auth) auth.Settings {
 		PasswordMinLength: a.PasswordMinLength, MaxSessionAge: a.MaxSessionAge, IdleTimeout: a.IdleTimeout}
 }
 
-// upstreams returns the upstream client of every mirror of s, or the clients of the test options.
+// upstreams returns the upstream client of every mirror of s, or the clients of the test options, each with its
+// fetches recorded for the upstream state.
 func (n *node) upstreams(s *config.Settings) (map[string]service.Doer, error) {
-	if n.opts.upstreams != nil {
-		return n.opts.upstreams, nil
+	doers := n.opts.upstreams
+	if doers == nil {
+		var err error
+		if doers, err = upstreamClients(s, n.adapters); err != nil {
+			return nil, err
+		}
 	}
-	return upstreamClients(s, n.adapters)
+	return n.health.wrap(doers), nil
 }
 
 var _ service.Applier = (*node)(nil)

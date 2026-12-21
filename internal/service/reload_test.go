@@ -193,13 +193,18 @@ func TestApply(t *testing.T) {
 
 func TestStoredState(t *testing.T) {
 	settings := func(context.Context) ([]store.Setting, error) {
-		return []store.Setting{{Key: "feed.max_age", Value: `"1h"`}}, nil
+		return []store.Setting{{Key: "feed.max_age", Value: `"1h"`},
+			{Key: "mirrors.api.type", Value: `"npm"`, MirrorType: "npm"},
+			{Key: "mirrors.api.upstream", Value: `"https://registry.example/"`, MirrorType: "npm"},
+			{Key: "mirrors.npm-main.cache.max_unused", Value: `"3d"`, MirrorType: "npm"}}, nil
 	}
 	namespaces := func(context.Context) ([]store.Namespace, error) {
 		return []store.Namespace{{Type: "npm", Namespace: "@a/*"}, {Type: "npm", Namespace: "@b/*"}}, nil
 	}
 	st, err := StoredState(context.Background(), settings, namespaces)
-	if err != nil || st.Settings["feed.max_age"] != `"1h"` || len(st.Namespaces["npm"]) != 2 {
+	// The rows of the mirror api, which has a type row, are a mirror of the database (internal/service/mirrors).
+	if err != nil || st.Settings["feed.max_age"] != `"1h"` || len(st.Namespaces["npm"]) != 2 || len(st.Settings) != 2 ||
+		st.Types["mirrors.npm-main.cache.max_unused"] != "npm" {
 		t.Errorf("%+v, %v", st, err)
 	}
 	fail := errors.New("read")
@@ -239,5 +244,75 @@ func TestAppendAuditParts(t *testing.T) {
 	rows, err := x.st.AuditEntries(context.Background(), store.AuditFilter{}, store.AuditPage{Limit: 2})
 	if err != nil || len(rows) != 2 || rows[0].Kind != "setting.change" || rows[0].Port != "user" {
 		t.Errorf("%+v, %v", rows, err)
+	}
+}
+
+// TestChangeMirrors checks the frame of a change of the mirrors of the database: without the hook of cmd/mirror it
+// puts the settings in force only after the change is stored, and the test request passes only its own problems.
+func TestChangeMirrors(t *testing.T) {
+	x := newAPITest(t, false, nil)
+	ctx := context.Background()
+	refused := errors.New("refused")
+	next := func(cur *config.Settings) (*config.Settings, error) {
+		s := *cur
+		s.Mirrors = map[string]*config.Mirror{"m": {Type: "npm"}}
+		return &s, nil
+	}
+	if err := x.api.ChangeMirrors(ctx, func(*config.Settings) (*config.Settings, error) { return nil, refused },
+		nil); !errors.Is(err, refused) {
+		t.Errorf("next fails: %v", err)
+	}
+	if err := x.api.ChangeMirrors(ctx, next, func() error { return refused }); !errors.Is(err, refused) ||
+		x.api.Settings().Mirrors["m"] != nil {
+		t.Errorf("change fails: %v", err)
+	}
+	if err := x.api.ChangeMirrors(ctx, next, func() error { return nil }); err != nil || x.api.Settings().Mirrors["m"] == nil {
+		t.Errorf("change: %v", err)
+	}
+	checkMirrorHooks(t, x, next)
+}
+
+// checkMirrorHooks checks the API without the hooks of cmd/mirror, and with them.
+func checkMirrorHooks(t *testing.T, x *apiTest, next func(*config.Settings) (*config.Settings, error)) {
+	t.Helper()
+	ctx := context.Background()
+	if err := x.api.CheckMirrorUpstream(ctx, "m", &config.Mirror{}); codeOf(err) != ProblemUpstreamUnavailable {
+		t.Errorf("no hook: %v", err)
+	}
+	if _, sent := x.api.UpstreamFetch("m"); sent || string(x.api.CACertificatePEM()) != "pem" {
+		t.Error("no hook reports a fetch")
+	}
+	hooked := false
+	for err, want := range map[error]string{
+		nil: "",
+		NewProblem(ProblemUpstreamCheckFailed, "x"): ProblemUpstreamCheckFailed,
+		NewProblem(ProblemNotFound, "x"):            ProblemUpstreamUnavailable,
+		errors.New("dial: secret.internal"):         ProblemUpstreamUnavailable,
+	} {
+		y := newAPITest(t, false, func(o *APIOptions) {
+			o.CheckUpstream = func(context.Context, string, *config.Mirror) error { return err }
+			o.ApplyMirrors = func(context.Context, func(*config.Settings) (*config.Settings, error), func() error) error {
+				hooked = true
+				return nil
+			}
+			o.UpstreamHealth = func(string) (UpstreamFetch, bool) { return UpstreamFetch{OK: true}, true }
+		})
+		got := y.api.CheckMirrorUpstream(ctx, "m", &config.Mirror{})
+		if codeOf(got) != want || got != nil && strings.Contains(got.Error(), "secret.internal") {
+			t.Errorf("%v: %v", err, got)
+		}
+		if f, sent := y.api.UpstreamFetch("m"); !sent || !f.OK || y.api.ChangeMirrors(ctx, next, nil) != nil || !hooked {
+			t.Error("the hooks are not used")
+		}
+	}
+}
+
+func TestMirrorOfKey(t *testing.T) {
+	for key, want := range map[string]string{
+		"mirrors.npm-main.cache.mode": "npm-main", "mirrors.lone": "", "policy.cooldown": "", "mirrors.a.type": "a",
+	} {
+		if got := MirrorOfKey(key); got != want {
+			t.Errorf("MirrorOfKey(%q) = %q, want %q", key, got, want)
+		}
 	}
 }

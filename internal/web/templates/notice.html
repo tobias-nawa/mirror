@@ -1,0 +1,4 @@
+{{define "content"}}{{with .Data}}
+<p class="line danger" role="alert">! {{template "msg" (msg .Message)}}</p>
+<p class="line"><a class="next" href="{{.Back}}">{{t "common.back"}}</a></p>
+{{end}}{{end}}

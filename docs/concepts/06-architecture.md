@@ -39,6 +39,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `service/exemptions` | the operations on exemptions and the requests for them, for `service/user` and `service/admin`: ask, withdraw, approve, reject, grant, shorten, revoke, and the lists. They run in the frame of `service`: its check of the caller, its change with the audit log entry in one transaction, and its problems | approve a request of the caller while `policy.approve_own_request` is off; write an exemption of the config file |
 | `service/pins` | the operations on pins for `service/admin`: list, add, and remove, in the frame of `service` | pin on a mirror whose `cache.mode` is `off`; write a pin of the config file |
 | `service/settings` | the operations on the settings and the private namespaces for `service/admin`, in the frame of `service`; a change takes effect through the reload path of the node | change a key that the config file sets, a start setting, a path, or a secret; put settings in force that a rule of the config reference refuses |
+| `service/mirrors` | the operations on mirrors for `service/user` and `service/admin`: list, read, add, change, and remove a mirror, its keys, and the client setup; a removal takes what belongs to the mirror alone. A mirror added through the API is stored in the settings of the database and checked by the rules of the config file; it runs in the frame of `service` | change a mirror of the config file; take a path on the host or a secret reference from a request |
 | `service/admin` | the admin operations: every change of policy, mirrors, users, login settings, or the tokens of other users; approving an exemption; detailed health and the status with the active alerts ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | run a change outside the steps of the core |
 | `certs` | the CA of mirror: the CA key, the CA certificate, and the server certificate it issues and renews, with the names the operator sets in `tls.names` ([decision 0019](../decisions/0019-tls-on-by-default.md)) | open a connection, hand the CA key to a caller |
 | `metrics` | the numbers mirror counts, their output in the OpenMetrics text format, the one route of the metrics port, and the interface with the one function through which that route has a token checked ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | use a label value outside the sets the code fixes, such as a package, a user, a token, a client address, or a mirror name ([decision 0053](../decisions/0053-metric-labels-from-fixed-sets.md)); import a package of mirror |
@@ -54,6 +55,21 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `adminapi` | the routes of the admin API under `/api/v1`, detailed health, the status endpoint with the active alerts | hold logic: one route calls one operation of `service/admin` |
 | `hostapi` | the server side of the local socket: one call runs one operation of `service/admin`, with the operator of the host as the caller | hold logic, check a token, listen on a port |
 | `adminweb` | the pages of the admin web UI | the same as `userweb` |
+
+### Security headers of the web UIs
+
+`web` sets these headers on every answer of a web UI: a page, a redirect, a static file, a 404, and the refusal of a
+request from another origin.
+
+| Header | Value | Why |
+|---|---|---|
+| `Content-Security-Policy` | `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` | no inline script or style and no source outside the port, so an injected tag runs nothing; a form posts to the port only; no other site frames a page |
+| `X-Content-Type-Options` | `nosniff` | a browser reads an answer only as its stated type |
+| `X-Frame-Options` | `DENY` | the same as `frame-ancestors` for browsers without it |
+| `Referrer-Policy` | `no-referrer` | the path of a page never leaves the port in a link |
+| `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy` | `same-origin` | a page of another origin gets no handle on a window and cannot embed an answer |
+| `Cache-Control` | `no-store` on a page and every answer of the login and the logout; `no-cache` with an entity tag on a static file | a page shows data of the person who is logged in; a static file is checked at every use and loaded once |
+| `Strict-Transport-Security` | not set | it binds every port of the host name, a port in plain HTTP mode included; an operator who wants it sets it at the reverse proxy |
 
 Code that differs per operating system (service control, signals, disk space, file permissions, the user behind a call
 on the local socket) lives in files with an operating system suffix, such as `_windows.go`. Each has a twin for the
@@ -103,10 +119,11 @@ row. Every row names only rows above it, so the table has no cycle.
 | `service/entries` | `config`, `store`, `version`, `policy` | |
 | `service` | `config`, `store`, `blob`, `upstream`, `archive`, `version`, `policy`, `ecosystem`, `audit`, `alerts`, `command`, `cluster`, `feed`, `auth`, `metrics`, `service/entries` | |
 | `service/exemptions` | `config`, `store`, `audit`, `alerts`, `policy`, `service`, `service/entries` | the same, for a decision on an exemption |
-| `service/user` | `store`, `service`, `service/exemptions` | a user operation that skips the permission check or the audit log entry of the core |
 | `service/pins` | `config`, `store`, `audit`, `service`, `service/entries` | a pin that keeps the blob of a mirror that stores nothing |
 | `service/settings` | `config`, `store`, `audit`, `service` | a setting of the database in force without the checks of the config file |
-| `service/admin` | `store`, `service`, `service/exemptions`, `service/pins`, `service/settings` | the same, for an admin operation |
+| `service/mirrors` | `config`, `store`, `audit`, `service` | the same, for a change of a mirror |
+| `service/user` | `store`, `service`, `service/exemptions`, `service/mirrors` | a user operation that skips the permission check or the audit log entry of the core |
+| `service/admin` | `store`, `service`, `service/exemptions`, `service/mirrors`, `service/pins`, `service/settings` | the same, for an admin operation |
 | `userapi` | `service/user`, `apihttp` | an admin operation linked into the user port: a stolen admin password changes nothing there |
 | `userweb` | `web`, `i18n`, `service/user` | the same |
 | `adminapi` | `service/admin`, `apihttp` | a handler that changes something without the permission check and the audit log entry |

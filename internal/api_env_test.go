@@ -251,7 +251,8 @@ func newAPIEnv(t *testing.T, withUser bool) *apiEnv {
 	}
 	applier := &testApplier{}
 	api, err := service.NewAPI(service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: contractSettings(),
-		Decider: inCooldown{}, Applier: applier, Ready: func() bool { return true }, NodeID: "node-1", Version: "1.0.0", Alerts: al,
+		Decider: inCooldown{}, Applier: applier, Ready: func() bool { return true }, NodeID: "node-1", Version: "1.0.0",
+		Alerts: al, CheckUpstream: upstreamAnswers,
 		CACertificate: []byte("-----BEGIN CERTIFICATE-----\nMA==\n-----END CERTIFICATE-----\n"),
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
@@ -406,6 +407,9 @@ func (e *apiEnv) target(t *testing.T, pattern string) string {
 	}
 	if id := e.settingsTarget(t, pattern); id != "" {
 		return strings.Replace(pattern, "{id}", id, 1)
+	}
+	if name := e.mirrorTarget(t, pattern); name != "" {
+		return strings.Replace(pattern, "{mirror}", name, 1)
 	}
 	if id := e.exemptionTarget(t, pattern); id != "" {
 		return strings.Replace(pattern, "{id}", id, 1)

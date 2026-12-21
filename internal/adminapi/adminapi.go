@@ -62,6 +62,12 @@ type Core interface {
 	CreateNamespace(ctx context.Context, who admin.Caller, body func(*admin.NamespaceRequest) error) (
 		admin.Namespace, error)
 	DeleteNamespace(ctx context.Context, who admin.Caller, id string, ifMatch []string) error
+	MirrorConfig(ctx context.Context, who admin.Caller, name string) (admin.MirrorConfig, error)
+	CreateMirror(ctx context.Context, who admin.Caller, body func(*admin.MirrorCreate) error) (admin.MirrorConfig,
+		error)
+	UpdateMirror(ctx context.Context, who admin.Caller, name string, ifMatch []string,
+		body func(*admin.MirrorPatch) error) (admin.MirrorConfig, error)
+	DeleteMirror(ctx context.Context, who admin.Caller, name string, ifMatch []string) error
 }
 
 // Options configure the routes.
@@ -99,6 +105,7 @@ func Routes(core Core, opts Options) []apihttp.Route {
 	routes = append(routes, a.entryRoutes(admin.DenyList, "/api/v1/deny-entries", "Deny")...)
 	routes = append(routes, a.entryRoutes(admin.AllowList, "/api/v1/allow-entries", "Allow")...)
 	routes = append(routes, a.settingsRoutes()...)
+	routes = append(routes, a.mirrorRoutes()...)
 	return append(routes, a.exemptionRoutes()...)
 }
 

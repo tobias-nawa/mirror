@@ -22,6 +22,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/feed"
+	"github.com/tobias-nawa/mirror/internal/i18n"
 	"github.com/tobias-nawa/mirror/internal/server"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -36,9 +37,11 @@ type node struct {
 	live *config.Live
 	// path is the config file, absolute, or empty for the built-in defaults; stderr and opts are those of the
 	// start, which a reload uses again.
-	path     string
-	stderr   io.Writer
-	opts     startOptions
+	path   string
+	stderr io.Writer
+	opts   startOptions
+	// health records the fetches from each upstream, for the upstream state of the API.
+	health   *upstreamHealth
 	paths    dataPaths
 	nodeID   string
 	st       *store.Store
@@ -66,6 +69,8 @@ type node struct {
 	admin      *swapHandler
 	userAPI    http.Handler
 	adminAPI   http.Handler
+	// text is the translated text of the web UIs.
+	text *i18n.Catalog
 	// reloadMu lets one reload at a time change the node, and keeps a stop from taking the servers while a reload
 	// changes them. running is set when the start is complete and cleared when the stop takes the servers: a reload
 	// changes the node only while it is set.
@@ -101,13 +106,14 @@ func start(path string, stderr io.Writer, opts startOptions) (*node, error) {
 	}
 	logs := newLogSwitch(newLogger(stderr, s.Log).Handler())
 	n := &node{live: config.NewLive(s), log: slog.New(logs), logs: logs, stderr: stderr, started: time.Now(),
-		file: data}
+		file: data, health: newUpstreamHealth(time.Now)}
 	if path == "" {
 		n.log.Info("no config file, using the built-in defaults")
 	} else if n.path, err = filepath.Abs(path); err != nil {
 		return nil, fmt.Errorf("the path of the config file: %w", err)
 	}
-	for _, w := range s.Warnings(time.Now()) {
+	// The mirrors of the database are not read yet; openCore logs their warnings once it has.
+	for _, w := range s.FileWarnings(time.Now()) {
 		n.log.Warn("config file warning", "finding", w.Error())
 	}
 	n.contents = s.Contents()
@@ -269,6 +275,15 @@ func (n *node) openCore(opts startOptions) error {
 	if err := n.openAlerts(log); err != nil {
 		return err
 	}
+	s, taken, err := n.withDatabaseMirrors(ctx, n.settings())
+	if err != nil {
+		return err
+	}
+	n.live.Store(s)
+	for _, w := range s.DatabaseWarnings() {
+		n.log.Warn("database setting warning", "finding", w.Error())
+	}
+	n.dropTaken(ctx, log, taken)
 	if err := n.auditOpeners(ctx, log); err != nil {
 		return err
 	}
