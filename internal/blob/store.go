@@ -77,6 +77,13 @@ func OpenWithKey(dir string, k *Key) (*Store, error) {
 }
 
 func open(dir string, k *Key) (*Store, error) {
+	if k != nil {
+		// One cipher before the folder is touched: a key that cannot be used stops the start, before any blob is
+		// read with it.
+		if _, err := fileAEAD(k, make([]byte, saltSize)); err != nil {
+			return nil, fmt.Errorf("the key of encrypted blobs cannot be used: %w", err)
+		}
+	}
 	if !filepath.IsAbs(dir) {
 		return nil, fmt.Errorf("storage folder %q is not an absolute path", dir)
 	}
@@ -121,7 +128,10 @@ func (s *Store) prepare(dir string) error {
 	if err := s.openAreas(); err != nil {
 		return err
 	}
-	return s.cleanTmp()
+	if err := s.cleanTmp(); err != nil {
+		return err
+	}
+	return s.checkKeyID()
 }
 
 // Close releases the lock and the folder. A File that is still open stays readable; a Temp can only be discarded.
@@ -213,7 +223,7 @@ func (s *Store) checkEntries() error {
 	}
 	for _, e := range entries {
 		switch e.Name() {
-		case markerName, "blobs", dirTmp, "quarantine":
+		case markerName, keyIDName, "blobs", dirTmp, "quarantine":
 			continue
 		}
 		return fmt.Errorf("%w: unknown entry %q; move it out of the storage folder", ErrLayout, e.Name())

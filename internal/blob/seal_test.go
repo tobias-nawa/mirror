@@ -15,7 +15,7 @@ import (
 // testKey returns a random key. Keys are built at run time, so no test file holds one.
 func testKey(t testing.TB) *Key {
 	t.Helper()
-	k := &Key{}
+	k := &Key{b: new([KeySize]byte)}
 	_, _ = rand.Read(k.b[:])
 	return k
 }

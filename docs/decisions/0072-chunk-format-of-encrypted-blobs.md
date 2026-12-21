@@ -69,29 +69,51 @@ What the hash checks read:
   file starts with the magic, they also decrypt each chunk and hash the content.
 - A file is the blob of its name when the content of a file that opened, or else the bytes on disk, have the sha256
   of the name. A public file that starts with the magic does not open and is served as its bytes.
-- A serve reads the same open file again and opens each chunk again before it sends a byte of that chunk. A chunk
-  that changed after the check fails the read, and the client gets a short response.
-- A file that fails goes to quarantine under the sha256 of its content when it opened, and of its bytes on disk when
-  it did not. The scrub checks it there by the same rule.
+- A serve reads the same open file again and opens each chunk again before it sends a byte of that chunk.
+- A file that fails its tags or breaks the format goes to quarantine under the sha256 of its content when it opened,
+  and of its bytes on disk when it did not. The scrub checks it there by the same rule.
+- A failure of the process is not a failure of the file: when the store has no key or AES-GCM cannot run, the read
+  and the scrub return an error and move nothing.
+
+The serve: the repository port sends a blob with a fixed `Content-Length`. A chunk that fails while the bytes go out
+ends the handler with `http.ErrAbortHandler`, so the client sees a broken connection and never a clean end of a
+shorter file. The port does this for every read error of a body.
 
 The key:
 
 - The key of the store is 32 random bytes in the file `blob.key` in the folder of `database.key_file`, outside the
   storage folder.
-- It is created and checked like the key file of the database: a regular file, not a link, of exactly 32 bytes, that
-  only the user mirror runs as can read ([decision 0025](0025-windows-acl-with-x-sys.md)).
+- It is checked like the key file of the database: a regular file, not a link, of exactly 32 bytes, that only the
+  user mirror runs as can read ([decision 0025](0025-windows-acl-with-x-sys.md)). A key of 32 zero bytes is
+  refused. mirror writes a new key to a synced temp file and links it to the name, so the file appears whole, and a
+  file that exists is never replaced.
+- The storage folder holds the file `blob-key-id`: HKDF-SHA256 of the key with the info `mirror blob key id v1`, 32
+  bytes, written through a synced temp file and a rename at the first start with the key. A start with another key,
+  or with no key, on a folder that has the file is refused, so a mixed-up key file stops mirror and moves no blob.
+- Replacing the key is a step of the operator, with a command that comes with the start of mirror with a key
+  (planned). mirror never replaces it by itself, and no message tells the operator to remove the key file.
 - An error names the file and never its folder or a byte of the key. The key prints as a redacted text in every
-  format, also in JSON and in a log line.
+  format, also in JSON, in a log line, and inside a struct that holds it.
+
+What a copy of the storage folder still shows:
+
+- The file names are the sha256 of the plain content. Whoever has a candidate file, such as one version of a private
+  package, can confirm that the copy holds it.
+- The plain size of each file follows from its size on disk.
+- This is accepted: the name has to be the sha256 of the content for the lookup, the scrub, and the shared storage of
+  a file that several mirrors use ([decision 0011](0011-local-cache-and-safety-rules.md)). A confirmation needs the
+  exact file already, and padding every file would cost disk for every blob.
 
 ## Consequences
 
-- A lost or replaced key file: every encrypted blob fails its check, goes to quarantine, and is fetched again, as
-  decision 0026 says. The alert of the mismatch says that the file is encrypted and does not open with the key.
+- A lost key file stops the start. Once the operator replaces the key, the encrypted blobs no longer open, go to
+  quarantine, and are fetched again, as decision 0026 says.
 - The format adds 49 bytes and 16 bytes per 64 KiB, 0.02% of the size.
 - A serve of an encrypted blob decrypts the file twice: for the check and while it sends. A range request decrypts
   the chunks it touches, at most 64 KiB more at each end.
 - `cipher.NewGCM` refuses to run in the FIPS 140-only mode of Go (`GODEBUG=fips140=only`), because the caller chooses
-  the nonce. In that mode no encrypted blob can be written or read.
+  the nonce. A start with a key in that mode is refused with this reason.
+- The storage folder holds one more file, `blob-key-id`, next to the version marker of its layout.
 - A change of the format gets a new version byte and a new record. A reader keeps reading version 1.
 - The package has tests for every change in the table above, a cut at every chunk boundary, and a fuzz target for the
   reader.

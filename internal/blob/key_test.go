@@ -33,7 +33,7 @@ func TestKeyFile(t *testing.T) {
 	if err := CreateKey(path); !errors.Is(err, fs.ErrExist) {
 		t.Fatalf("CreateKey over a key: %v, want fs.ErrExist", err)
 	}
-	if again, _ := ReadKey(path); again == nil || again.b != k.b {
+	if again, _ := ReadKey(path); again == nil || *again.b != *k.b {
 		t.Fatal("a second read gives another key")
 	}
 	if err := CreateKey(filepath.Join(dir, "missing", "k")); err == nil || strings.Contains(err.Error(), dir) {
@@ -88,7 +88,7 @@ func TestReadKeyRefusesLink(t *testing.T) {
 }
 
 func TestKeyRedacted(t *testing.T) {
-	k := &Key{}
+	k := &Key{b: new([KeySize]byte)}
 	for i := range k.b {
 		k.b[i] = 0xab
 	}
@@ -110,5 +110,57 @@ func TestKeyRedacted(t *testing.T) {
 		if !strings.Contains(out, "redacted") {
 			t.Fatalf("output is not the redacted form: %s", out)
 		}
+	}
+}
+
+// TestKeyInStructField prints a struct that holds a Key by value in an unexported field. fmt does not call the
+// methods of such a field, so only the pointer keeps the bytes out of the output.
+func TestKeyInStructField(t *testing.T) {
+	k := &Key{b: new([KeySize]byte)}
+	for i := range k.b {
+		k.b[i] = 0xab
+	}
+	holder := struct{ k Key }{*k}
+	for _, out := range []string{fmt.Sprintf("%v", holder), fmt.Sprintf("%+v", holder), fmt.Sprintf("%#v", holder)} {
+		if strings.Contains(out, "171") || strings.Contains(out, "0xab,") {
+			t.Fatalf("output shows the key: %s", out)
+		}
+	}
+}
+
+func TestCreateKeyRefusesZeros(t *testing.T) {
+	saved := randRead
+	randRead = func(b []byte) (int, error) { return len(b), nil }
+	t.Cleanup(func() { randRead = saved })
+	dir := t.TempDir()
+	if err := CreateKey(filepath.Join(dir, KeyFileName)); !errors.Is(err, errZeroKey) {
+		t.Fatalf("CreateKey: %v, want errZeroKey", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("CreateKey left %d files", len(entries))
+	}
+}
+
+func TestReadKeyRefusesZeros(t *testing.T) {
+	p := filepath.Join(t.TempDir(), KeyFileName)
+	if err := os.WriteFile(p, make([]byte, KeySize), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadKey(p); !errors.Is(err, errZeroKey) {
+		t.Fatalf("ReadKey: %v, want errZeroKey", err)
+	}
+}
+
+func TestCreateKeyLeavesNoTemp(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, KeyFileName)
+	if err := CreateKey(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateKey(p); !errors.Is(err, fs.ErrExist) || strings.Contains(err.Error(), dir) {
+		t.Fatalf("second CreateKey: %v", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("the folder holds %d files, want the key file", len(entries))
 	}
 }

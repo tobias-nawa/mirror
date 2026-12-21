@@ -13,21 +13,28 @@ import (
 
 // fuzzKey is fixed, so seeds and found inputs stay valid between runs. It is built at run time.
 func fuzzKey() *Key {
-	k := &Key{}
-	k.b = sha256.Sum256([]byte("blob fuzz key"))
-	return k
+	b := sha256.Sum256([]byte("blob fuzz key"))
+	return &Key{b: &b}
 }
+
+// maxFuzzInput is a header, one full chunk, and room for a short second chunk.
+const maxFuzzInput = headerSize + sealedChunk + 64
 
 // FuzzSealCheck reads hostile bytes as a stored file. A file opens only in the exact form the writer makes, the
 // result does not depend on how the bytes arrive, and what opens reads back as content with the digest found.
 func FuzzSealCheck(f *testing.F) {
 	k := fuzzKey()
-	for _, n := range []int{0, 1, 100, chunkSize, chunkSize + 1} {
+	// One seed has two chunks; the rest are small, so the fuzzer spends its time on many inputs.
+	for _, n := range []int{0, 1, 100, chunkSize + 1} {
 		f.Add(uint16(1000), sealBytes(f, k, bytes.Repeat([]byte{'a'}, n)))
 	}
 	f.Add(uint16(1), []byte(sealMagic))
 	f.Add(uint16(7), []byte("plain content"))
 	f.Fuzz(func(t *testing.T, step uint16, data []byte) {
+		// Two chunks are enough to reach every rule of the reader; longer inputs only slow the run.
+		if len(data) > maxFuzzInput {
+			return
+		}
 		d, n, err := checkSealed(k, data, len(data)+1)
 		d2, n2, err2 := checkSealed(k, data, int(step)+1)
 		if (err == nil) != (err2 == nil) || d != d2 || n != n2 {

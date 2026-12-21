@@ -138,6 +138,10 @@ type hashed struct {
 	// raw and rawN are the digest and the size of the bytes on disk.
 	raw  Digest
 	rawN int64
+	// fault is set when a file in the format could not be checked for a reason of this process, not of the file:
+	// the store has no key, or AES-GCM cannot run. Such a file is not the content of its name, and it is not
+	// damaged either, so it is refused and stays where it is.
+	fault error
 }
 
 // reader returns the content that was hashed, read from r, the file: the plain bytes of an encrypted blob, else r.
@@ -164,6 +168,10 @@ func (s *Store) hashOpen(ctx context.Context, a Area, d Digest, lim *limiter) (*
 	// file can hold such bytes. Either view is verified content.
 	if h.found != d && h.raw == d {
 		h.found, h.n, h.aead, h.header = h.raw, h.rawN, nil, nil
+	}
+	if h.found != d && h.fault != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("check %s file %s: %w", a, d, h.fault)
 	}
 	return h, nil
 }
@@ -249,8 +257,17 @@ func scanFile(ctx context.Context, r io.Reader, k *Key, lim *limiter) (*hashed, 
 	}
 	// A sha256 sum always has 32 bytes.
 	rd, _ := DigestFromBytes(raw.Sum(nil))
-	if d, n, err := chk.finish(); err == nil {
+	d, n, err := chk.finish()
+	if err == nil {
 		return &hashed{found: d, n: n, aead: chk.aead, header: chk.head, raw: rd, rawN: total}, nil
 	}
-	return &hashed{found: rd, n: total, keyFailed: chk.format(), raw: rd, rawN: total}, nil
+	h := &hashed{found: rd, n: total, raw: rd, rawN: total}
+	switch {
+	case !chk.format():
+	case errors.Is(err, ErrNoKey), errors.Is(err, errCipher):
+		h.fault = err
+	default:
+		h.keyFailed = true
+	}
+	return h, nil
 }

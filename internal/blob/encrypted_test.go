@@ -6,6 +6,7 @@ package blob
 import (
 	"bytes"
 	"context"
+	"crypto/cipher"
 	"crypto/sha256"
 	"errors"
 	"io"
@@ -138,35 +139,96 @@ func TestEncryptedTamperedOnDisk(t *testing.T) {
 	}
 }
 
+// TestEncryptedWrongKey starts a store with another key and with no key: both refuse to start, and the blob stays.
 func TestEncryptedWrongKey(t *testing.T) {
-	s, dir, _ := newKeyStore(t)
-	plain := testPlain(chunkSize + 1)
-	d := mustWriteEncrypted(t, s, plain)
+	s, dir, k := newKeyStore(t)
+	d := mustWriteEncrypted(t, s, testPlain(chunkSize+1))
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, open := range []func() (*Store, error){
-		func() (*Store, error) { return OpenWithKey(dir, testKey(t)) },
-		func() (*Store, error) { return Open(dir) },
-	} {
-		s2, err := open()
-		if err != nil {
-			t.Fatal(err)
+	if _, err := OpenWithKey(dir, testKey(t)); !errors.Is(err, ErrWrongKey) {
+		t.Fatalf("OpenWithKey with another key: %v, want ErrWrongKey", err)
+	}
+	if _, err := Open(dir); !errors.Is(err, ErrNoKey) {
+		t.Fatalf("Open without a key: %v, want ErrNoKey", err)
+	}
+	assertInBlobs(t, dir, d)
+	s2, err := OpenWithKey(dir, k)
+	if err != nil {
+		t.Fatalf("OpenWithKey with the right key: %v", err)
+	}
+	defer func() { _ = s2.Close() }()
+	if _, err := readAll(t, s2, d); err != nil {
+		t.Fatalf("read with the right key: %v", err)
+	}
+}
+
+// assertInBlobs fails unless d is still under blobs/ and quarantine is empty.
+func assertInBlobs(t *testing.T, dir string, d Digest) {
+	t.Helper()
+	if _, err := os.Stat(diskPath(dir, AreaBlobs, d)); err != nil {
+		t.Fatalf("the blob moved: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, dirQuarantine))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("quarantine holds %d entries, %v", len(entries), err)
+	}
+}
+
+// TestEncryptedFaultsMoveNothing reads an encrypted blob where the key id is gone and the store has no key, and
+// where AES-GCM cannot run. The read and the scrub fail with a plain error, and nothing goes to quarantine.
+func TestEncryptedFaultsMoveNothing(t *testing.T) {
+	s, dir, _ := newKeyStore(t)
+	d := mustWriteEncrypted(t, s, testPlain(100))
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, keyIDName)); err != nil {
+		t.Fatal(err)
+	}
+	noKey, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = noKey.Close() }()
+	ks, _, _ := newKeyStore(t)
+	dk := mustWriteEncrypted(t, ks, testPlain(100))
+	saved := newGCM
+	newGCM = func(cipher.Block) (cipher.AEAD, error) { return nil, errors.New("FIPS 140-only mode") }
+	t.Cleanup(func() { newGCM = saved })
+	for _, c := range []struct {
+		name string
+		s    *Store
+		d    Digest
+		want error
+	}{{"no key", noKey, d, ErrNoKey}, {"no cipher", ks, dk, errCipher}} {
+		_, err := c.s.Open(context.Background(), c.d)
+		if !errors.Is(err, c.want) || errors.Is(err, ErrMismatch) {
+			t.Fatalf("%s: Open: %v", c.name, err)
 		}
-		_, err = s2.Open(context.Background(), d)
-		var me *MismatchError
-		if !errors.As(err, &me) || !me.KeyFailed {
-			t.Fatalf("Open with another key: %v", err)
+		var got []Finding
+		err = c.s.Scrub(context.Background(), ScrubOptions{Rate: 1 << 40, Visit: func(f Finding) error {
+			got = append(got, f)
+			return nil
+		}})
+		if err != nil || len(got) != 1 || !errors.Is(got[0].Err, c.want) || got[0].Quarantined {
+			t.Fatalf("%s: scrub: %+v, %v", c.name, got, err)
 		}
-		_ = s2.Close()
-		// Put the blob back for the next store: it went to quarantine.
-		disk, err := os.ReadFile(diskPath(dir, AreaQuarantine, me.Found))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(diskPath(dir, AreaBlobs, d), disk, 0o600); err != nil {
-			t.Fatal(err)
-		}
+	}
+	assertInBlobs(t, dir, d)
+}
+
+// TestOpenWithKeyNoCipher refuses to start when AES-GCM cannot run, and touches no folder.
+func TestOpenWithKeyNoCipher(t *testing.T) {
+	saved := newGCM
+	newGCM = func(cipher.Block) (cipher.AEAD, error) { return nil, errors.New("FIPS 140-only mode") }
+	t.Cleanup(func() { newGCM = saved })
+	dir := filepath.Join(t.TempDir(), "storage")
+	if _, err := OpenWithKey(dir, testKey(t)); !errors.Is(err, errCipher) {
+		t.Fatalf("OpenWithKey: %v, want errCipher", err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the storage folder was created: %v", err)
 	}
 }
 

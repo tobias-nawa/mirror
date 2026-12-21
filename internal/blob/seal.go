@@ -60,13 +60,21 @@ func fileAEAD(k *Key, salt []byte) (cipher.AEAD, error) {
 	key, _ := hkdf.Key(sha256.New, k.b[:], salt, chunkKeyInfo, 32)
 	defer clear(key)
 	block, _ := aes.NewCipher(key)
-	// NewGCM fails only in the FIPS 140-only mode of Go, which refuses a nonce chosen by the caller.
-	aead, err := cipher.NewGCM(block)
+	aead, err := newGCM(block)
 	if err != nil {
-		return nil, fmt.Errorf("encrypted blob: %w", err)
+		return nil, fmt.Errorf("%w: %w", errCipher, err)
 	}
 	return aead, nil
 }
+
+// newGCM is cipher.NewGCM. It fails only in the FIPS 140-only mode of Go (GODEBUG=fips140=only), which refuses a
+// nonce that the caller chooses; tests replace it to run that case.
+var newGCM = cipher.NewGCM
+
+// errCipher means AES-GCM cannot run in this process. It is a fault of the process, never of a file: no blob goes
+// to quarantine for it.
+var errCipher = errors.New("AES-GCM with a nonce from a counter is not available; mirror cannot run in the FIPS " +
+	"140-only mode of Go (GODEBUG=fips140=only)")
 
 // chunkParams holds the nonce and the associated data of one file, rewritten for each chunk.
 type chunkParams struct {

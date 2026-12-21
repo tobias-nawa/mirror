@@ -5,6 +5,7 @@ package blob
 
 import (
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -26,9 +27,10 @@ const KeySize = 32
 const redacted = "blob.Key(redacted)"
 
 // Key is the key of encrypted blobs. Its text, Go syntax, and JSON forms are redacted, so no log line, error, or API
-// response can hold it. The zero value is not a key.
+// response can hold it. The bytes are behind a pointer: fmt prints an unexported field of a struct without calling
+// its methods, and then shows an address, not the bytes. Build a Key with ReadKey.
 type Key struct {
-	b [KeySize]byte
+	b *[KeySize]byte
 }
 
 // String returns the redacted form.
@@ -46,27 +48,55 @@ func (Key) MarshalJSON() ([]byte, error) { return []byte(`"` + redacted + `"`), 
 // MarshalText returns the redacted form, for encoders that use encoding.TextMarshaler.
 func (Key) MarshalText() ([]byte, error) { return []byte(redacted), nil }
 
-// CreateKey writes a new key file of random bytes that only the user mirror runs as can read. It refuses a name
-// that exists, also as a link, so it never replaces a key. Errors name the file, not its full path.
+// randRead fills a new key. Tests replace it to check the refusal of a key of zeros.
+var randRead = rand.Read
+
+// errZeroKey means a key holds only zero bytes: a file that was cleared or never written.
+var errZeroKey = errors.New("holds only zero bytes")
+
+// CreateKey writes a new key file of random bytes that only the user mirror runs as can read. It writes and syncs a
+// temp file next to it and then links it to the name, so the key file appears whole or not at all, and a name that
+// exists, also as a link, is never replaced. Errors name the file, not its full path.
 func CreateKey(path string) error {
 	name := filepath.Base(path)
-	var k Key
-	defer clear(k.b[:])
+	key := make([]byte, KeySize)
+	defer clear(key)
 	// crypto/rand.Read never returns an error (https://pkg.go.dev/crypto/rand#Read).
-	_, _ = rand.Read(k.b[:])
-	f, err := fileperm.Create(path)
+	_, _ = randRead(key)
+	if isZero(key) {
+		return fmt.Errorf("create key file %s: the new key %w", name, errZeroKey)
+	}
+	var suffix [8]byte
+	_, _ = rand.Read(suffix[:])
+	tmp := filepath.Join(filepath.Dir(path), "."+name+"."+hex.EncodeToString(suffix[:])+".tmp")
+	f, err := fileperm.Create(tmp)
 	if err != nil {
 		return fmt.Errorf("create key file %s: %w", name, pathless(err))
 	}
-	_, err = f.Write(k.b[:])
+	defer func() { _ = os.Remove(tmp) }()
+	_, err = f.Write(key)
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return errors.Join(fmt.Errorf("write key file %s: %w", name, pathless(err)), os.Remove(path))
+		return fmt.Errorf("write key file %s: %w", name, pathless(err))
+	}
+	if err := os.Link(tmp, path); err != nil {
+		return fmt.Errorf("create key file %s: %w", name, pathless(err))
 	}
 	return nil
 }
 
-// ReadKey reads the key file of encrypted blobs: a regular file, not a link, of exactly KeySize bytes, that only the
-// user mirror runs as can read. Errors name the file, not its full path, and never hold a byte of the key.
+// isZero reports whether b holds only zero bytes.
+func isZero(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// ReadKey reads the key file of encrypted blobs: a regular file, not a link, of exactly KeySize bytes, not all zero,
+// that only the user mirror runs as can read. Errors name the file, not its full path, and never hold a byte of the
+// key.
 func ReadKey(path string) (*Key, error) {
 	name := filepath.Base(path)
 	f, err := openKeyFile(path, name)
@@ -79,10 +109,14 @@ func ReadKey(path string) (*Key, error) {
 	defer clear(buf)
 	n, err := io.ReadFull(f, buf)
 	if n != KeySize || !errors.Is(err, io.ErrUnexpectedEOF) {
-		return nil, fmt.Errorf("key file %s has %s; a key has %d bytes. Restore the file from a backup, or remove "+
-			"it: mirror then fetches the encrypted blobs again", name, sizeText(n), KeySize)
+		return nil, fmt.Errorf("key file %s has %s; a key has %d bytes. Restore the key file of this storage "+
+			"folder from a backup", name, sizeText(n), KeySize)
 	}
-	k := &Key{}
+	if isZero(buf[:KeySize]) {
+		return nil, fmt.Errorf("key file %s %w. Restore the key file of this storage folder from a backup", name,
+			errZeroKey)
+	}
+	k := &Key{b: new([KeySize]byte)}
 	copy(k.b[:], buf)
 	return k, nil
 }
@@ -131,12 +165,16 @@ func openKeyFile(path, name string) (*os.File, error) {
 	return f, nil
 }
 
-// pathless drops the path from an error of the os package, so a message does not show where a key is kept.
+// pathless drops the paths from an error of the os package, so a message does not show where a key is kept.
 // errors.Is still sees the cause, such as fs.ErrNotExist.
 func pathless(err error) error {
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
 		return pe.Err
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return le.Err
 	}
 	return err
 }
