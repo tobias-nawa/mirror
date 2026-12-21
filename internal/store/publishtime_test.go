@@ -279,6 +279,7 @@ func TestTagDigest(t *testing.T) {
 	}
 	moved := td
 	moved.Moved, moved.MovedSeen = db, first.Add(time.Hour)
+	moved.Noted, moved.NotedAt = db, first.Add(time.Hour)
 	if err := put(moved); err != nil {
 		t.Fatal(err)
 	}
@@ -303,6 +304,8 @@ func TestTagDigest(t *testing.T) {
 			m.MovedSeen = first.Add(2 * time.Hour)
 			return m
 		}(),
+		"noted without its time": {Mirror: "hub", Repository: "r", Tag: "1", Served: da, Noted: db,
+			FirstSeen: first},
 		"moved to the served digest": func() TagDigest {
 			m := moved
 			m.Moved = da

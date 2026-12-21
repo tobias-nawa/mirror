@@ -184,6 +184,8 @@ type request struct {
 	// pol is the policy of the mirror with the entries of the database as this request read them; nil blocks
 	// with policy-unavailable.
 	pol *policy.Policy
+	// viaTag is the tag of a pull by tag, which the core serves as the manifest of a digest; empty otherwise.
+	viaTag string
 }
 
 // Serve answers one package request. It has the signature of repoapi.Core, and cmd/mirror passes the Core to

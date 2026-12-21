@@ -19,6 +19,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
+	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // tagAdapter is a fake adapter with tags: "tag/<pkg>:<tag>" is a tag whose digest is the upstream document
@@ -144,6 +145,60 @@ func TestTagMoves(t *testing.T) {
 	stored, err := e.st.TagDigest(context.Background(), "main", "pkg", "held")
 	if err != nil || stored.Served != da || stored.Moved != "" {
 		t.Errorf("after the move back: %+v, %v", stored, err)
+	}
+}
+
+// TestTagFlips: an upstream that points a tag back and forth between two digests writes one entry tag-moved a day,
+// while the wait still starts again with every move; a serve by tag names the tag.
+func TestTagFlips(t *testing.T) {
+	e, a := tagEnv(t, nil)
+	da := digestOf(manifestA)
+	pointTag(e, "flip", manifestA)
+	pullTag(t, e, a, "flip")
+	moves := func() int {
+		n := 0
+		for _, k := range e.kinds() {
+			n += btoi(k == "tag.move tag-moved")
+		}
+		return n
+	}
+	for i := 0; i < 3; i++ {
+		for _, m := range []string{manifestB, manifestA} {
+			pointTag(e, "flip", m)
+			if got := pullTag(t, e, a, "flip"); got != da {
+				t.Fatalf("flip %d: %s", i, got)
+			}
+		}
+	}
+	if n := moves(); n != 1 {
+		t.Errorf("%d entries tag-moved for one moved digest, want 1", n)
+	}
+	// A day later, as the stored note says: the feed of the test is read at a fixed time, so the clock stays.
+	ctx := context.Background()
+	err := e.st.WriteAgreed(ctx, func(w *store.Agreed) error {
+		cur, err := w.TagDigest(ctx, "main", "pkg", "flip")
+		if err != nil {
+			return err
+		}
+		cur.NotedAt = testNow.Add(-tagNoteWindow)
+		return w.PutTagDigest(ctx, cur)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pointTag(e, "flip", manifestB)
+	pullTag(t, e, a, "flip")
+	if n := moves(); n != 2 {
+		t.Errorf("%d entries tag-moved after a day, want 2", n)
+	}
+	serves := 0
+	for _, x := range e.entries() {
+		if x.Kind == "package.serve" && strings.Contains(string(x.Details), `{"name":"tag","value":"flip"}`) {
+			serves++
+		}
+	}
+	if serves != 8 {
+		t.Errorf("%d serves name the tag, want 8", serves)
 	}
 }
 

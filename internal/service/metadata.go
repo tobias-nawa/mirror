@@ -76,6 +76,11 @@ func (r *request) metadata(ctx context.Context) ecosystem.Answer {
 // codeTagMoved is the alert of a moved OCI tag (decision 0081), which the audit log entry carries as its code.
 const codeTagMoved = "tag-moved"
 
+// tagNoteWindow is how long a move of a tag back and forth between the digest it serves and the same moved digest
+// writes no second entry tag-moved: the wait still starts again, but an upstream whose replicas disagree would
+// otherwise write an entry on every other pull. Starting value: one entry a day per digest.
+const tagNoteWindow = 24 * time.Hour
+
 // msgTagDigest names no value of the upstream, which may be the cause.
 const msgTagDigest = "mirror cannot read the digest this tag points to; retry later, or tell the operator"
 
@@ -109,7 +114,7 @@ func (r *request) tag(ctx context.Context, md ecosystem.Metadata) ecosystem.Answ
 		r.c.logger.Error("the stored digest of a tag is not valid", "mirror", r.m.name)
 		return refuse(r.req, codePolicyUnavailable, msgFacts)
 	}
-	r.req = byDigest
+	r.req, r.viaTag = byDigest, v.Version
 	return r.file(ctx)
 }
 
@@ -181,17 +186,21 @@ func (r *request) moveTag(ctx context.Context, a *store.Agreed, key store.TagDig
 		// A known move: its first sight stays.
 	default:
 		next.Moved, next.MovedSeen = upstream, r.now
-		c, err := r.recordMove(ctx, a, cur, upstream, codeTagMoved)
-		if err != nil {
-			return "", nil, err
+		if upstream != cur.Noted || !r.now.Before(cur.NotedAt.Add(tagNoteWindow)) {
+			c, err := r.recordMove(ctx, a, cur, upstream, codeTagMoved)
+			if err != nil {
+				return "", nil, err
+			}
+			changes = append(changes, c)
+			next.Noted, next.NotedAt = upstream, r.now
 		}
-		changes = append(changes, c)
 	}
 	if code, accepted := r.moveAccepted(next); accepted {
 		if _, err := r.recordMove(ctx, a, next, next.Moved, string(code)); err != nil {
 			return "", nil, err
 		}
 		next.Served, next.Moved, next.MovedSeen = next.Moved, "", time.Time{}
+		next.Noted, next.NotedAt = "", time.Time{}
 	}
 	if next != cur {
 		if err := a.PutTagDigest(ctx, next); err != nil {

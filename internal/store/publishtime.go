@@ -226,6 +226,11 @@ type TagDigest struct {
 	// MovedSeen is the first time mirror saw the tag point to Moved; zero when Moved is empty. It never changes
 	// while Moved stays.
 	MovedSeen time.Time
+	// Noted is the moved digest of the last audit log entry of a first sight of a move, and NotedAt the time it was
+	// written; both empty when none was written for the digest the tag serves. They bound how often an upstream
+	// that points the tag back and forth writes that entry.
+	Noted   string
+	NotedAt time.Time
 	// FirstSeen is the first time mirror saw the tag. It never changes.
 	FirstSeen time.Time
 }
@@ -234,11 +239,12 @@ func (t TagDigest) check() error {
 	switch {
 	case t.Mirror == "" || t.Repository == "" || t.Tag == "" || t.Served == "":
 		return errors.New("a tag digest needs a mirror, a repository, a tag, and a served digest")
-	case t.FirstSeen.IsZero() || (t.Moved == "") != t.MovedSeen.IsZero():
-		return errors.New("a tag digest needs its first sight, and the first sight of a moved digest with it")
+	case t.FirstSeen.IsZero() || (t.Moved == "") != t.MovedSeen.IsZero() || (t.Noted == "") != t.NotedAt.IsZero():
+		return errors.New("a tag digest needs its first sight, and the time of a moved and a noted digest with it")
 	}
 	return errors.Join(checkTime("the first sight of the tag", t.FirstSeen),
-		checkTime("the first sight of the moved digest", t.MovedSeen))
+		checkTime("the first sight of the moved digest", t.MovedSeen),
+		checkTime("the note of the moved digest", t.NotedAt))
 }
 
 // TagDigest returns the stored digest of the tag, or an error that wraps ErrNotFound.
@@ -253,12 +259,12 @@ func (a *Agreed) TagDigest(ctx context.Context, mirror, repository, tag string) 
 
 func tagDigest(ctx context.Context, q querier, mirror, repository, tag string) (TagDigest, error) {
 	t := TagDigest{Mirror: mirror, Repository: repository, Tag: tag}
-	var moved sql.NullString
-	var movedSeen sql.NullInt64
+	var moved, noted sql.NullString
+	var movedSeen, notedAt sql.NullInt64
 	var firstSeen int64
-	err := q.QueryRowContext(ctx, `SELECT served_digest, moved_digest, moved_seen_at, first_seen_at
-		FROM oci_tag_digests WHERE mirror = ? AND repository = ? AND tag = ?`,
-		mirror, repository, tag).Scan(&t.Served, &moved, &movedSeen, &firstSeen)
+	err := q.QueryRowContext(ctx, `SELECT served_digest, moved_digest, moved_seen_at, noted_digest, noted_at,
+		first_seen_at FROM oci_tag_digests WHERE mirror = ? AND repository = ? AND tag = ?`,
+		mirror, repository, tag).Scan(&t.Served, &moved, &movedSeen, &noted, &notedAt, &firstSeen)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return TagDigest{}, fmt.Errorf("the digest of a tag: %w", ErrNotFound)
@@ -269,6 +275,9 @@ func tagDigest(ctx context.Context, q querier, mirror, repository, tag string) (
 	if moved.Valid && movedSeen.Valid {
 		t.Moved, t.MovedSeen = moved.String, fromMicros(movedSeen.Int64)
 	}
+	if noted.Valid && notedAt.Valid {
+		t.Noted, t.NotedAt = noted.String, fromMicros(notedAt.Int64)
+	}
 	return t, nil
 }
 
@@ -278,13 +287,16 @@ func (a *Agreed) PutTagDigest(ctx context.Context, t TagDigest) error {
 	if err := t.check(); err != nil {
 		return err
 	}
-	var moved, movedSeen any
+	var moved, movedSeen, noted, notedAt any
 	if t.Moved != "" {
 		moved, movedSeen = t.Moved, micros(t.MovedSeen)
 	}
+	if t.Noted != "" {
+		noted, notedAt = t.Noted, micros(t.NotedAt)
+	}
 	res, err := a.tx.ExecContext(ctx, `UPDATE oci_tag_digests SET served_digest = ?, moved_digest = ?,
-		moved_seen_at = ? WHERE mirror = ? AND repository = ? AND tag = ?`,
-		t.Served, moved, movedSeen, t.Mirror, t.Repository, t.Tag)
+		moved_seen_at = ?, noted_digest = ?, noted_at = ? WHERE mirror = ? AND repository = ? AND tag = ?`,
+		t.Served, moved, movedSeen, noted, notedAt, t.Mirror, t.Repository, t.Tag)
 	if err != nil {
 		return fmt.Errorf("store the digest of a tag: %w", err)
 	}
@@ -292,8 +304,8 @@ func (a *Agreed) PutTagDigest(ctx context.Context, t TagDigest) error {
 		return err
 	}
 	_, err = a.tx.ExecContext(ctx, `INSERT INTO oci_tag_digests (mirror, repository, tag, served_digest,
-		moved_digest, moved_seen_at, first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		t.Mirror, t.Repository, t.Tag, t.Served, moved, movedSeen, micros(t.FirstSeen))
+		moved_digest, moved_seen_at, noted_digest, noted_at, first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.Mirror, t.Repository, t.Tag, t.Served, moved, movedSeen, noted, notedAt, micros(t.FirstSeen))
 	if err != nil {
 		return fmt.Errorf("store the digest of a tag: %w", err)
 	}

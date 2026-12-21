@@ -83,7 +83,10 @@ mirror records the digest of a tag when it first sees the tag and serves it
 
 Each move writes the audit log entry `tag.move` with the code `tag-moved` when mirror first sees it, and a second
 one when the tag serves the new digest, with the reason as its code: `ok` after the cooldown, `exemption`, or
-`dry-run`. A tag that mirror sees for the first time is served at once. The alerts of one mirror fold into one until
+`dry-run`. An upstream whose replicas disagree can point a tag back and forth on every other pull: the wait starts
+again each time, but a move to the same new digest writes the `tag-moved` entry at most once a day. A tag that
+mirror sees for the first time is served at once. The entry `package.serve` of a pull by tag names the digest it
+served and carries the tag in the note `tag`. The alerts of one mirror fold into one until
 a person acknowledges it, so the tags of official images that move every day do not flood the alerts.
 
 ## Upstreams that ask for a token

@@ -193,9 +193,12 @@ func (r *request) send(ctx context.Context, f *blob.File, d decision) ecosystem.
 			return ans
 		}
 	}
-	e := r.event(audit.PackageServe, d.subject, string(d.Code), []audit.Note{
-		{Name: "sha256", Value: f.Digest().String()},
-	})
+	notes := []audit.Note{{Name: "sha256", Value: f.Digest().String()}}
+	if r.viaTag != "" {
+		// The entry names the digest; the tag says which name the client pulled.
+		notes = append(notes, audit.Note{Name: "tag", Value: r.viaTag})
+	}
+	e := r.event(audit.PackageServe, d.subject, string(d.Code), notes)
 	e.WouldBlock = string(d.WouldBlock)
 	if err := r.writeAudit(ctx, e); err != nil {
 		_ = f.Close()

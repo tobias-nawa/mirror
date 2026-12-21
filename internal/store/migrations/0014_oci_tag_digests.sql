@@ -16,6 +16,11 @@ CREATE TABLE oci_tag_digests (
                                  AND NOT substr(moved_digest, 8) GLOB '*[^0-9a-f]*'
                                  AND moved_digest <> served_digest)),
     moved_seen_at INTEGER CHECK ((moved_digest IS NULL) = (moved_seen_at IS NULL)),
+    -- The moved digest of the last tag.move entry with the code tag-moved, and when it was written, so an upstream
+    -- that points the tag back and forth writes that entry once a day per digest, not once per pull.
+    noted_digest  TEXT    CHECK (noted_digest IS NULL OR (length(noted_digest) = 71 AND noted_digest GLOB 'sha256:*'
+                                 AND NOT substr(noted_digest, 8) GLOB '*[^0-9a-f]*')),
+    noted_at      INTEGER CHECK ((noted_digest IS NULL) = (noted_at IS NULL)),
     first_seen_at INTEGER NOT NULL,
     PRIMARY KEY (mirror, repository, tag)
 ) STRICT;
