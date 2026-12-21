@@ -134,12 +134,12 @@ func TestCheckPassword(t *testing.T) {
 		name, pw string
 		ok       bool
 	}{
-		{"15 characters", strings.Repeat("a", 15), true},
-		{"14 characters", strings.Repeat("a", 14), false},
+		{"15 characters", "plum-kettle-916", true},
+		{"14 characters", "plum-kettle-91", false},
 		{"15 code points in more bytes", strings.Repeat(umlaut, 15), true},
 		{"14 code points in 28 bytes", strings.Repeat(umlaut, 14), false},
-		{"128 characters", strings.Repeat("a", 128), true},
-		{"129 characters", strings.Repeat("a", 129), false},
+		{"128 characters", strings.Repeat("plum-kettle-", 10) + "91827364", true},
+		{"129 characters", strings.Repeat("plum-kettle-", 10) + "918273645", false},
 		{"spaces and symbols", "  a b c !@#$%^&*() ", true},
 		{"invalid UTF-8", strings.Repeat("a", 15) + "\xff", false},
 		{"control character", strings.Repeat("a", 15) + "\x00", false},

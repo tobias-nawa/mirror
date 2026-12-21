@@ -42,15 +42,15 @@ func invalidf(format string, args ...any) error {
 }
 
 // checkPassword applies the rules for a new password of user name: minLen to 128 characters, where one code point
-// counts as one character, valid UTF-8 without control characters, and not the user name. The bytes are compared as
-// they are: Unicode is not normalized.
-//
-// TODO(#214): compare the whole password with a list of common and leaked passwords built into the binary.
+// counts as one character, valid UTF-8 without control characters, not the user name, and not on the list of common
+// and leaked passwords. Both comparisons take the whole password and ignore case through foldCase. Unicode is not
+// normalized.
 func checkPassword(pw, name string, minLen int) error {
 	if !utf8.ValidString(pw) {
 		return fmt.Errorf("%w: it is not valid UTF-8", ErrPasswordRule)
 	}
 	n := utf8.RuneCountInString(pw)
+	folded := foldCase(pw)
 	switch {
 	case n < minLen:
 		return fmt.Errorf("%w: it has %d characters and needs at least %d", ErrPasswordRule, n, minLen)
@@ -59,8 +59,11 @@ func checkPassword(pw, name string, minLen int) error {
 	case strings.IndexFunc(pw, unicode.IsControl) >= 0:
 		// A control character cannot be typed the same way on every device, so the account would lock out.
 		return fmt.Errorf("%w: it holds a control character; use letters, digits, spaces, and symbols", ErrPasswordRule)
-	case strings.EqualFold(pw, name):
+	case folded == foldCase(name):
 		return fmt.Errorf("%w: it is the user name", ErrPasswordRule)
+	case onCommonList(folded):
+		// The message names the rule and never the entry, so it reveals nothing beyond the password the caller typed.
+		return fmt.Errorf("%w: it is on the list of common and leaked passwords; choose another", ErrPasswordRule)
 	}
 	return nil
 }
