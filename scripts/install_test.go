@@ -19,19 +19,21 @@ import (
 // placeholder is the release key line of the shipped scripts until the release process sets the key.
 const placeholder = `mirror-release namespaces="mirror-release" PLACEHOLDER-no-release-key-yet`
 
-// script is the install script for the system that runs the test, with the lines a test replaces.
+// script is the install script for the system that runs the test, with the lines a test replaces. protoLine allows
+// HTTPS only; httpLine, its replacement, allows the plain HTTP of the fake release server.
 type script struct {
-	path, signerLine, releasesLine, protoLine, archLine string
+	path, signerLine, releasesLine, protoLine, httpLine, archLine string
 }
 
 func scriptForSystem() script {
 	if runtime.GOOS == "windows" {
 		return script{
 			path:         "install.ps1",
-			signerLine:   "$releaseSigner = '" + placeholder + "'",
-			releasesLine: "$releases = 'https://github.com/tobias-nawa/mirror/releases'",
-			archLine: "$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } " +
-				"else { $env:PROCESSOR_ARCHITECTURE }",
+			signerLine:   "    $releaseSigner = '" + placeholder + "'",
+			releasesLine: "    $releases = 'https://github.com/tobias-nawa/mirror/releases'",
+			protoLine:    "    $scheme = 'https'",
+			httpLine:     "    $scheme = 'http'",
+			archLine:     "    $arch = Get-Arch",
 		}
 	}
 	return script{
@@ -39,7 +41,8 @@ func scriptForSystem() script {
 		signerLine:   "release_signer='" + placeholder + "'",
 		releasesLine: "releases='https://github.com/tobias-nawa/mirror/releases'",
 		protoLine:    "proto='=https'",
-		archLine:     "arch=$(uname -m)",
+		httpLine:     "proto='=http'",
+		archLine:     "    arch=$(uname -m)",
 	}
 }
 
@@ -68,16 +71,17 @@ func copyScript(t *testing.T, s script, dir string, edits []edit) string {
 	return out
 }
 
-// testEdits point a copy at the fake release and its key.
+// testEdits point a copy at the fake release and its key, and allow its plain HTTP.
 func testEdits(s script, r *release, key releaseKey) []edit {
-	edits := []edit{
+	return append(httpsEdits(s, r, key), edit{s.protoLine, s.httpLine})
+}
+
+// httpsEdits point a copy at the fake release and its key, and keep the HTTPS-only rule.
+func httpsEdits(s script, r *release, key releaseKey) []edit {
+	return []edit{
 		{s.signerLine, strings.Replace(s.signerLine, placeholder, key.signerLine(), 1)},
 		{s.releasesLine, strings.Replace(s.releasesLine, "https://github.com/tobias-nawa/mirror", r.srv.URL, 1)},
 	}
-	if s.protoLine != "" {
-		edits = append(edits, edit{s.protoLine, "proto='=http'"})
-	}
-	return edits
 }
 
 // result is what a run of a script left behind.
@@ -85,6 +89,7 @@ type result struct {
 	code   int
 	output string
 	calls  []string // the arguments of each run of the fake mirror
+	log    string   // the file of calls; the fake mirror writes more notes next to it
 	tmp    []os.DirEntry
 }
 
@@ -117,24 +122,56 @@ func forShells(t *testing.T, f func(t *testing.T, sh shell)) {
 // runScript runs the script at path with args in sh, with its own temporary folder and without a terminal.
 func runScript(t *testing.T, sh shell, path string, args ...string) result {
 	t.Helper()
+	return start(t, sh, invocation{path: path, args: args})
+}
+
+// invocation says how a test starts a script: from the file at path, or, when piped is set, as the text on standard
+// input, the way `curl ... | sh` does. env holds extra variables.
+type invocation struct {
+	path  string
+	piped []byte
+	args  []string
+	env   []string
+}
+
+// start runs a script without a terminal, with its own temporary folder and home folder. The home folder holds a
+// .curlrc that sends curl to a proxy that does not exist, so a download that reads it fails.
+func start(t *testing.T, sh shell, inv invocation) result {
+	t.Helper()
 	dir := t.TempDir()
-	tmp := filepath.Join(dir, "tmp")
-	if err := os.Mkdir(tmp, 0o700); err != nil {
+	tmp, home := filepath.Join(dir, "tmp"), filepath.Join(dir, "home")
+	for _, d := range []string{tmp, home} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(home, ".curlrc"), []byte("proxy = \"http://127.0.0.1:9\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	logPath := filepath.Join(dir, "calls.log")
-	argv := append(append(append([]string(nil), sh.argv...), path), args...)
+	argv := append(append([]string(nil), sh.argv...), inv.path)
+	if inv.piped != nil {
+		argv = append(append([]string(nil), sh.argv...), "-s", "--")
+	}
+	argv = append(argv, inv.args...)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = append(os.Environ(), "TMPDIR="+tmp, "TMP="+tmp, "TEMP="+tmp, "FAKE_MIRROR_LOG="+logPath)
+	if runtime.GOOS != "windows" {
+		cmd.Env = append(cmd.Env, "HOME="+home, "CURL_HOME="+home, "XDG_CONFIG_HOME="+home)
+	}
+	cmd.Env = append(cmd.Env, inv.env...)
+	if inv.piped != nil {
+		cmd.Stdin = bytes.NewReader(inv.piped)
+	}
 	detach(cmd)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
-	r := result{output: out.String()}
+	r := result{output: out.String(), log: logPath}
 	if ee, ok := err.(*exec.ExitError); ok {
 		r.code = ee.ExitCode()
 	} else if err != nil {
-		t.Fatalf("run %s: %v", path, err)
+		t.Fatalf("run %s: %v", sh.name, err)
 	}
 	if data, err := os.ReadFile(logPath); err == nil {
 		r.calls = strings.Split(strings.TrimSpace(string(data)), "\n")

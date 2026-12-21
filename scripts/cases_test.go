@@ -139,9 +139,29 @@ func badReleases(t *testing.T, sh shell, s script, key, other releaseKey, bin []
 
 func unknownArch(s script) string {
 	if strings.HasSuffix(s.path, ".ps1") {
-		return "$arch = 'MIPS'"
+		return "    $arch = 'MIPS'"
 	}
-	return "arch=sparc64"
+	return "    arch=sparc64"
+}
+
+// TestInstallRefusesPlainHTTP keeps the HTTPS-only rule of the script while the fake release speaks plain HTTP.
+func TestInstallRefusesPlainHTTP(t *testing.T) {
+	needSSHKeygen(t)
+	s, key, r := scriptForSystem(), newReleaseKey(t), newRelease(t)
+	r.publish(key, "latest/download", "v1.2.3", fakeMirror(t))
+	path := copyScript(t, s, t.TempDir(), httpsEdits(s, r, key))
+	want := "cannot download"
+	if strings.HasSuffix(s.path, ".ps1") {
+		want = "did not end over https"
+	}
+	forShells(t, func(t *testing.T, sh shell) {
+		res := runScript(t, sh, path, "--yes")
+		if res.code == 0 || !strings.Contains(res.output, want) || len(res.calls) != 0 || len(res.tmp) != 0 {
+			t.Fatalf("install = %d, want the reason %q, calls %q, tmp %d:\n%s", res.code, want, res.calls,
+				len(res.tmp), res.output)
+		}
+		checkNoBinaryAfterBadSums(t, r, "plain HTTP")
+	})
 }
 
 // checkNoBinaryAfterBadSums fails when a script fetched the binary although SHA256SUMS did not pass its checks.

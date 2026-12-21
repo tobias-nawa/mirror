@@ -137,38 +137,70 @@ func assetName(version string) string {
 // publish puts a signed release of version at dir ("latest/download" or "download/<version>") with the binary
 // bin, and the binary itself where the scripts fetch it.
 func (r *release) publish(key releaseKey, dir, version string, bin []byte) []byte {
-	sum := sha256.Sum256(bin)
-	sums := []byte(fmt.Sprintf("%s  %s\n%s  mirror_%s_plan9_386\n", hex.EncodeToString(sum[:]), assetName(version),
-		strings.Repeat("0", 64), version))
+	return r.publishAs(key, dir, version, bin, assetName(version))
+}
+
+// publishAs is publish with the binary under each of the asset names.
+func (r *release) publishAs(key releaseKey, dir, version string, bin []byte, assets ...string) []byte {
+	digest := sha256.Sum256(bin)
+	sum := hex.EncodeToString(digest[:])
+	var sums []byte
+	for _, a := range assets {
+		sums = fmt.Appendf(sums, "%s  %s\n", sum, a)
+		r.put("/releases/download/"+version+"/"+a, bin)
+	}
+	sums = fmt.Appendf(sums, "%s  mirror_%s_plan9_386\n", strings.Repeat("0", 64), version)
 	r.put("/releases/"+dir+"/SHA256SUMS", sums)
 	r.put("/releases/"+dir+"/SHA256SUMS.sig", key.sign(sums))
-	r.put("/releases/download/"+version+"/"+assetName(version), bin)
 	return sums
 }
 
-// fakeMirror builds a program that stands in for mirror: it appends its arguments to the file that FAKE_MIRROR_LOG
-// names and prints a plan.
+// fakeMirror builds a program that stands in for mirror. It appends its arguments to the file that FAKE_MIRROR_LOG
+// names and prints a plan. It also notes what a test checks about how the script ran it: any bytes it could read on
+// standard input (to <log>.stdin), and on Windows the access list of its folder (to <log>.acl). It exits with the code
+// in FAKE_MIRROR_EXIT, if set.
 func fakeMirror(t *testing.T) []byte {
 	t.Helper()
-	dir := t.TempDir()
-	src := `package main
+	return buildProgram(t, `package main
 
 import (
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 )
 
 func main() {
-	f, err := os.OpenFile(os.Getenv("FAKE_MIRROR_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	log := os.Getenv("FAKE_MIRROR_LOG")
+	f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		os.Exit(3)
 	}
 	fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
 	f.Close()
+	if runtime.GOOS == "windows" {
+		self, _ := os.Executable()
+		out, _ := exec.Command("icacls", filepath.Dir(self)).CombinedOutput()
+		os.WriteFile(log+".acl", out, 0o600)
+	} else if n, _ := io.Copy(io.Discard, os.Stdin); n > 0 {
+		os.WriteFile(log+".stdin", []byte(strconv.FormatInt(n, 10)), 0o600)
+	}
 	fmt.Println("fake plan: nothing real")
+	if code, err := strconv.Atoi(os.Getenv("FAKE_MIRROR_EXIT")); err == nil {
+		os.Exit(code)
+	}
 }
-`
+`)
+}
+
+// buildProgram builds the Go program src for the system that runs the test and returns the binary.
+func buildProgram(t *testing.T, src string) []byte {
+	t.Helper()
+	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +209,7 @@ func main() {
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GO111MODULE=off", "GOFLAGS=")
 	if msg, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build the fake mirror: %v\n%s", err, msg)
+		t.Fatalf("build a fake program: %v\n%s", err, msg)
 	}
 	data, err := os.ReadFile(out)
 	if err != nil {

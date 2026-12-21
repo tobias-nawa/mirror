@@ -60,7 +60,14 @@ ships on the three systems or comes from the system itself, and the key is the r
   terminal and without `--yes`, it stops after the dry run. The script writes only into its temporary folder and
   removes it on exit; `mirror install` places the binary.
 - Without `ssh-keygen`, or with one older than OpenSSH 8.1, the script stops and says how to install or update the
-  OpenSSH client.
+  OpenSSH client. On Windows the script tries the `ssh-keygen` of Windows (`System32\OpenSSH`), then the one of the
+  Microsoft MSI (`Program Files\OpenSSH`), then each one on the `PATH`, and keeps the first that knows `-Y`.
+- The shell script runs only through its last line, `main "$@"`: a download that stops halfway defines functions and
+  runs nothing. `mirror install` reads from the terminal or from `/dev/null`, never from the rest of a piped script.
+  curl starts with `-q`, so no `.curlrc` changes the download. Under Rosetta 2 the script installs the arm64 binary.
+- The PowerShell script runs as one script block, so `irm | iex` leaves no variables or functions in the session. Its
+  temporary folder has a protected access list with only the current user, and it stops when a download did not end
+  on HTTPS: unlike PowerShell 7.4, Windows PowerShell 5.1 documents no refusal of a redirect from HTTPS to HTTP.
 
 ## Consequences
 
@@ -71,8 +78,13 @@ ships on the three systems or comes from the system itself, and the key is the r
 - The script itself comes from the release over HTTPS. Its key is only as trustworthy as that download; who wants
   more reads the script before running it.
 - On Windows 10, Windows 11, and Windows Server 2019 and 2022 without the OpenSSH client, the person adds it first
-  (`Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0`). Minimal Linux containers have no `ssh-keygen`
-  either; there the person installs the OpenSSH client first.
+  (`Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0`, as in
+  [Get started with OpenSSH for Windows](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse)).
+  Where that client is older than OpenSSH 8.1, the person installs the current release of the Microsoft fork,
+  [PowerShell/Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH/releases), as an MSI or with
+  `winget install Microsoft.OpenSSH.Preview`. Minimal Linux containers have no `ssh-keygen` either; there the person
+  installs the OpenSSH client first.
+- A temporary folder mounted `noexec` stops the script after the hash check; the script names `TMPDIR` as the way out.
 - A new release key means new scripts. Old scripts refuse releases signed with the new key.
 - The CI runs the scripts against a fake release on Linux, macOS, and Windows, and skips where `ssh-keygen` cannot
   check signatures.
