@@ -228,6 +228,8 @@ func TestWebCaller(t *testing.T) {
 		{"the person of a session", err == nil && id == alice.ID && name == "alice"},
 		{"an admin has users.write", admin.api.Require(who, "users.write") == nil},
 		{"an unchecked caller", codeOf(admin.api.Require(APICaller{}, "status.read")) == ProblemForbidden},
+		{"the type of a mirror", admin.MirrorType("npm-main") == "npm" && admin.MirrorType("gone") == ""},
+		{"no type without the API", (&Web{}).MirrorType("npm-main") == ""},
 	}
 	for _, c := range checks {
 		if !c.ok {
@@ -245,9 +247,6 @@ func TestWebForms(t *testing.T) {
 	}
 	if got := admin.MirrorNames(); len(got) != 2 || got[0] != "go-main" || !admin.ApproveOwnRequest() {
 		t.Errorf("mirrors %v, own approval %v", got, admin.ApproveOwnRequest())
-	}
-	if admin.MirrorType("npm-main") != "npm" || admin.MirrorType("gone") != "" || (&Web{}).MirrorType("npm-main") != "" {
-		t.Error("MirrorType")
 	}
 	if (&Web{}).MirrorNames() != nil || (&Web{}).ApproveOwnRequest() {
 		t.Error("a web core without the API has mirrors or own approval")
