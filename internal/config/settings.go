@@ -187,6 +187,9 @@ type TypeSettings struct {
 	// MaxListedPackages bounds the packages of the package lists that a node keeps in memory for a distribution
 	// type; nil means DefaultMaxListedPackages.
 	MaxListedPackages *int `key:"max_listed_packages"`
+	// MaxIndexPaths bounds the index folders that a node keeps per APT mirror and upstream; nil means
+	// DefaultMaxIndexPaths.
+	MaxIndexPaths *int `key:"max_index_paths"`
 }
 
 // Mirror is the table [mirrors.<name>].

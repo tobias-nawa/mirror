@@ -81,29 +81,49 @@ func (s *Store) PutSumDBCache(ctx context.Context, file string, data []byte) err
 	return nil
 }
 
-// MaxIndexPaths bounds the index paths kept for one package type, mirror, and upstream; the oldest go first. A
-// mirror of Debian with three suites, four components, and two architectures has 24 Packages indexes.
-const MaxIndexPaths = 64
-
 // IndexScope names the index paths of one package type, mirror, and upstream URL.
 type IndexScope struct {
 	Type, Mirror, Upstream string
 }
 
-// RecordIndexPath stores path as the latest index that a client of the scope fetched in the folder dir, and drops
-// the oldest paths of the scope beyond MaxIndexPaths. It is node state (decision 0084).
-func (s *Store) RecordIndexPath(ctx context.Context, sc IndexScope, dir, path string) error {
+// IndexPath is the latest index of one folder. Used marks a record made because the index served a package.
+type IndexPath struct {
+	Dir, Path string
+	Used      bool
+}
+
+// indexOrder sorts the index paths of a scope from the one kept longest to the one dropped first: the ones that
+// served a package, most recently first, then the others, newest first.
+const indexOrder = "ORDER BY used_seq > 0 DESC, used_seq DESC, seq DESC"
+
+// RecordIndexPath stores p as the latest index that a client of the scope fetched in its folder, and keeps at most
+// max paths of the scope: p and the first others in indexOrder. A record with Used also marks the index as the last
+// one that served a package; one without keeps that mark. It is node state (decision 0084).
+func (s *Store) RecordIndexPath(ctx context.Context, sc IndexScope, p IndexPath, max int) error {
+	if max < 1 {
+		return fmt.Errorf("store an index path: a limit of %d paths", max)
+	}
 	return s.inTx(ctx, "an index path", func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO distro_index_paths (type, mirror, upstream, dir, path, seq)
-			VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM distro_index_paths))
-			ON CONFLICT (type, mirror, upstream, dir) DO UPDATE SET path = excluded.path, seq = excluded.seq`,
-			sc.Type, sc.Mirror, sc.Upstream, dir, path)
+		next := "(SELECT COALESCE(MAX(seq), 0) + 1 FROM distro_index_paths)"
+		used := "0"
+		if p.Used {
+			used = "(SELECT COALESCE(MAX(used_seq), 0) + 1 FROM distro_index_paths)"
+		}
+		update := "path = excluded.path, seq = excluded.seq"
+		if p.Used {
+			update += ", used_seq = excluded.used_seq"
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO distro_index_paths (type, mirror, upstream, dir, path, seq,
+			used_seq) VALUES (?, ?, ?, ?, ?, `+next+`, `+used+`)
+			ON CONFLICT (type, mirror, upstream, dir) DO UPDATE SET `+update, sc.Type, sc.Mirror, sc.Upstream, p.Dir,
+			p.Path)
 		if err != nil {
 			return fmt.Errorf("store an index path: %w", err)
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM distro_index_paths WHERE type = ? AND mirror = ? AND upstream = ?
-			AND seq NOT IN (SELECT seq FROM distro_index_paths WHERE type = ? AND mirror = ? AND upstream = ?
-			ORDER BY seq DESC LIMIT ?)`, sc.Type, sc.Mirror, sc.Upstream, sc.Type, sc.Mirror, sc.Upstream, MaxIndexPaths)
+			AND dir <> ? AND dir NOT IN (SELECT dir FROM distro_index_paths WHERE type = ? AND mirror = ? AND
+			upstream = ? AND dir <> ? `+indexOrder+` LIMIT ?)`, sc.Type, sc.Mirror, sc.Upstream, p.Dir, sc.Type,
+			sc.Mirror, sc.Upstream, p.Dir, max-1)
 		if err != nil {
 			return fmt.Errorf("drop old index paths: %w", err)
 		}
@@ -111,18 +131,18 @@ func (s *Store) RecordIndexPath(ctx context.Context, sc IndexScope, dir, path st
 	})
 }
 
-// IndexPaths returns the index paths of the scope, newest first.
-func (s *Store) IndexPaths(ctx context.Context, sc IndexScope) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT path FROM distro_index_paths WHERE type = ? AND mirror = ? AND
-		upstream = ? ORDER BY seq DESC LIMIT ?`, sc.Type, sc.Mirror, sc.Upstream, MaxIndexPaths)
+// IndexPaths returns the index paths of the scope in indexOrder, at most max of them.
+func (s *Store) IndexPaths(ctx context.Context, sc IndexScope, max int) ([]IndexPath, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT dir, path, used_seq > 0 FROM distro_index_paths WHERE type = ? AND
+		mirror = ? AND upstream = ? `+indexOrder+` LIMIT ?`, sc.Type, sc.Mirror, sc.Upstream, max)
 	if err != nil {
 		return nil, fmt.Errorf("read the index paths: %w", err)
 	}
 	defer rows.Close()
-	var out []string
+	var out []IndexPath
 	for rows.Next() {
-		var p string
-		if err := rows.Scan(&p); err != nil {
+		var p IndexPath
+		if err := rows.Scan(&p.Dir, &p.Path, &p.Used); err != nil {
 			return nil, fmt.Errorf("read the index paths: %w", err)
 		}
 		out = append(out, p)

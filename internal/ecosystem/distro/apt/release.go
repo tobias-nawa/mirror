@@ -26,7 +26,8 @@ var (
 	errField        = errors.New("the Release file names a field twice")
 	errEntry        = errors.New("a checksum line of the Release file is not \"<hex> <size> <path>\"")
 	errEntries      = errors.New("the Release file lists more files than mirror reads")
-	errValidUntil   = errors.New("the Valid-Until of the Release file is not a date")
+	errDate         = errors.New("the Date or Valid-Until of the Release file is not a date in UTC")
+	errListedTwice  = errors.New("a checksum field of the Release file lists a path twice")
 	errReleaseLines = errors.New("the Release file has a line longer than mirror reads")
 )
 
@@ -41,8 +42,11 @@ type entry struct {
 // of its validity. A Release file that lists no file with a sha256 or a sha512 has no entries; the per-component
 // Release files of Debian are of that kind.
 type release struct {
-	entries    map[string]entry
-	validUntil time.Time
+	entries map[string]entry
+	// date and validUntil are zero when the Release file has no such field.
+	date, validUntil time.Time
+	// acquireByHash is the field Acquire-By-Hash: the indexes are also at their by-hash locations.
+	acquireByHash bool
 	// byHash holds the paths of the entries by their sha256 and sha512, for the by-hash locations.
 	byHash map[string][]string
 }
@@ -67,11 +71,14 @@ func parseRelease(raw []byte) (release, error) {
 			return release{}, err
 		}
 	}
-	if v, ok := fields["valid-until"]; ok {
-		if rel.validUntil, err = parseDate(strings.TrimSpace(v)); err != nil {
-			return release{}, err
+	for name, t := range map[string]*time.Time{"date": &rel.date, "valid-until": &rel.validUntil} {
+		if v, ok := fields[name]; ok {
+			if *t, err = parseDate(strings.TrimSpace(v)); err != nil {
+				return release{}, err
+			}
 		}
 	}
+	rel.acquireByHash = strings.EqualFold(strings.TrimSpace(fields["acquire-by-hash"]), "yes")
 	return rel, nil
 }
 
@@ -153,6 +160,7 @@ func (rel *release) addSums(alg, value string) error {
 	if alg == "sha512" {
 		hexLen = 128
 	}
+	seen := map[string]bool{}
 	for line := range strings.Lines(value) {
 		parts := strings.Fields(line)
 		if len(parts) == 0 {
@@ -161,6 +169,11 @@ func (rel *release) addSums(alg, value string) error {
 		if len(parts) != 3 || len(parts[0]) != hexLen || !isHex(parts[0]) {
 			return errEntry
 		}
+		// Two checksums for one path leave open which one the client checks; the Release file is refused.
+		if seen[parts[2]] {
+			return errListedTwice
+		}
+		seen[parts[2]] = true
 		size, err := strconv.ParseInt(parts[1], 10, 64)
 		if err != nil || size < 0 {
 			return errEntry
@@ -184,18 +197,22 @@ func (rel *release) addSums(alg, value string) error {
 	return nil
 }
 
-// dateLayouts are the forms of Date and Valid-Until: the date of debian/changelog, in UTC, which the Debian
-// repository format writes with "+0000", "UTC", "GMT", or "Z".
-var dateLayouts = []string{"Mon, _2 Jan 2006 15:04:05 MST", "Mon, _2 Jan 2006 15:04:05 -0700",
-	"Mon, _2 Jan 2006 15:04:05 Z"}
+// utcZones are the zones a date of a Release file may name. The Debian repository format writes Date and
+// Valid-Until in UTC only; time.Parse would take any other abbreviation as an unknown zone at offset 0.
+var utcZones = map[string]bool{"UTC": true, "GMT": true, "Z": true, "+0000": true}
 
+// parseDate reads a date of a Release file: the date of debian/changelog, "Mon, 2 Jan 2006 15:04:05", with one of
+// utcZones.
 func parseDate(s string) (time.Time, error) {
-	for _, layout := range dateLayouts {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t.UTC(), nil
-		}
+	i := strings.LastIndexByte(s, ' ')
+	if i < 0 || !utcZones[s[i+1:]] {
+		return time.Time{}, errDate
 	}
-	return time.Time{}, errValidUntil
+	t, err := time.Parse("Mon, _2 Jan 2006 15:04:05", strings.TrimSpace(s[:i]))
+	if err != nil {
+		return time.Time{}, errDate
+	}
+	return t, nil
 }
 
 // isHex reports whether s holds lower-case hex digits only.

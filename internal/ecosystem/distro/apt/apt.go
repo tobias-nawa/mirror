@@ -60,12 +60,20 @@ const (
 	maxPackagesBytes = 1 << 30
 	// maxPackages bounds the stanzas of one Packages index, and so the memory of its index.
 	maxPackages = 300_000
+	// DefaultMaxIndexPaths is the default of types.apt.max_index_paths.
+	DefaultMaxIndexPaths = 1024
 	// DefaultMaxListed is the default of types.apt.max_listed_packages: the packages of all indexes the adapter
 	// keeps in memory. SetMaxListed changes it.
 	DefaultMaxListed = 600_000
 	// maxReleaseDepth is the number of folders above an index file in which the adapter looks for the Release
 	// file. The deepest index of Debian sits five folders below its suite (main/binary-amd64/by-hash/SHA256/).
 	maxReleaseDepth = 6
+	// indexFetches bounds the Release files that one request for an index fetches; packageFetches the ones that a
+	// request for a package fetches to find indexes it does not hold, and packageReads the indexes it reads for
+	// that. A client request costs at most these upstream fetches besides the file itself.
+	indexFetches   = 2
+	packageFetches = 8
+	packageReads   = 4
 	// absentTTL is how long a folder without a Release file is not asked again.
 	absentTTL = 10 * time.Minute
 	maxAbsent = 4096
@@ -96,15 +104,22 @@ type Normalizer func(name string) (string, error)
 // version.DebKey.
 type VersionRule func(version string) (string, error)
 
+// IndexPath is the latest index of an index folder: the path of its entry in the Release file. Used marks a record
+// made because the index served a package.
+type IndexPath struct {
+	Dir, Path string
+	Used      bool
+}
+
 // IndexLog keeps, across restarts, the Packages indexes that clients of a mirror fetched: one path per index
-// folder, per mirror and upstream. The adapter writes only a path that a Release file of the upstream listed, and
-// checks a path it reads against the Release file again before it reads the index.
+// folder, per mirror and upstream, at most max of them; beyond that the paths that never served a package go
+// first, then the ones that served one least recently. The adapter writes only a path that a Release file of the
+// upstream listed, and checks a path it reads against the Release file again before it reads the index.
 type IndexLog interface {
-	// Record stores path as the latest index of its folder dir. A failure does not stop the request; the
-	// implementation reports it.
-	Record(ctx context.Context, mirror, upstream, dir, path string)
-	// Paths returns the stored paths, newest first.
-	Paths(ctx context.Context, mirror, upstream string) ([]string, error)
+	// Record stores p. A failure does not stop the request; the implementation reports it.
+	Record(ctx context.Context, mirror, upstream string, p IndexPath, max int)
+	// Paths returns the stored paths, the ones kept longest first.
+	Paths(ctx context.Context, mirror, upstream string, max int) ([]IndexPath, error)
 }
 
 // Options configure an Adapter. The layer rules forbid this package to import the policy package and the version
@@ -125,8 +140,10 @@ type Adapter struct {
 	versionKey VersionRule
 	now        func() time.Time
 	indexes    *distro.Cache[*index]
-	absent     *distro.Absent
-	served     *servedIndexes
+	absent     *missing
+	// mismatched holds the indexes that did not match their Release file, also after it was read again.
+	mismatched *missing
+	state      *state
 	log        IndexLog
 	// maxPackages is maxPackages; a test lowers it.
 	maxPackages int
@@ -149,8 +166,19 @@ func New(opts Options) (*Adapter, error) {
 	return &Adapter{normalize: opts.Normalize, versionKey: opts.VersionKey, now: now,
 		indexes: distro.NewCache[*index](distro.CacheOptions{MaxWeight: DefaultMaxListed, MaxBuilds: maxBuilds,
 			MaxQueued: maxQueued, Timeout: buildTimeout, MinIdle: minIdle, Now: now}),
-		absent: distro.NewAbsent(absentTTL, maxAbsent),
-		served: newServedIndexes(), log: opts.Indexes, maxPackages: maxPackages}, nil
+		absent: newMissing(absentTTL), mismatched: newMissing(minIdle), state: newState(DefaultMaxIndexPaths),
+		log: opts.Indexes, maxPackages: maxPackages}, nil
+}
+
+// SetMaxIndexPaths sets types.apt.max_index_paths: the index folders kept per mirror and upstream, in memory and in
+// the index log.
+func (a *Adapter) SetMaxIndexPaths(n int) { a.state.setMax(n) }
+
+// maxPaths returns the bound of SetMaxIndexPaths.
+func (a *Adapter) maxPaths() int {
+	a.state.mu.Lock()
+	defer a.state.mu.Unlock()
+	return a.state.maxFolders
 }
 
 // SetMaxListed sets types.apt.max_listed_packages: the packages of all indexes the adapter keeps in memory.

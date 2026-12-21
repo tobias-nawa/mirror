@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/distro"
@@ -54,6 +55,8 @@ func FuzzRelease(f *testing.F) {
 	f.Add(text)
 	f.Add(clearsign(text))
 	f.Add([]byte("SHA256:\n " + strings.Repeat("a", 64) + " 1 ../x\n"))
+	f.Add([]byte("SHA256:\n " + strings.Repeat("a", 64) + " 1 x\n " + strings.Repeat("b", 64) + " 2 x\n"))
+	f.Add([]byte("Date: Tue, 29 Dec 2026 00:00:00 CET\nValid-Until: Tue, 29 Dec 2026 00:00:00 +0000\n"))
 	f.Add([]byte(armorSigned + "\n\n- Suite: a\n" + armorSignature + "\n"))
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		rel, err := parseRelease(raw)
@@ -62,6 +65,9 @@ func FuzzRelease(f *testing.F) {
 		}
 		if len(rel.entries) > maxReleaseEntries {
 			t.Fatalf("%d entries", len(rel.entries))
+		}
+		if rel.date.Location() != time.UTC || rel.validUntil.Location() != time.UTC {
+			t.Fatalf("a date not in UTC: %v, %v", rel.date, rel.validUntil)
 		}
 		for p, e := range rel.entries {
 			if distro.CheckPath(p) != nil || !goodEntry(e) {

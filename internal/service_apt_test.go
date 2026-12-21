@@ -55,8 +55,8 @@ func TestServiceWithAPT(t *testing.T) {
 			t.Error("the package differs from the upstream file")
 		}
 		e.want("pool/main/l/lib-x/lib-x_2:3.1~rc1-2+deb13u1_all.deb", http.StatusOK, "lib")
-		if n := e.up.count("/" + aptIndex); n != 2 {
-			t.Errorf("the index was fetched %d times, want 2: once served, once read", n)
+		if n, m := e.up.count("/"+aptIndex), byHashReads(e.up); n != 1 || m != 1 {
+			t.Errorf("the index was served %d times and read by hash %d times, want 1 and 1", n, m)
 		}
 		e.want("dists/trixie/Release.gpg", http.StatusNotFound, "not-found")
 		if !e.auditHas(audit.PackageServe, "ok", "demo") || !e.auditHas(audit.PackageServe, "ok", "dists") {

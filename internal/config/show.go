@@ -68,6 +68,9 @@ func (w *walker) builtins(s *Settings, typ string) {
 	if slices.Contains(listedTypes, typ) && ts.MaxListedPackages == nil {
 		w.emit(p+".max_listed_packages", strconv.Itoa(DefaultMaxListedPackages))
 	}
+	if typ == "apt" && ts.MaxIndexPaths == nil {
+		w.emit(p+".max_index_paths", strconv.Itoa(DefaultMaxIndexPaths))
+	}
 	c := typeCache[typ]
 	if ts.Cache.MaxArtifactSize == nil && s.Cache.MaxArtifactSize == nil {
 		w.emit(p+".cache.max_artifact_size", quoteString(c.maxArtifact.String()))

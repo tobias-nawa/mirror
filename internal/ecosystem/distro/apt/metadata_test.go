@@ -66,9 +66,8 @@ func TestIndexFile(t *testing.T) {
 	}
 }
 
-// A per-component Release file without checksums is passed over, and a folder without a Release file is asked
-// again only after two misses have expired.
-func TestIndexFileFindsTheSuite(t *testing.T) {
+// The suite folder is asked first, so a per-component Release file is never fetched for an index of the suite.
+func TestIndexFileAsksTheSuiteFirst(t *testing.T) {
 	a, f, ctx := testAdapter(t), newFake(), context.Background()
 	gz := archive(f)
 	f.set("dists/trixie/main/binary-amd64/Release", []byte("Archive: trixie\nComponent: main\n"))
@@ -78,14 +77,44 @@ func TestIndexFileFindsTheSuite(t *testing.T) {
 			t.Fatalf("%+v, %v", md, err)
 		}
 	}
-	if n := f.count("dists/trixie/main/InRelease"); n != 2 {
-		t.Errorf("main/InRelease fetched %d times, want 2", n)
+	for path, want := range map[string]int{"dists/trixie/InRelease": 3, "dists/trixie/main/InRelease": 0,
+		"dists/trixie/main/binary-amd64/Release": 0, "dists/trixie/main/binary-amd64/InRelease": 0} {
+		if n := f.count(path); n != want {
+			t.Errorf("%s fetched %d times, want %d", path, n, want)
+		}
 	}
-	if n := f.count("dists/trixie/main/binary-amd64/Release"); n != 2 {
-		t.Errorf("the per-component Release fetched %d times, want 2", n)
+}
+
+// One request for an index fetches at most indexFetches Release files, and a folder whose Release file the upstream
+// does not have is not asked again from its first miss.
+func TestIndexFileBoundsFetches(t *testing.T) {
+	a, f, ctx := testAdapter(t), newFake(), context.Background()
+	text := []byte("Package: a\n")
+	f.set("flat/Release", releaseText("", file{"Packages", text}))
+	for range 2 {
+		if md, err := a.Metadata(ctx, f, fileReq(IndexPackage, "flat/Packages")); err != nil ||
+			len(md.Versions[0].Files[0].Hashes) != 2 {
+			t.Fatalf("%+v, %v", md, err)
+		}
 	}
-	if n := f.count("dists/trixie/InRelease"); n != 3 {
-		t.Errorf("InRelease fetched %d times, want 3", n)
+	if n := f.count("flat/InRelease"); n != 1 {
+		t.Errorf("a missing InRelease was asked %d times, want 1", n)
+	}
+	deep := "dists/s/a/b/c/Packages.gz"
+	f.set("dists/s/a/b/InRelease", releaseText("", file{"c/Packages.gz", text}))
+	before := f.total()
+	_, err := a.Metadata(ctx, f, fileReq(IndexPackage, deep))
+	wantCode(t, err, ecosystem.CodeUpstreamUnavailable)
+	if n := f.total() - before; n != indexFetches {
+		t.Errorf("one request fetched %d Release files, want %d", n, indexFetches)
+	}
+	// The folders that missed are not asked again, so later requests reach the Release file further down.
+	var md ecosystem.Metadata
+	for range 3 {
+		md, _ = a.Metadata(ctx, f, fileReq(IndexPackage, deep))
+	}
+	if len(md.Versions[0].Files[0].Hashes) != 2 {
+		t.Errorf("the Release file further down was not found: %+v", md)
 	}
 }
 
@@ -98,10 +127,14 @@ func TestIndexFileErrors(t *testing.T) {
 		code  string
 	}{
 		{"upstream down", func(f *fake) {
-			f.fail("dists/trixie/main/binary-amd64/InRelease", ecosystem.Errorf(ecosystem.CodeUpstreamUnavailable, "x"))
+			f.fail("dists/trixie/InRelease", ecosystem.Errorf(ecosystem.CodeUpstreamUnavailable, "x"))
 		}, ecosystem.CodeUpstreamUnavailable},
 		{"broken Release", func(f *fake) { f.set("dists/trixie/InRelease", []byte("Suite: a\nSuite: b\n")) },
 			ecosystem.CodeUpstreamUnavailable},
+		{"dated in the future", func(f *fake) {
+			f.set("dists/trixie/InRelease", []byte("Date: Mon, 21 Dec 2026 00:00:01 UTC\nSHA256:\n "+sum(nil)+
+				" 0 main/binary-amd64/Packages.gz\n"))
+		}, ecosystem.CodeUpstreamUnavailable},
 		{"expired", func(f *fake) {
 			f.set("dists/trixie/InRelease", releaseText("Valid-Until: Sun, 20 Dec 2026 00:00:00 UTC\n",
 				file{"main/binary-amd64/Packages.gz", nil}))
@@ -114,17 +147,22 @@ func TestIndexFileErrors(t *testing.T) {
 		_, err := a.Metadata(ctx, f, fileReq(IndexPackage, gz))
 		wantCode(t, err, tt.code)
 	}
+	// Three folders may hold the Release file; each request asks indexFetches of the six names.
 	a, f := testAdapter(t), newFake()
-	md, err := a.Metadata(ctx, f, fileReq(IndexPackage, gz))
-	if err != nil || len(md.Versions[0].Files[0].Hashes) != 0 {
-		t.Errorf("no Release file: %+v, %v, want it unlisted", md, err)
+	for range 2 {
+		_, err := a.Metadata(ctx, f, fileReq(IndexPackage, gz))
+		wantCode(t, err, ecosystem.CodeUpstreamUnavailable)
 	}
+	wantUnlisted(t, a, f, fileReq(IndexPackage, gz))
 	f.set("dists/trixie/Release", releaseText("", file{"main/binary-amd64/Packages.gz", []byte("x")}))
-	md, err = a.Metadata(ctx, f, fileReq(IndexPackage, gz))
+	md, err := testAdapter(t).Metadata(ctx, f, fileReq(IndexPackage, gz))
 	if err != nil || len(md.Versions[0].Files[0].Hashes) != 2 {
 		t.Errorf("Release without InRelease: %+v, %v", md, err)
 	}
 }
+
+// amd64 is the index folder of archive.
+const amd64 = "dists/trixie/main/binary-amd64/"
 
 func TestPackageFile(t *testing.T) {
 	a, f, ctx := testAdapter(t), newFake(), context.Background()
@@ -143,7 +181,7 @@ func TestPackageFile(t *testing.T) {
 			t.Errorf("after apt update: %+v %+v, %v", v, file, err)
 		}
 	}
-	if n := f.count(gz); n != 1 {
+	if n := f.reads(amd64); n != 1 {
 		t.Errorf("the index was read %d times, want 1", n)
 	}
 	for _, req := range []ecosystem.Request{fileReq("", "pool/bad.deb"), fileReq("", "pool/other.deb"),
@@ -263,7 +301,7 @@ func TestPackageFileIndexFull(t *testing.T) {
 	}
 	_, err = a.Metadata(ctx, f, fileReq("", "pool/1.deb"))
 	wantCode(t, err, ecosystem.CodeSizeLimit)
-	if errors.Is(err, ecosystem.ErrIndexFull) || f.count(gz) != 1 {
-		t.Errorf("the second request: %v, index read %d times", err, f.count(gz))
+	if errors.Is(err, ecosystem.ErrIndexFull) || f.reads(amd64) != 1 {
+		t.Errorf("the second request: %v, index read %d times", err, f.reads(amd64))
 	}
 }

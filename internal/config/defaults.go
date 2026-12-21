@@ -30,6 +30,25 @@ const (
 	maxListedPackages = 50_000_000
 )
 
+// DefaultMaxIndexPaths is the built-in types.apt.max_index_paths: the index folders that a node keeps per APT mirror
+// and upstream. A mirror of Debian with three suites, four components, and two architectures has 24 Packages
+// indexes; the default leaves room for many more, so that a client cannot push the indexes of others out.
+const DefaultMaxIndexPaths = 1024
+
+// The range of types.apt.max_index_paths.
+const (
+	minIndexPaths = 64
+	maxIndexPaths = 100_000
+)
+
+// MaxIndexPaths returns types.<typ>.max_index_paths of s, or the default where the file does not set it.
+func (s *Settings) MaxIndexPaths(typ string) int {
+	if ts := s.Types[typ]; ts != nil && ts.MaxIndexPaths != nil {
+		return *ts.MaxIndexPaths
+	}
+	return DefaultMaxIndexPaths
+}
+
 // MaxListedPackages returns types.<typ>.max_listed_packages of s, or the default where the file does not set it.
 func (s *Settings) MaxListedPackages(typ string) int {
 	if ts := s.Types[typ]; ts != nil && ts.MaxListedPackages != nil {

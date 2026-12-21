@@ -85,9 +85,10 @@ func (l *loader) loadTypes(root tbl) {
 		if !ok {
 			continue
 		}
-		tr.keys("private_namespaces", "policy", "cache", "max_listed_packages")
+		tr.keys("private_namespaces", "policy", "cache", "max_listed_packages", "max_index_paths")
 		ts := l.s.Types[name]
 		l.loadMaxListed(tr, name, ts)
+		l.loadMaxIndexPaths(tr, name, ts)
 		if v, ok := tr.list("private_namespaces"); ok {
 			ts.PrivateNamespaces = tr.namespaces(v)
 		}
@@ -109,6 +110,22 @@ func (l *loader) loadMaxListed(r tbl, typ string, ts *TypeSettings) {
 	r.integer("max_listed_packages", minListedPackages, maxListedPackages, &n)
 	if n > 0 {
 		ts.MaxListedPackages = &n
+	}
+}
+
+// loadMaxIndexPaths reads types.apt.max_index_paths, a key of the APT type only.
+func (l *loader) loadMaxIndexPaths(r tbl, typ string, ts *TypeSettings) {
+	if !r.t.Has("max_index_paths") {
+		return
+	}
+	if typ != "apt" {
+		r.fail("max_index_paths", "is a key of the package type apt only.")
+		return
+	}
+	n := 0
+	r.integer("max_index_paths", minIndexPaths, maxIndexPaths, &n)
+	if n > 0 {
+		ts.MaxIndexPaths = &n
 	}
 }
 

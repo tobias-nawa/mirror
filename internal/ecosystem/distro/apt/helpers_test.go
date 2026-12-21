@@ -67,6 +67,29 @@ func (f *fake) fail(path string, err error) {
 	f.errs[distro.Source(path)] = err
 }
 
+func (f *fake) total() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.hits {
+		n += c
+	}
+	return n
+}
+
+// reads returns the fetches of files below the folder dir, such as an index folder with its by-hash files.
+func (f *fake) reads(dir string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for p, c := range f.hits {
+		if strings.HasPrefix(p, distro.Source(dir)) {
+			n += c
+		}
+	}
+	return n
+}
+
 func (f *fake) count(path string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -143,14 +166,20 @@ func clearsign(text []byte) []byte {
 	return []byte(b.String())
 }
 
-// archive stores a suite at dists/trixie/ with one Packages index for amd64, stored unpacked under the .gz name,
-// and an InRelease that lists the index both unpacked and as .gz (whose stated content is the unpacked text, so
-// that the fake can serve it). It returns the path of the .gz index.
+// archive stores a suite at dists/trixie/ with one Packages index for amd64, stored unpacked under the .gz name and
+// at its by-hash location, and an InRelease with Acquire-By-Hash that lists the index both unpacked and as .gz
+// (whose stated content is the unpacked text, so that the fake can serve it). It returns the path of the .gz index.
 func archive(f *fake, debs ...deb) string {
+	return archiveWith(f, "Acquire-By-Hash: yes\n", debs...)
+}
+
+// archiveWith is archive with the extra fields of the Release file.
+func archiveWith(f *fake, extra string, debs ...deb) string {
 	text := packagesText(debs...)
 	gz := "dists/trixie/main/binary-amd64/Packages.gz"
 	f.set(gz, text)
-	f.set("dists/trixie/InRelease", clearsign(releaseText("Acquire-By-Hash: yes\n",
+	f.set("dists/trixie/main/binary-amd64/by-hash/SHA256/"+sum(text), text)
+	f.set("dists/trixie/InRelease", clearsign(releaseText(extra,
 		file{"main/binary-amd64/Packages", text}, file{"main/binary-amd64/Packages.gz", text})))
 	return gz
 }

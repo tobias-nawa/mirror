@@ -207,6 +207,16 @@ func TestLoadMaxListed(t *testing.T) {
 			"types.rpm.max_listed_packages must be from 10000 to 50000000."},
 		{"listed packages as text", "[types.rpm]\nmax_listed_packages = \"many\"", "must be an integer"},
 	})
+	runLoadCases(t, []loadCase{
+		{"index paths of rpm", "[types.rpm]\nmax_index_paths = 100", "types.rpm.max_index_paths is a key of the " +
+			"package type apt only."},
+		{"index paths too few", "[types.apt]\nmax_index_paths = 63", "types.apt.max_index_paths must be from 64 to " +
+			"100000."},
+	})
+	if s := mustLoad(t, "[types.apt]\nmax_index_paths = 64\n"); s.MaxIndexPaths("apt") != 64 ||
+		Defaults().MaxIndexPaths("apt") != DefaultMaxIndexPaths {
+		t.Errorf("max_index_paths = %d", s.MaxIndexPaths("apt"))
+	}
 	s := mustLoad(t, "[types.apt]\nmax_listed_packages = 50000000\n")
 	if s.MaxListedPackages("apt") != 50_000_000 || s.MaxListedPackages("rpm") != DefaultMaxListedPackages {
 		t.Errorf("apt = %d, rpm = %d", s.MaxListedPackages("apt"), s.MaxListedPackages("rpm"))

@@ -112,15 +112,23 @@ type listLimiter struct {
 func (l *listLimiter) Type() string       { return l.typ }
 func (l *listLimiter) SetMaxListed(n int) { l.n = n }
 
+// pathLimiter records the limit of index paths that limitLists sets.
+type pathLimiter struct {
+	listLimiter
+	paths int
+}
+
+func (l *pathLimiter) SetMaxIndexPaths(n int) { l.paths = n }
+
 func TestLimitLists(t *testing.T) {
 	s, err := config.Load("m.toml", []byte("version = 1\n[types.rpm]\nmax_listed_packages = 20000\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	rpm, apt := &listLimiter{typ: "rpm"}, &listLimiter{typ: "apt"}
+	rpm, apt := &listLimiter{typ: "rpm"}, &pathLimiter{listLimiter: listLimiter{typ: "apt"}}
 	limitLists([]ecosystem.Adapter{rpm, apt, &listLimiter{typ: "npm"}}, s)
-	if rpm.n != 20_000 || apt.n != config.DefaultMaxListedPackages {
-		t.Errorf("rpm = %d, apt = %d", rpm.n, apt.n)
+	if rpm.n != 20_000 || apt.n != config.DefaultMaxListedPackages || apt.paths != config.DefaultMaxIndexPaths {
+		t.Errorf("rpm = %d, apt = %d, %d", rpm.n, apt.n, apt.paths)
 	}
 	limitLists([]ecosystem.Adapter{rpm}, config.Defaults())
 	if rpm.n != config.DefaultMaxListedPackages {

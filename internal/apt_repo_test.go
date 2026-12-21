@@ -116,3 +116,16 @@ func aptArchive(u *fakeUpstream, root string, pkgs []aptPackage, o aptOptions) [
 }
 
 const testSignature = "-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n"
+
+// byHashReads returns the fetches of the by-hash files of the test archive, by which the adapter reads its index.
+func byHashReads(u *fakeUpstream) int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	n := 0
+	for p, c := range u.hits {
+		if strings.Contains(p, "/by-hash/") {
+			n += c
+		}
+	}
+	return n
+}

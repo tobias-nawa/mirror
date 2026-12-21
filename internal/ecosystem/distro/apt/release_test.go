@@ -51,10 +51,20 @@ func TestParseReleaseWithoutChecksums(t *testing.T) {
 func TestParseReleaseDates(t *testing.T) {
 	for _, d := range []string{"Tue, 29 Dec 2026 00:00:00 UTC", "Tue, 29 Dec 2026 00:00:00 +0000",
 		"Tue, 29 Dec 2026 00:00:00 GMT", "Tue, 29 Dec 2026 00:00:00 Z", "Tue,  29 Dec 2026 00:00:00 UTC"} {
-		rel, err := parseRelease([]byte("Suite: x\nValid-Until: " + d + "\n"))
-		if err != nil || rel.validUntil.Day() != 29 {
-			t.Errorf("Valid-Until %q: %v, %v", d, rel.validUntil, err)
+		rel, err := parseRelease([]byte("Suite: x\nValid-Until: " + d + "\nDate: " + d + "\n"))
+		want := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+		if err != nil || !rel.validUntil.Equal(want) || !rel.date.Equal(want) {
+			t.Errorf("%q: %v, %v, %v", d, rel.validUntil, rel.date, err)
 		}
+	}
+}
+
+// A path in both checksum fields is one entry with both checksums; Acquire-By-Hash is read case-insensitively.
+func TestParseReleaseFields(t *testing.T) {
+	rel, err := parseRelease([]byte("Acquire-By-Hash: Yes\nSHA256:\n " + strings.Repeat("a", 64) + " 1 x\nSHA512:\n " +
+		strings.Repeat("b", 128) + " 1 x\n"))
+	if err != nil || !rel.acquireByHash || rel.entries["x"].sha512 == "" || rel.entries["x"].sha256 == "" {
+		t.Errorf("%+v, %v", rel, err)
 	}
 }
 
@@ -75,7 +85,12 @@ func TestParseReleaseRefuses(t *testing.T) {
 		{"two columns", "SHA256:\n " + hex64 + " 1\n", errEntry},
 		{"bad size", "SHA256:\n " + hex64 + " -1 x\n", errEntry},
 		{"sha512 of sha256 length", "SHA512:\n " + hex64 + " 1 x\n", errEntry},
-		{"bad date", "Valid-Until: tomorrow\n", errValidUntil},
+		{"bad date", "Valid-Until: tomorrow\n", errDate},
+		{"other zone", "Valid-Until: Tue, 29 Dec 2026 00:00:00 CET\n", errDate},
+		{"offset", "Date: Tue, 29 Dec 2026 00:00:00 +0100\n", errDate},
+		{"no zone", "Date: Tue, 29 Dec 2026 00:00:00\n", errDate},
+		{"zone only", "Date: UTC\n", errDate},
+		{"path twice", "SHA256:\n " + hex64 + " 1 x\n " + strings.Repeat("b", 64) + " 2 x\n", errListedTwice},
 		{"long line", "Suite: " + strings.Repeat("a", maxReleaseLine) + "\n", errReleaseLines},
 		{"armor without signature", armorSigned + "\nHash: SHA256\n\nSuite: a\n", errArmor},
 	}

@@ -63,10 +63,11 @@ func splitPath(p string) (string, string) {
 	return p[:i+1], p[i+1:]
 }
 
-// releaseDirs returns the folders in which the Release file of the index at p may be, nearest first. Below dists/
-// these are the folders from the one of the index up to dists/<suite>/, at most maxReleaseDepth of them, because a
-// suite may hold a per-component Release file without checksums. A flat repository keeps its Release file next to
-// its indexes. Any other path has none.
+// releaseDirs returns the folders in which the Release file of the index at p may be, in the order the adapter asks
+// them. Below dists/ the suite folder dists/<suite>/ comes first, where the Debian repository format puts the
+// Release file, then the folders below it from the one of the index up, at most maxReleaseDepth in all: a suite
+// may hold a per-component Release file without checksums. A flat repository keeps its Release file next to its
+// indexes. Any other path has none.
 func releaseDirs(p string) []string {
 	segs := strings.Split(p, "/")
 	for i, s := range segs {
@@ -74,9 +75,9 @@ func releaseDirs(p string) []string {
 			continue
 		}
 		suite := strings.Join(segs[:i+2], "/") + "/"
-		var out []string
+		out := []string{suite}
 		for _, d := range distro.Dirs(p, maxReleaseDepth) {
-			if len(d) < len(suite) {
+			if len(d) <= len(suite) || len(out) >= maxReleaseDepth {
 				break
 			}
 			out = append(out, d)

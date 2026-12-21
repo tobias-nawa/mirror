@@ -318,9 +318,10 @@ report takes effect without a new fetch. Which responses of a package type count
 package type (planned).
 
 An APT mirror also keeps, in the database of the node, the paths of the `Packages` indexes that its clients
-fetched: one per index folder, the newest 64 per mirror and upstream URL. A client with lists from before a restart
-then gets its packages: on a package that no index in memory names, mirror checks each stored path against the
-`Release` file of the upstream again and reads the index ([decision 0084](../decisions/0084-apt-repositories.md)).
+fetched: one per index folder, at most `types.apt.max_index_paths` per mirror and upstream URL, the folders that served
+a package kept longest. A client with lists from before a restart then gets its packages: on a package that no index
+in memory names, mirror checks each stored path against the `Release` file of the upstream again and reads the index
+([decision 0084](../decisions/0084-apt-repositories.md)).
 The paths are node state; the parsed indexes are kept in memory only.
 
 ### Stale metadata when an upstream is down

@@ -6,7 +6,7 @@ package store
 import (
 	"bytes"
 	"errors"
-	"slices"
+	"strings"
 	"testing"
 )
 
@@ -116,48 +116,64 @@ func TestSumDBClosed(t *testing.T) {
 	}
 }
 
-// The index paths of a scope come newest first, one per folder, at most MaxIndexPaths of them; other scopes keep
-// their own, and a removed mirror loses its paths.
+// Beyond the limit, the index paths that never served a package go first, oldest first, then the ones that served
+// one least recently; the path recorded last stays. Other scopes keep their own.
 func TestIndexPaths(t *testing.T) {
 	s := newStore(t)
 	ctx := t.Context()
 	a := IndexScope{Type: "apt", Mirror: "debian", Upstream: "https://deb.example/debian/"}
 	b := IndexScope{Type: "apt", Mirror: "debian", Upstream: "https://other.example/"}
-	if got, err := s.IndexPaths(ctx, a); err != nil || len(got) != 0 {
-		t.Fatalf("IndexPaths before the first = %q, %v", got, err)
+	if got, err := s.IndexPaths(ctx, a, 4); err != nil || len(got) != 0 {
+		t.Fatalf("IndexPaths before the first = %v, %v", got, err)
 	}
-	fillIndexPaths(t, s, a, b)
-	got, err := s.IndexPaths(ctx, a)
-	if err != nil || len(got) != MaxIndexPaths || got[0] != "dists/scb/Packages.xz" || got[1] != "dists/snc/Packages.gz" {
-		t.Fatalf("IndexPaths = %d %q, %v", len(got), got[:min(3, len(got))], err)
+	steps := []struct {
+		dir  string
+		used bool
+		want string // the folders kept, in order
+	}{
+		{"u1", true, "u1"}, {"u2", true, "u2 u1"}, {"n1", false, "u2 u1 n1"}, {"n2", false, "u2 u1 n2 n1"},
+		{"n3", false, "u2 u1 n3 n2"}, {"u1", true, "u1 u2 n3 n2"}, {"n4", false, "u1 u2 n4 n3"},
+		{"u3", true, "u3 u1 u2 n4"}, {"u4", true, "u4 u3 u1 u2"}, {"u5", true, "u5 u4 u3 u1"},
+		{"n5", false, "u5 u4 u3 n5"}, {"n6", false, "u5 u4 u3 n6"}, {"u3", false, "u5 u4 u3 n6"},
 	}
-	if slices.Contains(got, "dists/saa/Packages.gz") || slices.Contains(got, "dists/sba/Packages.gz") {
-		t.Errorf("an oldest path is kept: %q", got)
+	for i, st := range steps {
+		if err := s.RecordIndexPath(ctx, a, IndexPath{Dir: st.dir, Path: st.dir + "/P" + string(rune('a'+i)),
+			Used: st.used}, 4); err != nil {
+			t.Fatal(err)
+		}
+		if got := indexDirs(t, s, a); got != st.want {
+			t.Fatalf("after %s: %s, want %s", st.dir, got, st.want)
+		}
 	}
-	if got, err := s.IndexPaths(ctx, b); err != nil || len(got) != 1 || got[0] != "Packages" {
-		t.Errorf("the other upstream = %q, %v", got, err)
+	if got, _ := s.IndexPaths(ctx, a, 4); got[2] != (IndexPath{Dir: "u3", Path: "u3/Pm", Used: true}) {
+		t.Errorf("a record without Used changed the path or lost the mark: %+v", got[2])
 	}
-	if err := s.RecordIndexPath(ctx, IndexScope{Type: "apt", Mirror: "debian"}, "", "x"); err == nil {
-		t.Error("a path without an upstream was stored")
+	if err := s.RecordIndexPath(ctx, b, IndexPath{Path: "Packages"}, 4); err != nil {
+		t.Fatal(err)
+	}
+	if got := indexDirs(t, s, b); got != "" {
+		t.Errorf("the other upstream = %q", got)
+	}
+	for _, bad := range []struct {
+		sc  IndexScope
+		max int
+	}{{IndexScope{Type: "apt", Mirror: "debian"}, 4}, {a, 0}} {
+		if err := s.RecordIndexPath(ctx, bad.sc, IndexPath{Path: "x"}, bad.max); err == nil {
+			t.Errorf("RecordIndexPath(%+v, max %d) passed", bad.sc, bad.max)
+		}
 	}
 }
 
-// fillIndexPaths records MaxIndexPaths + 2 folders in a, the folder "dists/scb/" again, and one path in b.
-func fillIndexPaths(t *testing.T, s *Store, a, b IndexScope) {
+// indexDirs returns the folders of the scope, in order, joined by spaces.
+func indexDirs(t *testing.T, s *Store, sc IndexScope) string {
 	t.Helper()
-	type rec struct {
-		sc        IndexScope
-		dir, path string
+	got, err := s.IndexPaths(t.Context(), sc, 100)
+	if err != nil {
+		t.Fatal(err)
 	}
-	var recs []rec
-	for i := range MaxIndexPaths + 2 {
-		dir := "dists/s" + string(rune('a'+i%26)) + string(rune('a'+i/26)) + "/"
-		recs = append(recs, rec{a, dir, dir + "Packages.gz"})
+	var dirs []string
+	for _, p := range got {
+		dirs = append(dirs, p.Dir)
 	}
-	recs = append(recs, rec{a, "dists/scb/", "dists/scb/Packages.xz"}, rec{b, "", "Packages"})
-	for _, r := range recs {
-		if err := s.RecordIndexPath(t.Context(), r.sc, r.dir, r.path); err != nil {
-			t.Fatal(err)
-		}
-	}
+	return strings.Join(dirs, " ")
 }

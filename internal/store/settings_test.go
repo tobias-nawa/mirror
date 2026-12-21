@@ -270,7 +270,8 @@ func TestRemoveMirror(t *testing.T) {
 func recordIndexPaths(t *testing.T, s *Store, mirrors ...string) {
 	t.Helper()
 	for _, m := range mirrors {
-		if err := s.RecordIndexPath(t.Context(), IndexScope{"apt", m, "https://x.example/"}, "", "Packages"); err != nil {
+		if err := s.RecordIndexPath(t.Context(), IndexScope{"apt", m, "https://x.example/"},
+			IndexPath{Path: "Packages"}, 4); err != nil {
 			t.Fatal(err)
 		}
 	}

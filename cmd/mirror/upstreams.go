@@ -84,24 +84,37 @@ type aptIndexLog struct {
 
 // Record stores the path. A failure costs only the restore after a restart, so it is logged and the request goes
 // on; the error names no path.
-func (l aptIndexLog) Record(ctx context.Context, mirror, upstreamURL, dir, path string) {
-	err := l.st.RecordIndexPath(ctx, store.IndexScope{Type: apt.Type, Mirror: mirror, Upstream: upstreamURL}, dir,
-		path)
+func (l aptIndexLog) Record(ctx context.Context, mirror, upstreamURL string, p apt.IndexPath, max int) {
+	err := l.st.RecordIndexPath(ctx, store.IndexScope{Type: apt.Type, Mirror: mirror, Upstream: upstreamURL},
+		store.IndexPath{Dir: p.Dir, Path: p.Path, Used: p.Used}, max)
 	if err != nil {
 		l.log.Error("an index path of an APT mirror was not stored", "error", err)
 	}
 }
 
-func (l aptIndexLog) Paths(ctx context.Context, mirror, upstreamURL string) ([]string, error) {
-	return l.st.IndexPaths(ctx, store.IndexScope{Type: apt.Type, Mirror: mirror, Upstream: upstreamURL})
+func (l aptIndexLog) Paths(ctx context.Context, mirror, upstreamURL string, max int) ([]apt.IndexPath, error) {
+	paths, err := l.st.IndexPaths(ctx, store.IndexScope{Type: apt.Type, Mirror: mirror, Upstream: upstreamURL}, max)
+	out := make([]apt.IndexPath, 0, len(paths))
+	for _, p := range paths {
+		out = append(out, apt.IndexPath{Dir: p.Dir, Path: p.Path, Used: p.Used})
+	}
+	return out, err
 }
 
-// limitLists puts types.<type>.max_listed_packages of s in force on every adapter that keeps package lists in
-// memory.
+// indexPathLimiter is the APT adapter, which keeps types.apt.max_index_paths index folders per mirror.
+type indexPathLimiter interface {
+	SetMaxIndexPaths(n int)
+}
+
+// limitLists puts types.<type>.max_listed_packages and types.apt.max_index_paths of s in force on every adapter
+// that keeps package lists in memory.
 func limitLists(ads []ecosystem.Adapter, s *config.Settings) {
 	for _, a := range ads {
 		if l, ok := a.(distro.ListLimiter); ok {
 			l.SetMaxListed(s.MaxListedPackages(a.Type()))
+		}
+		if l, ok := a.(indexPathLimiter); ok {
+			l.SetMaxIndexPaths(s.MaxIndexPaths(a.Type()))
 		}
 	}
 }

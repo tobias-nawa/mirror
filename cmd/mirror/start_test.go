@@ -13,6 +13,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/ecosystem/distro/apt"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -91,16 +92,17 @@ func TestAPTIndexLog(t *testing.T) {
 	var logged bytes.Buffer
 	l := aptIndexLog{st: n.st, log: slog.New(slog.NewTextHandler(&logged, nil))}
 	ctx := t.Context()
-	l.Record(ctx, "debian", "https://deb.example/", "dists/trixie/main/binary-amd64/",
-		"dists/trixie/main/binary-amd64/Packages.gz")
-	got, err := l.Paths(ctx, "debian", "https://deb.example/")
-	if err != nil || len(got) != 1 || got[0] != "dists/trixie/main/binary-amd64/Packages.gz" {
-		t.Errorf("Paths = %q, %v", got, err)
+	p := apt.IndexPath{Dir: "dists/trixie/main/binary-amd64/", Path: "dists/trixie/main/binary-amd64/Packages",
+		Used: true}
+	l.Record(ctx, "debian", "https://deb.example/", p, 10)
+	got, err := l.Paths(ctx, "debian", "https://deb.example/", 10)
+	if err != nil || len(got) != 1 || got[0] != p {
+		t.Errorf("Paths = %+v, %v", got, err)
 	}
-	if got, err := l.Paths(ctx, "debian", "https://other.example/"); err != nil || len(got) != 0 {
-		t.Errorf("Paths of another upstream = %q, %v", got, err)
+	if got, err := l.Paths(ctx, "debian", "https://other.example/", 10); err != nil || len(got) != 0 {
+		t.Errorf("Paths of another upstream = %+v, %v", got, err)
 	}
-	l.Record(ctx, "debian", "", "", "Packages")
+	l.Record(ctx, "debian", "", apt.IndexPath{Path: "Packages"}, 10)
 	if !strings.Contains(logged.String(), "was not stored") {
 		t.Errorf("a failed write was not logged: %q", logged.String())
 	}
