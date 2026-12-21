@@ -153,6 +153,9 @@ The key type decides two details of steps 2 to 5; the files do not depend on it.
 - That manifest is accepted even when its sequence number is lower than the highest one seen, because a stolen main
   key could have signed a manifest with any number. Accepting it installs nothing: the person runs `mirror update`
   after it.
+- Accepting it also sets the stored highest sequence number to the sequence number of that manifest. The higher
+  numbers seen before may come from the revoked key, and keeping them would refuse every later manifest of the spare
+  key.
 
 Rotation of a release key, when it is lost or stolen:
 

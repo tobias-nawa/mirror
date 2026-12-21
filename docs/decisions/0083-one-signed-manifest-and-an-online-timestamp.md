@@ -44,7 +44,8 @@ can only hold an installation on an old release, never make it install a file.
   `sk-ssh-ed25519` (issue #46); the timestamp key is `ssh-ed25519`, because a job without a person signs with it.
 - Two release keys, a main and a spare, and the timestamp keys are compiled into the binary and written into the
   scripts. A manifest signed by the spare key may revoke the main key; it is accepted below the highest sequence
-  number seen, and it installs nothing.
+  number seen, and it installs nothing. Accepting it sets the stored highest sequence number to its own, because the
+  higher numbers seen before may come from the revoked key and would refuse every later manifest of the spare key.
 
 ## Consequences
 
