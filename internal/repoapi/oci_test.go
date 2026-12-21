@@ -102,8 +102,12 @@ func TestOCIRoute(t *testing.T) {
 		h, core := newOCI(routes, digest)
 		w := do(h, "GET", c.target, "Authorization", basicGood)
 		if c.mirror == "" {
-			if w.Code != 404 || core.count() != 0 || !strings.Contains(w.Body.String(), "names no OCI mirror") {
+			if w.Code != 404 || !core.last(t).Ping || !strings.Contains(w.Body.String(), "names no OCI mirror") {
 				t.Errorf("%s: %d %s", c.name, w.Code, w.Body)
+			}
+			// Without a valid token, the answer does not tell that the path names no mirror.
+			if w := do(h, "GET", c.target); w.Code != 401 || strings.Contains(w.Body.String(), "OCI mirror") {
+				t.Errorf("%s without a token: %d %s", c.name, w.Code, w.Body)
 			}
 			continue
 		}
