@@ -107,8 +107,11 @@ var fixture = []string{
 		"VALUES ('type', 'npm', 'npm', 'evil-*', NULL, 'typosquats', 'alice', 1)",
 	"INSERT INTO allow_entries (level, scope, type, package, version, reason, created_by, created_at) " +
 		"VALUES ('mirror', 'npm-main', 'npm', 'left-pad', '1.3.0', 'fix', 'alice', 1)",
-	"INSERT INTO exemptions (mirror, package, version, owner, reason, expires_at, requested_by, approved_by, " +
-		"approved_at) VALUES ('npm-main', 'left-pad', '1.3.1', 'platform', 'fix', 100, 'bob', 'alice', 1)",
+	"INSERT INTO exemptions (mirror, type, package, version, owner, reason, expires_at, requested_by, approved_by, " +
+		"approved_at) VALUES ('npm-main', 'npm', 'left-pad', '1.3.1', 'platform', 'fix', 100, 'bob', 'alice', 1)",
+	"INSERT INTO exemption_requests (mirror, type, package, version, reason, requester_id, requested_by, " +
+		"block_code, block_until, created_at, state) VALUES ('npm-main', 'npm', 'next', '16.5.2', 'release', 2, " +
+		"'token:t3', 'cooldown-active', 50, 1, 'open')",
 	"INSERT INTO malware_releases (mirror, package, version, owner, reason, expires_at, released_by, released_at) " +
 		"VALUES ('npm-main', 'evil', '1.0.0', 'security', 'analysis', 100, 'alice', 1)",
 	insertUser + "(1, 'alice', 'admin', 'local', x'01', NULL, NULL, 0, 1)",
@@ -239,19 +242,14 @@ func entryConstraintCases() []struct{ name, stmt, want string } {
 }
 
 func constraintCases() []struct{ name, stmt, want string } {
-	return append(append(recordConstraintCases(), entryConstraintCases()...), []struct{ name, stmt, want string }{
+	cases := append(append(recordConstraintCases(), entryConstraintCases()...), exemptionConstraintCases()...)
+	return append(cases, []struct{ name, stmt, want string }{
 		{"use of an unknown blob", "INSERT INTO blob_uses VALUES ('npm-main', '" + hexB + "', 1, 1)", "FOREIGN KEY"},
 		{"blob in use", "DELETE FROM blobs", "FOREIGN KEY"},
 		{"second pin of a package", "INSERT INTO pins (mirror, package, pinned_by, pinned_at) " +
 			"VALUES ('npm-main', 'left-pad', 'bob', 2)", "UNIQUE"},
 		{"damaged file without its blob", "INSERT INTO quarantine_files VALUES ('" + hexA +
 			"', 'blob-damaged', NULL, 1)", "CHECK"},
-		{"exemption that ends before its approval", "INSERT INTO exemptions (mirror, package, version, owner, " +
-			"reason, expires_at, requested_by, approved_by, approved_at) " +
-			"VALUES ('npm-main', 'a', '1', 'o', 'r', 1, 'bob', 'alice', 1)", "CHECK"},
-		{"second exemption", "INSERT INTO exemptions (mirror, package, version, owner, reason, expires_at, " +
-			"requested_by, approved_by, approved_at) " +
-			"VALUES ('npm-main', 'left-pad', '1.3.1', 'o', 'r', 200, 'bob', 'alice', 2)", "UNIQUE"},
 		{"release without owner", "INSERT INTO malware_releases (mirror, package, version, owner, reason, " +
 			"expires_at, released_by, released_at) VALUES ('npm-main', 'x', '1', '', 'r', 100, 'alice', 1)", "CHECK"},
 		{"name that differs in case", insertUser + "(4, 'Alice', 'reader', 'local', x'01', NULL, NULL, " +

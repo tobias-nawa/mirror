@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 type sample struct {
@@ -107,6 +108,41 @@ func TestReadJSONServerLimit(t *testing.T) {
 	r.Body = errReader{}
 	if err := ReadJSON(r, &sample{}); !errors.As(err, &be) || be.Code != CodeInvalidRequest || be.Error() == "" {
 		t.Errorf("a body that cannot be read: %v", err)
+	}
+}
+
+// TestReadMergePatch: a merge patch has its own type, and a body of application/json is refused.
+func TestReadMergePatch(t *testing.T) {
+	var dst sample
+	if err := ReadMergePatch(jsonRequest(`{"name":"a"}`, "application/merge-patch+json; charset=utf-8"),
+		&dst); err != nil || dst.Name != "a" {
+		t.Errorf("%v %+v", err, dst)
+	}
+	var be *BodyError
+	if err := ReadMergePatch(jsonRequest(`{}`, "application/json"), &dst); !errors.As(err, &be) ||
+		be.Code != CodeUnsupportedMediaType || !strings.Contains(be.Detail, "merge-patch") {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestBodyTime(t *testing.T) {
+	for _, c := range []struct {
+		in, want string
+		ok       bool
+	}{
+		{"", "0001-01-01T00:00:00Z", true},
+		{"2026-12-22T10:00:00Z", "2026-12-22T10:00:00Z", true},
+		{"2026-12-22T10:00:00.5Z", "2026-12-22T10:00:00.5Z", true},
+		{"2026-12-22T10:00:00+01:00", "", false},
+		{"2026-12-22", "", false},
+		{"soon", "", false},
+	} {
+		got, err := BodyTime("/expires", c.in)
+		var be *BodyError
+		if c.ok != (err == nil) || c.ok && got.Format(time.RFC3339Nano) != c.want ||
+			!c.ok && (!errors.As(err, &be) || be.Pointer != "/expires") {
+			t.Errorf("%q: %v %v", c.in, got, err)
+		}
 	}
 }
 

@@ -26,6 +26,7 @@ type fakeCore struct {
 	ca                               []byte
 	cred                             user.Credentials
 	cancel                           context.CancelFunc
+	ex                               exFake
 }
 
 func (f *fakeCore) Public(_ context.Context, cred user.Credentials) error {

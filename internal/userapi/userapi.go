@@ -8,6 +8,7 @@ package userapi
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -21,6 +22,11 @@ type Core interface {
 	Authenticate(ctx context.Context, cred user.Credentials) (user.Caller, error)
 	Me(ctx context.Context, who user.Caller) (user.Me, error)
 	CACertificate(ctx context.Context) ([]byte, error)
+	ListMyRequests(ctx context.Context, who user.Caller, q user.Query) (user.RequestPage, error)
+	AskForExemption(ctx context.Context, who user.Caller, body func(*user.AskRequest) error) (user.RequestView,
+		error)
+	GetMyRequest(ctx context.Context, who user.Caller, id string) (user.RequestView, error)
+	WithdrawMyRequest(ctx context.Context, who user.Caller, id string, ifMatch []string) (user.RequestView, error)
 }
 
 // Options configure the routes.
@@ -47,6 +53,11 @@ func Routes(core Core, opts Options) []apihttp.Route {
 	return []apihttp.Route{
 		a.route(http.MethodGet, "/api/v1/me", "getMe", nil, a.me),
 		a.public(http.MethodGet, "/api/v1/ca-certificate", "getCaCertificate", nil, a.caCertificate),
+		a.route(http.MethodGet, myRequests, "listMyExemptionRequests", user.MyRequestParams, a.listMyRequests),
+		a.route(http.MethodPost, myRequests, "createMyExemptionRequest", nil, a.askForExemption),
+		a.route(http.MethodGet, myRequests+"/{id}", "getMyExemptionRequest", nil, a.getMyRequest),
+		a.route(http.MethodPost, myRequests+"/{id}/withdraw", "withdrawMyExemptionRequest", nil,
+			a.withdrawMyRequest),
 	}
 }
 
@@ -54,6 +65,7 @@ func Routes(core Core, opts Options) []apihttp.Route {
 type call struct {
 	who user.Caller
 	q   user.Query
+	r   *http.Request
 }
 
 type operation func(ctx context.Context, c call) (apihttp.Answer, error)
@@ -90,6 +102,7 @@ func (a *api) handler(op string, params []string, public bool, fn operation) htt
 			if c.q, err = user.ParseQuery(r.URL.RawQuery, params...); err != nil {
 				return apihttp.Answer{}, err
 			}
+			c.r = r
 			return fn(ctx, c)
 		})
 	})
@@ -102,6 +115,14 @@ func Handler(routes []apihttp.Route, log *slog.Logger) http.Handler {
 
 // problemOf turns an error of the core into the problem that the router writes.
 func problemOf(err error) apihttp.Problem {
+	var body *apihttp.BodyError
+	if errors.As(err, &body) {
+		out := problems(body.Code, body.Detail)
+		if body.Pointer != "" {
+			out.Errors = []apihttp.FieldError{{Pointer: body.Pointer, Message: body.Detail}}
+		}
+		return out
+	}
 	p := user.AsProblem(err)
 	out := apihttp.Problem{Type: p.Type(), Status: p.Status(), Title: p.Title(), Detail: p.Detail, Code: p.Code,
 		Existing: p.Existing, RetryAfter: p.RetryAfter}
