@@ -677,7 +677,7 @@ Agreed settings.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
-| `feed.max_age` | duration | `"24h"` ([security defaults](../concepts/03-security-defaults.md#defaults)) | longer than `"0"`; global only | `max_age = "12h"` |
+| `feed.max_age` | duration | `"24h"` ([security defaults](../concepts/03-security-defaults.md#defaults)) | `"1m"` to `"30d"`; global only; through the admin API, a longer value needs `policy.reason` ([decision 0076](../decisions/0076-feed-max-age-bound.md)) | `max_age = "12h"` |
 | `feed.max_archive_size` | size | `"1GiB"` | `"100MB"` or more; global only | `max_archive_size = "2GiB"` |
 | `feed.max_changed_records` | integer | `5000` | `1` to `1000000`; global only | `max_changed_records = 20000` |
 

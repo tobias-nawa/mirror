@@ -1,0 +1,10 @@
+{{define "content"}}{{with .Data}}
+<h1><a href="/exemptions">{{t "exemptions.title"}}</a> &gt; {{.Mirror}} <bdi>{{.Package}}</bdi> <bdi>{{.Version}}</bdi></h1>
+<p class="line"><span class="label">{{t "exemptions.owner"}}</span><bdi>{{.Owner}}</bdi></p>
+<p class="line"><span class="label">{{t "exemptions.expires"}}</span>{{utc .Until}}</p>
+<p class="line">{{t "exemptions.revoke-confirm"}}</p>
+<form method="post" action="/exemptions/in-force/{{.ID}}/revoke">
+<input type="hidden" name="etag" value="{{.ETag}}">
+<p class="actions"><button class="primary" type="submit">{{t "exemptions.revoke"}}</button> <a href="/exemptions">{{t "common.cancel"}}</a></p>
+</form>
+{{end}}{{end}}

@@ -8,9 +8,12 @@ Built: the steps every route shares (authentication, scopes, problem details, li
 cursor, and the request body, jobs, `ETag` and `If-Match`) and the operations `getMe`, `getCaCertificate`,
 `getStatus`, `listUsers`, `getUser`, `listTokens`, `getToken`, `listAuditEntries`, `getAuditEntry`,
 `verifyAuditChain`, `getAuditVerification`, and the deny and allow entries (`listDenyEntries`, `createDenyEntry`,
-`getDenyEntry`, `deleteDenyEntry`, and the same four of the allow entries), and the mirrors (`listMirrors`,
-`getMirror`, `createMirror`, `getMirrorConfig`, `updateMirror`, `deleteMirror`, `getClientSetup`). The contract tests 1 to 7, 11, 13, and
-14 run against the routes that exist and list the operations of the schema that are not built yet. Every other
+`getDenyEntry`, `deleteDenyEntry`, and the same four of the allow entries), the mirrors (`listMirrors`, `getMirror`,
+`createMirror`, `getMirrorConfig`, `updateMirror`, `deleteMirror`, `getClientSetup`), the pins (`listPins`,
+`getPin`, `createPin`, `deletePin`), the private namespaces (`listPrivateNamespaces`, `getPrivateNamespace`,
+`createPrivateNamespace`, `deletePrivateNamespace`), and the settings (`listSettings`, `updateSettings`). A change of
+the settings or of the private namespaces takes effect through the steps of a reload. The contract tests 1 to 7, 11,
+13, and 14 run against the routes that exist and list the operations of the schema that are not built yet. Every other
 operation is planned. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
 `docs/concepts/05-roles-and-auth.md`, reason codes in `docs/concepts/04-policy-model.md`, and config keys in
 `docs/use/config-reference.md`.
@@ -190,7 +193,7 @@ Every error is a problem details object, `application/problem+json`
 | `already-exists` | 409 | an object with the same key exists |
 | `wrong-state` | 409 | the action does not fit the state, such as approving a withdrawn request |
 | `set-in-file` | 409 | the config file sets this key or entry; `detail` names the key (`docs/concepts/07-configuration.md`) |
-| `settings-ignored` | 409 | `database.ignore_settings` is `true` |
+| `settings-ignored` | 409 | `database.ignore_settings` is `true`; a patch that only removes values (`null`) still runs, so a setting of the database that stops the start can be removed |
 | `start-setting` | 409 | the key is a start setting of the node and exists only in the file |
 | `not-exemptable` | 409 | the version is served, or blocked with a code that an exemption does not lift; `detail` names the code |
 | `version-not-seen` | 409 | mirror holds no publish time, hash record, or sight of the version; a pull of one of its files records it when the upstream lists it, and then it can be asked for |
@@ -325,8 +328,11 @@ reach it answers 503 `node-unreachable`. On a single node nothing is forwarded.
   ([which value wins](07-configuration.md#which-value-wins)).
 - A change that relaxes the policy needs `reason` in the same request
   ([decision 0017](../decisions/0017-operators-set-their-policy.md)). For settings this is the key `policy.reason` of
-  the same level. A key that opens a strict default needs its own `<key>_reason` and `<key>_owner` in the same request
-  ([settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default)).
+  the same level, and `policy.reason` for a longer `feed.max_age`
+  ([decision 0076](../decisions/0076-feed-max-age-bound.md)). A key that opens a strict default needs its own
+  `<key>_reason` and `<key>_owner` in the same request
+  ([settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default)). Each of
+  them is a text that is not empty; `null` or `""` is refused with `invalid-request`.
 - Settings are one object, `/api/v1/settings`, with one member per key, read with `GET` and changed with a merge
   patch. Every key needs the scope that owns its table: `policy.write` for a `policy` table at any level, `[feed]`,
   and `[update]`; `cache.write` for a `cache` table; `mirrors.write` for the keys of a mirror outside those two
@@ -395,7 +401,7 @@ The schema names its kind in `x-mirror-audit-kind`; `none` marks a `POST` that c
 | `deletePrivateNamespace` | `namespace.remove` | new kind, with a migration |
 | `createMalwareRelease` | `malware.release` | |
 | `deleteMalwareRelease` | `malware.release-remove` | new kind, with a migration |
-| `updateSettings` | `setting.change` | one entry per request, with every changed key |
+| `updateSettings` | `setting.change` | one entry per request, with every changed key; a patch that changes nothing gets `invalid-request` and no entry |
 | `createPin` | `cache.pin` | |
 | `deletePin` | `cache.unpin` | |
 | `evictBlob` | `cache.evict` | |

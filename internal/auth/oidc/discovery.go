@@ -104,6 +104,9 @@ func fetch(ctx context.Context, g Getter, u string, limit int64, types ...string
 		return nil, errors.New("the client returned no answer")
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if err := sameAddress(u, resp); err != nil {
+		return nil, err
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("the provider answered with status %d", resp.StatusCode)
 	}

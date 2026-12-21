@@ -144,3 +144,35 @@ func (s *Settings) Opened() []Opened {
 	}
 	return out
 }
+
+// openedEntry is an entry of Settings.Opened without its reason and owner: a change of one of these fields opens
+// the default anew, and raises the alert default-opened again (decision 0029).
+type openedEntry struct {
+	key, value, mirror, pkg, version, expires string
+}
+
+func entryOf(o Opened) openedEntry {
+	var expires string
+	if !o.Expires.IsZero() {
+		expires = o.Expires.UTC().Format(time.RFC3339Nano)
+	}
+	return openedEntry{o.Key, o.Value, o.Mirror, o.Package, o.Version, expires}
+}
+
+// NewlyOpened returns the entries of next.Opened that old does not have with the same key, value, mirror, package,
+// version, and end: a replaced malware release, a wider list of a setting, or a port from tls = "proxy" to "off".
+// A reload and a change through the admin API write an audit log entry for each and raise the alert
+// default-opened (docs/concepts/07-configuration.md).
+func NewlyOpened(old, next *Settings) []Opened {
+	before := map[openedEntry]bool{}
+	for _, o := range old.Opened() {
+		before[entryOf(o)] = true
+	}
+	var out []Opened
+	for _, o := range next.Opened() {
+		if !before[entryOf(o)] {
+			out = append(out, o)
+		}
+	}
+	return out
+}

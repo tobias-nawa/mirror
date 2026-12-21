@@ -1,0 +1,17 @@
+{{define "content"}}{{with .Data}}
+<h1><a href="/audit-log">{{t "audit-log.title"}}</a> &gt; {{second .Time}}</h1>
+<p class="line"><span class="label">{{t "audit-log.kind"}}</span>{{.Kind}}</p>
+<p class="line"><span class="label">{{t "audit-log.actor"}}</span>{{template "msg" (msg .Who)}} {{.Port}} {{.Address}}</p>
+{{- if .Mirror}}<p class="line"><span class="label">{{t "audit-log.mirror"}}</span>{{.Mirror}}</p>{{end}}
+{{- if .Package}}<p class="line"><span class="label">{{t "audit-log.package"}}</span><bdi>{{.Package}}</bdi></p>{{end}}
+{{- if .Version}}<p class="line"><span class="label">{{t "audit-log.version"}}</span><bdi>{{.Version}}</bdi></p>{{end}}
+{{- if .File}}<p class="line"><span class="label">{{t "audit-log.file"}}</span><bdi>{{.File}}</bdi></p>{{end}}
+{{- if .Code}}<p class="line"><span class="label">{{t "audit-log.code"}}</span>{{.Code}}</p>{{end}}
+{{- if .WouldBlock}}<p class="line"><span class="label">{{t "audit-log.would-block"}}</span>{{.WouldBlock}}</p>{{end}}
+{{- if .Reason}}<p class="line"><span class="label">{{t "audit-log.reason"}}</span>"<bdi>{{.Reason}}</bdi>"</p>{{end}}
+{{- if .Details}}<p class="line"><span class="label">{{t "audit-log.changes"}}</span><code>{{.Details}}</code></p>{{end}}
+<p class="line"><span class="label">{{t "audit-log.node"}}</span>{{.Node}} {{template "msg" (m "audit-log.sequence" "seq" (print .Seq))}}</p>
+<p class="line"><span class="label">{{t "audit-log.previous"}}</span><code>sha256 {{.Prev}}</code></p>
+<p class="line"><span class="label">{{t "audit-log.hash"}}</span><code>sha256 {{.Hash}}</code></p>
+<p class="line"><span class="label">{{t "audit-log.id"}}</span>{{.ID}}</p>
+{{end}}{{end}}

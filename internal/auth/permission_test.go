@@ -5,6 +5,7 @@ package auth
 
 import (
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -217,6 +218,31 @@ func TestParseRole(t *testing.T) {
 	for _, bad := range []string{"", "Admin", "root", "security_admin"} {
 		if _, err := ParseRole(bad); err == nil {
 			t.Errorf("ParseRole(%q) passed", bad)
+		}
+	}
+}
+
+func TestTokenScopes(t *testing.T) {
+	tests := []struct {
+		role    Role
+		machine bool
+		port    Port
+		want    []Scope
+	}{
+		{Reader, false, UserPort, []Scope{PackagesRead}},
+		{Developer, false, UserPort, []Scope{PackagesRead, ExemptionsRequest}},
+		{Admin, false, UserPort, []Scope{PackagesRead, ExemptionsRequest}},
+		{SecurityAdmin, false, AdminPort, []Scope{PackagesRead, ExemptionsRequest, ExemptionsApprove, PackagesBlock,
+			PackagesRelease, PolicyWrite, AuditRead, StatusRead, SettingsRead, MetricsRead, QuarantineRead,
+			QuarantineWrite}},
+		{Admin, true, AdminPort, []Scope{PackagesRead, ExemptionsRequest, PackagesBlock, PolicyWrite, AuditRead,
+			StatusRead, SettingsRead, MetricsRead, QuarantineRead, QuarantineWrite, MirrorsWrite, CacheWrite,
+			UsersRead, TokensRead}},
+		{Role("auditor"), false, AdminPort, nil},
+	}
+	for _, tt := range tests {
+		if got := TokenScopes(tt.role, tt.machine, tt.port); !slices.Equal(got, tt.want) {
+			t.Errorf("TokenScopes(%s, %v, %s) = %v, want %v", tt.role, tt.machine, tt.port, got, tt.want)
 		}
 	}
 }

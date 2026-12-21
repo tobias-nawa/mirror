@@ -144,7 +144,7 @@ folder. The terminal UI sends nothing and does not ask again.
                                                                 ? help   q quit
 ```
 
-On Windows the row `path` names the socket folder, `C:\ProgramData\mirror\run`, whose file `pipe` holds the name of
+On Windows the row `path` names the socket folder, `C:\ProgramData\mirror\data\run`, whose file `pipe` holds the name of
 the pipe.
 
 ## Terminal too small
