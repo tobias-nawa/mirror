@@ -16,6 +16,10 @@ import (
 var ErrBusy = &ecosystem.Error{Code: ecosystem.CodeUpstreamUnavailable,
 	Msg: "mirror is reading other package lists of this mirror now; retry in a minute"}
 
+// ErrBuildFailed is the error of a build that panicked. It names no part of the panic, which may hold upstream data.
+var ErrBuildFailed = &ecosystem.Error{Code: ecosystem.CodeUpstreamUnavailable,
+	Msg: "mirror failed to read the package list; tell the operator"}
+
 // CacheOptions bound a Cache.
 type CacheOptions struct {
 	// MaxWeight bounds the weight of all kept values; SetMaxWeight changes it.
@@ -172,7 +176,7 @@ func (c *Cache[V]) run(ctx context.Context, scopeKey string, sc *scope, key stri
 	defer e.cancel()
 	select {
 	case sc.turns <- struct{}{}:
-		e.val, e.weight, e.err = build(ctx)
+		e.val, e.weight, e.err = safeBuild(ctx, build)
 		<-sc.turns
 	case <-ctx.Done():
 		e.err = context.Cause(ctx)
@@ -224,4 +228,17 @@ func (c *Cache[V]) Peek(key string) (V, bool) {
 	default:
 		return zero, false
 	}
+}
+
+// safeBuild runs build and turns a panic into ErrBuildFailed, so a bug in one parser cannot stop the process. The
+// build runs on a goroutine of its own, where no handler of the server would recover it.
+func safeBuild[V any](ctx context.Context, build func(context.Context) (V, int64, error)) (v V, w int64,
+	err error) {
+	defer func() {
+		if recover() != nil {
+			var zero V
+			v, w, err = zero, 0, ErrBuildFailed
+		}
+	}()
+	return build(ctx)
 }

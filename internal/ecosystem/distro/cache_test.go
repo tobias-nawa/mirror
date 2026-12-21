@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -406,5 +407,25 @@ func TestCacheFairShare(t *testing.T) {
 	}
 	if _, ok := c.Peek("a2"); ok {
 		t.Error("the idle list of the mirror over its share is kept")
+	}
+}
+
+// A build that panics fails its callers with ErrBuildFailed, frees the turn of its scope, and keeps no weight.
+func TestCacheBuildPanics(t *testing.T) {
+	c, _ := testCache[int](10)
+	for range 2 {
+		_, err := c.Get(context.Background(), "m", "k", func(context.Context) (int, int64, error) {
+			panic("upstream text")
+		})
+		if err != ErrBuildFailed || strings.Contains(err.Error(), "upstream text") {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	checkWeights(t, c)
+	if v, err := c.Get(context.Background(), "m", "k", value(5, 1)); err != nil || v != 5 {
+		t.Errorf("after a panic: %d, %v", v, err)
+	}
+	if c.pendingOf("m") != 0 {
+		t.Error("the scope keeps a build that panicked")
 	}
 }
