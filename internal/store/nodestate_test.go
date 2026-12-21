@@ -6,7 +6,9 @@ package store
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestSumDBLatest(t *testing.T) {
@@ -112,5 +114,71 @@ func TestSumDBClosed(t *testing.T) {
 	}
 	if err := s.PutSumDBCache(ctx, "x", []byte("d")); err == nil {
 		t.Error("PutSumDBCache on a closed store succeeded")
+	}
+}
+
+func TestScrubProgress(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	if p, err := s.ScrubProgress(ctx); err != nil || p != (ScrubProgress{}) {
+		t.Fatalf("ScrubProgress before the first pass = %+v, %v", p, err)
+	}
+	start := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	sum := strings.Repeat("ab", 32)
+	steps := []ScrubProgress{
+		{PassStartedAt: start, Area: "blobs", Percent: 0},
+		{PassStartedAt: start, Area: "blobs", After: sum, Percent: 67},
+		{LastStartedAt: start, LastFinishedAt: start.Add(time.Hour)},
+		{PassStartedAt: start.Add(7 * 24 * time.Hour), Area: "quarantine", LastStartedAt: start,
+			LastFinishedAt: start.Add(time.Hour), Percent: 100},
+	}
+	for _, want := range steps {
+		if err := s.PutScrubProgress(ctx, want); err != nil {
+			t.Fatalf("PutScrubProgress(%+v): %v", want, err)
+		}
+		if got, err := s.ScrubProgress(ctx); err != nil || got != want {
+			t.Fatalf("ScrubProgress = %+v, %v; want %+v", got, err, want)
+		}
+	}
+}
+
+func TestScrubProgressRefused(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	start := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	for name, p := range map[string]ScrubProgress{
+		"pass without area":        {PassStartedAt: start},
+		"area without pass":        {Area: "blobs"},
+		"unknown area":             {PassStartedAt: start, Area: "tmp"},
+		"upper-case sum":           {PassStartedAt: start, Area: "blobs", After: strings.Repeat("AB", 32)},
+		"short sum":                {PassStartedAt: start, Area: "blobs", After: "ab"},
+		"over 100 percent":         {PassStartedAt: start, Area: "blobs", Percent: 101},
+		"negative percent":         {PassStartedAt: start, Area: "blobs", Percent: -1},
+		"last pass without end":    {LastStartedAt: start},
+		"time out of range":        {PassStartedAt: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), Area: "blobs"},
+		"last end without a start": {LastFinishedAt: start},
+	} {
+		if err := s.PutScrubProgress(ctx, p); err == nil {
+			t.Errorf("%s: stored", name)
+		}
+	}
+	for _, q := range []string{
+		"INSERT INTO scrub_progress (id, percent) VALUES (2, 0)",
+		"INSERT INTO scrub_progress (id, area, percent) VALUES (1, 'blobs', 0)",
+		"INSERT INTO scrub_progress (id, after_sha256, percent) VALUES (1, '" + strings.Repeat("ab", 32) + "', 0)",
+		"INSERT INTO scrub_progress (id, percent, last_started_at) VALUES (1, 0, 5)",
+	} {
+		if _, err := s.db.writable.ExecContext(ctx, q); err == nil {
+			t.Errorf("%.60s: the schema allowed it", q)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ScrubProgress(ctx); err == nil {
+		t.Error("ScrubProgress on a closed store succeeded")
+	}
+	if err := s.PutScrubProgress(ctx, ScrubProgress{}); err == nil {
+		t.Error("PutScrubProgress on a closed store succeeded")
 	}
 }

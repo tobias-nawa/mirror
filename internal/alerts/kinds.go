@@ -79,6 +79,9 @@ var kinds = map[string]kind{
 	"checksum-database-unavailable": {Warning, NodeScope, false, "integrity", false, false,
 		"The Go checksum database could not be reached for 5 minutes; Go module versions without a stored " +
 			"record are blocked. Check that this node can reach it."},
+	"scrub-slow": {Warning, NodeScope, false, "storage", false, false,
+		"A pass of the scrub did not finish within cache.scrub_interval and continues. Raise cache.scrub_rate or " +
+			"check the disk."},
 	"local-socket-unavailable": {Warning, NodeScope, false, "access", false, false,
 		"The local socket stopped until the next start; the ports keep serving. Restart mirror to use the " +
 			"commands."},

@@ -280,7 +280,7 @@ everything it may evict, or the write fails for lack of space. A start in this s
 | Question | Answer |
 |---|---|
 | What it reads | every file under `blobs/` and `quarantine/`; it compares the sha256 with the name and, for a blob, with the hash record |
-| How often | every file once per `cache.scrub_interval` (7 days), longest unchecked first; after a restart the pass continues |
+| How often | every file once per `cache.scrub_interval` (7 days), longest unchecked first: a pass reads the files in the order of their names and starts one interval after the start of the last pass. The position is stored every 10 seconds, so after a restart the pass continues from there. |
 | How fast | one file at a time, at most `cache.scrub_rate` (32 MB per second); 50 GB take about 26 minutes |
 | A pass does not finish in the interval | an alert with the measured duration; the pass continues |
 | A file under `blobs/` without a database entry | removed; it is the leftover of a crash in step 7 or 8 of the write path |

@@ -145,6 +145,35 @@ func TestHashRecordNotFound(t *testing.T) {
 	}
 }
 
+func TestHashKeysOf(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	base := sampleRecord()
+	for _, v := range []string{"1.3.2", "1.3.0", "1.3.1"} {
+		r := base
+		r.Version = v
+		if err := putHashRecord(s, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := base
+	other.Version, other.SHA256 = "2.0.0", sha256.Sum256([]byte("other"))
+	if err := putHashRecord(s, other); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.HashKeysOf(ctx, base.SHA256, 2)
+	if err != nil || len(got) != 2 || got[0].Version != "1.3.0" || got[1].Version != "1.3.1" {
+		t.Fatalf("HashKeysOf = %v, %v; want the first two versions with the sum", got, err)
+	}
+	if got, err := s.HashKeysOf(ctx, sha256.Sum256([]byte("none")), 5); err != nil || len(got) != 0 {
+		t.Errorf("HashKeysOf of an unknown sum = %v, %v", got, err)
+	}
+	mustClose(t, s)
+	if _, err := s.HashKeysOf(ctx, base.SHA256, 1); err == nil {
+		t.Error("HashKeysOf on a closed store succeeded")
+	}
+}
+
 func TestHashRecordRefusesInput(t *testing.T) {
 	s := newStore(t)
 	edit := func(f func(*HashRecord)) HashRecord {

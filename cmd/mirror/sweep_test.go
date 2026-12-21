@@ -47,6 +47,42 @@ func TestSweepsRunTheAlerts(t *testing.T) {
 	}
 }
 
+// TestSweepsRunTheScrub checks that the node runs the scrub with the sweeps: the first pass runs at once and
+// finishes, and a node without a storage folder logs that the scrub cannot start.
+func TestSweepsRunTheScrub(t *testing.T) {
+	n, log := alertNode(t)
+	var err error
+	if n.accounts, err = auth.NewManager(n.st, auth.DefaultSettings(), service.AuthAudit(log)); err != nil {
+		t.Fatal(err)
+	}
+	finished := func() bool {
+		p, err := n.st.ScrubProgress(context.Background())
+		return err == nil && !p.LastFinishedAt.IsZero()
+	}
+	n.startSweeps()
+	deadline := time.Now().Add(10 * time.Second)
+	for !finished() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := n.stopSweeps(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !finished() {
+		t.Error("the first pass of the scrub did not finish")
+	}
+
+	logs := &syncLog{}
+	n.log = slog.New(slog.NewTextHandler(logs, nil))
+	n.blobs = nil
+	n.startSweeps()
+	if err := n.stopSweeps(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "the scrub cannot start") {
+		t.Errorf("log = %q", logs.String())
+	}
+}
+
 // TestFeedLogsWithoutAlerts checks that the feed of a node without the alert state logs its alerts itself.
 func TestFeedLogsWithoutAlerts(t *testing.T) {
 	n, log := alertNode(t)

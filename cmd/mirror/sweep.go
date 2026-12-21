@@ -7,11 +7,13 @@ import (
 	"context"
 	"fmt"
 	"sync"
+
+	"github.com/tobias-nawa/mirror/internal/service/scrub"
 )
 
-// sweeper runs the sweeps of the node: of the sessions that are over, and of the alerts, which writes the alerts
-// held in memory and deletes the ones past alerts.keep_ended. Started with the node, stopped before the database
-// closes.
+// sweeper runs the sweeps of the node: of the sessions that are over, of the alerts, which writes the alerts held
+// in memory and deletes the ones past alerts.keep_ended, and the scrub of the stored files. Started with the node,
+// stopped before the database and the storage folder close.
 type sweeper struct {
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -35,11 +37,32 @@ func (n *node) startSweeps() {
 			})
 		})
 	}
+	if job, err := n.scrubJob(); err != nil {
+		n.log.Error("the scrub cannot start", "error", err)
+	} else {
+		wg.Go(func() { _ = job.Run(ctx) })
+	}
 	go func() {
 		wg.Wait()
 		close(s.done)
 	}()
 	n.sweeps = s
+}
+
+// scrubJob builds the scrub of the storage folder with the settings in force, so a reload changes the next pass.
+func (n *node) scrubJob() (*scrub.Job, error) {
+	return scrub.New(scrub.Options{Blobs: n.blobs, Store: n.st, Alerts: n.alerts, Logger: n.log,
+		Settings: func() scrub.Settings {
+			var s scrub.Settings
+			c := n.settings().Cache
+			if c.ScrubInterval != nil {
+				s.Interval = *c.ScrubInterval
+			}
+			if c.ScrubRate != nil {
+				s.Rate = int64(*c.ScrubRate)
+			}
+			return s
+		}})
 }
 
 // stopSweeps stops the sweep and waits for it until ctx ends.

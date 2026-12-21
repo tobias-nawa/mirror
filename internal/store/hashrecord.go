@@ -122,6 +122,29 @@ func (s *Store) HashRecord(ctx context.Context, key HashKey) (HashRecord, error)
 	return hashRecord(ctx, s.db, key)
 }
 
+// HashKeysOf returns the keys of at most limit hash records whose file has the sha256 sum, in key order. One file
+// can belong to several records, such as one archive published under two versions.
+func (s *Store) HashKeysOf(ctx context.Context, sum [32]byte, limit int) ([]HashKey, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT type, package, version, file FROM hash_records WHERE sha256 = ?
+		ORDER BY type, package, version, file LIMIT ?`, hex.EncodeToString(sum[:]), max(limit, 0))
+	if err != nil {
+		return nil, fmt.Errorf("read the hash records of a file: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []HashKey
+	for rows.Next() {
+		var k HashKey
+		if err := rows.Scan(&k.Type, &k.Package, &k.Version, &k.File); err != nil {
+			return nil, fmt.Errorf("read the hash records of a file: %w", err)
+		}
+		out = append(out, k)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the hash records of a file: %w", err)
+	}
+	return out, nil
+}
+
 // querier is what the pool and *sql.Tx have in common for a read.
 type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row

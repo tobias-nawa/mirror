@@ -32,10 +32,21 @@ func (f Finding) OK() bool {
 	return f.Stray == "" && f.Err == nil && !f.Found.IsZero() && f.Found == f.Digest
 }
 
+// Position is a place in the order of a scrub pass: an area, and the name of the last file read there. A zero
+// After means the start of the area; the zero Position is the start of the pass.
+type Position struct {
+	Area  Area
+	After Digest
+}
+
 // ScrubOptions are the limits of one scrub pass.
 type ScrubOptions struct {
 	// Rate is the most bytes per second the pass reads, at least 1 (cache.scrub_rate).
 	Rate int64
+	// From resumes a pass after a restart: the areas before From.Area are skipped, and in From.Area every entry
+	// whose name sorts at or before From.After. A file that was stored behind the position since then is read in the
+	// next pass; it was checked when it was written.
+	From Position
 	// Visit is called once per entry, in name order, blobs first. The caller records the result, removes a blob
 	// without a database entry, and raises the alert for a mismatch. An error from Visit stops the pass.
 	Visit func(Finding) error
@@ -51,16 +62,27 @@ func (s *Store) Scrub(ctx context.Context, opts ScrubOptions) error {
 	if opts.Visit == nil {
 		return errors.New("scrub needs a Visit function")
 	}
+	if opts.From.Area != 0 && opts.From.Area != AreaBlobs && opts.From.Area != AreaQuarantine {
+		return fmt.Errorf("scrub position in %s: no such area", opts.From.Area)
+	}
 	lim := &limiter{rate: opts.Rate, start: time.Now()}
 	for _, a := range []Area{AreaBlobs, AreaQuarantine} {
-		if err := s.scrubArea(ctx, a, lim, opts.Visit); err != nil {
+		if a < opts.From.Area {
+			continue
+		}
+		after := ""
+		if a == opts.From.Area {
+			after = opts.From.After.String()
+		}
+		if err := s.scrubArea(ctx, a, after, lim, opts.Visit); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) scrubArea(ctx context.Context, a Area, lim *limiter, visit func(Finding) error) error {
+// scrubArea reads the files of one area whose names sort after after; an empty after reads all of them.
+func (s *Store) scrubArea(ctx context.Context, a Area, after string, lim *limiter, visit func(Finding) error) error {
 	ar, err := s.area(a)
 	if err != nil {
 		return err
@@ -79,20 +101,24 @@ func (s *Store) scrubArea(ctx context.Context, a Area, lim *limiter, visit func(
 		return err
 	}
 	for _, sh := range shards {
+		if after != "" && sh.Name() < after[:2] {
+			continue
+		}
 		if !sh.IsDir() || !isShardName(sh.Name()) {
 			if err := visit(Finding{Area: a, Stray: sh.Name()}); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := s.scrubShard(ctx, a, sh.Name(), lim, visit); err != nil {
+		if err := s.scrubShard(ctx, a, sh.Name(), after, lim, visit); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) scrubShard(ctx context.Context, a Area, shard string, lim *limiter, visit func(Finding) error) error {
+func (s *Store) scrubShard(ctx context.Context, a Area, shard, after string, lim *limiter,
+	visit func(Finding) error) error {
 	ar, err := s.area(a)
 	if err != nil {
 		return err
@@ -104,6 +130,9 @@ func (s *Store) scrubShard(ctx context.Context, a Area, shard string, lim *limit
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if e.Name() <= after {
+			continue
 		}
 		d, err := ParseDigest(e.Name())
 		if err != nil || !e.Type().IsRegular() || d.String()[:2] != shard {
