@@ -58,6 +58,12 @@ func (o *Ops) Ask(ctx context.Context, who service.APICaller, body func(*AskRequ
 		Reason: req.Reason, RequesterID: requester, RequestedBy: audit.Token(who.TokenID()).String(),
 		BlockCode: string(d.Code), CreatedAt: o.api.Now()}
 	row.BlockUntil = cooldownEnd(d)
+	// The names are read before the change: a read after the commit could fail and answer internal for a request
+	// that is stored.
+	names, err := o.api.UserNames(ctx)
+	if err != nil {
+		return RequestView{}, err
+	}
 	err = o.api.Change(ctx, func(tx *store.Agreed) error {
 		ev := event(audit.ExemptionAsk, t, req.Reason)
 		closed, err := closeEnded(ctx, tx, row)
@@ -76,7 +82,7 @@ func (o *Ops) Ask(ctx context.Context, who service.APICaller, body func(*AskRequ
 	if err != nil {
 		return RequestView{}, err
 	}
-	return o.requestView(ctx, row)
+	return requestView(row, names, o.api.Now()), nil
 }
 
 // closeEnded looks for the open request of the user of r for its version. One whose block ended reads as closed
@@ -228,20 +234,22 @@ func (o *Ops) Reject(ctx context.Context, who service.APICaller, rawID string, i
 }
 
 // decide runs one decision of the open request id in a transaction: the request must be open and unchanged since
-// the client read it, and fn sets the decision and writes the audit log entry.
+// the client read it, and fn sets the decision and writes the audit log entry. The answer is built from the data
+// of the transaction: a read after the commit could fail and answer internal for a decision that is stored.
 func (o *Ops) decide(ctx context.Context, who service.APICaller, id int64, tag string,
 	fn func(*store.Agreed, *store.ExemptionRequest, target) error) (RequestView, error) {
 	var out store.ExemptionRequest
 	now := o.api.Now()
-	err := o.api.Change(ctx, func(tx *store.Agreed) error {
+	names, err := o.api.UserNames(ctx)
+	if err != nil {
+		return RequestView{}, err
+	}
+	err = o.api.Change(ctx, func(tx *store.Agreed) error {
 		r, err := tx.ExemptionRequest(ctx, id)
 		if err != nil {
 			return o.readFailed("the request", errNoRequest, err)
 		}
-		v, err := o.requestView(ctx, r)
-		if err != nil {
-			return err
-		}
+		v := requestView(r, names, now)
 		if err := matchTag(v.ETag, tag); err != nil {
 			return err
 		}
@@ -258,7 +266,7 @@ func (o *Ops) decide(ctx context.Context, who service.APICaller, id int64, tag s
 	if err != nil {
 		return RequestView{}, err
 	}
-	return o.requestView(ctx, out)
+	return requestView(out, names, now), nil
 }
 
 // notOpen returns wrong-state for a request that is decided, withdrawn, or closed.

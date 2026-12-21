@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -60,6 +61,7 @@ func (o *Ops) Approve(ctx context.Context, who service.APICaller, rawID string, 
 		return RequestView{}, err
 	}
 	var granted int64
+	var raised alerts.Change
 	out, err := o.decide(ctx, who, r.ID, tag, func(tx *store.Agreed, r *store.ExemptionRequest, _ target) error {
 		// The cap of the cooldown comes from the request as the transaction reads it, which is open.
 		if err := o.checkExpires(expires, now, r.BlockUntil); err != nil {
@@ -75,13 +77,18 @@ func (o *Ops) Approve(ctx context.Context, who service.APICaller, rawID string, 
 		r.State, r.DecidedBy, r.ExemptionID = store.RequestApproved, userActor(me), e.ID
 		notes := []audit.Note{note("request", r.ID), note("exemption", e.ID),
 			{Name: "expires", Value: timeText(expires)}}
-		if own {
-			notes = append(notes, ownApproval)
+		if !own {
+			return o.api.AppendAudit(ctx, tx, who, event(audit.ExemptionApprove, t, r.Reason, notes...))
 		}
-		return o.api.AppendAudit(ctx, tx, who, event(audit.ExemptionApprove, t, r.Reason, notes...))
+		entry, err := o.api.AppendAuditEntry(ctx, tx, who, event(audit.ExemptionApprove, t, r.Reason,
+			append(notes, ownApproval)...))
+		if err == nil {
+			raised, err = o.raiseOwnApproval(ctx, tx, entry, t, me)
+		}
+		return err
 	})
 	if err == nil && own {
-		o.raiseOwnApproval(granted, me)
+		o.logOwnApproval(raised, granted, me)
 	}
 	return out, err
 }
@@ -207,6 +214,7 @@ func (o *Ops) Grant(ctx context.Context, who service.APICaller, body func(*Grant
 		return ExemptionView{}, err
 	}
 	var out store.Exemption
+	var raised alerts.Change
 	err = o.api.Change(ctx, func(tx *store.Agreed) error {
 		e, err := o.grant(ctx, tx, t, store.Exemption{Owner: req.Owner, Reason: req.Reason, Expires: req.Expires,
 			RequestedBy: userActor(me), ApprovedBy: userActor(me), ApprovedAt: now})
@@ -214,14 +222,18 @@ func (o *Ops) Grant(ctx context.Context, who service.APICaller, body func(*Grant
 			return err
 		}
 		out = e
-		return o.api.AppendAudit(ctx, tx, who, event(audit.ExemptionGrant, t, req.Reason, note("exemption", e.ID),
-			audit.Note{Name: "owner", Value: req.Owner}, audit.Note{Name: "expires", Value: timeText(req.Expires)},
-			ownApproval))
+		entry, err := o.api.AppendAuditEntry(ctx, tx, who, event(audit.ExemptionGrant, t, req.Reason,
+			note("exemption", e.ID), audit.Note{Name: "owner", Value: req.Owner},
+			audit.Note{Name: "expires", Value: timeText(req.Expires)}, ownApproval))
+		if err == nil {
+			raised, err = o.raiseOwnApproval(ctx, tx, entry, t, me)
+		}
+		return err
 	})
 	if err != nil {
 		return ExemptionView{}, err
 	}
-	o.raiseOwnApproval(out.ID, me)
+	o.logOwnApproval(raised, out.ID, me)
 	return exemptionView(out, now), nil
 }
 

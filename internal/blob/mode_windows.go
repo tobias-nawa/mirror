@@ -28,3 +28,6 @@ func links(f *os.File) (uint64, error) {
 func syncDir(_ *os.Root, _ string) error {
 	return nil
 }
+
+// keyOpenFlags is empty here: Windows has no FIFO that an open of a file name waits on.
+const keyOpenFlags = 0

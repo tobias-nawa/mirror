@@ -49,6 +49,9 @@ type LocalConfig struct {
 	Answering func(path string) bool
 	// Log nil means slog.Default().
 	Log *slog.Logger
+	// Stopped is called when an error stops the local socket until the next start, such as a pipe instance that
+	// fails its check on Windows: the caller raises the alert local-socket-unavailable. Nil calls nothing.
+	Stopped func()
 }
 
 // Peer is the operating system account of a caller, as the kernel reports it.
@@ -154,6 +157,9 @@ func (l *Local) run() {
 			l.log.Error("the local socket stops until the next start", "category", "local-socket", "error", err)
 			_ = l.acc.close()
 			l.closeConns()
+			if l.cfg.Stopped != nil {
+				l.cfg.Stopped()
+			}
 			return
 		case err != nil:
 			pause = min(max(2*pause, 5*time.Millisecond), time.Second)

@@ -1,7 +1,9 @@
 # Screens
 
 ASCII mockups of the pages of the user web UI and the admin web UI: one file per screen, with its elements, actions,
-states, and text keys. Planned design: no web UI exists yet; the binary only prints its version.
+states, and text keys. Built so far: the frame of every screen below (header, navigation, and the menu with
+`Language` and `Log out`), [login](login.md), and the start page of each port, which shows no data yet except the
+version on the [dashboard](dashboard.md). The other screens are planned design.
 
 | Screen | Web UI and port | Roles | Flow of [user flows](../concepts/02-user-flows.md) |
 |---|---|---|---|
@@ -198,6 +200,9 @@ Each file lists the keys of its text under the mockups. The prefixes:
 | `common.menu.sessions` | Sessions |
 | `common.menu.log-out` | Log out |
 | `common.save` | Save |
+| `common.back` | back |
+| `common.language-unknown` | not saved: unknown language. Choose one from the menu. |
+| `common.not-saved` | not saved: <code> |
 | `common.cancel` | Cancel |
 | `common.edit` | Edit |
 | `common.add` | Add |

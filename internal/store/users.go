@@ -62,7 +62,10 @@ type User struct {
 	MustChangePassword bool
 	// PasswordDisabled is set after 100 failed logins in a row; a new password hash clears it.
 	PasswordDisabled bool
-	CreatedAt        time.Time
+	// Language is the user's choice of language for the web UIs, a row of user_languages; empty means "browser":
+	// the header Accept-Language decides (decision 0067).
+	Language  string
+	CreatedAt time.Time
 }
 
 func (u User) check() error {
@@ -146,6 +149,12 @@ func (a *Agreed) SetPasswordHash(ctx context.Context, id int64, hash PasswordHas
 		mustChange)
 }
 
+// SetUserLanguage stores the language choice of user id: a tag of the table user_languages, or "" for "browser".
+// The foreign key refuses a tag that the table does not hold.
+func (a *Agreed) SetUserLanguage(ctx context.Context, id int64, tag string) error {
+	return a.updateUser(ctx, id, "language", "UPDATE users SET language = ? WHERE id = ?", nullString(tag))
+}
+
 // DisablePassword marks the password of user id, a local or break-glass user, as disabled until a new hash is set.
 func (a *Agreed) DisablePassword(ctx context.Context, id int64) error {
 	return a.updateUser(ctx, id, "password state", "UPDATE users SET password_disabled = 1 WHERE id = ?")
@@ -210,7 +219,7 @@ func (s *Store) UserByName(ctx context.Context, name string) (User, error) {
 }
 
 const userColumns = `id, name, role, kind, password_hash, oidc_issuer, oidc_subject, disabled, must_change_password,
-	password_disabled, created_at`
+	password_disabled, language, created_at`
 
 // readUser reads the user that where finds with key. what names the user in errors, never by the key itself.
 func readUser(ctx context.Context, q querier, seal cipher.AEAD, where string, key any, what string) (User, error) {
@@ -249,11 +258,11 @@ func (s *Store) Users(ctx context.Context) ([]User, error) {
 func scanUser(row interface{ Scan(...any) error }, seal cipher.AEAD) (User, error) {
 	var u User
 	var hash []byte
-	var issuer, subject sql.NullString
+	var issuer, subject, language sql.NullString
 	var disabled, mustChange, pwDisabled int
 	var created int64
 	err := row.Scan(&u.ID, &u.Name, &u.Role, &u.Kind, &hash, &issuer, &subject, &disabled, &mustChange, &pwDisabled,
-		&created)
+		&language, &created)
 	if err != nil {
 		return User{}, err
 	}
@@ -268,6 +277,7 @@ func scanUser(row interface{ Scan(...any) error }, seal cipher.AEAD) (User, erro
 	u.Disabled = disabled != 0
 	u.MustChangePassword = mustChange != 0
 	u.PasswordDisabled = pwDisabled != 0
+	u.Language = language.String
 	u.CreatedAt = fromMicros(created)
 	return u, nil
 }
