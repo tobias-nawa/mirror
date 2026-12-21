@@ -6,7 +6,6 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -16,6 +15,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/policy"
+	"github.com/tobias-nawa/mirror/internal/service/entries"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -25,18 +25,23 @@ import (
 
 // Decider decides a version from what the node stored, without asking the upstream. *Core is one.
 type Decider interface {
-	StoredDecision(ctx context.Context, mirror, pkg, version string) (policy.Decision, error)
+	// StoredDecision decides the version of the package pkg, in the normal form of its type, that the client named
+	// raw; the store keeps names as the adapter writes them, so both are looked up.
+	StoredDecision(ctx context.Context, mirror, pkg, raw, version string) (policy.Decision, error)
 }
 
 // ErrNoMirror is a decision for a mirror that the config does not hold.
 var ErrNoMirror = errors.New("no mirror of this name")
 
+// ErrNotSeen is a decision for a version that mirror never read: it holds no publish time and no hash record of it.
+var ErrNotSeen = errors.New("mirror holds no record of this version")
+
 // StoredDecision decides the version of pkg on the mirror as a package request would, from the facts the node
-// stored: the policy with the entries and exemptions of the database, the pinned publish time of the version, and
-// the feed. It asks no upstream, so a fact that only the upstream metadata holds, such as an install script, is
-// not known; the checks of such facts come before the exemption (docs/concepts/04-policy-model.md) and run again on
-// every package request. A version mirror never saw has no publish time and decides as publish-time-missing.
-func (c *Core) StoredDecision(ctx context.Context, mirror, pkg, version string) (policy.Decision, error) {
+// stored: the policy with the entries and exemptions of the database, the publish time of the version, and the feed.
+// It asks no upstream, so a fact that only the upstream metadata holds, such as an install script, is not known;
+// the checks of such facts come before the exemption (docs/concepts/04-policy-model.md) and run again on every
+// package request. A version that the node holds no publish time and no hash record of gets ErrNotSeen.
+func (c *Core) StoredDecision(ctx context.Context, mirror, pkg, raw, version string) (policy.Decision, error) {
 	m := c.state.Load().mirrors[mirror]
 	if m == nil {
 		return policy.Decision{}, ErrNoMirror
@@ -46,9 +51,9 @@ func (c *Core) StoredDecision(ctx context.Context, mirror, pkg, version string) 
 	if err != nil {
 		return policy.Decision{}, err
 	}
-	published, err := c.st.PublishTime(ctx, store.PublishKey{Type: m.typ, Package: pkg, Version: version})
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return policy.Decision{}, fmt.Errorf("read the publish time: %w", err)
+	published, err := c.seenAt(ctx, m.typ, version, pkg, raw)
+	if err != nil {
+		return policy.Decision{}, err
 	}
 	feed, err := c.feed.Lookup(ctx, m.typ, pkg, version)
 	if err != nil {
@@ -56,8 +61,91 @@ func (c *Core) StoredDecision(ctx context.Context, mirror, pkg, version string) 
 		feed = policy.Feed{}
 	}
 	return policy.Decide(policy.Input{Now: now, Confirmation: confirmation(), Policy: pol, Feed: feed,
-		Version: policy.Version{Package: pkg, Version: version, Published: published.Published,
-			PublishedKnown: !published.Published.IsZero(), Hash: policy.HashFirstSeen}}), nil
+		Version: policy.Version{Package: pkg, Version: version, Published: published,
+			PublishedKnown: !published.IsZero(), Hash: policy.HashFirstSeen}}), nil
+}
+
+// seenAt returns the publish time the store holds of version, compared in the exact form of the package type, under
+// any of names. The time of the whole version counts first; otherwise the latest time of a file, as Maven keeps one
+// per file (a request decides each file by its own time, facts.go). A version with only a hash record has no time.
+// None of either gives ErrNotSeen.
+func (c *Core) seenAt(ctx context.Context, typ, version string, names ...string) (time.Time, error) {
+	r, ok := entries.RulesOf(typ)
+	if !ok {
+		return time.Time{}, ErrNotSeen
+	}
+	want, err := r.ExactKey(version)
+	if err != nil {
+		return time.Time{}, ErrNotSeen
+	}
+	if names[0] == names[len(names)-1] {
+		names = names[:1]
+	}
+	rows, err := c.st.SeenVersions(ctx, typ, names...)
+	if err != nil {
+		return time.Time{}, err
+	}
+	seen := false
+	var whole, latest time.Time
+	for _, v := range rows {
+		if k, err := r.ExactKey(v.Version); err != nil || k != want {
+			continue
+		}
+		seen = true
+		if v.File == "" {
+			whole = v.Published
+		} else if v.Published.After(latest) {
+			latest = v.Published
+		}
+	}
+	switch {
+	case !seen:
+		return time.Time{}, ErrNotSeen
+	case !whole.IsZero():
+		return whole, nil
+	}
+	return latest, nil
+}
+
+// TokenUsers returns the users who created or rotated the token id or any token of its rotation chain. A request
+// that one of them made with a machine token is their own as much as the creator's: each of them holds or held its
+// secret.
+func (a *API) TokenUsers(ctx context.Context, id string) (map[int64]bool, error) {
+	users := map[int64]bool{}
+	seen := map[string]bool{}
+	// A chain is as long as the rotations of one token; the bound only guards against a loop in a broken database.
+	for _, next := range []func(store.Token) string{
+		func(t store.Token) string { return t.RotatedFrom },
+		func(t store.Token) string { return t.ReplacedBy },
+	} {
+		for cur, n := id, 0; cur != "" && n < 1000; n++ {
+			t, err := a.st.Token(ctx, cur)
+			if errors.Is(err, store.ErrNotFound) {
+				// A deleted token ends its chain: who created it is no longer known, and no one holds it.
+				break
+			}
+			if err != nil {
+				return nil, a.readFailed("the token", err)
+			}
+			if u, ok := strings.CutPrefix(t.CreatedBy, "user:"); ok && !seen[cur] {
+				if uid, err := strconv.ParseInt(u, 10, 64); err == nil {
+					users[uid] = true
+				}
+			}
+			seen[cur] = true
+			cur = next(t)
+		}
+	}
+	return users, nil
+}
+
+// MachineToken returns the actor token:<id> of a machine token, and "" for a personal token: a machine token sees
+// the requests it made, not those of the other tokens of its creator.
+func (a *API) MachineToken(who APICaller) string {
+	if t, ok := who.actor.Token(); ok && t.Owner == nil {
+		return audit.Token(t.ID).String()
+	}
+	return ""
 }
 
 // Change runs fn as one change of agreed state with its audit log entry (see change).
@@ -81,11 +169,11 @@ func (a *API) Store() *store.Store { return a.st }
 func (a *API) Logger() *slog.Logger { return a.logger }
 
 // Decide decides a version from the stored facts; without a Decider every version is policy-unavailable.
-func (a *API) Decide(ctx context.Context, mirror, pkg, version string) (policy.Decision, error) {
+func (a *API) Decide(ctx context.Context, mirror, pkg, raw, version string) (policy.Decision, error) {
 	if a.decider == nil {
 		return policy.Decision{Action: policy.ActionBlock, Code: policy.CodePolicyUnavailable}, nil
 	}
-	return a.decider.StoredDecision(ctx, mirror, pkg, version)
+	return a.decider.StoredDecision(ctx, mirror, pkg, raw, version)
 }
 
 // AppendAudit appends ev in the transaction of a change, as who on the port of the call, at the time of the call.

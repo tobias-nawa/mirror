@@ -532,7 +532,7 @@ paths:
       operationId: listMyExemptionRequests
       tags: ["user-api"]
       summary: "The caller's own requests for an exemption"
-      description: "A request made with a machine token belongs to the admin who created the token."
+      description: "A personal token lists every request of its user. A machine token lists only the requests it made itself; such a request belongs to the user who created or last rotated the token, and each user who created or rotated it cannot approve it while policy.approve_own_request is off."
       security:
         - apiToken: ["exemptions.request"]
       parameters:
@@ -572,7 +572,7 @@ paths:
       tags: ["user-api"]
       x-mirror-audit-kind: "exemption.ask"
       summary: "Ask for an exemption for one exact version"
-      description: "A recorded ask that lets nothing through. Only a block with cooldown-active or publish-time-missing can be lifted; any other decision gets not-exemptable."
+      description: "A recorded ask that lets nothing through. Only a block with cooldown-active or publish-time-missing can be lifted; any other decision gets not-exemptable. A version that mirror holds no publish time and no hash record of gets version-not-seen: pull it once, the pull is blocked and records the version, then ask."
       security:
         - apiToken: ["exemptions.request"]
       requestBody:
@@ -951,6 +951,7 @@ paths:
       tags: ["admin-api"]
       x-mirror-audit-kind: "exemption.grant"
       summary: "Grant an exemption without a request"
+      description: "An own approval of the caller (see ExemptionCreate). A version that mirror holds no publish time and no hash record of gets version-not-seen."
       servers:
         - url: "https://localhost:4477"
       security:
@@ -3055,7 +3056,7 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     Conflict:
-      description: "already-exists, wrong-state, set-in-file, settings-ignored, start-setting, not-exemptable, release-not-allowed, pinned, job-running, or too-many-entries"
+      description: "already-exists, wrong-state, set-in-file, settings-ignored, start-setting, not-exemptable, version-not-seen, release-not-allowed, pinned, job-running, or too-many-entries"
       content:
         application/problem+json:
           schema:
@@ -3176,6 +3177,7 @@ components:
         - "settings-ignored"
         - "start-setting"
         - "not-exemptable"
+        - "version-not-seen"
         - "release-not-allowed"
         - "pinned"
         - "job-running"
@@ -3924,7 +3926,7 @@ components:
       required: ["expires"]
       properties:
         expires:
-          description: "Required, in the future. The web UI proposes the end of the cooldown."
+          description: "Required, in the future, at most policy.exemption_max_lifetime ahead, and for a version blocked with cooldown-active not after the end of its cooldown, where an exemption lifts nothing more. The web UI proposes the end of the cooldown."
           $ref: "#/components/schemas/Time"
 
     Rejection:
@@ -3952,6 +3954,7 @@ components:
         reason:
           $ref: "#/components/schemas/Reason"
         expires:
+          description: "Required, in the future, at most policy.exemption_max_lifetime ahead, and for a version blocked with cooldown-active not after the end of its cooldown."
           $ref: "#/components/schemas/Time"
 
     Exemption:

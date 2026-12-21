@@ -129,7 +129,8 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   `2ga2`: blocking more is the safe side. An allow entry, an exemption, and a release name the version exactly as
   written.
 - A version without a publish time is released only by an allow entry or an exemption. When that exemption expires,
-  the version is blocked again.
+  the version is blocked again. A pull stores nothing for such a version, so an exemption, which needs a record of
+  the version (below), is possible only for a version that has a publish time for one of its files or a hash record.
 - An admin adds and removes deny and allow entries in the database through the admin API. They add to the entries
   of the config file and are in force from the next request: every change counts up a number in the database in the
   same transaction, and a node builds the policy of a mirror again only when that number moved. A list holds at most
@@ -141,14 +142,21 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   name and type comes back. An entry of the database that the policy cannot take, such as one another node wrote
   with older rules, blocks every version of its mirror with `policy-unavailable`, the log names its id, and it can
   still be removed through the API.
-- By default a request for an exemption is approved by another user than the one who made it. With
+- By default a request for an exemption is approved by another user than the one who made it. A request made with
+  a machine token is also the own request of each user who created or rotated that token. With
   `policy.approve_own_request` on, a security admin or an admin can approve an own request, and each such approval
   raises an alert (decision 0029, `docs/concepts/05-roles-and-auth.md`).
+- A request or a grant is taken only for a version that mirror holds a record of: a publish time of the version or
+  of one of its files, or a hash record, compared in the normal form of the package type. Any other version gets
+  `version-not-seen`: pull it once, the pull is blocked and stores its publish time, then ask. mirror asks no
+  upstream for a request, so without a record it cannot tell what the exemption would lift.
 - A request is taken only for a version that is blocked now with `cooldown-active` or `publish-time-missing`; any
   other block gets `not-exemptable`. mirror decides that from what it stored, with the entries and exemptions of the
-  database, and asks no upstream: a version it never fetched has no publish time and counts as
-  `publish-time-missing`. A request lets nothing through. One still open at the end of the cooldown is closed, and
-  its user may ask again.
+  database; for a version with a publish time for each file, the latest one counts. A request lets nothing through.
+  One still open at the end of the cooldown is closed, and its user may ask again.
+- An expiry is at most `policy.exemption_max_lifetime` (30 days by default) after the approval, and for a version
+  blocked with `cooldown-active` not after the end of its cooldown, when the exemption would lift nothing
+  ([decision 0071](../decisions/0071-exemption-max-lifetime.md)). A later expiry is refused, not shortened.
 - An exemption of the database names the package type of its mirror. When the mirror now has another type, the
   exemption decides nothing until a mirror of that name and type comes back.
 

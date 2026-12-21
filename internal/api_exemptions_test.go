@@ -21,11 +21,11 @@ import (
 func init() {
 	for op, body := range map[string]string{
 		"createMyExemptionRequest": `{"mirror":"npm-main","package":"ask-{n}","version":"1.0.0","reason":"contract test"}`,
-		"approveExemptionRequest":  `{"expires":"2099-01-01T00:00:00Z"}`,
+		"approveExemptionRequest":  `{"expires":"{soon}"}`,
 		"rejectExemptionRequest":   `{"reason":"contract test"}`,
 		"createExemption": `{"mirror":"npm-main","package":"grant-{n}","version":"1.0.0","owner":"alice",` +
-			`"reason":"contract test","expires":"2099-01-01T00:00:00Z"}`,
-		"shortenExemption": `{"expires":"2098-01-01T00:00:00Z"}`,
+			`"reason":"contract test","expires":"{soon}"}`,
+		"shortenExemption": `{"expires":"{sooner}"}`,
 	} {
 		writeBodies[op] = body
 	}
@@ -48,7 +48,7 @@ func contractSettings() *config.Settings {
 // inCooldown decides every version as blocked by its cooldown for a day, so that every version can be asked for.
 type inCooldown struct{}
 
-func (inCooldown) StoredDecision(context.Context, string, string, string) (policy.Decision, error) {
+func (inCooldown) StoredDecision(context.Context, string, string, string, string) (policy.Decision, error) {
 	return policy.Decision{Action: policy.ActionBlock, Code: policy.CodeCooldownActive,
 		Until: time.Now().Add(24 * time.Hour)}, nil
 }

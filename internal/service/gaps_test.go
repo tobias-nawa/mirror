@@ -161,14 +161,14 @@ func TestExemptionServesUntilItEnds(t *testing.T) {
 		Owner: "bob", Reason: "urgent fix", Expires: ends, RequestedBy: "token:t1", ApprovedBy: "user:1",
 		ApprovedAt: testNow})
 	x.file("2.0", "", http.StatusOK)
-	d, err := x.core.StoredDecision(context.Background(), "main", "demo", "2.0")
+	d, err := x.core.StoredDecision(context.Background(), "main", "demo", "Demo", "2.0")
 	if err != nil || d.Action != policy.ActionServe || d.Code != policy.CodeExemption {
 		t.Errorf("the stored decision: %+v %v", d, err)
 	}
-	// Another version is not covered: one mirror never saw has no publish time.
-	if d, _ := x.core.StoredDecision(context.Background(), "main", "demo", "2.1"); d.Code !=
-		policy.CodePublishTimeMissing {
-		t.Errorf("another version: %+v", d)
+	// Another version is not covered, and one mirror never saw has no decision at all.
+	if _, err := x.core.StoredDecision(context.Background(), "main", "demo", "demo", "2.1"); !errors.Is(err,
+		ErrNotSeen) {
+		t.Errorf("another version: %v", err)
 	}
 	deny := x.add(DenyList, EntryRequest{Mirror: "main", Package: "demo", Version: "2.0", Reason: "incident"})
 	x.file("2.0", "deny-list", http.StatusForbidden)
@@ -190,21 +190,27 @@ func TestStoredDecision(t *testing.T) {
 		code    policy.Code
 	}{
 		{"1.0", policy.ActionServe, policy.CodeOK},
+		// The store keeps the version as the upstream wrote it; the lookup compares the normal forms.
+		{"1.0.0", policy.ActionServe, policy.CodeOK},
 		{"2.0", policy.ActionBlock, policy.CodeCooldownActive},
-		{"3.0", policy.ActionBlock, policy.CodePublishTimeMissing},
 	} {
-		d, err := x.core.StoredDecision(ctx, "main", "demo", c.version)
+		d, err := x.core.StoredDecision(ctx, "main", "demo", "Demo", c.version)
 		if err != nil || d.Action != c.action || d.Code != c.code {
 			t.Errorf("%s: %+v %v", c.version, d, err)
 		}
 	}
-	if _, err := x.core.StoredDecision(ctx, "nope", "demo", "1.0"); !errors.Is(err, ErrNoMirror) {
+	for _, v := range []string{"3.0", "not a version"} {
+		if _, err := x.core.StoredDecision(ctx, "main", "demo", "demo", v); !errors.Is(err, ErrNotSeen) {
+			t.Errorf("%s: %v", v, err)
+		}
+	}
+	if _, err := x.core.StoredDecision(ctx, "nope", "demo", "demo", "1.0"); !errors.Is(err, ErrNoMirror) {
 		t.Errorf("no mirror: %v", err)
 	}
 	if err := x.st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := x.core.StoredDecision(ctx, "main", "demo", "1.0"); err == nil {
+	if _, err := x.core.StoredDecision(ctx, "main", "demo", "demo", "1.0"); err == nil {
 		t.Error("a closed database decides")
 	}
 }
@@ -214,7 +220,8 @@ func TestStoredDecision(t *testing.T) {
 func TestFrame(t *testing.T) {
 	x := newRequestTest(t)
 	ctx := addrCtx("192.0.2.1")
-	if d, err := x.api.Decide(ctx, "main", "demo", "1.0"); err != nil || d.Code != policy.CodePolicyUnavailable {
+	if d, err := x.api.Decide(ctx, "main", "demo", "demo", "1.0"); err != nil ||
+		d.Code != policy.CodePolicyUnavailable {
 		t.Errorf("no Decider: %+v %v", d, err)
 	}
 	if _, _, err := x.api.Person(ctx, APICaller{}); codeOf(err) != ProblemForbidden {
@@ -309,8 +316,8 @@ func TestFrameWithoutDatabase(t *testing.T) {
 	x := newRequestTest(t)
 	ctx := addrCtx("192.0.2.1")
 	x.api.decider = x.core
-	if d, err := x.api.Decide(ctx, "main", "demo", "3.0"); err != nil || d.Code != policy.CodePublishTimeMissing {
-		t.Errorf("Decide: %+v %v", d, err)
+	if _, err := x.api.Decide(ctx, "main", "demo", "demo", "3.0"); !errors.Is(err, ErrNotSeen) {
+		t.Errorf("Decide: %v", err)
 	}
 	if err := x.st.Close(); err != nil {
 		t.Fatal(err)
@@ -320,5 +327,85 @@ func TestFrameWithoutDatabase(t *testing.T) {
 	}
 	if _, err := x.api.UserNames(ctx); codeOf(err) != ProblemInternal {
 		t.Errorf("UserNames without a database: %v", err)
+	}
+}
+
+// TestStoredDecisionPerFile: a version with a publish time for each file decides by the latest one, a time of the
+// whole version counts first, and a version with only a hash record is seen without a publish time.
+func TestStoredDecisionPerFile(t *testing.T) {
+	x := newRequestTest(t)
+	ctx := context.Background()
+	err := x.st.WriteAgreed(ctx, func(a *store.Agreed) error {
+		for _, p := range []store.PublishTime{
+			{PublishKey: store.PublishKey{Type: "pypi", Package: "demo", Version: "4.0", File: "a.whl"}, Published: old},
+			{PublishKey: store.PublishKey{Type: "pypi", Package: "demo", Version: "4.0", File: "b.whl"},
+				Published: testNow.Add(-time.Hour)},
+			{PublishKey: store.PublishKey{Type: "pypi", Package: "demo", Version: "6.0"}, Published: old},
+			{PublishKey: store.PublishKey{Type: "pypi", Package: "demo", Version: "6.0", File: "c.whl"},
+				Published: testNow.Add(-time.Hour)},
+		} {
+			p.FirstSeen = testNow
+			if err := a.PutPublishTime(ctx, p); err != nil {
+				return err
+			}
+		}
+		return a.PutHashRecord(ctx, store.HashRecord{HashKey: store.HashKey{Type: "pypi", Package: "demo",
+			Version: "5.0", File: "d.whl"}, Size: 1, FirstSeen: testNow, Source: store.FromUpstream})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for v, want := range map[string]policy.Code{"4.0": policy.CodeCooldownActive,
+		"5.0": policy.CodePublishTimeMissing, "6.0": policy.CodeOK} {
+		if d, err := x.core.StoredDecision(ctx, "main", "demo", "demo", v); err != nil || d.Code != want {
+			t.Errorf("%s: %+v %v, want %s", v, d, err, want)
+		}
+	}
+	if _, err := x.core.seenAt(ctx, "oci", "1.0", "demo"); !errors.Is(err, ErrNotSeen) {
+		t.Errorf("a type without versions to compare: %v", err)
+	}
+}
+
+// TestTokenUsers: the users of a machine token are those who created or rotated any token of its rotations; a token
+// the database does not hold names no one, and a closed database is internal. MachineToken names only a machine
+// token.
+func TestTokenUsers(t *testing.T) {
+	x := newRequestTest(t)
+	ctx := addrCtx("192.0.2.1")
+	m, _ := accounts(t, x.st)
+	alice, err := x.st.UserByName(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := auth.PersonActor(auth.Person{ID: alice.ID, Name: "alice", Role: auth.Admin}).From(auth.Origin{
+		Port: auth.AdminPort, Address: netip.MustParseAddr("192.0.2.1")})
+	first, err := m.CreateToken(ctx, by, auth.TokenRequest{Kind: auth.APIToken, Name: "deploy", Machine: true,
+		Scopes: []auth.Scope{auth.ExemptionsRequest}, Port: auth.AdminPort})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := m.RotateToken(ctx, operator("root"), first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{first.ID, next.ID} {
+		if users, err := x.api.TokenUsers(ctx, id); err != nil || len(users) != 1 || !users[alice.ID] {
+			t.Errorf("%s: %v %v", id, users, err)
+		}
+	}
+	if users, err := x.api.TokenUsers(ctx, "gone"); err != nil || len(users) != 0 {
+		t.Errorf("a token the database does not hold: %v %v", users, err)
+	}
+	if got := x.api.MachineToken(x.who); got != "token:"+x.who.TokenID() {
+		t.Errorf("MachineToken: %q", got)
+	}
+	if got := x.api.MachineToken(APICaller{}); got != "" {
+		t.Errorf("MachineToken of no token: %q", got)
+	}
+	if err := x.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.api.TokenUsers(ctx, first.ID); codeOf(err) != ProblemInternal {
+		t.Errorf("a closed database: %v", err)
 	}
 }

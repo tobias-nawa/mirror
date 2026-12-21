@@ -23,6 +23,9 @@ import (
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
+// unseen is a version the fake decider has no record of.
+const unseen = "9.9.9"
+
 // start is the clock of a fixture when it is made.
 var start = time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 
@@ -31,9 +34,12 @@ type fakeDecider struct {
 	f *fixture
 }
 
-func (d fakeDecider) StoredDecision(_ context.Context, mirror, pkg, version string) (policy.Decision, error) {
+func (d fakeDecider) StoredDecision(_ context.Context, _, _, _, version string) (policy.Decision, error) {
 	if d.f.decideErr != nil {
 		return policy.Decision{}, d.f.decideErr
+	}
+	if version == unseen {
+		return policy.Decision{}, service.ErrNotSeen
 	}
 	if dec, ok := d.f.decisions[version]; ok {
 		return dec, nil
@@ -57,6 +63,7 @@ type fixture struct {
 	decideErr error
 	settings  *config.Settings
 	ids       map[string]int64
+	m         *auth.Manager
 
 	bob, alice, carol, ci, cli, reader service.APICaller
 }
@@ -93,7 +100,7 @@ func newFixture(t testing.TB) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = api.Close(context.Background()) })
-	f.api, f.ops = api, New(api)
+	f.api, f.ops, f.m = api, New(api), m
 	f.bob = f.personal(m, "bob", auth.Developer, auth.ExemptionsRequest)
 	f.alice = f.personal(m, "alice", auth.SecurityAdmin, auth.ExemptionsApprove, auth.ExemptionsRequest)
 	f.carol = f.personal(m, "carol", auth.Admin, auth.ExemptionsApprove, auth.ExemptionsRequest)

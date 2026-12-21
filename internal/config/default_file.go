@@ -114,6 +114,8 @@ version = 1
 # allow_malware_release = false
 # true: a security admin or an admin can approve an own request for an exemption. Each such approval raises an alert.
 # approve_own_request = false
+# The longest time from the approval of an exemption to its expiry, 1h to 365d.
+# exemption_max_lifetime = "30d"
 
 # Names that are internal. mirror never asks an upstream for them, except on the one mirror that names them in
 # serve_private_namespaces.

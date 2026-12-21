@@ -71,6 +71,8 @@ func normalize(typ, pkg, version string) (string, string, error) {
 // target is a checked mirror, package, and version.
 type target struct {
 	mirror, typ, pkg, version, key string
+	// raw is the name as the client wrote it, which the store may hold where the adapter keeps it so.
+	raw string
 }
 
 // checkTarget checks the mirror, the package, the version, and the texts of a body: a mirror that exists, texts the
@@ -93,7 +95,7 @@ func (o *Ops) checkTarget(mirror, pkg, version string, texts map[string]string) 
 	if err != nil {
 		return target{}, err
 	}
-	return target{mirror: mirror, typ: mc.Type, pkg: n, version: version, key: keyOf(mirror, n, key)}, nil
+	return target{mirror: mirror, typ: mc.Type, pkg: n, version: version, key: keyOf(mirror, n, key), raw: pkg}, nil
 }
 
 // checkTexts checks texts a person wrote, by name: required, and by the rules of the audit log.
@@ -144,12 +146,56 @@ func (o *Ops) checkWritable() error {
 	return nil
 }
 
-// checkExpires checks an expiry: given, and after now.
-func checkExpires(t, now time.Time) error {
-	if t.IsZero() || !t.After(now) {
+// checkExpires checks an expiry: given, after now, at most policy.exemption_max_lifetime ahead, and not after
+// cooldownEnd when the version is blocked by its cooldown: from then on the exemption lifts nothing, and only
+// widens what a later block, such as a changed publish time, would let through (decision 0071).
+func (o *Ops) checkExpires(t, now, cooldownEnd time.Time) error {
+	switch {
+	case t.IsZero() || !t.After(now):
 		return service.Invalid("/expires", "required, after "+timeText(now))
+	case t.Sub(now) > o.maxLifetime():
+		return service.Invalid("/expires", "longer than policy.exemption_max_lifetime allows; choose an earlier "+
+			"expiry")
+	case !cooldownEnd.IsZero() && t.After(cooldownEnd):
+		return service.Invalid("/expires", "after the end of the cooldown of the version, "+timeText(cooldownEnd)+
+			", when the exemption would lift nothing; choose that time or an earlier one")
 	}
 	return nil
+}
+
+// maxLifetime is policy.exemption_max_lifetime; the default of decision 0071 when the settings have none.
+func (o *Ops) maxLifetime() time.Duration {
+	if d := o.api.Settings().Policy.ExemptionMaxLifetime; d != nil {
+		return *d
+	}
+	return defaultMaxLifetime
+}
+
+// defaultMaxLifetime is the default of policy.exemption_max_lifetime (decision 0071).
+const defaultMaxLifetime = 30 * 24 * time.Hour
+
+// notSeen is the problem of a version that mirror never read.
+var notSeen = service.NewProblem(service.ProblemVersionNotSeen, "mirror holds no record of this version; pull it "+
+	"once, the pull is blocked and records the version, then ask again")
+
+// decideTarget decides the version of t from the stored facts; a version mirror never read gets version-not-seen.
+func (o *Ops) decideTarget(ctx context.Context, t target) (policy.Decision, error) {
+	d, err := o.api.Decide(ctx, t.mirror, t.pkg, t.raw, t.version)
+	switch {
+	case errors.Is(err, service.ErrNotSeen):
+		return d, notSeen
+	case err != nil:
+		return d, o.api.ReadFailed("the decision for this version", err)
+	}
+	return d, nil
+}
+
+// cooldownEnd is the end of the block of d when it is the cooldown, and zero otherwise.
+func cooldownEnd(d policy.Decision) time.Time {
+	if d.Action == policy.ActionBlock && d.Code == policy.CodeCooldownActive {
+		return d.Until
+	}
+	return time.Time{}
 }
 
 // parseID reads the number of an object of the database; a file id, which starts with "f", gives file true.
@@ -192,9 +238,19 @@ var ownApproval = audit.Note{Name: "approval", Value: "own"}
 // raiseOwnApproval logs the alert own-approval after the commit. Today an alert is a log line with the attribute
 // alert (docs/concepts/12-alerts-and-metrics.md); it names ids only, never a text from the request, not even the
 // mirror name: the exemption id leads to the rest.
+// TODO(#232): store the alert with the change, so that it reaches the status endpoint and survives a crash.
 func (o *Ops) raiseOwnApproval(exemption, user int64) {
 	o.api.Logger().Warn("alert: an exemption was approved by the user it is for", "alert", alertOwnApproval,
 		"exemption", exemption, "user", user)
+}
+
+// readFailed is the answer to a read of one object: not-found, the same answer as for an object the caller may not
+// see, so an id tells nothing; internal for any other error.
+func (o *Ops) readFailed(what string, missing, err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return missing
+	}
+	return o.api.ReadFailed(what, err)
 }
 
 // active returns the active exemption of the database with the key of t, if there is one.

@@ -80,6 +80,11 @@ code.
 
 409. The version is served, or blocked with a code that an exemption does not lift; `detail` names the code.
 
+## version-not-seen
+
+409. mirror holds no publish time and no hash record of the version, so it cannot tell what an exemption would
+lift. Pull the version once: the pull is blocked and records the version. Then ask again.
+
 ## release-not-allowed
 
 409. `policy.allow_malware_release` is off, or the feed does not list the version.

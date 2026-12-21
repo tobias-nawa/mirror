@@ -121,7 +121,8 @@ Reject       [__________________________________________________________]       
 ```
 
 A request for a version without a publish time (`publish-time-missing`) has no cooldown end, so `Expires` starts
-empty and must be filled in.
+empty and must be filled in. The expiry is at most `policy.exemption_max_lifetime` (30 days by default) ahead, and
+for a version in its cooldown not after the end of the cooldown.
 
 ## Admin web UI: own request
 
@@ -170,10 +171,13 @@ Alert      own-approval
 ```text
 ! not exemptable: deny-list; an exemption lifts cooldown-active and publish-time-missing only
 ! not exemptable: served now (ok)
+! version not seen: pull it once, the pull is blocked and records the version, then ask again
 ! version: one exact version; "2.32.*" is a range
 ! version: one exact version; "latest" is a tag
 ! expires: required, after 2026-12-18 12:00 UTC
 ! expires: earlier than 2026-12-31 00:00 UTC only
+! expires: longer than policy.exemption_max_lifetime allows; choose an earlier expiry
+! expires: after the end of the cooldown of the version, 2026-12-18 18:55 UTC
 ! not approved: the request was decided by bob at 11:58 UTC
 ! not approved: own request
 ! not changed: entry in mirror.toml line 41
@@ -182,8 +186,9 @@ Alert      own-approval
 | Line | When |
 |---|---|
 | `not exemptable` | the version is served, or blocked with a code that an exemption does not lift: `private-namespace`, `deny-list`, `malware`, `feed-unavailable`, `hash-missing`, `hash-mismatch`, `install-script`, `external-source`, `policy-unavailable` |
+| `version not seen` | mirror holds no publish time and no hash record of the version |
 | `version` | the input names a range, a pattern, or a tag, or a version the package type cannot read |
-| `expires` | the expiry is missing or in the past; on `Shorten`, it is not earlier than the current expiry |
+| `expires` | the expiry is missing or in the past; it is more than `policy.exemption_max_lifetime` ahead, or after the end of the cooldown of a version in its cooldown; on `Shorten`, it is not earlier than the current expiry |
 | `not approved` | another user decided first, or the requester approves while `policy.approve_own_request` is off |
 | `not changed` | the exemption is an entry of the config file; it changes in the file only |
 

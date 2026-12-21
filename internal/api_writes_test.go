@@ -95,10 +95,14 @@ func (e *apiEnv) entryID(t *testing.T, base string) string {
 	return strings.TrimPrefix(loc, base+"/")
 }
 
-// sample returns the sample body of op with a new number for {n}.
+// sample returns the sample body of op with a new number for {n}, and for {soon} and {sooner} two times within
+// the cooldown that the decider of the tests reports, the later one first.
 func (e *apiEnv) sample(op string) string {
 	e.samples++
-	return strings.ReplaceAll(writeBodies[op], "{n}", strconv.Itoa(e.samples))
+	now := time.Now().UTC()
+	return strings.NewReplacer("{n}", strconv.Itoa(e.samples),
+		"{soon}", now.Add(12*time.Hour).Format(time.RFC3339),
+		"{sooner}", now.Add(6*time.Hour).Format(time.RFC3339)).Replace(writeBodies[op])
 }
 
 // callAt is call with the path target.

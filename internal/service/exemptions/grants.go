@@ -47,7 +47,7 @@ func (o *Ops) Approve(ctx context.Context, who service.APICaller, rawID string, 
 		return RequestView{}, err
 	}
 	now := o.api.Now()
-	if err := checkExpires(expires, now); err != nil {
+	if err := o.checkExpires(expires, now, time.Time{}); err != nil {
 		return RequestView{}, err
 	}
 	a, err := o.approval(ctx, who, rawID)
@@ -61,6 +61,10 @@ func (o *Ops) Approve(ctx context.Context, who service.APICaller, rawID string, 
 	}
 	var granted int64
 	out, err := o.decide(ctx, who, r.ID, tag, func(tx *store.Agreed, r *store.ExemptionRequest, _ target) error {
+		// The cap of the cooldown comes from the request as the transaction reads it, which is open.
+		if err := o.checkExpires(expires, now, r.BlockUntil); err != nil {
+			return err
+		}
 		e, err := o.grant(ctx, tx, t, store.Exemption{Owner: names[r.RequesterID], Reason: r.Reason,
 			Expires: expires, RequestID: r.ID, RequestedBy: r.RequestedBy, ApprovedBy: userActor(me),
 			ApprovedAt: now})
@@ -102,7 +106,10 @@ func (o *Ops) approval(ctx context.Context, who service.APICaller, rawID string)
 	if err != nil {
 		return approvalOf{}, err
 	}
-	own := r.RequesterID == me
+	own, err := o.ownRequest(ctx, r, me)
+	if err != nil {
+		return approvalOf{}, err
+	}
 	if own && !o.mayApproveOwn() {
 		return approvalOf{}, errOwnRequest
 	}
@@ -111,6 +118,20 @@ func (o *Ops) approval(ctx context.Context, who service.APICaller, rawID string)
 	}
 	t, err := o.liveTarget(r.Mirror, r.Type, r.Package, r.Version)
 	return approvalOf{r: r, t: t, me: me, own: own}, err
+}
+
+// ownRequest reports whether the request r is one of the user me: asked by me, or with a machine token that me
+// created or rotated, whose secret me holds or held.
+func (o *Ops) ownRequest(ctx context.Context, r store.ExemptionRequest, me int64) (bool, error) {
+	if r.RequesterID == me {
+		return true, nil
+	}
+	id, ok := strings.CutPrefix(r.RequestedBy, "token:")
+	if !ok {
+		return false, nil
+	}
+	users, err := o.api.TokenUsers(ctx, id)
+	return users[me], err
 }
 
 func userActor(id int64) string { return "user:" + strconv.FormatInt(id, 10) }
@@ -171,7 +192,11 @@ func (o *Ops) Grant(ctx context.Context, who service.APICaller, body func(*Grant
 		return ExemptionView{}, err
 	}
 	now := o.api.Now()
-	if err := checkExpires(req.Expires, now); err != nil {
+	d, err := o.decideTarget(ctx, t)
+	if err != nil {
+		return ExemptionView{}, err
+	}
+	if err := o.checkExpires(req.Expires, now, cooldownEnd(d)); err != nil {
 		return ExemptionView{}, err
 	}
 	if err := o.checkWritable(); err != nil {
@@ -217,7 +242,7 @@ func (o *Ops) findExemption(ctx context.Context, rawID string) (ExemptionView, i
 	}
 	e, err := o.api.Store().Exemption(ctx, id)
 	if err != nil {
-		return ExemptionView{}, 0, o.api.ReadFailed("the exemption", err)
+		return ExemptionView{}, 0, o.readFailed("the exemption", errNoExemption, err)
 	}
 	return exemptionView(e, now), id, nil
 }
@@ -255,7 +280,7 @@ func (o *Ops) change(ctx context.Context, who service.APICaller, rawID string, i
 	return o.api.Change(ctx, func(tx *store.Agreed) error {
 		e, err := tx.Exemption(ctx, id)
 		if err != nil {
-			return o.api.ReadFailed("the exemption", err)
+			return o.readFailed("the exemption", errNoExemption, err)
 		}
 		if err := matchTag(exemptionView(e, o.api.Now()).ETag, tag); err != nil {
 			return err
@@ -276,8 +301,9 @@ func (o *Ops) Shorten(ctx context.Context, who service.APICaller, rawID string, 
 		return ExemptionView{}, err
 	}
 	now := o.api.Now()
-	if err := checkExpires(expires, now); err != nil {
-		return ExemptionView{}, err
+	// Shorten only moves the expiry earlier, so the caps of the grant hold already.
+	if !expires.After(now) {
+		return ExemptionView{}, service.Invalid("/expires", "required, after "+timeText(now))
 	}
 	var out store.Exemption
 	err := o.change(ctx, who, rawID, ifMatch, func(tx *store.Agreed, e store.Exemption) error {

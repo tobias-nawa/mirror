@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -112,4 +113,57 @@ func publishTime(ctx context.Context, q querier, key PublishKey) (PublishTime, e
 		return PublishTime{}, fmt.Errorf("read the publish time of %s: %w", key, err)
 	}
 	return PublishTime{PublishKey: key, Published: fromMicros(published), FirstSeen: fromMicros(firstSeen)}, nil
+}
+
+// SeenVersion is a version that mirror read the metadata of or downloaded a file of: a stored publish time of the
+// version or of one file, or a hash record of one file, whose Published is zero.
+type SeenVersion struct {
+	Package, Version, File string
+	Published              time.Time
+}
+
+// maxSeen bounds the rows SeenVersions reads for one package: more versions and files than any registry lists.
+const maxSeen = 100000
+
+// SeenVersions returns what the store holds of every version of the packages names of the package type typ: the
+// publish times and the hash records, as many rows as they have files. The caller compares the versions in the form
+// of the package type, since the store keeps them as the upstream wrote them.
+func (s *Store) SeenVersions(ctx context.Context, typ string, names ...string) ([]SeenVersion, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	in := strings.TrimSuffix(strings.Repeat("?, ", len(names)), ", ")
+	args := make([]any, 0, 2*len(names)+3)
+	args = append(args, typ)
+	for _, n := range names {
+		args = append(args, n)
+	}
+	args = append(args, typ)
+	for _, n := range names {
+		args = append(args, n)
+	}
+	args = append(args, maxSeen)
+	rows, err := s.db.QueryContext(ctx, "SELECT package, version, file, published_at FROM publish_times "+
+		"WHERE type = ? AND package IN ("+in+") UNION ALL SELECT package, version, file, 0 FROM hash_records "+
+		"WHERE type = ? AND package IN ("+in+") LIMIT ?", args...)
+	if err != nil {
+		return nil, fmt.Errorf("read the versions seen of %s: %w", typ, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []SeenVersion
+	for rows.Next() {
+		var v SeenVersion
+		var published int64
+		if err := rows.Scan(&v.Package, &v.Version, &v.File, &published); err != nil {
+			return nil, fmt.Errorf("read the versions seen of %s: %w", typ, err)
+		}
+		if published != 0 {
+			v.Published = fromMicros(published)
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the versions seen of %s: %w", typ, err)
+	}
+	return out, nil
 }

@@ -6,6 +6,8 @@ package store
 import (
 	"context"
 	"errors"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -133,5 +135,48 @@ func TestPublishTimeOnAClosedStore(t *testing.T) {
 	_, err := s.PublishTime(context.Background(), samplePublishTime().PublishKey)
 	if err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("PublishTime: %v", err)
+	}
+}
+
+// TestSeenVersions: the publish times and hash records of the named packages, a row per file, and nothing of
+// another package or type.
+func TestSeenVersions(t *testing.T) {
+	s := newStore(t)
+	p := samplePublishTime()
+	other := p
+	other.Package = "right-pad"
+	file := p
+	file.Version, file.File = "1.4.0", "left-pad-1.4.0.tgz"
+	for _, x := range []PublishTime{p, other, file} {
+		if err := putPublishTime(s, x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := sampleRecord()
+	rec.Version, rec.File = "2.0.0", "left-pad-2.0.0.tgz"
+	if err := write(s, func(ctx context.Context, a *Agreed) error { return a.PutHashRecord(ctx, rec) }); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.SeenVersions(context.Background(), "npm", "left-pad", "Left-Pad")
+	var lines []string
+	for _, v := range got {
+		lines = append(lines, v.Version+"/"+v.File+"/"+strconv.FormatBool(v.Published.IsZero()))
+	}
+	sort.Strings(lines)
+	if want := "1.3.0//false 1.4.0/left-pad-1.4.0.tgz/false 2.0.0/left-pad-2.0.0.tgz/true"; err != nil ||
+		strings.Join(lines, " ") != want {
+		t.Errorf("%v %v, want %s", err, lines, want)
+	}
+	if got, err := s.SeenVersions(context.Background(), "pypi", "left-pad"); err != nil || len(got) != 0 {
+		t.Errorf("another type: %v %v", got, err)
+	}
+	if got, err := s.SeenVersions(context.Background(), "npm"); err != nil || got != nil {
+		t.Errorf("no names: %v %v", got, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SeenVersions(context.Background(), "npm", "left-pad"); err == nil {
+		t.Error("a closed database")
 	}
 }

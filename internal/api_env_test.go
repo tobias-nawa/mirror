@@ -316,15 +316,16 @@ func machineScopes() []auth.Scope {
 }
 
 // token creates an API token with scopes and returns its value. In an environment with a user, alice creates it, so
-// that a request for an exemption has a requester, and a token with exemptions.approve, a decision of a person, is
-// her personal token; otherwise an operator creates a machine token.
+// that a request for an exemption has a requester. A token with exemptions.approve, a decision of a person, is her
+// personal token, and so is one with exemptions.request, which sees every request of hers and not only those it
+// made itself; otherwise an operator creates a machine token.
 func (e *apiEnv) token(t *testing.T, name string, scopes ...auth.Scope) string {
 	t.Helper()
 	by, machine := operator(), true
 	if e.alice != nil {
 		by = auth.PersonActor(*e.alice).From(auth.Origin{Port: auth.AdminPort,
 			Address: netip.MustParseAddr("192.0.2.1")})
-		machine = !slices.Contains(scopes, auth.ExemptionsApprove)
+		machine = !slices.Contains(scopes, auth.ExemptionsApprove) && !slices.Contains(scopes, auth.ExemptionsRequest)
 	}
 	tk, err := e.accounts.CreateToken(context.Background(), by, auth.TokenRequest{
 		Kind: auth.APIToken, Name: name, Machine: machine, Scopes: scopes, Port: auth.AdminPort})

@@ -29,6 +29,9 @@ func TestHelpers(t *testing.T) {
 	if ExemptionPath("9") != "/api/v1/exemptions/9" {
 		t.Error(ExemptionPath("9"))
 	}
+	if EntryPath(DenyList, "3") == "" || AuditVerificationPath("j1") == "" {
+		t.Error("the paths of an entry and of a chain check are empty")
+	}
 	if AdminPort == "" || CallTimeout <= 0 {
 		t.Error("the constants are not set")
 	}

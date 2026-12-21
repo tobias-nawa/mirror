@@ -73,12 +73,14 @@ type ExemptionView struct {
 	expires, approved time.Time
 }
 
-// timeText is a time as the API writes it: RFC 3339 in UTC, empty for the zero time.
+// timeText is a time as the API writes it: RFC 3339 in UTC with the precision the database keeps, empty for the
+// zero time. The ETag is the hash of the answer (docs/concepts/08-api.md), so a time cut to seconds would give two
+// expiries within one second the same ETag, and an If-Match read before a shorten would still match after it.
 func timeText(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.UTC().Format(time.RFC3339)
+	return t.UTC().Format(time.RFC3339Nano)
 }
 
 // etag is the strong entity tag of an answer whose etag member is empty: the first 32 hex digits of the sha256 of

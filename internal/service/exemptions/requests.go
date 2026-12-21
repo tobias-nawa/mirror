@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
-	"github.com/tobias-nawa/mirror/internal/policy"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
@@ -44,9 +43,9 @@ func (o *Ops) Ask(ctx context.Context, who service.APICaller, body func(*AskRequ
 	if err != nil {
 		return RequestView{}, err
 	}
-	d, err := o.api.Decide(ctx, t.mirror, t.pkg, t.version)
+	d, err := o.decideTarget(ctx, t)
 	if err != nil {
-		return RequestView{}, o.api.ReadFailed("the decision for this version", err)
+		return RequestView{}, err
 	}
 	if err := exemptable(d); err != nil {
 		return RequestView{}, err
@@ -58,9 +57,7 @@ func (o *Ops) Ask(ctx context.Context, who service.APICaller, body func(*AskRequ
 	row := store.ExemptionRequest{Mirror: t.mirror, Type: t.typ, Package: t.pkg, Version: t.version,
 		Reason: req.Reason, RequesterID: requester, RequestedBy: audit.Token(who.TokenID()).String(),
 		BlockCode: string(d.Code), CreatedAt: o.api.Now()}
-	if d.Code == policy.CodeCooldownActive {
-		row.BlockUntil = d.Until
-	}
+	row.BlockUntil = cooldownEnd(d)
 	err = o.api.Change(ctx, func(tx *store.Agreed) error {
 		ev := event(audit.ExemptionAsk, t, req.Reason)
 		closed, err := closeEnded(ctx, tx, row)
@@ -121,18 +118,37 @@ func (o *Ops) findRequest(ctx context.Context, who service.APICaller, rawID stri
 	}
 	r, err := o.api.Store().ExemptionRequest(ctx, id)
 	if err != nil {
-		return store.ExemptionRequest{}, o.api.ReadFailed("the request", err)
+		return store.ExemptionRequest{}, o.readFailed("the request", errNoRequest, err)
 	}
 	if mine {
-		me, _, err := o.api.Person(ctx, who)
+		m, err := o.mineOf(ctx, who)
 		if err != nil {
 			return store.ExemptionRequest{}, err
 		}
-		if r.RequesterID != me {
+		if !m.has(r) {
 			return store.ExemptionRequest{}, errNoRequest
 		}
 	}
 	return r, nil
+}
+
+// mine says which requests are the caller's: those of its user for a personal token; for a machine token only
+// those it made itself, since the other machine tokens of its creator belong to other jobs.
+type mine struct {
+	user  int64
+	token string
+}
+
+func (o *Ops) mineOf(ctx context.Context, who service.APICaller) (mine, error) {
+	me, _, err := o.api.Person(ctx, who)
+	return mine{user: me, token: o.api.MachineToken(who)}, err
+}
+
+func (m mine) has(r store.ExemptionRequest) bool {
+	if m.token != "" {
+		return r.RequestedBy == m.token
+	}
+	return r.RequesterID == m.user
 }
 
 // GetMine returns one request of the caller (getMyExemptionRequest).
@@ -220,7 +236,7 @@ func (o *Ops) decide(ctx context.Context, who service.APICaller, id int64, tag s
 	err := o.api.Change(ctx, func(tx *store.Agreed) error {
 		r, err := tx.ExemptionRequest(ctx, id)
 		if err != nil {
-			return o.api.ReadFailed("the request", err)
+			return o.readFailed("the request", errNoRequest, err)
 		}
 		v, err := o.requestView(ctx, r)
 		if err != nil {
@@ -303,11 +319,11 @@ func (o *Ops) ListMine(ctx context.Context, who service.APICaller, q service.Que
 	if err := o.api.Require(who, scopeRequest); err != nil {
 		return service.Page[RequestView]{}, err
 	}
-	me, _, err := o.api.Person(ctx, who)
+	m, err := o.mineOf(ctx, who)
 	if err != nil {
 		return service.Page[RequestView]{}, err
 	}
-	return o.listRequests(ctx, q, me, false)
+	return o.listRequests(ctx, q, m, false)
 }
 
 // ListRequests returns one page of the requests of every user, open ones first (listExemptionRequests).
@@ -316,22 +332,23 @@ func (o *Ops) ListRequests(ctx context.Context, who service.APICaller, q service
 	if err := o.api.Require(who, scopeApprove); err != nil {
 		return service.Page[RequestView]{}, err
 	}
-	return o.listRequests(ctx, q, 0, true)
+	return o.listRequests(ctx, q, mine{}, true)
 }
 
-func (o *Ops) listRequests(ctx context.Context, q service.Query, requester int64, admin bool) (
+// listRequests lists the requests of m, or of every user when m is zero.
+func (o *Ops) listRequests(ctx context.Context, q service.Query, m mine, admin bool) (
 	service.Page[RequestView], error) {
 	f, err := requestFilters(q, admin)
 	if err != nil {
 		return service.Page[RequestView]{}, err
 	}
-	binding := strings.Join([]string{"requests", strconv.FormatInt(requester, 10), f.state, f.mirror, f.pkg,
+	binding := strings.Join([]string{"requests", strconv.FormatInt(m.user, 10), m.token, f.state, f.mirror, f.pkg,
 		f.requester, f.sort}, "|")
 	page, err := q.Page(service.MaxPageSize, binding)
 	if err != nil {
 		return service.Page[RequestView]{}, err
 	}
-	rows, err := o.api.Store().ExemptionRequests(ctx, requester)
+	rows, err := o.api.Store().ExemptionRequests(ctx, m.user)
 	if err != nil {
 		return service.Page[RequestView]{}, o.api.ReadFailed("the requests", err)
 	}
@@ -344,7 +361,7 @@ func (o *Ops) listRequests(ctx context.Context, q service.Query, requester int64
 	var all []service.Sorted[RequestView]
 	for _, r := range rows {
 		v := requestView(r, names, now)
-		if !f.keeps(v) {
+		if m.token != "" && r.RequestedBy != m.token || !f.keeps(v) {
 			continue
 		}
 		key := service.SortKey("", r.CreatedAt)

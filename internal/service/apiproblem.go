@@ -27,6 +27,7 @@ const (
 	ProblemSettingsIgnored        = "settings-ignored"
 	ProblemStartSetting           = "start-setting"
 	ProblemNotExemptable          = "not-exemptable"
+	ProblemVersionNotSeen         = "version-not-seen"
 	ProblemReleaseNotAllowed      = "release-not-allowed"
 	ProblemPinned                 = "pinned"
 	ProblemJobRunning             = "job-running"
@@ -77,6 +78,7 @@ var problems = []struct {
 	{ProblemSettingsIgnored, problemInfo{http.StatusConflict, "Settings ignored"}},
 	{ProblemStartSetting, problemInfo{http.StatusConflict, "Start setting"}},
 	{ProblemNotExemptable, problemInfo{http.StatusConflict, "Not exemptable"}},
+	{ProblemVersionNotSeen, problemInfo{http.StatusConflict, "Version not seen"}},
 	{ProblemReleaseNotAllowed, problemInfo{http.StatusConflict, "Release not allowed"}},
 	{ProblemPinned, problemInfo{http.StatusConflict, "Pinned"}},
 	{ProblemJobRunning, problemInfo{http.StatusConflict, "Job running"}},

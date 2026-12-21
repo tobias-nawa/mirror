@@ -4,6 +4,8 @@
 package exemptions
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,9 +87,113 @@ func FuzzAsk(f *testing.F) {
 			if v.Version != version || v.Package == "" || v.State != StateOpen {
 				t.Errorf("%+v", v)
 			}
-		case service.ProblemInvalidRequest, service.ProblemAlreadyExists:
+		case service.ProblemInvalidRequest, service.ProblemAlreadyExists, service.ProblemVersionNotSeen:
 		default:
 			t.Errorf("%q %q %q: %v", pkg, version, reason, err)
 		}
 	})
+}
+
+// countdown is a context that is canceled after it answered n questions about its end, so that a store call at
+// any step of an operation fails.
+type countdown struct {
+	context.Context
+	n    *atomic.Int64
+	done chan struct{}
+}
+
+func newCountdown(parent context.Context, n int64) countdown {
+	c := countdown{Context: parent, n: &atomic.Int64{}, done: make(chan struct{})}
+	c.n.Store(n)
+	close(c.done)
+	return c
+}
+
+func (c countdown) ended() bool { return c.n.Add(-1) < 0 }
+
+func (c countdown) Done() <-chan struct{} {
+	if c.ended() {
+		return c.done
+	}
+	return nil
+}
+
+func (c countdown) Err() error {
+	if c.n.Load() < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// TestCanceledAtEveryStep cancels the context of each operation at every step in turn, on the same object, until
+// the operation gets through: each earlier run fails closed with internal and leaves the object as it was. A run
+// whose change was written before a later read failed ends the loop: the next one finds the change made.
+func TestCanceledAtEveryStep(t *testing.T) {
+	for name, setup := range map[string]func(f *fixture) func(ctx context.Context) error{
+		"Ask": func(f *fixture) func(ctx context.Context) error {
+			return func(ctx context.Context) error {
+				_, err := f.ops.Ask(ctx, f.bob, body(AskRequest{Mirror: "npm-main", Package: "a", Version: "1.0.0",
+					Reason: "r"}))
+				return err
+			}
+		},
+		"Approve": func(f *fixture) func(ctx context.Context) error {
+			r := f.ask(f.ci, "a", "1.0.0")
+			return func(ctx context.Context) error {
+				_, err := f.ops.Approve(ctx, f.alice, r.ID, []string{r.ETag}, body(f.now.Add(time.Hour)))
+				return err
+			}
+		},
+		"Grant": func(f *fixture) func(ctx context.Context) error {
+			return func(ctx context.Context) error {
+				_, err := f.ops.Grant(ctx, f.carol, body(grant("a", "1.0.0", f.now.Add(time.Hour))))
+				return err
+			}
+		},
+		"Withdraw": func(f *fixture) func(ctx context.Context) error {
+			r := f.ask(f.ci, "a", "1.0.0")
+			return func(ctx context.Context) error {
+				_, err := f.ops.Withdraw(ctx, f.ci, r.ID, []string{r.ETag})
+				return err
+			}
+		},
+		"Shorten": func(f *fixture) func(ctx context.Context) error {
+			e, err := f.ops.Grant(f.ctx, f.carol, body(grant("a", "1.0.0", f.now.Add(time.Hour))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return func(ctx context.Context) error {
+				_, err := f.ops.Shorten(ctx, f.alice, e.ID, []string{e.ETag}, body(f.now.Add(time.Minute)))
+				return err
+			}
+		},
+		"ListMine": func(f *fixture) func(ctx context.Context) error {
+			return func(ctx context.Context) error { _, err := f.ops.ListMine(ctx, f.ci, service.Query{}); return err }
+		},
+		"ListRequests": func(f *fixture) func(ctx context.Context) error {
+			return func(ctx context.Context) error {
+				_, err := f.ops.ListRequests(ctx, f.alice, service.Query{})
+				return err
+			}
+		},
+	} {
+		f := newFixture(t)
+		f.allowOwn(true)
+		call := setup(f)
+		const most = 2000
+		steps := int64(0)
+		for ; steps < most; steps++ {
+			switch err := call(newCountdown(f.ctx, steps)); code(err) {
+			case service.ProblemInternal:
+				continue
+			case "", service.ProblemAlreadyExists, service.ProblemWrongState, service.ProblemPreconditionFailed:
+			default:
+				t.Fatalf("%s canceled after %d steps: %v", name, steps, err)
+			}
+			break
+		}
+		if steps == most {
+			t.Errorf("%s never got through", name)
+		}
+	}
 }
