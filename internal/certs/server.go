@@ -124,10 +124,8 @@ func (c *CA) issue(names nameSet) (*issued, error) {
 	notBefore := maxTime(now.Add(-backdate), maxTime(c.cert.NotBefore, c.issuer.NotBefore))
 	notAfter := minTime(now.Add(serverValidity), c.NotAfter())
 	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		// Clients check the names in DNSNames and IPAddresses; a fixed short common name stays within the 64
-		// characters that RFC 5280, appendix A.1, allows, where a long host name would not.
-		Subject:               pkix.Name{CommonName: "mirror"},
+		SerialNumber:          serial,
+		Subject:               leafSubject(names),
 		NotBefore:             notBefore,
 		NotAfter:              notAfter,
 		BasicConstraintsValid: true,
@@ -207,4 +205,16 @@ func (s *Server) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Names []string `json:"names"`
 	}{s.Names()})
+}
+
+// leafSubject returns the subject of a server certificate for names. Clients check the names in DNSNames and
+// IPAddresses; a fixed short common name stays within the 64 characters that RFC 5280, appendix A.1, allows, where a
+// long host name would not. Without a host name the subject is empty: GnuTLS and Java check a common name against the
+// host name constraints when the certificate has no host name, and the CA of an IP-only mirror permits none. With an
+// empty subject, crypto/x509 marks the subject alternative names critical, as RFC 5280, section 4.2.1.6, requires.
+func leafSubject(names nameSet) pkix.Name {
+	if len(names.dns) == 0 {
+		return pkix.Name{}
+	}
+	return pkix.Name{CommonName: "mirror"}
 }

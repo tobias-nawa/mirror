@@ -18,6 +18,7 @@ import (
 	"math/big"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -66,6 +67,8 @@ type CA struct {
 	certPath string
 	created  bool
 	now      func() time.Time
+	mu       sync.Mutex   // guards unlock
+	unlock   func() error // releases the lock of Open; nil when not held
 }
 
 // LoadOrCreate loads the CA from dir. When dir holds none of the CA files, it creates dir with mode 0700 if needed,
@@ -73,23 +76,64 @@ type CA struct {
 // when the CA exists. Every other state of the folder is an error. It holds a lock on dir throughout, so starts at
 // the same time all get the same CA, and it never replaces a CA file.
 func LoadOrCreate(dir string, names []string, opts Options) (*CA, error) {
+	ca, unlock, err := open(dir, names, opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := unlock(); err != nil {
+		return nil, fileError(lockFileName, err)
+	}
+	return ca, nil
+}
+
+// Open is LoadOrCreate, and keeps the lock on dir until Close. A node holds it for its whole run, so Replace refuses
+// to replace the CA that the node signs with, and a second mirror on the same folder waits for the lock, then fails.
+func Open(dir string, names []string, opts Options) (*CA, error) {
+	ca, unlock, err := open(dir, names, opts)
+	if err != nil {
+		return nil, err
+	}
+	ca.unlock = unlock
+	return ca, nil
+}
+
+func open(dir string, names []string, opts Options) (*CA, func() error, error) {
 	set, err := parseNames(names)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := ensureDir(dir); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	unlock, err := lockDir(dir)
+	unlock, err := lockDir(dir, lockWait)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer unlock()
 	ca, err := Load(dir, opts)
-	if !errors.Is(err, ErrNotFound) {
-		return ca, err
+	if errors.Is(err, ErrNotFound) {
+		ca, err = createAndLoad(dir, set, opts)
 	}
-	return createAndLoad(dir, set, opts)
+	if err != nil {
+		_ = unlock()
+		return nil, nil, err
+	}
+	return ca, unlock, nil
+}
+
+// Close releases the lock that Open took on the CA folder. It does nothing for a CA from LoadOrCreate or Load, and
+// on a second call.
+func (c *CA) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	unlock := c.unlock
+	c.unlock = nil
+	if unlock == nil {
+		return nil
+	}
+	if err := unlock(); err != nil {
+		return fileError(lockFileName, err)
+	}
+	return nil
 }
 
 // createAndLoad creates a CA in dir, which holds none of the CA files, and loads it. Loading what was written checks
@@ -155,6 +199,10 @@ func checkFiles(dir string) error {
 		return ErrNotFound
 	case len(missing) == 0:
 		return nil
+	case len(missing) == 1 && missing[0] == issuerFileName:
+		// The form of the CA before the intermediate (decision 0073); restoring a file from a backup cannot help.
+		return fmt.Errorf("certs: the CA folder holds ca.crt and ca.key without ca-issuer.crt: a CA with one level, "+
+			"which this version of mirror does not use; %s", newCAHint)
 	}
 	return fmt.Errorf("certs: the CA folder holds %s without %s; restore the missing files from a backup, or run "+
 		"\"mirror certs new-ca\" to create a new CA that every client must trust again",

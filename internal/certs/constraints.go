@@ -41,16 +41,67 @@ func constrain(tmpl *x509.Certificate, names nameSet) {
 	}
 }
 
-// checkConstrained fails unless cert limits both host names and IP addresses in a critical extension. A CA without
-// that limit signs for any name, so mirror does not use it.
-func checkConstrained(cert *x509.Certificate, name string) error {
-	dns := len(cert.PermittedDNSDomains) > 0 || slices.Contains(cert.ExcludedDNSDomains, "")
-	ips := len(cert.PermittedIPRanges) > 0 || excludesEveryIP(cert.ExcludedIPRanges)
-	if cert.PermittedDNSDomainsCritical && dns && ips {
-		return nil
+// newCAHint ends the messages about a CA that mirror does not use.
+const newCAHint = "run \"mirror certs new-ca\" to create a CA for tls.names, and give every client the new ca.crt"
+
+// limits are the name constraints of a certificate in a form that compares. other counts the constraints on kinds of
+// names that mirror never writes.
+type limits struct {
+	critical         bool
+	permDNS, exclDNS []string
+	permIP, exclIP   []string
+	other            int
+}
+
+func limitsOf(cert *x509.Certificate) limits {
+	ranges := func(rs []*net.IPNet) []string {
+		out := make([]string, 0, len(rs))
+		for _, r := range rs {
+			out = append(out, fmt.Sprintf("%d:%s", len(r.IP), r))
+		}
+		return out
 	}
-	return fmt.Errorf("certs: %s: the certificate does not limit the host names and IP addresses it may sign for; "+
-		"run \"mirror certs new-ca\" to create a CA for tls.names, and give every client the new ca.crt", name)
+	return limits{
+		critical: cert.PermittedDNSDomainsCritical,
+		permDNS:  slices.Clone(cert.PermittedDNSDomains),
+		exclDNS:  slices.Clone(cert.ExcludedDNSDomains),
+		permIP:   ranges(cert.PermittedIPRanges),
+		exclIP:   ranges(cert.ExcludedIPRanges),
+		other: len(cert.PermittedEmailAddresses) + len(cert.ExcludedEmailAddresses) +
+			len(cert.PermittedURIDomains) + len(cert.ExcludedURIDomains),
+	}
+}
+
+func (l limits) equal(o limits) bool {
+	return l.critical == o.critical && slices.Equal(l.permDNS, o.permDNS) && slices.Equal(l.exclDNS, o.exclDNS) &&
+		slices.Equal(l.permIP, o.permIP) && slices.Equal(l.exclIP, o.exclIP) && l.other == o.other
+}
+
+// checkConstrained fails unless cert carries the name constraints that create writes for the names it permits: in
+// a critical extension, each host name and each single IP address, with every kind of name that is not permitted
+// excluded. A CA without that limit signs for more names than tls.names, so mirror does not use it.
+func checkConstrained(cert *x509.Certificate, name string) error {
+	if slices.Contains(cert.PermittedDNSDomains, "") {
+		return fmt.Errorf("certs: %s: the certificate permits every host name; %s", name, newCAHint)
+	}
+	names := slices.Clone(cert.PermittedDNSDomains)
+	for _, r := range cert.PermittedIPRanges {
+		if ones, bits := r.Mask.Size(); ones != bits || bits != 8*len(r.IP) {
+			return fmt.Errorf("certs: %s: the certificate permits the IP range %s, more than one address; %s",
+				name, r, newCAHint)
+		}
+		names = append(names, r.IP.String())
+	}
+	set, err := parseNames(names)
+	if err == nil {
+		want := &x509.Certificate{}
+		constrain(want, set)
+		if limitsOf(want).equal(limitsOf(cert)) {
+			return nil
+		}
+	}
+	return fmt.Errorf("certs: %s: the certificate does not limit the host names and IP addresses it may sign for; %s",
+		name, newCAHint)
 }
 
 func excludesEveryIP(ranges []*net.IPNet) bool {

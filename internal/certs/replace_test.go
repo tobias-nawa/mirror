@@ -16,11 +16,12 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestReplace(t *testing.T) {
 	old, dir, clock := newTestCA(t)
-	oldKey, err := os.ReadFile(filepath.Join(dir, keyFileName))
+	oldIssuer, err := os.ReadFile(filepath.Join(dir, issuerFileName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,9 +37,7 @@ func TestReplace(t *testing.T) {
 		t.Error("the new CA is not limited to the new names")
 	}
 	backup := filepath.Join(dir, kept)
-	if got, err := os.ReadFile(filepath.Join(backup, keyFileName)); err != nil || !bytes.Equal(got, oldKey) {
-		t.Errorf("the old key is not kept: %v", err)
-	}
+	checkKept(t, backup, map[string][]byte{certFileName: old.CertificatePEM(), issuerFileName: oldIssuer})
 	if err := checkDirAt(backup); err != nil {
 		t.Errorf("the folder of the old CA is not private: %v", err)
 	}
@@ -66,6 +65,13 @@ func TestReplaceStates(t *testing.T) {
 	}
 	if _, kept, err := Replace(dir, defaultNames, Options{Now: clock.now}); err != nil || kept == "" {
 		t.Fatalf("Replace of a part of a CA: kept %q, %v", kept, err)
+	}
+	// A folder with only the old key: Replace deletes it and keeps no folder.
+	_, dir2, clock2 := newTestCA(t)
+	remove(t, filepath.Join(dir2, certFileName))
+	remove(t, filepath.Join(dir2, issuerFileName))
+	if _, kept, err := Replace(dir2, defaultNames, Options{Now: clock2.now}); err != nil || kept != "" {
+		t.Fatalf("Replace of a lone key: kept %q, %v", kept, err)
 	}
 	_, _, err = Replace(dir, []string{"*.example"}, Options{Now: clock.now})
 	wantErr(t, err, "is a wildcard")
@@ -115,5 +121,62 @@ func TestServerSendsTheIntermediate(t *testing.T) {
 	if len(cert.Certificate) != 2 || !bytes.Equal(cert.Certificate[1], ca.issuer.Raw) {
 		t.Errorf("the chain has %d certificates, want the server certificate and the intermediate",
 			len(cert.Certificate))
+	}
+}
+
+// TestOpenHoldsTheFolder checks that a CA from Open keeps the lock until Close: Replace and CheckFree refuse, and a
+// second start waits and fails, while a CA from LoadOrCreate holds nothing after the call.
+func TestOpenHoldsTheFolder(t *testing.T) {
+	_, dir, clock := newTestCA(t)
+	if err := CheckFree(dir); err != nil {
+		t.Fatalf("CheckFree after LoadOrCreate: %v", err)
+	}
+	ca, err := Open(dir, defaultNames, Options{Now: clock.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckFree(dir); !errors.Is(err, ErrInUse) {
+		t.Errorf("CheckFree while open = %v", err)
+	}
+	if _, _, err := Replace(dir, defaultNames, Options{Now: clock.now}); !errors.Is(err, ErrInUse) {
+		t.Errorf("Replace while open = %v", err)
+	}
+	shortWait(t)
+	_, err = Open(dir, defaultNames, Options{Now: clock.now})
+	wantErr(t, err, "another mirror has held the CA folder")
+	if err := errors.Join(ca.Close(), ca.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Replace(dir, defaultNames, Options{Now: clock.now}); err != nil {
+		t.Errorf("Replace after Close: %v", err)
+	}
+	if err := CheckFree(filepath.Join(dir, "missing")); err != nil {
+		t.Errorf("CheckFree of a missing folder: %v", err)
+	}
+	wantErr(t, CheckFree(filepath.Join(dir, certFileName)), "certs: CA folder: the path is not a folder")
+	if _, err := Open(dir, nil, Options{}); err == nil {
+		t.Error("Open without names: no error")
+	}
+}
+
+// shortWait lets a start wait 50 ms for the lock, so a test need not wait 10 seconds.
+func shortWait(t *testing.T) {
+	wait := lockWait
+	lockWait = 50 * time.Millisecond
+	t.Cleanup(func() { lockWait = wait })
+}
+
+// checkKept checks that the folder of an old CA holds exactly the old certificates: the clients may still trust them,
+// and the old key is deleted.
+func checkKept(t *testing.T, backup string, want map[string][]byte) {
+	t.Helper()
+	entries, err := os.ReadDir(backup)
+	if err != nil || len(entries) != len(want) {
+		t.Errorf("the folder of the old CA holds %d files, want %d: %v", len(entries), len(want), err)
+	}
+	for name, data := range want {
+		if got, err := os.ReadFile(filepath.Join(backup, name)); err != nil || !bytes.Equal(got, data) {
+			t.Errorf("the old %s is not kept: %v", name, err)
+		}
 	}
 }

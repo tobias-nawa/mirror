@@ -222,13 +222,16 @@ func TestLoadFailures(t *testing.T) {
 func TestLoadFailuresOfTheIntermediate(t *testing.T) {
 	other, _, _ := newTestCA(t)
 	runLoadFailures(t, []loadFailure{
-		{"no intermediate", func(t *testing.T, e env) { remove(t, e.issuerPath) }, "without ca-issuer.crt"},
+		{"no intermediate", func(t *testing.T, e env) { remove(t, e.issuerPath) },
+			`without ca-issuer.crt: a CA with one level, which this version of mirror does not use; run "mirror certs new-ca"`},
+		{"no intermediate and no key", func(t *testing.T, e env) { remove(t, e.issuerPath); remove(t, e.keyPath) },
+			"holds ca.crt without ca-issuer.crt and ca.key; restore"},
 		{"intermediate of another CA", func(t *testing.T, e env) { write(t, e.issuerPath, issuerPEMOf(other)) },
 			"ca-issuer.crt: not signed by ca.crt"},
 		{"damaged intermediate", func(t *testing.T, e env) { write(t, e.issuerPath, []byte("x")) },
 			"ca-issuer.crt: no PEM block"},
 		{"root in place of the intermediate", func(t *testing.T, e env) { write(t, e.issuerPath, e.ca.CertificatePEM()) },
-			"ca-issuer.crt and ca.key do not belong together"},
+			"ca-issuer.crt: not an intermediate certificate below ca.crt"},
 	})
 }
 

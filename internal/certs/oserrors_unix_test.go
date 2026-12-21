@@ -30,6 +30,7 @@ func TestFileSystemErrors(t *testing.T) {
 		t.Error("readFile: no error for a path below a file")
 	}
 	wantErr(t, writeNew(below, "x", nil, 0o600), "certs: x: ")
+	wantErr(t, CheckFree(below), "certs: CA folder: ")
 
 	_, dir, clock := newTestCA(t)
 	cert := filepath.Join(dir, certFileName)

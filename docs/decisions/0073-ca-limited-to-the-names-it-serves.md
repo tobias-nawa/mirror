@@ -22,6 +22,15 @@ tested with server certificates inside and outside the constraints:
 Every client accepted the allowed names in both forms. Chrome, Safari, and the trust stores of macOS and Windows were
 not tested.
 
+A CA whose `tls.names` holds only IP addresses excludes every host name. GnuTLS and Java then also check the common
+name of a server certificate without a host name against that exclusion: they refused a server certificate with the
+common name `mirror` and only IP addresses, which Go, OpenSSL, and .NET accepted. With an empty subject every tested
+client accepted it.
+
+Name constraints limit only the names in a certificate. A certificate for S/MIME, code signing, or client
+authentication needs no host name, so a stolen key could sign one that passes every constraint. The extended key
+usage of a CA certificate limits the purposes of the certificates below it; all tested clients apply it.
+
 Alternatives considered:
 
 - No constraints. A stolen key signs for any name.
@@ -30,6 +39,8 @@ Alternatives considered:
 - Constraints in one self-signed CA certificate. Java clients would get no protection.
 - An intermediate whose root key stays on the host. A stolen root key signs a new intermediate without constraints,
   which Java clients accept.
+- A CA without an extended key usage. A stolen key signs certificates for other purposes than TLS servers, which name
+  constraints do not limit.
 - A setting for wider constraints, such as a parent domain. A new name would need no new CA, but the operator would
   choose how much the CA may sign, and a wide domain protects less.
 
@@ -50,8 +61,19 @@ cannot sign a certificate for another name that any tested client accepts.
 - The root may sign one level of CA below it, the intermediate none (path length 1 and 0, RFC 5280, section
   4.2.1.9). A stolen intermediate key cannot sign a CA of its own that clients accept.
 - The server sends its certificate and the intermediate. Clients trust only the root.
-- mirror refuses to start when the root or the intermediate does not limit both host names and IP addresses in a
-  critical extension, or when the root did not sign the intermediate.
+- The root and the intermediate carry the extended key usage `serverAuth` and no other purpose. Clients refuse a
+  certificate below them for S/MIME, code signing, or client authentication, which needs no name.
+- The constraints cover host names and IP addresses, the names a server certificate of mirror carries. URI, email,
+  and otherName constraints stay open: these names serve other purposes than a TLS server, which the extended key
+  usage already refuses, and a client that checks a server certificate uses only its host names and IP addresses.
+- A server certificate without a host name has an empty subject and critical subject alternative names (RFC 5280,
+  section 4.2.1.6). A common name would be checked against the excluded host names by GnuTLS and Java.
+- mirror refuses to start unless the CA has the form it creates: a root that signs itself with path length 1, an
+  intermediate with another name and key that the root signed, with path length 0, the purpose `serverAuth` alone in
+  both, and the same critical constraints in both. The constraints must permit each name alone: no zero-length host
+  name, no IP range wider than one address, and no constraint on other kinds of names. A folder with `ca.crt` and
+  `ca.key` but no `ca-issuer.crt`, the form of a CA with one level, gets a message that names
+  `mirror certs new-ca`.
 - mirror never signs a server certificate for a name outside the constraints. A start with such a name in
   `tls.names` fails, and a reload with one is refused and keeps the current certificate. Each message names the name
   and the constraints.
@@ -70,8 +92,14 @@ replaces all three files, and every client needs the new `ca.crt`:
 
 - A change of `tls.names` within the constraints, such as a name below a host name of the CA, needs a reload, and
   clients keep the CA certificate.
-- On a single node, `mirror certs new-ca` creates a CA for the `tls.names` of the config file, with mirror stopped and
-  after a confirmation, and keeps the old files in a private folder `old-<time>` in `tls.ca_dir`.
+- On a single node, `mirror certs new-ca` creates a CA for the `tls.names` of the config file, after a confirmation.
+  It deletes the old `ca.key` and keeps the old `ca.crt` and `ca-issuer.crt` in a folder `old-<time>` in
+  `tls.ca_dir`: clients may still trust the old `ca.crt`, while the old key has no use left and a copy could only be
+  stolen. Once a client trusts the new `ca.crt`, the operator removes the old one from it.
+- A running mirror holds a lock on `tls.ca_dir` (`ca.lock`) from its start to its stop. `mirror certs new-ca` refuses
+  while any mirror holds it, before the question and again after it, so it never replaces the CA that a running
+  mirror signs with, whatever config file or socket that mirror uses. A second mirror on the same folder waits 10
+  seconds for the lock, then refuses to start.
 - In a cluster, `cluster.name` and the agreed names of every node must lie within the constraints of the CA of the
   first node. The operator lists `cluster.name` in the `tls.names` of the first node before its first start, and
   names nodes below it. The leader refuses to agree a name outside the constraints, at a join and with

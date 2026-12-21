@@ -9,14 +9,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/certs"
 )
 
-// newCAConfig writes a config file whose socket folder has no running mirror, with extra keys.
+// newCAConfig writes a config file with extra keys, whose socket folder has no running mirror.
 func newCAConfig(t *testing.T, extra string) (path, caDir string) {
 	t.Helper()
 	root := t.TempDir()
@@ -43,7 +42,8 @@ func TestCertsNewCA(t *testing.T) {
 		t.Fatalf("no new CA: %v", err)
 	}
 	for _, want := range []string{"created a new CA for mirror.test\n", "SHA-256 fingerprint: " + ca.Fingerprint(),
-		"old CA files: " + filepath.Join(caDir, "old-")} {
+		"old CA certificates: " + filepath.Join(caDir, "old-"),
+		"remove the old ca.crt from that client"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, &stdout)
 		}
@@ -91,7 +91,7 @@ func TestCertsNewCARefusesWhileRunning(t *testing.T) {
 	before := r.n.ca.Fingerprint()
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"certs", "new-ca", "--config", path, "--yes"}, &stdout, &stderr)
-	if code != exitFail || !strings.Contains(stderr.String(), "mirror is running; stop it") {
+	if code != exitFail || !strings.Contains(stderr.String(), "a mirror runs or starts with the CA folder") {
 		t.Errorf("new-ca with mirror running = %d:\n%s\n%s", code, &stdout, &stderr)
 	}
 	r.stop()
@@ -101,6 +101,56 @@ func TestCertsNewCARefusesWhileRunning(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), before) {
 		t.Error("the CA did not change")
+	}
+}
+
+// startingReader answers y, after a mirror took the CA folder while the question waited.
+type startingReader struct {
+	t     *testing.T
+	caDir string
+	ca    *certs.CA
+}
+
+func (s *startingReader) Read(p []byte) (int, error) {
+	if s.ca == nil {
+		ca, err := certs.Open(s.caDir, []string{"localhost"}, certs.Options{})
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		s.ca = ca
+		s.t.Cleanup(func() { _ = ca.Close() })
+	}
+	return copy(p, "y\n"), io.EOF
+}
+
+// TestCertsNewCAChecksTheLockOfTheFolder checks both orders without a socket: a mirror that holds the CA folder
+// before the command, under another config file, and a mirror that starts while the question waits.
+func TestCertsNewCAChecksTheLockOfTheFolder(t *testing.T) {
+	path, caDir := newCAConfig(t, "")
+	running, err := certs.Open(caDir, []string{"localhost"}, certs.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"certs", "new-ca", "--config", path}, &stdout, &stderr)
+	if code != exitFail || !strings.Contains(stderr.String(), "a mirror runs or starts with the CA folder") ||
+		strings.Contains(stderr.String(), "Create a new CA?") {
+		t.Errorf("new-ca with the folder held = %d:\n%s\n%s", code, &stdout, &stderr)
+	}
+	if err := running.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reader := &startingReader{t: t, caDir: caDir}
+	answerIn = func() (io.Reader, bool) { return reader, true }
+	t.Cleanup(func() { answerIn = stdinTerminal })
+	stderr.Reset()
+	code = run([]string{"certs", "new-ca", "--config", path}, &stdout, &stderr)
+	if code != exitFail || !strings.Contains(stderr.String(), "Create a new CA? [y/N] mirror certs new-ca: a mirror runs") {
+		t.Errorf("new-ca with a start during the question = %d:\n%s\n%s", code, &stdout, &stderr)
+	}
+	if after, err := certs.Load(caDir, certs.Options{}); err != nil || after.Fingerprint() != running.Fingerprint() {
+		t.Errorf("the CA changed: %v", err)
 	}
 }
 
@@ -116,11 +166,6 @@ func TestCertsCommandErrors(t *testing.T) {
 	if err := os.WriteFile(badCA, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	noSocket, _ := newCAConfig(t, "")
-	text = strings.Replace(readText(t, noSocket), "socket_dir = ", "socket_dir = \""+filepath.ToSlash(file)+"\"\n# ", 1)
-	if err := os.WriteFile(noSocket, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	cases := []struct {
 		name string
 		args []string
@@ -133,16 +178,6 @@ func TestCertsCommandErrors(t *testing.T) {
 		{"argument", []string{"certs", "new-ca", "mirror.toml"}, exitUsage, "unexpected argument"},
 		{"missing config file", []string{"certs", "new-ca", "--config", path + ".missing"}, exitFail, ".missing"},
 		{"CA folder is a file", []string{"certs", "new-ca", "--config", badCA, "--yes"}, exitFail, "CA folder"},
-	}
-	// Windows has no socket folder: the named pipe of mirror is found or not.
-	if runtime.GOOS != "windows" {
-		cases = append(cases, struct {
-			name string
-			args []string
-			code int
-			want string
-		}{"socket folder is a file", []string{"certs", "new-ca", "--config", noSocket, "--yes"}, exitFail,
-			"cannot tell whether mirror is running"})
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -10,7 +10,6 @@ import (
 	"io"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 var errBroken = errors.New("broken")
@@ -151,16 +150,14 @@ func TestMarshalNil(t *testing.T) {
 
 func TestLockHeldTooLong(t *testing.T) {
 	_, dir, clock := newTestCA(t)
-	unlock, err := lockDir(dir)
+	unlock, err := lockDir(dir, lockWait)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer unlock()
-	wait := lockWait
-	lockWait = 50 * time.Millisecond
-	t.Cleanup(func() { lockWait = wait })
+	defer func() { _ = unlock() }()
+	shortWait(t)
 	_, err = LoadOrCreate(dir, defaultNames, Options{Now: clock.now})
-	wantErr(t, err, "another start of mirror has held the CA folder")
+	wantErr(t, err, "another mirror has held the CA folder")
 }
 
 func TestCreateWritesFilesThatDoNotLoad(t *testing.T) {

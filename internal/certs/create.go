@@ -119,6 +119,10 @@ func caTemplate(names nameSet, now time.Time, name string) (*x509.Certificate, e
 		IsCA:                  true,
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign,
+		// Name constraints limit only certificates for names. The purpose serverAuth limits the uses without a name
+		// too: clients refuse a certificate below this CA for S/MIME, code signing, or client authentication
+		// (decision 0073).
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	constrain(tmpl, names)
 	return tmpl, nil

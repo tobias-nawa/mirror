@@ -38,6 +38,9 @@ func parseCA(rootPEM, issuerPEM, keyPEM []byte, now time.Time) (root, issuer *x5
 	if err := checkCA(issuer, root, issuerFileName, now); err != nil {
 		return nil, nil, nil, err
 	}
+	if err := checkLevels(root, issuer); err != nil {
+		return nil, nil, nil, err
+	}
 	if pub, ok := issuer.PublicKey.(*ecdsa.PublicKey); !ok || !pub.Equal(&key.PublicKey) {
 		return nil, nil, nil, fmt.Errorf("certs: %s and %s do not belong together; restore the CA files from a backup",
 			issuerFileName, keyFileName)
@@ -110,6 +113,11 @@ func checkCA(cert, parent *x509.Certificate, name string, now time.Time) error {
 		}
 		return fmt.Errorf("certs: %s: not signed by %s: %w; restore the CA files from a backup", name, signer, err)
 	}
+	if len(cert.ExtKeyUsage) != 1 || cert.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth ||
+		len(cert.UnknownExtKeyUsage) != 0 {
+		return fmt.Errorf("certs: %s: the certificate may sign for other purposes than TLS servers; %s", name,
+			newCAHint)
+	}
 	if err := checkConstrained(cert, name); err != nil {
 		return err
 	}
@@ -120,6 +128,26 @@ func checkCA(cert, parent *x509.Certificate, name string, now time.Time) error {
 	if now.After(cert.NotAfter) {
 		return fmt.Errorf("certs: %s: the CA expired on %s; run \"mirror certs new-ca\" to create a new CA, and "+
 			"give every client the new ca.crt", name, cert.NotAfter.UTC().Format(time.RFC3339))
+	}
+	return nil
+}
+
+// checkLevels checks the two levels that create writes: a root that signs itself and may sign one level of CA below
+// it, an intermediate with another name and key that may sign no CA, and the same name constraints in both. Any
+// other form is not a CA of mirror, and a root without the limit of path length 1 could sign a second intermediate.
+func checkLevels(root, issuer *x509.Certificate) error {
+	if !bytes.Equal(root.RawSubject, root.RawIssuer) || root.MaxPathLen != 1 || root.MaxPathLenZero {
+		return fmt.Errorf("certs: %s: not a root certificate that signs itself with path length 1; %s", certFileName,
+			newCAHint)
+	}
+	if bytes.Equal(issuer.RawSubject, issuer.RawIssuer) || !bytes.Equal(issuer.RawIssuer, root.RawSubject) ||
+		bytes.Equal(issuer.RawSubjectPublicKeyInfo, root.RawSubjectPublicKeyInfo) || issuer.MaxPathLen != 0 ||
+		!issuer.MaxPathLenZero {
+		return fmt.Errorf("certs: %s: not an intermediate certificate below %s with path length 0; %s",
+			issuerFileName, certFileName, newCAHint)
+	}
+	if !limitsOf(root).equal(limitsOf(issuer)) {
+		return fmt.Errorf("certs: %s and %s limit different names; %s", certFileName, issuerFileName, newCAHint)
 	}
 	return nil
 }

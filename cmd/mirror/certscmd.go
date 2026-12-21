@@ -5,20 +5,15 @@ package main
 
 import (
 	"bufio"
-	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/certs"
 	"github.com/tobias-nawa/mirror/internal/config"
-	"github.com/tobias-nawa/mirror/internal/hostcall"
 )
 
 // runCerts runs `mirror certs <command>`.
@@ -48,7 +43,8 @@ Commands:
 `)
 }
 
-// certsNewCA runs `mirror certs new-ca`: a new CA for the tls.names of the config file, with mirror stopped. The
+// certsNewCA runs `mirror certs new-ca`: a new CA for the tls.names of the config file, with every mirror on the CA
+// folder stopped. The
 // name constraints of a CA cannot change, so a name outside them needs a new CA (decision 0073). Every client must
 // trust the new CA certificate, so it runs only after y to the question on a terminal, or with --yes
 // (docs/concepts/11-host-operation.md, Confirmation).
@@ -68,47 +64,43 @@ func certsNewCA(args []string, stdout, stderr io.Writer) int {
 	}
 	// A relative tls.ca_dir counts from the working directory, as for mirror serve (docs/use/config-reference.md).
 	caDir := s.TLS.CADir
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	if !stopped(ctx, clientFor(s), stderr) {
-		return exitFail
+	// A running mirror holds the lock on its CA folder and signs with the CA it loaded, whatever config file or
+	// socket it uses. The check before the question saves a question that cannot lead anywhere; Replace checks
+	// again, because a mirror may start while the question waits.
+	if err := certs.CheckFree(caDir); err != nil {
+		return newCAFailed(stderr, caDir, err)
 	}
 	names := strings.Join(s.TLS.Names, ", ")
 	fmt.Fprintf(stderr, "The new CA may sign for %s and the names below them. Every client must trust the new "+
-		"ca.crt; the old CA files move to a folder old-<time> in %s.\n", printable(names), printable(caDir))
+		"ca.crt; the old key is deleted, and the old certificates move to a folder old-<time> in %s.\n",
+		printable(names), printable(caDir))
 	if !*yes && !confirmNewCA(stderr) {
 		return exitFail
 	}
 	ca, kept, err := certs.Replace(caDir, s.TLS.Names, certs.Options{})
 	if err != nil {
-		fmt.Fprintln(stderr, "mirror certs new-ca:", err)
-		return exitFail
+		return newCAFailed(stderr, caDir, err)
 	}
 	fmt.Fprintf(stdout, "created a new CA for %s\n", printable(names))
 	fmt.Fprintf(stdout, "CA certificate: %s\n", printable(ca.CertPath()))
 	fmt.Fprintf(stdout, "SHA-256 fingerprint: %s\n", ca.Fingerprint())
 	if kept != "" {
-		fmt.Fprintf(stdout, "old CA files: %s\n", printable(filepath.Join(caDir, kept)))
+		fmt.Fprintf(stdout, "old CA certificates: %s\n", printable(filepath.Join(caDir, kept)))
+		fmt.Fprintln(stdout, "Give every client the new ca.crt. Once a client trusts it, remove the old ca.crt "+
+			"from that client.")
 	}
 	return exitOK
 }
 
-// stopped reports whether mirror is not running on the local socket of c. A running mirror holds the old CA in
-// memory and would keep signing with it, so the new CA waits for a stop. When the answer is unclear, it refuses.
-func stopped(ctx context.Context, c *hostcall.Client, stderr io.Writer) bool {
-	_, err := c.Call(ctx, hostcall.CallStatus, nil, false, func(json.RawMessage) error { return nil })
-	var nr *hostcall.NotRunningError
-	switch {
-	case errors.As(err, &nr):
-		return true
-	case err == nil:
-		fmt.Fprintln(stderr, "mirror certs new-ca: mirror is running; stop it, then run the command again. "+
-			"Nothing changed.")
-	default:
-		fmt.Fprintf(stderr, "mirror certs new-ca: cannot tell whether mirror is running: %s. Nothing changed.\n",
-			printable(err.Error()))
+// newCAFailed prints why new-ca stopped and returns exitFail.
+func newCAFailed(stderr io.Writer, caDir string, err error) int {
+	if errors.Is(err, certs.ErrInUse) {
+		fmt.Fprintf(stderr, "mirror certs new-ca: a mirror runs or starts with the CA folder %s; stop it, then run "+
+			"the command again. Nothing changed.\n", printable(caDir))
+		return exitFail
 	}
-	return false
+	fmt.Fprintln(stderr, "mirror certs new-ca:", err)
+	return exitFail
 }
 
 // confirmNewCA asks the operator on the terminal and reports whether the answer is y. Without a terminal there is

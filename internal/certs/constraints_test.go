@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"math/big"
 	"net"
 	"os"
@@ -107,6 +108,11 @@ func TestConstraintsOfANewCA(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			ca, _, _ := newTestCAFor(t, c.names)
 			cert := ca.cert
+			for _, level := range []*x509.Certificate{ca.cert, ca.issuer} {
+				if !slices.Equal(level.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}) {
+					t.Errorf("%s: purposes %v, want only serverAuth", level.Subject.CommonName, level.ExtKeyUsage)
+				}
+			}
 			if !cert.PermittedDNSDomainsCritical {
 				t.Error("the name constraints are not critical")
 			}
@@ -207,44 +213,33 @@ func readCert(t *testing.T, path string) *x509.Certificate {
 	return cert
 }
 
-func TestLoadRefusesCAWithoutConstraints(t *testing.T) {
-	full := func(tmpl *x509.Certificate) {
-		tmpl.PermittedDNSDomainsCritical = true
-		tmpl.PermittedDNSDomains = []string{"localhost"}
-		tmpl.PermittedIPRanges = []*net.IPNet{{IP: net.IPv4(127, 0, 0, 1).To4(), Mask: net.CIDRMask(32, 32)}}
-	}
-	none := func(*x509.Certificate) {}
-	cases := []struct {
-		name         string
-		root, issuer func(tmpl *x509.Certificate)
-		want         string
-	}{
-		{"root without constraints", none, full, "ca.crt: the certificate does not limit"},
-		{"intermediate without constraints", full, none, "ca-issuer.crt: the certificate does not limit"},
-		{"not critical", full, func(tmpl *x509.Certificate) { full(tmpl); tmpl.PermittedDNSDomainsCritical = false },
-			"ca-issuer.crt: the certificate does not limit"},
-		{"host names only", func(tmpl *x509.Certificate) { full(tmpl); tmpl.PermittedIPRanges = nil }, full,
-			"does not limit"},
-		{"IP addresses only", full, func(tmpl *x509.Certificate) { full(tmpl); tmpl.PermittedDNSDomains = nil },
-			"does not limit"},
-		{"IPv4 excluded, IPv6 open", func(tmpl *x509.Certificate) {
-			full(tmpl)
-			tmpl.PermittedIPRanges, tmpl.ExcludedIPRanges = nil, everyIP[:1]
-		}, full, "does not limit"},
-		{"both limited", full, full, ""},
-		{"every IP and every host name excluded", full, func(tmpl *x509.Certificate) {
-			full(tmpl)
-			tmpl.PermittedIPRanges, tmpl.ExcludedIPRanges = nil, everyIP
-			tmpl.PermittedDNSDomains, tmpl.ExcludedDNSDomains = nil, []string{""}
-		}, ""},
-	}
+// chainCase changes the templates of a root and an intermediate that are, unchanged, in the form create writes.
+type chainCase struct {
+	name         string
+	root, issuer func(tmpl *x509.Certificate)
+	want         string
+}
+
+func full(tmpl *x509.Certificate) {
+	tmpl.PermittedDNSDomainsCritical = true
+	tmpl.PermittedDNSDomains = []string{"localhost"}
+	tmpl.PermittedIPRanges = []*net.IPNet{{IP: net.IPv4(127, 0, 0, 1).To4(), Mask: net.CIDRMask(32, 32)}}
+}
+
+// runChainCases writes the chain of each case to a CA folder and checks what Load says.
+func runChainCases(t *testing.T, cases []chainCase) {
+	t.Helper()
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			_, dir, _ := newTestCA(t)
-			ca := func() *x509.Certificate {
-				return &x509.Certificate{IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+			ca := func(name string, pathLen int) *x509.Certificate {
+				return &x509.Certificate{Subject: pkix.Name{CommonName: name}, IsCA: true, BasicConstraintsValid: true,
+					KeyUsage: x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+					MaxPathLen: pathLen, MaxPathLenZero: pathLen == 0}
 			}
-			root, issuer := ca(), ca()
+			root, issuer := ca("root", 1), ca("issuer", 0)
+			full(root)
+			full(issuer)
 			c.root(root)
 			c.issuer(issuer)
 			writeChain(t, dir, root, issuer)
@@ -258,6 +253,70 @@ func TestLoadRefusesCAWithoutConstraints(t *testing.T) {
 			wantErr(t, err, c.want)
 		})
 	}
+}
+
+func TestLoadRefusesCAWithoutConstraints(t *testing.T) {
+	same := func(*x509.Certificate) {}
+	none := func(tmpl *x509.Certificate) {
+		tmpl.PermittedDNSDomainsCritical, tmpl.PermittedDNSDomains, tmpl.PermittedIPRanges = false, nil, nil
+	}
+	runChainCases(t, []chainCase{
+		{"the form create writes", same, same, ""},
+		{"root without constraints", none, same, "ca.crt: the certificate does not limit"},
+		{"intermediate without constraints", same, none, "ca-issuer.crt: the certificate does not limit"},
+		{"not critical", same, func(tmpl *x509.Certificate) { tmpl.PermittedDNSDomainsCritical = false },
+			"ca-issuer.crt: the certificate does not limit"},
+		{"host names only", func(tmpl *x509.Certificate) { tmpl.PermittedIPRanges = nil }, same, "does not limit"},
+		{"IP addresses only", same, func(tmpl *x509.Certificate) { tmpl.PermittedDNSDomains = nil }, "does not limit"},
+		{"IPv4 excluded, IPv6 open", func(tmpl *x509.Certificate) {
+			tmpl.PermittedIPRanges, tmpl.ExcludedIPRanges = nil, everyIP[:1]
+		}, same, "does not limit"},
+		{"every name excluded", same, func(tmpl *x509.Certificate) {
+			tmpl.PermittedIPRanges, tmpl.ExcludedIPRanges = nil, everyIP
+			tmpl.PermittedDNSDomains, tmpl.ExcludedDNSDomains = nil, []string{""}
+		}, "ca-issuer.crt: the certificate does not limit"},
+		{"every host name permitted", func(tmpl *x509.Certificate) { tmpl.PermittedDNSDomains = []string{""} }, same,
+			"ca.crt: the certificate permits every host name"},
+		{"an IP range", same, func(tmpl *x509.Certificate) { tmpl.PermittedIPRanges[0].Mask = net.CIDRMask(8, 32) },
+			"ca-issuer.crt: the certificate permits the IP range 127.0.0.0/8, more than one address"},
+		{"an email address", same, func(tmpl *x509.Certificate) {
+			tmpl.PermittedEmailAddresses = []string{"example.com"}
+		}, "does not limit"},
+		{"a name that is not valid", same, func(tmpl *x509.Certificate) {
+			tmpl.PermittedDNSDomains = []string{"*.localhost"}
+		}, "does not limit"},
+		{"another name in the intermediate", same, func(tmpl *x509.Certificate) {
+			tmpl.PermittedDNSDomains = []string{"mirror.localhost"}
+		}, "ca.crt and ca-issuer.crt limit different names"},
+	})
+}
+
+func TestLoadRefusesOtherFormsOfCA(t *testing.T) {
+	same := func(*x509.Certificate) {}
+	pathLen := func(n int) func(*x509.Certificate) {
+		return func(tmpl *x509.Certificate) { tmpl.MaxPathLen, tmpl.MaxPathLenZero = n, n == 0 }
+	}
+	runChainCases(t, []chainCase{
+		{"root with path length 0", pathLen(0), same, "ca.crt: not a root certificate"},
+		{"root with path length 2", pathLen(2), same, "ca.crt: not a root certificate"},
+		{"root without path length", pathLen(-1), same, "ca.crt: not a root certificate"},
+		{"intermediate with path length 1", same, pathLen(1), "ca-issuer.crt: not an intermediate certificate"},
+		{"intermediate without path length", same, pathLen(-1), "ca-issuer.crt: not an intermediate certificate"},
+		{"intermediate with the name of the root", same, func(tmpl *x509.Certificate) {
+			tmpl.Subject = pkix.Name{CommonName: "root"}
+		}, "ca-issuer.crt: not an intermediate certificate"},
+		{"root without a purpose", func(tmpl *x509.Certificate) { tmpl.ExtKeyUsage = nil }, same,
+			"ca.crt: the certificate may sign for other purposes than TLS servers"},
+		{"intermediate for client authentication too", same, func(tmpl *x509.Certificate) {
+			tmpl.ExtKeyUsage = append(tmpl.ExtKeyUsage, x509.ExtKeyUsageClientAuth)
+		}, "ca-issuer.crt: the certificate may sign for other purposes"},
+		{"intermediate for any purpose", same, func(tmpl *x509.Certificate) {
+			tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageAny}
+		}, "ca-issuer.crt: the certificate may sign for other purposes"},
+		{"intermediate with an unknown purpose", same, func(tmpl *x509.Certificate) {
+			tmpl.UnknownExtKeyUsage = []asn1.ObjectIdentifier{{1, 2, 3}}
+		}, "ca-issuer.crt: the certificate may sign for other purposes"},
+	})
 }
 
 func TestConstraintListOfACAThatSignsNoName(t *testing.T) {
@@ -297,5 +356,34 @@ func TestServerRefusesKindsOfNamesTheCAExcludes(t *testing.T) {
 		ca, _, _ := newTestCAFor(t, c.caNames)
 		_, err := ca.NewServer([]string{c.name})
 		wantErr(t, err, `"`+c.name+`" is outside`)
+	}
+}
+
+// TestSubjectOfTheServerCertificate checks that a server certificate without a host name has an empty subject and
+// critical subject alternative names: GnuTLS and Java check a common name against the host name constraints, and
+// the CA of an IP-only mirror permits no host name.
+func TestSubjectOfTheServerCertificate(t *testing.T) {
+	sanOID := asn1.ObjectIdentifier{2, 5, 29, 17}
+	for _, c := range []struct {
+		names    []string
+		cn       string
+		critical bool
+	}{
+		{[]string{"127.0.0.1", "::1"}, "", true},
+		{defaultNames, "mirror", false},
+	} {
+		ca, srv, clock := newTestServer(t, c.names)
+		leaf := current(t, srv)
+		if leaf.Subject.CommonName != c.cn || len(leaf.Subject.Names) > 1 {
+			t.Errorf("%v: subject %q, want common name %q", c.names, leaf.Subject, c.cn)
+		}
+		for _, ext := range leaf.Extensions {
+			if ext.Id.Equal(sanOID) && ext.Critical != c.critical {
+				t.Errorf("%v: subject alternative names critical = %v", c.names, ext.Critical)
+			}
+		}
+		if err := verify(ca, leaf, "127.0.0.1", clock.now()); err != nil {
+			t.Errorf("%v: %v", c.names, err)
+		}
 	}
 }
