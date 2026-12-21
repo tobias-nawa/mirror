@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"runtime"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/archive"
@@ -390,5 +392,19 @@ func TestServeFailsClosed(t *testing.T) {
 		if strings.HasPrefix(k, "package.block") {
 			t.Errorf("a failed step blocked the package: %q", e.kinds())
 		}
+	}
+}
+
+// TestFillFailureDiskFull checks that a full disk while a file is filled is storage-full. blob.DiskFull reads ENOSPC
+// on Unix; Windows reports a full disk with its own error codes.
+func TestFillFailureDiskFull(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports a full disk with its own error codes")
+	}
+	e := newEnv(t, "pypi", nil)
+	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter}
+	if got := r.fillFailure(context.Background(), &fs.PathError{Op: "write", Err: syscall.ENOSPC}); got.fail == nil ||
+		got.fail.code != codeStorageFull {
+		t.Errorf("fillFailure = %+v", got.fail)
 	}
 }

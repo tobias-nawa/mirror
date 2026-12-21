@@ -101,17 +101,17 @@ func TestLoginFailedAnswers(t *testing.T) {
 		name   string
 		err    error
 		status int
-		body   string
+		code   LoginCode
 	}{
-		{"unknown role", fmt.Errorf("%w: role root", auth.ErrForbidden), http.StatusForbidden, msgUnknownRole},
-		{"no admin role", auth.ErrNoAdminRole, http.StatusForbidden, msgNoAdminRole},
-		{"unavailable", auth.ErrUnavailable, http.StatusServiceUnavailable, msgLoginUnavail},
-		{"other", errors.New("session table missing"), http.StatusInternalServerError, msgLoginUnavail},
+		{"unknown role", fmt.Errorf("%w: role root", auth.ErrForbidden), http.StatusForbidden, LoginUnknownRole},
+		{"no admin role", auth.ErrNoAdminRole, http.StatusForbidden, LoginNoAdminRole},
+		{"unavailable", auth.ErrUnavailable, http.StatusServiceUnavailable, LoginUnavailable},
+		{"other", errors.New("session table missing"), http.StatusInternalServerError, LoginUnavailable},
 	} {
 		rec := httptest.NewRecorder()
-		e.user.loginFailed(rec, from, c.err)
-		if rec.Code != c.status || rec.Body.String() != c.body+"\n" {
-			t.Errorf("%s: %d %q", c.name, rec.Code, rec.Body.String())
+		res := e.user.loginFailed(rec, from, c.err)
+		if res.Status != c.status || res.Code != c.code || rec.Body.Len() != 0 {
+			t.Errorf("%s: %+v %q", c.name, res, rec.Body.String())
 		}
 	}
 }

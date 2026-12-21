@@ -1,8 +1,8 @@
 # Languages of the web UIs
 
 How the two web UIs and the terminal UI show their text in English and German, and the checks that keep the
-translations complete. The package `internal/i18n` reads the files and picks the language today; the UIs that use it
-are planned. The terms are those of `docs/concepts/01-overview.md`.
+translations complete. The package `internal/i18n` reads the files and picks the language, and the two web UIs use it;
+the terminal UI is planned. The terms are those of `docs/concepts/01-overview.md`.
 
 The base is [decision 0028](../decisions/0028-web-ui-languages.md): one
 [XLIFF 2.0](https://docs.oasis-open.org/xliff/xliff-core/v2.0/xliff-core-v2.0.html) file per language, inside the
@@ -20,9 +20,8 @@ asks for more than the code does, it says so in [What the code does](#what-the-c
 
 - `internal/i18n` owns the files ([architecture](06-architecture.md#packages)), embeds the folder `text/` with
   [`embed`](https://pkg.go.dev/embed), and exports `LoadEmbedded(report)`, which calls `Load` on it. `mirror serve`
-  and the terminal UI call `LoadEmbedded` at start. All of this is planned: today no folder `text/` exists, the tests
-  load `internal/i18n/testdata/` through `Load`, and the package doc says that the caller embeds the files. The
-  package doc changes with `LoadEmbedded`; `Load` stays for the tests.
+  and the terminal UI call `LoadEmbedded` at start; the terminal UI is planned (issue #111). The tests of
+  `internal/i18n` load `internal/i18n/testdata/` through `Load`.
 - The folder holds `*.xlf` files only, at most one per language. The file name is the language tag of
   [BCP 47](https://www.rfc-editor.org/info/bcp47) ([RFC 5646](https://www.rfc-editor.org/rfc/rfc5646)) in lower case,
   the same as `trgLang`.
@@ -157,7 +156,7 @@ The terminal UI takes its language from the environment of the operator and from
 The choice is kept in the user record, in the agreed state
 ([decision 0067](../decisions/0067-language-choice-in-the-user-record.md)).
 
-- The column is `language TEXT REFERENCES user_languages (tag)`, added by a migration with the web UIs (planned).
+- The column is `language TEXT REFERENCES user_languages (tag)`, added by the migration `0012_user_language.sql`.
   `NULL` means `browser`, the default. The table `user_languages` holds one row per language, `en` and `de`, and works
   like `audit_kinds`: a row is inserted once and never changed or deleted. A new language is one `INSERT` in a new
   migration, with no rebuild of the user table.
@@ -184,8 +183,8 @@ The form in the menu sends:
 | Request | `POST /account/language` on the port of the page, with the session cookie of that port and the checks of [roles and authentication](05-roles-and-auth.md#sessions) against requests from other sites |
 | Fields | `language`: `browser`, `en`, or `de`; `back`: the path of the page the form is on |
 | Success | `303 See Other` to `back`, in the new language. `back` is a local path: its first byte is `/`; its second byte, if any, is neither `/` nor `\`; it has no `\` anywhere, no byte below 0x20 and no 0x7F; it has at most 512 bytes. A nested path such as `/packages/npm-main/next` passes. Any other value leads to the start page of that web UI, `/` |
-| Unknown value | `400`, the page again with `! not saved: unknown language. Choose one from the menu.` (key `common.language-unknown`); nothing is written |
-| No quorum, audit log not writable | `503`, the page again with the code and the sentence of `reason.no-quorum` or `reason.audit-unavailable`, the messages of every other change; nothing is written |
+| Unknown value | `400`, a page with `! not saved: unknown language. Choose one from the menu.` (key `common.language-unknown`) and a link back to `back` (key `common.back`); nothing is written |
+| Write failed | `503`, a page with `! not saved: audit-unavailable` (key `common.not-saved`) and the link back: the audit log entry is in the transaction of the change, so a write that failed wrote no entry; nothing is written. With a cluster the code `no-quorum` comes too (planned) |
 | No session | the login page, as for every route after the login |
 
 The stored value is read with `ParseTag`. A value it does not accept counts as `browser`, and the page follows the
@@ -230,7 +229,7 @@ release. `Load` at start is the last guard: a binary with a broken file does not
 | Placeholders of a target that differ from its source | `Load` | the start stops |
 | One plural form translated and the other not | `Load` | the start stops |
 | A key without a translation in a language | a test with `Missing` | the test fails. At run time the English text shows. |
-| A key that no UI uses | a test that compares `Keys` with the keys the UIs use (planned) | the test fails |
+| A key that no UI uses | `internal/web_text_test.go` compares `Keys` with the keys that the templates and the Go code of the web UIs use | the test fails |
 | A key that the UI uses and the source file lacks, a plural key called with `T` or a plain key with `Plural`, a missing value | `T` and `Plural`, through the report function of `Load` | a test fails. In production the error is logged and the page shows the key in brackets, such as `[login.password]`. |
 | A file name that differs from its `trgLang` | planned | |
 
@@ -325,14 +324,14 @@ and every file stays ASCII.
 
 | Point | `internal/i18n` today | Planned |
 |---|---|---|
-| Reading the files | `Load(fsys, report)` reads every `*.xlf` of a folder with the limits and checks above; the package doc says the caller embeds the files | the folder `internal/i18n/text/` with `en.xlf` and `de.xlf`, embedded in `internal/i18n`; `LoadEmbedded(report)`; the package doc changed to match; today only `testdata/` exists |
+| Reading the files | `Load(fsys, report)` reads every `*.xlf` of a folder with the limits and checks above; `LoadEmbedded(report)` reads the folder `internal/i18n/text/` with `en.xlf` and `de.xlf`, embedded in the binary | |
 | File names | not checked | a check that the name is `en.xlf` or `<trgLang>.xlf` |
-| Lookup | `T` for plain keys, `Plural` for plural keys, English fallback per unit, errors through the report function | the template functions of `userweb` and `adminweb` |
-| Keys of the UIs | `Keys` lists every key; `Missing(lang)` lists the untranslated ones | the test of unused keys next to `internal/layers_test.go`, from the keys that `userweb`, `adminweb`, and `tui` use |
+| Lookup | `T` for plain keys, `Plural` for plural keys, English fallback per unit, errors through the report function; the template functions `t`, `msg`, `age`, and `utc` of `internal/web`, where `msg` puts each placeholder value in `<bdi>` | |
+| Keys of the UIs | `Keys` lists every key; `Missing(lang)` lists the untranslated ones; `internal/web_text_test.go` fails on a key that the web UIs do not use or that the source lacks | the keys of `tui` in the same test |
 | Key prefixes | the syntax only | the prefixes above, checked by the same test, with a key `reason.<code>` for every code and `status.<action>` for every action |
 | Languages | `English` and `German` are constants; `trgLang` accepts `de` only | one row per language with tag, plural rule, and formats ([decision 0068](../decisions/0068-each-language-is-a-row-of-code.md)) |
 | Plurals | `one` and `other`, the English and German rule | other categories with a new language that needs them |
-| Language choice | `Match` for the header, `ParseTag` for a chosen tag | the table `user_languages`, the column `language`, and the audit log kind `user.language`, the operation in `service/user`, the route `POST /account/language`, `lang`, `Content-Language`, and `Vary` on every page |
+| Language choice | `Match` for the header, `ParseTag` for a chosen tag, `Choose` for the choice of the user record; the table `user_languages`, the column `language`, and the audit log kind `user.language`; the operation in `service/user`, the route `POST /account/language` on both web UIs; `lang`, `Content-Language`, and `Vary` on every page | |
 | Locale names of the terminal | `ParseTag` refuses `de_DE.UTF-8` | a conversion of POSIX locale names, with the terminal UI (issue #111) |
 | Formats | none; `Plural` writes `count` as plain digits, `12345` | the table of formats above, and `count` with the group mark of the language |
 | Gates | refuse German text and non-ASCII characters everywhere | the exception above |
