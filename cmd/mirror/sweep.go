@@ -10,7 +10,7 @@ import (
 )
 
 // sweeper runs the sweeps of the node: of the sessions that are over; of the serves of blobs, which writes the
-// serve times held in memory; and of the alerts, which writes the alerts held in memory and deletes the ones past
+// serve times held in memory; the cleanup run of the cache, which evicts by the cache limits; and of the alerts, which writes the alerts held in memory and deletes the ones past
 // alerts.keep_ended. Started with the node, stopped before the database
 // closes.
 type sweeper struct {
@@ -32,6 +32,10 @@ func (n *node) startSweeps() {
 		wg.Go(func() {
 			// The error comes from the database, never from a request.
 			n.core.RunUses(ctx, func(err error) { n.log.Error("the record of served blobs failed", "error", err) })
+		})
+		wg.Go(func() {
+			// The error comes from the database or the storage folder, never from a request.
+			n.core.RunCleanup(ctx, func(err error) { n.log.Error("the cleanup run of the cache failed", "error", err) })
 		})
 	}
 	if n.alerts != nil {

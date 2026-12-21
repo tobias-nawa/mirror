@@ -21,6 +21,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/service/cache"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -91,9 +92,15 @@ func newFixture(t testing.TB) *fixture {
 
 func (f *fixture) newAPI(st *store.Store, m *auth.Manager, log *audit.Log, blobs *blob.Store) *service.API {
 	f.t.Helper()
-	api, err := service.NewAPI(service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: f.settings,
+	opts := service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: f.settings,
 		NodeID: "node-1", Blobs: blobs, Now: func() time.Time { return start },
-		Logger: slog.New(slog.NewTextHandler(&f.logs, nil))})
+		Logger: slog.New(slog.NewTextHandler(&f.logs, nil))}
+	if blobs != nil {
+		now := func() time.Time { return start }
+		opts.Evictor = cache.NewEvictor(cache.EvictorOptions{Store: st, Blobs: blobs, Log: log,
+			Uses: cache.New(st, now), Settings: func() *config.Settings { return f.settings }, Now: now})
+	}
+	api, err := service.NewAPI(opts)
 	if err != nil {
 		f.t.Fatal(err)
 	}

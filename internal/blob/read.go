@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"sync"
 )
 
 // ErrMismatch matches every *MismatchError.
@@ -65,6 +66,8 @@ type File struct {
 	f      *os.File
 	sr     *io.SectionReader
 	digest Digest
+	// release ends the hold of a blob on its eviction; nil for a file of quarantine.
+	release func()
 }
 
 // Read reads from the verified content.
@@ -82,14 +85,47 @@ func (f *File) Size() int64 { return f.sr.Size() }
 // Digest returns the digest the content matched.
 func (f *File) Digest() Digest { return f.digest }
 
-// Close closes the file.
-func (f *File) Close() error { return f.f.Close() }
+// Close closes the file, and lets eviction remove the blob once no other File of it is open.
+func (f *File) Close() error {
+	if f.release != nil {
+		f.release()
+		f.release = nil
+	}
+	return f.f.Close()
+}
 
 // Open opens the blob d for a serve. It hashes the whole file first and returns it only if the hash is d. On a
 // mismatch it moves the file to quarantine under the digest of the bytes found and returns a *MismatchError: the
 // caller records the blob as absent and fetches it again. A missing blob returns an error that matches fs.ErrNotExist.
 func (s *Store) Open(ctx context.Context, d Digest) (*File, error) {
-	return s.openVerified(ctx, AreaBlobs, d)
+	release := s.hold(d)
+	f, err := s.openVerified(ctx, AreaBlobs, d)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	f.release = release
+	return f, nil
+}
+
+// hold counts one more open File of the blob d until the returned function runs, once.
+func (s *Store) hold(d Digest) func() {
+	s.holdMu.Lock()
+	defer s.holdMu.Unlock()
+	if s.held == nil {
+		s.held = map[Digest]int{}
+	}
+	s.held[d]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.holdMu.Lock()
+			defer s.holdMu.Unlock()
+			if s.held[d]--; s.held[d] <= 0 {
+				delete(s.held, d)
+			}
+		})
+	}
 }
 
 // ExportQuarantined opens a quarantined file for analysis through the admin port. No serve may call it. The content

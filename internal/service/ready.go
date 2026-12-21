@@ -59,3 +59,12 @@ func (c *Core) Close(ctx context.Context) error {
 func (c *Core) RunUses(ctx context.Context, onErr func(error)) {
 	c.uses.Run(ctx, cache.FlushInterval, onErr)
 }
+
+// RunCleanup runs a cleanup run every cache.CleanupInterval until ctx ends (docs/concepts/09-storage-and-cache.md,
+// "Eviction"). The node runs it next to its other sweeps; onErr gets each failed run.
+func (c *Core) RunCleanup(ctx context.Context, onErr func(error)) {
+	c.evictor.Loop(ctx, cache.CleanupInterval, onErr)
+}
+
+// Evictor returns the cleanup runs of the node, for an eviction on request.
+func (c *Core) Evictor() *cache.Evictor { return c.evictor }

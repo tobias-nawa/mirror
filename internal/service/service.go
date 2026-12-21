@@ -107,6 +107,7 @@ type Core struct {
 	flights *flights
 	// uses records which mirror stores and serves which blob.
 	uses    *cache.Uses
+	evictor *cache.Evictor
 	changes reportedTimes
 	closed  atomic.Bool
 }
@@ -116,6 +117,8 @@ type coreState struct {
 	mirrors map[string]*mirror
 	// feedMaxAge is feed.max_age, for Ready.
 	feedMaxAge time.Duration
+	// settings are the settings in force, for the cleanup run.
+	settings *config.Settings
 }
 
 // New checks the options and builds the policy of every mirror. A mirror whose policy does not merge, whose
@@ -148,6 +151,8 @@ func New(opts Options) (*Core, error) {
 	c.flights = newFlights(c.lim)
 	// Through c.now, so a test that sets the clock of the core sets that of the uses too.
 	c.uses = cache.New(c.st, func() time.Time { return c.now() })
+	c.evictor = cache.NewEvictor(cache.EvictorOptions{Store: c.st, Blobs: c.blobs, Log: c.log, Uses: c.uses,
+		Settings: func() *config.Settings { return c.state.Load().settings }, Now: func() time.Time { return c.now() }})
 	return c, nil
 }
 
@@ -243,7 +248,7 @@ func newCoreState(s *config.Settings, doers map[string]Doer) (*coreState, error)
 	if err != nil {
 		return nil, err
 	}
-	return &coreState{mirrors: mirrors, feedMaxAge: s.Feed.MaxAge}, nil
+	return &coreState{mirrors: mirrors, feedMaxAge: s.Feed.MaxAge, settings: s}, nil
 }
 
 // PrepareReload builds the mirrors of s with the upstream clients doers, with the checks of New, and returns the

@@ -253,6 +253,13 @@ Never evicted: a blob of a pinned package or version, a blob of a mirror in `kee
 (the run skips it). A quarantined file is not in the cache. Eviction removes the file and its entry in the database;
 the hash record, the audit log, the metadata, and the pin stay.
 
+Each ended use writes a `cache.evict` audit log entry with the sha256, the size, the reason, and whether the file was
+deleted or another mirror still uses it. The run writes the entry as `system`; it is one transaction per blob, and
+the file is deleted last in it, so a file that cannot be deleted leaves the database as it was. A blob that no mirror
+uses, such as one of a removed mirror, is deleted with an entry that names no mirror. `evictBlob` and
+`mirror cache evict` evict on request, as the person who asked: a pin refuses them, a mirror in `keep` does not, and
+a blob that is being sent gets `wrong-state`.
+
 Pins:
 
 - A pin names a package or one version, in one mirror. It is set through the admin API (`docs/concepts/08-api.md`)

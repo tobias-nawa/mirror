@@ -2097,7 +2097,7 @@ paths:
       tags: ["admin-api"]
       x-mirror-audit-kind: "cache.evict"
       summary: "Evict a blob from the cache of this node"
-      description: "Ends every use of the blob. The hash record, the metadata, and the audit log stay. A pinned blob gets pinned. No If-Match: a blob is node state and has no ETag; a second call gets not-found."
+      description: "Ends every use of the blob and deletes its file, with a cache.evict entry for each use. The hash record, the metadata, and the audit log stay. A pinned blob gets pinned, and a blob that is being sent gets wrong-state; neither changes anything. No If-Match: a blob is node state and has no ETag; a second call gets not-found."
       servers:
         - url: "https://localhost:4477"
       security:

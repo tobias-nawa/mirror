@@ -17,6 +17,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/service/cache"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -59,6 +60,8 @@ type APIOptions struct {
 	Decider Decider
 	// Blobs are the files of this node, for the reads of storage and quarantine; nil reads none.
 	Blobs *blob.Store
+	// Evictor evicts a blob on request; cmd/mirror passes the one of the Core. Nil evicts nothing.
+	Evictor *cache.Evictor
 	// Now is the clock. Nil means time.Now.
 	Now    func() time.Time
 	Logger *slog.Logger
@@ -81,6 +84,7 @@ type API struct {
 	started  time.Time
 	decider  Decider
 	blobs    *blob.Store
+	evictor  *cache.Evictor
 	// settings is the config in force; a reload replaces it.
 	settings atomic.Pointer[config.Settings]
 
@@ -115,7 +119,8 @@ func NewAPI(opts APIOptions) (*API, error) {
 	}
 	a := &API{st: opts.Store, accounts: opts.Accounts, log: opts.Audit,
 		ready: opts.Ready, node: opts.NodeID, version: opts.Version, caCert: opts.CACertificate, alerts: opts.Alerts,
-		now: opts.Now, logger: opts.Logger, decider: opts.Decider, blobs: opts.Blobs}
+		now: opts.Now, logger: opts.Logger, decider: opts.Decider, blobs: opts.Blobs,
+		evictor: opts.Evictor}
 	a.settings.Store(opts.Settings)
 	if a.now == nil {
 		a.now = time.Now
@@ -243,6 +248,9 @@ const CodeNotSeen policy.Code = "version-not-seen"
 
 // Blobs returns the files of this node; nil when the API has none.
 func (a *API) Blobs() *blob.Store { return a.blobs }
+
+// Evictor returns the evictions of this node, nil without one.
+func (a *API) Evictor() *cache.Evictor { return a.evictor }
 
 // NodeID names this node in the answers that hold node state.
 func (a *API) NodeID() string { return a.node }

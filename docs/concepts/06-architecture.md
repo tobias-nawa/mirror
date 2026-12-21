@@ -38,7 +38,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `service/user` | the user operations: see mirrors, packages, versions, and decisions with their reasons; the client setup; one's own tokens, password, and sessions; ask for an exemption | change policy, mirrors, users, login settings, or the tokens of another user |
 | `service/exemptions` | the operations on exemptions and the requests for them, for `service/user` and `service/admin`: ask, withdraw, approve, reject, grant, shorten, revoke, and the lists. They run in the frame of `service`: its check of the caller, its change with the audit log entry in one transaction, and its problems | approve a request of the caller while `policy.approve_own_request` is off; write an exemption of the config file |
 | `service/packages` | the reads of packages and versions for `service/user`: the lists, one package, one version with its decision, files, and feed result, and the check of many versions | change anything; read an upstream: it answers from the database |
-| `service/cache` | the uses of the blobs of the node: the record of a stored blob and its use, and the serve times, held in memory and written in batches ([storage and cache](09-storage-and-cache.md#read-path)) | write a serve time for each request; import `service` |
+| `service/cache` | the uses of the blobs of the node: the record of a stored blob and its use, and the serve times, held in memory and written in batches ([storage and cache](09-storage-and-cache.md#read-path)); the cleanup run and the eviction on request ([eviction](09-storage-and-cache.md#eviction)) | write a serve time for each request; evict a pinned blob, a hash record, or a file in quarantine; import `service` |
 | `service/storage` | the reads of storage and quarantine for `service/admin`, the download of a file in quarantine, and its deletion | send a file in quarantine without its audit log entry or without the check of its hash; build a path from a request |
 | `service/malware` | the releases of reported versions for `service/admin`: list, read, create, and remove | create a release while `policy.allow_malware_release` is off or the feed does not list the version; change a release |
 | `service/admin` | the admin operations: every change of policy, mirrors, users, login settings, or the tokens of other users; approving an exemption; detailed health and the status with the active alerts ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | run a change outside the steps of the core |
@@ -118,10 +118,11 @@ row. Every row names only rows above it, so the table has no cycle.
 | `hostcall` | nothing | a command that opens the database next to the running server: two writers on one file, and a change that skips the core |
 | `tui` | `i18n`, `hostcall` | the same, for the terminal UI |
 | `service/entries` | `config`, `store`, `version`, `policy` | |
-| `service` | `config`, `store`, `blob`, `upstream`, `archive`, `version`, `policy`, `ecosystem`, `audit`, `alerts`, `command`, `cluster`, `feed`, `auth`, `metrics`, `service/entries` | |
+| `service/cache` | `config`, `store`, `blob`, `audit` | an eviction without its audit log entry |
+| `service` | `config`, `store`, `blob`, `upstream`, `archive`, `version`, `policy`, `ecosystem`, `audit`, `alerts`, `command`, `cluster`, `feed`, `auth`, `metrics`, `service/entries`, `service/cache` | |
 | `service/exemptions` | `config`, `store`, `audit`, `alerts`, `policy`, `service`, `service/entries` | the same, for a decision on an exemption |
 | `service/packages` | `config`, `store`, `policy`, `service`, `service/entries`, `service/exemptions` | the same, for a read of the packages |
-| `service/storage` | `config`, `store`, `blob`, `audit`, `service` | the same, for a read of the storage or the quarantine |
+| `service/storage` | `config`, `store`, `blob`, `audit`, `service`, `service/cache` | the same, for a read of the storage or the quarantine |
 | `service/malware` | `config`, `store`, `audit`, `alerts`, `policy`, `service`, `service/entries` | the same, for a release of a reported version |
 | `service/user` | `store`, `service`, `service/exemptions`, `service/packages` | a user operation that skips the permission check or the audit log entry of the core |
 | `service/admin` | `store`, `service`, `service/exemptions`, `service/storage`, `service/malware` | the same, for an admin operation |

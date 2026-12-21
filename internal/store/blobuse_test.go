@@ -6,7 +6,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -146,5 +148,134 @@ func TestBlobUseWritesFail(t *testing.T) {
 	}
 	if err := s.MarkBlobAbsent(context.Background(), sumA); err == nil {
 		t.Error("MarkBlobAbsent on a closed database passed")
+	}
+}
+
+// seedUses stores the blob of the sample record with two uses, one of them pinned, a blob of sumA with one use,
+// and a blob of sumB without one, and returns the sha256 of the sample record.
+func seedUses(t *testing.T, s *Store) string {
+	t.Helper()
+	ctx := context.Background()
+	rec := sampleRecord()
+	sum := hex.EncodeToString(rec.SHA256[:])
+	if err := putHashRecord(s, rec); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []BlobServe{
+		{Mirror: "npm-main", SHA256: sum, Size: 8, At: time.UnixMicro(5)},
+		{Mirror: "npm-other", SHA256: sum, Size: 8, At: time.UnixMicro(4)},
+		{Mirror: "m", SHA256: sumA, Size: 3, At: time.UnixMicro(2)},
+	} {
+		if err := s.RecordStoredBlob(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := errors.Join(
+		s.RecordBlobServes(ctx, []BlobServe{{Mirror: "npm-main", SHA256: sum, Size: 8, At: time.UnixMicro(9)}}),
+		s.PutBlob(ctx, sumB, 7, time.UnixMicro(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.writable.ExecContext(ctx, "INSERT INTO pins (mirror, package, version, pinned_by, pinned_at) "+
+		"VALUES ('npm-main', 'left-pad', NULL, 'alice', 1)"); err != nil {
+		t.Fatal(err)
+	}
+	return sum
+}
+
+// TestUsesOfBlobs: the uses of present blobs with their size, last use, and pin.
+func TestUsesOfBlobs(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	sum := seedUses(t, s)
+	uses, err := s.UsesOfBlobs(ctx)
+	if err != nil || len(uses) != 3 {
+		t.Fatalf("UsesOfBlobs = %+v, %v", uses, err)
+	}
+	want := UseOfBlob{Mirror: "npm-main", SHA256: sum, Size: 8, LastUsed: time.UnixMicro(9).UTC(), Pinned: true}
+	if got := uses[0]; got != want || uses[1].Pinned || uses[1].Mirror != "npm-other" {
+		t.Errorf("uses %+v", uses)
+	}
+	if one, err := s.UsesOfBlobs(ctx, sumA); err != nil || len(one) != 1 || one[0].Mirror != "m" {
+		t.Errorf("UsesOfBlobs(sumA) = %+v, %v", one, err)
+	}
+}
+
+// TestUnusedBlobsAndBlobsOfPackage: the blobs without a use, and the blobs of a package or a version.
+func TestUnusedBlobsAndBlobsOfPackage(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	sum := seedUses(t, s)
+	if unused, err := s.UnusedBlobs(ctx); err != nil || len(unused) != 1 || unused[0] != (UnusedBlob{sumB, 7}) {
+		t.Errorf("UnusedBlobs = %+v, %v", unused, err)
+	}
+	for version, want := range map[string]string{"": sum, "1.3.0": sum, "9.9.9": ""} {
+		got, err := s.BlobsOfPackage(ctx, "npm", "left-pad", version)
+		if err != nil || strings.Join(got, "") != want {
+			t.Errorf("BlobsOfPackage(%q) = %v, %v", version, got, err)
+		}
+	}
+}
+
+// TestCacheWriter: ending a use counts the uses left, and a blob is dropped only once no use of it is left.
+func TestCacheWriter(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	for _, m := range []string{"a", "b"} {
+		if err := s.RecordStoredBlob(ctx, BlobServe{Mirror: m, SHA256: sumA, Size: 1, At: time.UnixMicro(1)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := s.WriteAudit(ctx, func(w *AuditWriter) error {
+		c := w.Cache()
+		left, err := c.EndUse(ctx, "a", sumA)
+		if err != nil || left != 1 {
+			return errors.Join(err, errors.New("a use should be left"))
+		}
+		if dropped, err := c.DropBlob(ctx, sumA); err != nil || dropped {
+			return errors.Join(err, errors.New("a blob with a use was dropped"))
+		}
+		if err := c.EndUses(ctx, sumA); err != nil {
+			return err
+		}
+		if dropped, err := c.DropBlob(ctx, sumA); err != nil || !dropped {
+			return errors.Join(err, errors.New("a blob without a use was kept"))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BlobOf(ctx, sumA); !errors.Is(err, ErrNotFound) {
+		t.Errorf("BlobOf after the drop: %v", err)
+	}
+}
+
+// TestCacheWritesFail: each write and read of the uses fails with an ended context or a closed database.
+func TestCacheWritesFail(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	for name, fn := range map[string]func(w *CacheWriter) error{
+		"EndUse":   func(w *CacheWriter) error { _, err := w.EndUse(ended, "a", sumA); return err },
+		"DropBlob": func(w *CacheWriter) error { _, err := w.DropBlob(ended, sumA); return err },
+		"EndUses":  func(w *CacheWriter) error { return w.EndUses(ended, sumA) },
+	} {
+		if err := s.WriteAudit(ctx, func(w *AuditWriter) error { return fn(w.Cache()) }); err == nil {
+			t.Errorf("%s with an ended context passed", name)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for name, fn := range map[string]func() error{
+		"UsesOfBlobs":    func() error { _, err := s.UsesOfBlobs(ctx); return err },
+		"UnusedBlobs":    func() error { _, err := s.UnusedBlobs(ctx); return err },
+		"BlobsOfPackage": func() error { _, err := s.BlobsOfPackage(ctx, "npm", "x", ""); return err },
+	} {
+		if fn() == nil {
+			t.Errorf("%s on a closed database passed", name)
+		}
 	}
 }

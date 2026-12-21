@@ -76,9 +76,17 @@ func (s *Store) moveToQuarantine(want Digest, h *hashed) error {
 	return errors.Join(syncDir(dst, "."), syncDir(src, "."))
 }
 
-// Remove deletes the blob d, for eviction. The caller skips a blob that is being sent. A missing blob returns an
-// error that matches fs.ErrNotExist.
+// ErrInUse means a blob is open for a serve, so eviction leaves it for its next run.
+var ErrInUse = errors.New("the blob is being sent")
+
+// Remove deletes the blob d, for eviction. A blob that a File of Open holds is left with ErrInUse; an Open that
+// starts after Remove finds no file. A missing blob returns an error that matches fs.ErrNotExist.
 func (s *Store) Remove(d Digest) error {
+	s.holdMu.Lock()
+	defer s.holdMu.Unlock()
+	if s.held[d] > 0 {
+		return fmt.Errorf("remove blob %s: %w", d, ErrInUse)
+	}
 	return s.remove(AreaBlobs, d)
 }
 

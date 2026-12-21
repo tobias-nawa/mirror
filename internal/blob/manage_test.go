@@ -86,6 +86,46 @@ func TestRemove(t *testing.T) {
 	}
 }
 
+// TestRemoveSkipsAnOpenBlob: a blob with an open File is not removed until the last File of it is closed, and a
+// failed Open holds nothing.
+func TestRemoveSkipsAnOpenBlob(t *testing.T) {
+	s, _ := newStore(t)
+	d := mustWrite(t, s, []byte("sent"))
+	ctx := context.Background()
+	a, err := s.Open(ctx, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.Open(ctx, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(d); !errors.Is(err, ErrInUse) {
+		t.Fatalf("Remove of an open blob: %v", err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(d); !errors.Is(err, ErrInUse) {
+		t.Fatalf("Remove with one File left: %v", err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Close(); err == nil {
+		t.Error("a second Close passed")
+	}
+	if _, err := s.Open(ctx, sum([]byte("missing"))); err == nil {
+		t.Fatal("Open of a missing blob passed")
+	}
+	if err := s.Remove(d); err != nil {
+		t.Fatalf("Remove after the last Close: %v", err)
+	}
+	if len(s.held) != 0 {
+		t.Errorf("holds left: %v", s.held)
+	}
+}
+
 func TestMoveToQuarantineFails(t *testing.T) {
 	s, dir := newStore(t)
 	d := mustWrite(t, s, []byte("original"))

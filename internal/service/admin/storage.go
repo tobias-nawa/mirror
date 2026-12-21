@@ -57,6 +57,11 @@ func (o *Ops) ListBlobUses(ctx context.Context, who Caller, sha256 string, q Que
 	return o.st.ListBlobUses(ctx, who, sha256, q)
 }
 
+// EvictBlob evicts a blob from the cache of this node (evictBlob).
+func (o *Ops) EvictBlob(ctx context.Context, who Caller, sha256 string) error {
+	return o.st.EvictBlob(ctx, who, sha256)
+}
+
 // ListQuarantined returns one page of the files in quarantine (listQuarantinedFiles).
 func (o *Ops) ListQuarantined(ctx context.Context, who Caller, q Query) (QuarantinedPage, error) {
 	return o.st.ListQuarantined(ctx, who, q)

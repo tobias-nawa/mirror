@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -95,4 +96,149 @@ func checkServe(b BlobServe) error {
 		return fmt.Errorf("the blob %s has a negative size", b.SHA256)
 	}
 	return checkTime("the time of the serve", b.At)
+}
+
+// UseOfBlob is a use of a present blob, as a cleanup run reads it (docs/concepts/09-storage-and-cache.md,
+// "Eviction").
+type UseOfBlob struct {
+	Mirror, SHA256 string
+	// Size is the size of the blob.
+	Size int64
+	// LastUsed is the last serve of the use, or its start when the mirror never served it.
+	LastUsed time.Time
+	// Pinned is true when a pin of the database for the mirror of the use names the package, and the version unless
+	// it names none, of a hash record of the blob.
+	Pinned bool
+}
+
+// usesOfBlobs reads the uses of present blobs; the condition where narrows them, with its arguments.
+const usesOfBlobs = `SELECT u.mirror, u.sha256, b.size, max(u.last_served_at, u.used_since),
+		EXISTS (SELECT 1 FROM hash_records h JOIN pins p ON p.package = h.package
+			AND (p.version IS NULL OR p.version = h.version) WHERE h.sha256 = u.sha256 AND p.mirror = u.mirror)
+	FROM blob_uses u JOIN blobs b ON b.sha256 = u.sha256 WHERE b.state = 'present'`
+
+// UsesOfBlobs returns every use of a present blob, ordered by sha256 and mirror; with sums, only the uses of those
+// blobs.
+func (s *Store) UsesOfBlobs(ctx context.Context, sums ...string) ([]UseOfBlob, error) {
+	q, args := usesOfBlobs, []any{}
+	if len(sums) > 0 {
+		q += " AND u.sha256 IN (" + strings.TrimSuffix(strings.Repeat("?, ", len(sums)), ", ") + ")"
+		for _, sum := range sums {
+			args = append(args, sum)
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, q+" ORDER BY u.sha256, u.mirror", args...)
+	if err != nil {
+		return nil, fmt.Errorf("read the uses of the blobs: %w", err)
+	}
+	defer rows.Close()
+	var out []UseOfBlob
+	for rows.Next() {
+		var u UseOfBlob
+		var at int64
+		if err := rows.Scan(&u.Mirror, &u.SHA256, &u.Size, &at, &u.Pinned); err != nil {
+			return nil, fmt.Errorf("read the uses of the blobs: %w", err)
+		}
+		u.LastUsed = fromMicros(at)
+		out = append(out, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the uses of the blobs: %w", err)
+	}
+	return out, nil
+}
+
+// UnusedBlob is a present blob that no mirror uses, such as one of a removed mirror.
+type UnusedBlob struct {
+	SHA256 string
+	Size   int64
+}
+
+// UnusedBlobs returns the present blobs without a use, ordered by sha256.
+func (s *Store) UnusedBlobs(ctx context.Context) ([]UnusedBlob, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT b.sha256, b.size FROM blobs b WHERE b.state = 'present'
+		AND NOT EXISTS (SELECT 1 FROM blob_uses u WHERE u.sha256 = b.sha256) ORDER BY b.sha256`)
+	if err != nil {
+		return nil, fmt.Errorf("read the unused blobs: %w", err)
+	}
+	defer rows.Close()
+	var out []UnusedBlob
+	for rows.Next() {
+		var b UnusedBlob
+		if err := rows.Scan(&b.SHA256, &b.Size); err != nil {
+			return nil, fmt.Errorf("read the unused blobs: %w", err)
+		}
+		out = append(out, b)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the unused blobs: %w", err)
+	}
+	return out, nil
+}
+
+// BlobsOfPackage returns the sha256 of every file of the package name of the package type typ that has a hash
+// record, or of its version when version is not "".
+func (s *Store) BlobsOfPackage(ctx context.Context, typ, name, version string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT sha256 FROM hash_records WHERE type = ? AND package = ?
+		AND (? = '' OR version = ?) ORDER BY sha256`, typ, name, version, version)
+	if err != nil {
+		return nil, fmt.Errorf("read the files of a package: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var sum string
+		if err := rows.Scan(&sum); err != nil {
+			return nil, fmt.Errorf("read the files of a package: %w", err)
+		}
+		out = append(out, sum)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the files of a package: %w", err)
+	}
+	return out, nil
+}
+
+// CacheWriter ends uses and removes blobs in the transaction of an audit log entry, so an eviction and its entry
+// commit together.
+type CacheWriter struct {
+	tx *sql.Tx
+}
+
+// Cache returns the writer of the uses and blobs in the transaction of w.
+func (w *AuditWriter) Cache() *CacheWriter { return &CacheWriter{tx: w.tx} }
+
+// EndUse ends the use of the blob sum by the mirror. It returns the number of uses of the blob that are left.
+func (w *CacheWriter) EndUse(ctx context.Context, mirror, sum string) (int, error) {
+	if _, err := w.tx.ExecContext(ctx, `DELETE FROM blob_uses WHERE mirror = ? AND sha256 = ?`, mirror, sum); err != nil {
+		return 0, fmt.Errorf("end a use of the blob %s: %w", sum, err)
+	}
+	var left int
+	if err := w.tx.QueryRowContext(ctx, `SELECT count(*) FROM blob_uses WHERE sha256 = ?`, sum).Scan(&left); err != nil {
+		return 0, fmt.Errorf("count the uses of the blob %s: %w", sum, err)
+	}
+	return left, nil
+}
+
+// EndUses ends every use of the blob sum.
+func (w *CacheWriter) EndUses(ctx context.Context, sum string) error {
+	if _, err := w.tx.ExecContext(ctx, `DELETE FROM blob_uses WHERE sha256 = ?`, sum); err != nil {
+		return fmt.Errorf("end the uses of the blob %s: %w", sum, err)
+	}
+	return nil
+}
+
+// DropBlob removes the row of the blob sum when no use of it is left, and reports whether it did; the caller then
+// deletes the file. The hash records stay.
+func (w *CacheWriter) DropBlob(ctx context.Context, sum string) (bool, error) {
+	res, err := w.tx.ExecContext(ctx, `DELETE FROM blobs WHERE sha256 = ?
+		AND NOT EXISTS (SELECT 1 FROM blob_uses u WHERE u.sha256 = blobs.sha256)`, sum)
+	if err != nil {
+		return false, fmt.Errorf("remove the blob %s: %w", sum, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("remove the blob %s: %w", sum, err)
+	}
+	return n > 0, nil
 }

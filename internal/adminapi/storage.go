@@ -30,6 +30,7 @@ func (a *api) storageRoutes() []apihttp.Route {
 		a.route(http.MethodGet, "/api/v1/storage", "getStorage", nil, a.storage),
 		a.route(http.MethodGet, blobsPath, "listBlobs", admin.BlobParams, a.listBlobs),
 		a.route(http.MethodGet, blobsPath+"/{sha256}/uses", "listBlobUses", admin.BlobUseParams, a.listBlobUses),
+		a.route(http.MethodDelete, blobsPath+"/{sha256}", "evictBlob", nil, a.evictBlob),
 		a.route(http.MethodGet, quarantinePath, "listQuarantinedFiles", admin.QuarantineParams, a.listQuarantined),
 		a.route(http.MethodGet, quarantinePath+"/{sha256}", "getQuarantinedFile", nil, a.getQuarantined),
 		a.route(http.MethodDelete, quarantinePath+"/{sha256}", "deleteQuarantinedFile", nil, a.deleteQuarantined),
@@ -97,6 +98,10 @@ func (a *api) getQuarantined(ctx context.Context, c call) (apihttp.Answer, error
 		return apihttp.Answer{}, err
 	}
 	return apihttp.Answer{Status: http.StatusOK, Body: v, ETag: v.ETag}, nil
+}
+
+func (a *api) evictBlob(ctx context.Context, c call) (apihttp.Answer, error) {
+	return noContent(a.core.EvictBlob(ctx, c.who, c.r.PathValue("sha256")))
 }
 
 func (a *api) deleteQuarantined(ctx context.Context, c call) (apihttp.Answer, error) {

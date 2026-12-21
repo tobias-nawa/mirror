@@ -56,6 +56,8 @@ func (e *apiEnv) inventoryTarget(t *testing.T, pattern string) string {
 			return target + "?package=left-pad&version=1.0.0"
 		}
 		return target
+	case pattern == "/api/v1/storage/blobs/{sha256}":
+		return strings.Replace(pattern, "{sha256}", e.evictable(t), 1)
 	case strings.HasPrefix(pattern, "/api/v1/storage/blobs/{sha256}"):
 		return strings.Replace(pattern, "{sha256}", e.seedPackage(t), 1)
 	case strings.HasPrefix(pattern, "/api/v1/quarantine/{sha256}"):
@@ -113,6 +115,18 @@ func (e *apiEnv) putBlob(t *testing.T, data []byte) blob.Digest {
 		t.Fatal(err)
 	}
 	return d
+}
+
+// evictable stores a new blob that npm-main uses, and returns its name.
+func (e *apiEnv) evictable(t *testing.T) string {
+	t.Helper()
+	e.samples++
+	d := e.putBlob(t, []byte("evictable "+strconv.Itoa(e.samples)))
+	if err := e.st.RecordStoredBlob(context.Background(), store.BlobServe{Mirror: "npm-main", SHA256: d.String(),
+		Size: 12, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	return d.String()
 }
 
 // quarantined puts a new file in quarantine on this node, with a mark for a reported version, and returns its name.

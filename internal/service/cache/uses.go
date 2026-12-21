@@ -49,7 +49,9 @@ type Uses struct {
 	w   Writer
 	now func() time.Time
 
-	mu sync.Mutex
+	// writing is held by a flush and by a cleanup run, so no serve of a blob is written while eviction removes it.
+	writing sync.Mutex
+	mu      sync.Mutex
 	// recorded is the last serve written or queued per use, within the last Step; older entries are dropped at each
 	// flush, so the map holds only the uses served in the last Step.
 	recorded map[key]time.Time
@@ -99,6 +101,13 @@ func (u *Uses) Served(mirror, sum string, size int64) {
 // that came in between keeps its later time. It returns the first error and the count of serves dropped since the
 // last flush.
 func (u *Uses) Flush(ctx context.Context) (dropped int, err error) {
+	u.writing.Lock()
+	defer u.writing.Unlock()
+	return u.flush(ctx)
+}
+
+// flush is Flush; the caller holds writing.
+func (u *Uses) flush(ctx context.Context) (dropped int, err error) {
 	u.mu.Lock()
 	batch := slices.Collect(maps.Values(u.pending))
 	u.pending = map[key]store.BlobServe{}
@@ -184,3 +193,12 @@ func (u *Uses) flushAll(ctx context.Context) error {
 // finalFlush bounds Final: a write takes 20 to 30 ms (issue #24), and the last flush holds at most maxPending serves
 // in batches of batchSize.
 const finalFlush = 10 * time.Second
+
+// forget drops the serves of the blob sum that wait and its recorded uses, once eviction removed its file, so a later
+// flush does not record the blob again.
+func (u *Uses) forget(sum string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	maps.DeleteFunc(u.pending, func(k key, _ store.BlobServe) bool { return k.sum == sum })
+	maps.DeleteFunc(u.recorded, func(k key, _ time.Time) bool { return k.sum == sum })
+}

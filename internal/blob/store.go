@@ -53,6 +53,9 @@ type Store struct {
 	// One root per folder of the layout, opened by Open once the folders are checked.
 	tmp, blobs, quar *os.Root
 	locks            digestLocks
+	// held counts the open Files of each blob, so eviction skips a blob that is being sent.
+	holdMu sync.Mutex
+	held   map[Digest]int
 	// shards holds a shardKey for each shard folder whose rights passed the check, so a folder is checked once.
 	shards sync.Map
 	// key is the key of encrypted blobs, nil when the store was opened without one.

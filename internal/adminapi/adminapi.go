@@ -53,6 +53,7 @@ type Core interface {
 	Storage(ctx context.Context, who admin.Caller) (admin.StorageView, error)
 	ListBlobs(ctx context.Context, who admin.Caller, q admin.Query) (admin.BlobPage, error)
 	ListBlobUses(ctx context.Context, who admin.Caller, sha256 string, q admin.Query) (admin.BlobUsePage, error)
+	EvictBlob(ctx context.Context, who admin.Caller, sha256 string) error
 	ListQuarantined(ctx context.Context, who admin.Caller, q admin.Query) (admin.QuarantinedPage, error)
 	GetQuarantined(ctx context.Context, who admin.Caller, sha256 string) (admin.QuarantinedView, error)
 	DeleteQuarantined(ctx context.Context, who admin.Caller, sha256 string, ifMatch []string) error

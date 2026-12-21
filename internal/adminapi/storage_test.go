@@ -57,6 +57,11 @@ func (f *fakeCore) DeleteQuarantined(_ context.Context, _ admin.Caller, sum stri
 	return f.readErr
 }
 
+func (f *fakeCore) EvictBlob(_ context.Context, _ admin.Caller, sum string) error {
+	f.st.args = append(f.st.args, sum)
+	return f.readErr
+}
+
 func (f *fakeCore) QuarantinedContent(ctx context.Context, _ admin.Caller, sum string) (admin.Download, error) {
 	f.st.args = append(f.st.args, sum)
 	if d, ok := ctx.Deadline(); ok {
@@ -103,6 +108,7 @@ func TestStorageRoutes(t *testing.T) {
 		"GET /api/v1/quarantine":                     `200 {"items":[{"sha256":"q"`,
 		"GET /api/v1/quarantine/" + sum:              `200 {"sha256":"` + sum,
 		"DELETE /api/v1/quarantine/" + sum:           `204 `,
+		"DELETE /api/v1/storage/blobs/" + sum:        `204 `,
 		"GET /api/v1/malware-releases":               `200 {"items":[{"id":"7"`,
 		"GET /api/v1/malware-releases/7":             `200 {"id":"7"`,
 		"DELETE /api/v1/malware-releases/7":          `204 `,

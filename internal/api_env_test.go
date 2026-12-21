@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/adminapi"
 	"github.com/tobias-nawa/mirror/internal/alerts"
@@ -26,9 +27,11 @@ import (
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/blob"
+	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/repoapi"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/service/admin"
+	"github.com/tobias-nawa/mirror/internal/service/cache"
 	"github.com/tobias-nawa/mirror/internal/service/user"
 	"github.com/tobias-nawa/mirror/internal/store"
 	"github.com/tobias-nawa/mirror/internal/userapi"
@@ -253,8 +256,11 @@ func newAPIEnv(t *testing.T, withUser bool) *apiEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := service.NewAPI(service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: contractSettings(),
-		Decider: inCooldown{}, Blobs: bs, Ready: func() bool { return true }, NodeID: "node-1", Version: "1.0.0",
+	settings := contractSettings()
+	ev := cache.NewEvictor(cache.EvictorOptions{Store: st, Blobs: bs, Log: log, Uses: cache.New(st, time.Now),
+		Settings: func() *config.Settings { return settings }, Now: time.Now})
+	api, err := service.NewAPI(service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: settings,
+		Decider: inCooldown{}, Blobs: bs, Evictor: ev, Ready: func() bool { return true }, NodeID: "node-1", Version: "1.0.0",
 		Alerts:        al,
 		CACertificate: []byte("-----BEGIN CERTIFICATE-----\nMA==\n-----END CERTIFICATE-----\n"),
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil))})
