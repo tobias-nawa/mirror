@@ -45,8 +45,8 @@ func (n *node) openFeed(log *audit.Log, opts startOptions) (*feed.Feed, error) {
 		types = append(types, s.Mirrors[name].Type)
 	}
 	return feed.New(context.Background(), feed.Options{Store: n.st, Client: client, BaseURL: opts.feedURL,
-		Types: types, MaxAge: s.Feed.MaxAge, Audit: service.FeedAudit(log, time.Now), TempDir: dir,
-		Logger: n.log, MaxArchiveSize: int64(s.Feed.MaxArchiveSize), MaxChanged: s.Feed.MaxChangedRecords})
+		Types: types, MaxAge: s.Feed.MaxAge, Audit: service.FeedAuditWithAlerts(log, time.Now, n.alerts),
+		AlertsLogged: true, TempDir: dir, Logger: n.log, MaxArchiveSize: int64(s.Feed.MaxArchiveSize), MaxChanged: s.Feed.MaxChangedRecords})
 }
 
 // startFeed starts the hourly update of the feed. The first update runs at once.

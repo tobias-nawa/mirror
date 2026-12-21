@@ -6,8 +6,14 @@ package service
 import (
 	"context"
 	"errors"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -97,8 +103,7 @@ func (a *API) CACertificate() ([]byte, error) {
 }
 
 // The checks of the status endpoint, in the order of docs/concepts/12-alerts-and-metrics.md, "The status endpoint".
-var statusChecks = []string{"serving", "integrity", "access", "feed", "upstreams", "storage", "database",
-	"certificates", "update", "cluster"}
+var statusChecks = alerts.Checks
 
 // Check is one check of the status endpoint.
 type Check struct {
@@ -113,13 +118,22 @@ type Status struct {
 	Time          time.Time
 	Ready         bool
 	Checks        []Check
-	// Alerts are the active alerts; this version keeps no alert state, so the list is empty.
-	Alerts    []struct{}
+	// Alerts are the active alerts: the cluster alerts and the node alerts of this node, the most severe first.
+	Alerts    []AlertView
 	Truncated bool
 }
 
-// msgCheckOff is the message of a check that does not run. The alert state of docs/concepts/12-alerts-and-metrics.md
-// is not built, so no check runs and none reports ok: a monitoring system must not read silence as health.
+// AlertView is an alert as a token reads it: never who acknowledged or the note.
+type AlertView = alerts.View
+
+// AlertSubject is what an alert is about.
+type AlertSubject = alerts.Subject
+
+// maxStatusAlerts is the most alerts of the status (docs/concepts/12-alerts-and-metrics.md, "The status endpoint").
+const maxStatusAlerts = 500
+
+// msgCheckOff is the message of a check without an active alert. mirror does not yet raise every alert kind of a
+// check, so a check without an alert reports off, never ok: a monitoring system must not read silence as health.
 const msgCheckOff = "this version of mirror does not run the check yet"
 
 // Status returns the detailed health of this node (getStatus), with the limits of the status endpoint on top of
@@ -141,11 +155,126 @@ func (a *API) Status(ctx context.Context, who APICaller) (Status, error) {
 	if err := ctx.Err(); err != nil {
 		return Status{}, err
 	}
-	s := Status{Node: a.node, Version: a.version, Time: a.now().UTC(), Ready: a.ready(), Alerts: []struct{}{}}
+	s := Status{Node: a.node, Version: a.version, Time: a.now().UTC(), Ready: a.ready(), Alerts: []AlertView{}}
+	var all []AlertView
+	if a.alerts != nil {
+		var err error
+		if all, _, err = a.alerts.Active(ctx, math.MaxInt); err != nil {
+			return Status{}, a.readFailed("the alerts", err)
+		}
+		s.Alerts = all[:min(len(all), maxStatusAlerts)]
+		s.Truncated = len(all) > maxStatusAlerts
+	}
+	states := alerts.CheckStates(all)
 	for _, name := range statusChecks {
-		s.Checks = append(s.Checks, Check{Name: name, State: "off", Since: a.started, Message: msgCheckOff})
+		c := Check{Name: name, State: "off", Since: a.started, Message: msgCheckOff}
+		if sev, ok := states[name]; ok {
+			c = checkOf(name, sev, all)
+		}
+		s.Checks = append(s.Checks, c)
 	}
 	return s, nil
+}
+
+// checkOf returns the check name in the state sev of its most severe active alerts: since the newest raise among
+// them, with a message that counts them and names their kinds.
+func checkOf(name string, sev alerts.Severity, all []AlertView) Check {
+	c := Check{Name: name, State: string(sev)}
+	var kinds []string
+	n := 0
+	for _, v := range all {
+		if alerts.CheckOf(v.Kind) != name && !(alerts.CheckOf(v.Kind) == "" && name == "cluster") {
+			continue
+		}
+		n++
+		if !slices.Contains(kinds, v.Kind) {
+			kinds = append(kinds, v.Kind)
+		}
+		if v.Severity == sev && v.RaisedAt.After(c.Since) {
+			c.Since = v.RaisedAt
+		}
+	}
+	c.Message = strconv.Itoa(n) + " alert"
+	if n != 1 {
+		c.Message += "s"
+	}
+	c.Message += ": " + strings.Join(kinds, ", ")
+	return c
+}
+
+// AlertListParams are the query parameters of listAlerts.
+var AlertListParams = []string{"state", "kind", "since", "until", "limit", "cursor"}
+
+// maxAlertPage is the page size of listAlerts (docs/concepts/08-api.md, "Lists").
+const maxAlertPage = 100
+
+var alertKindPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+
+// ListAlerts returns one page of the alerts, also the ones that ended, the newest first (listAlerts). It needs
+// status.read; it never shows who acknowledged or the note.
+func (a *API) ListAlerts(ctx context.Context, who APICaller, q Query) (Page[AlertView], error) {
+	if err := a.Require(who, "status.read"); err != nil {
+		return Page[AlertView]{}, err
+	}
+	var f alerts.Filter
+	var err error
+	if f.State, err = q.Enum("state", "", store.AlertActive, store.AlertAcknowledged, store.AlertCleared); err != nil {
+		return Page[AlertView]{}, err
+	}
+	if f.Kind, err = q.Text("kind", 64, alertKindPattern); err != nil {
+		return Page[AlertView]{}, err
+	}
+	if f.Since, err = q.Time("since"); err != nil {
+		return Page[AlertView]{}, err
+	}
+	if f.Until, err = q.Time("until"); err != nil {
+		return Page[AlertView]{}, err
+	}
+	p, err := q.Page(maxAlertPage, strings.Join([]string{"alerts", f.State, f.Kind,
+		f.Since.Format(time.RFC3339Nano), f.Until.Format(time.RFC3339Nano)}, "\n"))
+	if err != nil {
+		return Page[AlertView]{}, err
+	}
+	var c alerts.Cursor
+	if p.After.set {
+		micros, err := strconv.ParseInt(p.After.key, 10, 64)
+		if err != nil || !alerts.ValidID(p.After.id) {
+			return Page[AlertView]{}, errCursor
+		}
+		c = alerts.Cursor{RaisedAt: time.UnixMicro(micros).UTC(), ID: p.After.id}
+	}
+	out := Page[AlertView]{Items: []AlertView{}}
+	if a.alerts == nil {
+		return out, nil
+	}
+	items, more, err := a.alerts.List(ctx, f, c, p.Limit)
+	if err != nil {
+		return Page[AlertView]{}, a.readFailed("the alerts", err)
+	}
+	out.Items = items
+	if more && len(items) > 0 {
+		last := alerts.CursorOf(items[len(items)-1])
+		out.Next = encodeCursor(p.binding, strconv.FormatInt(last.RaisedAt.UnixMicro(), 10), last.ID)
+	}
+	return out, nil
+}
+
+// GetAlert returns one alert (getAlert). It needs status.read; it never shows who acknowledged or the note.
+func (a *API) GetAlert(ctx context.Context, who APICaller, id string) (AlertView, error) {
+	if err := a.Require(who, "status.read"); err != nil {
+		return AlertView{}, err
+	}
+	if a.alerts == nil {
+		return AlertView{}, NewProblem(ProblemNotFound, "the alert does not exist")
+	}
+	v, err := a.alerts.Get(ctx, id)
+	if errors.Is(err, alerts.ErrNotFound) {
+		return AlertView{}, NewProblem(ProblemNotFound, "the alert does not exist")
+	}
+	if err != nil {
+		return AlertView{}, a.readFailed("the alert", err)
+	}
+	return v, nil
 }
 
 // readFailed logs a failed read with a fixed text and returns the problem for the caller: not-found for a row

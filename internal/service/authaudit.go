@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -18,8 +19,15 @@ import (
 // of the call; an operator on the host writes through the local socket, with the notes of its origin first.
 func AuthAudit(log *audit.Log) auth.Auditor { return authAudit{log: log} }
 
+// AuthAuditWithAlerts is AuthAudit that also raises the alert break-glass-login with the entry of each login as the
+// break-glass admin, failed or not, in its transaction (docs/concepts/12-alerts-and-metrics.md).
+func AuthAuditWithAlerts(log *audit.Log, al *alerts.Alerts) auth.Auditor {
+	return authAudit{log: log, alerts: al}
+}
+
 type authAudit struct {
-	log *audit.Log
+	log    *audit.Log
+	alerts *alerts.Alerts
 }
 
 func (a authAudit) Record(ctx context.Context, w *store.AuditWriter, r auth.Record) error {
@@ -39,7 +47,38 @@ func (a authAudit) Record(ctx context.Context, w *store.AuditWriter, r auth.Reco
 	for _, c := range r.Changes {
 		e.Changes = append(e.Changes, audit.Change{Key: c.Key, Old: c.Old, New: c.New})
 	}
-	_, err = a.log.Append(ctx, w, e)
+	entry, err := a.log.Append(ctx, w, e)
+	if err != nil || a.alerts == nil {
+		return err
+	}
+	return a.breakGlass(ctx, w, r, entry)
+}
+
+// breakGlass raises break-glass-login for the entry of a login try as the break-glass admin. Each try is an alert
+// of its own; the login logs its line within its own limit. The break-glass admin is the cause, so it cannot
+// acknowledge the alert of its own login (decision 0051).
+func (a authAudit) breakGlass(ctx context.Context, w *store.AuditWriter, r auth.Record, entry audit.Entry) error {
+	if r.Kind != auth.KindLogin && r.Kind != auth.KindLoginFail {
+		return nil
+	}
+	var method, user string
+	for _, n := range r.Notes {
+		switch n.Name {
+		case "method":
+			method = n.Value
+		case "user":
+			user = n.Value
+		}
+	}
+	if method != "break-glass" {
+		return nil
+	}
+	if user == "" {
+		user = r.Actor.Name()
+	}
+	cause, _ := audit.ParseActor(user) // a note or actor that does not parse names no cause
+	_, err := a.alerts.RaiseIn(ctx, w, alerts.Event{Kind: codeBreakGlassLogin,
+		Subject: alerts.Subject{Port: string(entry.Port)}, Entry: &entry, Cause: cause})
 	return err
 }
 

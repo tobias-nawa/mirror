@@ -145,6 +145,21 @@ func TestBadBaseURL(t *testing.T) {
 	}
 }
 
+// TestAlertsLogged checks that the feed writes no alert line of its own when its Auditor logs the alerts.
+func TestAlertsLogged(t *testing.T) {
+	e := newEnv(t, "npm")
+	e.feed.opts.BaseURL = "http://a b"
+	e.feed.opts.AlertsLogged = true
+	var logs bytes.Buffer
+	e.feed.opts.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	if err := e.update(); err == nil {
+		t.Fatal("Update with a broken base URL succeeded")
+	}
+	if strings.Contains(logs.String(), "alert=") {
+		t.Errorf("log = %q, want no alert line", logs.String())
+	}
+}
+
 // TestBrokenStoredEntry covers data in the database that does not decode: Lookup and the check of the cache refuse
 // it, and the version stays blocked.
 func TestBrokenStoredEntry(t *testing.T) {

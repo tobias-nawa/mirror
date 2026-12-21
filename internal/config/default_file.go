@@ -241,6 +241,10 @@ version = 1
 [update]
 # check = true
 
+# An alert that ended is kept this long, then deleted. Its audit log entries stay.
+[alerts]
+# keep_ended = "90d"
+
 # Login through an identity provider. Needs public_url in [user] and [admin] and one entry in the role map.
 # Roles: "reader", "developer", "security-admin", "admin".
 # example:

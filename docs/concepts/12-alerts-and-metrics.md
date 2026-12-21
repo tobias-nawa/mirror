@@ -3,8 +3,13 @@
 Which conditions raise an alert, where an alert shows, how a monitoring system reads the state of mirror, and which
 numbers mirror reports.
 
-Planned design. Today mirror writes an alert only as a log line with the attribute `alert`, which holds the kind; the
-alert state, the status endpoint, and the metrics port are not built, and `metrics.enabled = true` stops the start.
+Partly built. mirror stores the alerts of the kinds it raises today: `hash-mismatch`, `blob-damaged`,
+`publish-time-changed`, `break-glass-login`, `own-approval`, the feed and checksum database kinds,
+`local-socket-unavailable`, and `default-opened`. Each one shows in the status endpoint and in `listAlerts` and
+`getAlert`. A check without an active alert reports `off`, never `ok`, until every kind of the check is raised. The
+acknowledgment exists in the core; the admin web UI and `mirror alert ack` that call it are not built. A kind
+that no code raises yet stays a log line with the attribute `alert`. The metrics port is not built, and
+`metrics.enabled = true` stops the start.
 
 mirror offers its alerts and numbers for a monitoring system to read and sends nothing itself
 ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md),
@@ -121,11 +126,11 @@ Who may acknowledge ([decision 0051](../decisions/0051-alerts-are-acknowledged-b
 
 | Rule | Value |
 |---|---|
-| Tables | `alerts`: `id`, `kind`, `severity`, `scope`, `node`, `subject_key`, `subject`, `count`, `raised_at`, `last_seen_at`, `state`, `ended_at`, `acknowledged_by`, `note`, `raise_entry_node`, `raise_entry_seq`. `alert_events`: `alert_id`, `audit_entry_node`, `audit_entry_seq`, at most 100 rows per alert. Node and sequence number name an audit log entry on every node. Planned with a migration of the database ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)). |
+| Tables | `alerts`: `id`, `kind`, `severity`, `scope`, `node`, `subject_key`, `subject`, `count`, `raised_at`, `last_seen_at`, `state`, `ended_at`, `acknowledged_by`, `note`, `raise_entry_node`, `raise_entry_seq`. `alert_events`: `alert_id`, `audit_entry_node`, `audit_entry_seq`, at most 100 rows per alert. `alert_causes`: `alert_id`, `actor`, the principal of each own action that an event of the alert came from, so the rule of the own action holds past the 100 links. Node and sequence number name an audit log entry on every node. Created by a migration of the database ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)). |
 | Which state | a cluster alert and every acknowledgment are agreed state, written by the apply function; a node alert is state of its node ([architecture](06-architecture.md)) |
 | Restart | the alerts survive it. A measured alert is checked again after the start; an alert that needs an acknowledgment ends only with one. |
 | Database unavailable | an alert that mirror cannot write, such as `audit-unavailable` or `auth-unavailable`, is held in memory, logged, shown in the terminal UI, and written with its `alert.raise` entry when the database answers again. The status endpoint and the metrics port show it as long as they can check a token. When the database cannot be read at all, both answer `503` with the code `unavailable`. The failed scrape is then the alert: the rule `MirrorDown` of [the metrics port](#the-metrics-port). |
-| Ended alerts | kept for 90 days, then deleted; their audit log entries stay. The planned global setting `alerts.keep_ended` (duration, `"30d"` or longer) goes into the config reference with the alert state. |
+| Ended alerts | kept for 90 days, then deleted; their audit log entries stay. The global setting `alerts.keep_ended` (duration, `"30d"` or longer) changes the time ([config reference](../use/config-reference.md#alerts)). |
 
 ### Who sees an acknowledgment
 

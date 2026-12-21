@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // zipOf builds a zip archive with the given entries, in order.
@@ -207,6 +209,18 @@ func TestUnreadableRecord(t *testing.T) {
 	}
 	if e.mark(1).Report != "MAL-2025-7" {
 		t.Errorf("the cached file of an unreadable record was not marked: %+v", e.mark(1))
+	}
+	// The alert feed-record-unreadable stays while the database holds such a record (internal/service, feedAlerts).
+	for eco, want := range map[string]bool{"npm": true, "PyPI": false} {
+		var has bool
+		err := e.st.WriteAgreed(t.Context(), func(ag *store.Agreed) error {
+			var err error
+			has, err = ag.HasUnreadableFeedRecord(t.Context(), eco)
+			return err
+		})
+		if err != nil || has != want {
+			t.Errorf("HasUnreadableFeedRecord(%s) = %v, %v; want %v", eco, has, err, want)
+		}
 	}
 
 	// An increment reads an unreadable record the same way.

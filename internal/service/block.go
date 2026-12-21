@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/policy"
@@ -25,10 +26,31 @@ func (r *request) event(kind audit.Kind, s subject, code string, notes []audit.N
 
 // writeAudit appends one entry in a transaction of its own.
 func (r *request) writeAudit(ctx context.Context, e audit.Event) error {
-	return r.c.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
-		_, err := r.c.log.Append(ctx, w, e)
+	return r.writeAlerting(ctx, e, "")
+}
+
+// writeAlerting appends one entry in a transaction of its own and, when kind is set, raises the alert kind of the
+// event in the same transaction, so the block and its alert commit together. The alert names the file of the event.
+func (r *request) writeAlerting(ctx context.Context, e audit.Event, kind string) error {
+	var change alerts.Change
+	err := r.c.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
+		entry, err := r.c.log.Append(ctx, w, e)
+		if err != nil || kind == "" {
+			return err
+		}
+		change, err = r.c.alerts.RaiseIn(ctx, w, alerts.Event{Kind: kind, Subject: r.alertSubject(e.Package,
+			e.Version, e.File), Entry: &entry})
 		return err
 	})
+	if err == nil && kind != "" {
+		r.c.alerts.Log(change)
+	}
+	return err
+}
+
+// alertSubject is the subject of an alert about a file of this request.
+func (r *request) alertSubject(pkg, version, file string) alerts.Subject {
+	return alerts.Subject{Mirror: r.m.name, Type: r.m.typ, Package: pkg, Version: version, File: file}
 }
 
 // blocked answers a block: it writes the audit log entry, raises the alert the decision names, and refuses with
@@ -38,8 +60,12 @@ func (r *request) blocked(ctx context.Context, s subject, d policy.Decision, not
 		return refuse(r.req, string(policy.CodeNoQuorum), "this node of mirror cannot decide now, because it "+
 			"lost contact with the cluster; retry, or use another node")
 	}
-	if d.Alert {
-		// TODO(#109): the alert hash-mismatch with the expected and the received hash, in the database.
+	kind := ""
+	switch {
+	case d.Alert && r.c.alerts != nil:
+		// The alert hash-mismatch commits with the block; the entry holds the hashes.
+		kind = string(d.Code)
+	case d.Alert:
 		r.c.logger.Error("alert: a file differs from its hash record", "alert", string(d.Code), "mirror", r.m.name,
 			"package", logText(s.pkg), "version", logText(s.version), "file", logText(s.file))
 	}
@@ -48,7 +74,7 @@ func (r *request) blocked(ctx context.Context, s subject, d policy.Decision, not
 	}
 	e := r.event(audit.PackageBlock, s, string(d.Code), notes)
 	e.WouldBlock = string(d.WouldBlock)
-	if err := r.writeAudit(ctx, e); err != nil {
+	if err := r.writeAlerting(ctx, e, kind); err != nil {
 		r.c.logger.Error("the audit log entry of a block cannot be written", "mirror", r.m.name, "error", logErr(err))
 		return refuse(r.req, codeAuditUnavailable, msgAuditUnavailable)
 	}

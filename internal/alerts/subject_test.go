@@ -1,0 +1,97 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package alerts
+
+import (
+	"bytes"
+	"reflect"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+// TestStoredSubject checks the field rules: at most 200 bytes, cut at a character boundary with "...", and a field
+// that fails the text checks of the audit log left out and named in refused.
+func TestStoredSubject(t *testing.T) {
+	long := strings.Repeat("a", 198) + "\u00e9\u00e9"
+	got := Subject{Mirror: "npm-main", Package: long, Version: "1\n0", Token: "mirror_api_0123456789abcdef",
+		File: strings.Repeat("f", MaxField)}.stored()
+	if len(got.Package) > MaxField || !strings.HasSuffix(got.Package, cutMark) || !utf8.ValidString(got.Package) {
+		t.Errorf("cut: %q", got.Package)
+	}
+	if got.File != strings.Repeat("f", MaxField) {
+		t.Error("a field of exactly 200 bytes was cut")
+	}
+	if got.Version != "" || got.Token != "" || !reflect.DeepEqual(got.Refused, []string{"version", "token"}) {
+		t.Errorf("refused: %+v", got)
+	}
+	back, err := decode(got.encode())
+	if err != nil || !reflect.DeepEqual(back, got) {
+		t.Errorf("decode: %+v, %v", back, err)
+	}
+}
+
+// TestSubjectKey checks that the key covers the full values: two names that differ only after byte 200 are two
+// keys, value and limit are not part of it, and a node alert of another node is another key.
+func TestSubjectKey(t *testing.T) {
+	a := Subject{Package: strings.Repeat("p", 300) + "a"}
+	b := Subject{Package: strings.Repeat("p", 300) + "b"}
+	if a.key("k", "", false) == b.key("k", "", false) {
+		t.Error("names that differ after byte 200 have one key")
+	}
+	if a.stored().Package != b.stored().Package {
+		t.Error("the stored names differ")
+	}
+	if (Subject{Value: "1"}).key("k", "", false) != (Subject{Value: "2"}).key("k", "", false) {
+		t.Error("value is part of the key")
+	}
+	if a.key("k", "n1", false) == a.key("k", "n2", false) || a.key("k", "", false) == a.key("k", "", true) ||
+		a.key("k", "", false) == a.key("j", "", false) {
+		t.Error("node, summary, or kind is not part of the key")
+	}
+	// The length prefix keeps fields apart.
+	if (Subject{Mirror: "ab", Type: "c"}).key("k", "", false) == (Subject{Mirror: "a", Type: "bc"}).key("k", "", false) {
+		t.Error("two fields ran into each other")
+	}
+}
+
+// TestDecodeRefuses checks the JSON that decode refuses.
+func TestDecodeRefuses(t *testing.T) {
+	for _, s := range []string{
+		`{"mirror":"` + strings.Repeat("m", MaxField+1) + `"}`,
+		`{"hash":"abc"}`,
+		`{"refused":["password"]}`,
+		`{"mirror":"a"}{}`,
+		`[]`,
+		`{"package":"a\nb"}`,
+		`{"refused":["a","b","c","d","e","f","g","h","i","j","k","l","m"]}`,
+		strings.Repeat(" ", maxSubjectJSON+1) + "{}",
+	} {
+		if _, err := decode([]byte(s)); err == nil {
+			t.Errorf("decode accepted %.60q", s)
+		}
+	}
+}
+
+// FuzzDecode checks that decode never panics, and that what it accepts encodes to a subject it accepts again with
+// the same fields.
+func FuzzDecode(f *testing.F) {
+	for _, s := range []string{`{}`, `{"mirror":"npm-main","package":"lodash","version":"4.18.1"}`,
+		`{"refused":["token"]}`, `{"setting":"policy.dry_run","port":"admin"}`, `{"package":"a...","value":"5"}`} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, b []byte) {
+		s, err := decode(b)
+		if err != nil {
+			return
+		}
+		again, err := decode(s.encode())
+		if err != nil || !reflect.DeepEqual(again, s) {
+			t.Fatalf("decode(encode(%+v)) = %+v, %v", s, again, err)
+		}
+		if !bytes.Equal(again.encode(), s.encode()) {
+			t.Fatal("the encoding changed")
+		}
+	})
+}

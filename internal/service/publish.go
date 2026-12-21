@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
@@ -61,16 +62,23 @@ func (r *request) pinAll(ctx context.Context, pins []*pin) error {
 	if len(writes) == 0 {
 		return nil
 	}
+	var changes []alerts.Change
 	err := r.c.st.WriteAgreed(ctx, func(a *store.Agreed) error {
+		changes = changes[:0]
 		for _, p := range writes {
-			if err := r.writePin(ctx, a, p); err != nil {
+			c, err := r.writePin(ctx, a, p)
+			if err != nil {
 				return err
 			}
+			changes = append(changes, c)
 		}
 		return nil
 	})
 	if err != nil {
 		return err
+	}
+	if r.c.alerts != nil {
+		r.c.alerts.Log(changes...)
 	}
 	for _, p := range writes {
 		if !p.stored.IsZero() {
@@ -80,26 +88,33 @@ func (r *request) pinAll(ctx context.Context, pins []*pin) error {
 	return nil
 }
 
-// writePin stores a new time, or writes the audit log entry of a changed one. A time another request stored
-// between the read and this write counts as the stored one.
-func (r *request) writePin(ctx context.Context, a *store.Agreed, p *pin) error {
+// writePin stores a new time, or writes the audit log entry of a changed one with its alert publish-time-changed.
+// A time another request stored between the read and this write counts as the stored one.
+func (r *request) writePin(ctx context.Context, a *store.Agreed, p *pin) (alerts.Change, error) {
 	if p.isNew {
 		err := a.PutPublishTime(ctx, store.PublishTime{PublishKey: p.key, Published: p.upstream, FirstSeen: r.now})
 		var conflict *store.PublishTimeConflict
 		if !errors.As(err, &conflict) {
-			return err
+			return alerts.Change{}, err
 		}
 		*p.out, p.stored = conflict.Stored.Published, conflict.Stored.Published
 	}
-	r.c.logger.Warn("alert: the upstream states another publish time than the one stored",
-		"alert", codePublishTimeChanged, "mirror", r.m.name, "version", logText(p.key.String()),
-		"stored", p.stored.Format(time.RFC3339Nano), "upstream", p.upstream.Format(time.RFC3339Nano))
-	_, err := r.c.log.Append(ctx, a.AuditLog(), r.event(audit.PublishTimeChange, subject{pkg: p.key.Package,
+	if r.c.alerts == nil {
+		r.c.logger.Warn("alert: the upstream states another publish time than the one stored",
+			"alert", codePublishTimeChanged, "mirror", r.m.name, "version", logText(p.key.String()),
+			"stored", p.stored.Format(time.RFC3339Nano), "upstream", p.upstream.Format(time.RFC3339Nano))
+	}
+	entry, err := r.c.log.Append(ctx, a.AuditLog(), r.event(audit.PublishTimeChange, subject{pkg: p.key.Package,
 		version: p.key.Version, file: p.key.File}, codePublishTimeChanged, []audit.Note{
 		{Name: "stored", Value: p.stored.Format(time.RFC3339Nano)},
 		{Name: "upstream", Value: p.upstream.Format(time.RFC3339Nano)},
 	}))
-	return err
+	if err != nil || r.c.alerts == nil {
+		return alerts.Change{}, err
+	}
+	// The two times are values from an upstream: they stay in the entry, never in the subject.
+	return r.c.alerts.RaiseIn(ctx, a.AuditLog(), alerts.Event{Kind: codePublishTimeChanged,
+		Subject: r.alertSubject(p.key.Package, p.key.Version, p.key.File), Entry: &entry})
 }
 
 // sameMicros compares two times at the precision the store keeps.
@@ -111,8 +126,6 @@ const maxReported = 4096
 
 // reportedTimes remembers the changed publish times this node wrote to the audit log, so that every request for a
 // version list does not write the same entry again.
-//
-// TODO(#109): the alert publish-time-changed, with its state in the database.
 type reportedTimes struct {
 	mu sync.Mutex
 	m  map[string]bool

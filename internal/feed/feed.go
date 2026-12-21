@@ -82,6 +82,9 @@ type Options struct {
 	// MaxAge is feed.max_age.
 	MaxAge time.Duration
 	Audit  Auditor
+	// AlertsLogged is set when Audit keeps the alerts of the feed and logs them; the feed then writes no alert line
+	// of its own, so each alert has one line.
+	AlertsLogged bool
 	// TempDir is a private folder of mirror, such as the folder of the database. An archive is written there while
 	// it is read, and removed afterwards.
 	TempDir string
@@ -188,13 +191,20 @@ func (f *Feed) Update(ctx context.Context) error {
 		if err := f.updateType(ctx, typ); err != nil {
 			// The error text can hold text from the export, so the log leaves it out; the feed.update audit log
 			// entry has it.
-			f.opts.Logger.Warn("alert: the malware feed cannot be updated; mirror blocks every version of the "+
+			f.alertLine("alert: the malware feed cannot be updated; mirror blocks every version of the "+
 				"package type once its feed data is older than feed.max_age. The feed.update entry of the audit "+
 				"log has the reason", "alert", "feed-update-failed", "type", typ)
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// alertLine writes the log line of an alert of the feed, unless Audit logs the alerts.
+func (f *Feed) alertLine(msg string, args ...any) {
+	if !f.opts.AlertsLogged {
+		f.opts.Logger.Warn(msg, args...)
+	}
 }
 
 // LastRead returns the start of the last complete update of the package type whose data is oldest, or the zero

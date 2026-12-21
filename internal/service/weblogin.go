@@ -4,6 +4,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/auth"
 )
 
@@ -65,7 +67,7 @@ func (w *Web) Login() http.Handler {
 		_, id, err := w.m.LoginWith(r.Context(), from, auth.LoginRequest{Name: name, Password: password,
 			Replaces: replaces})
 		if strings.EqualFold(name, auth.BreakGlassName) {
-			w.breakGlassAlert(err)
+			w.breakGlassAlert(r.Context(), err)
 		}
 		if err != nil {
 			w.loginFailed(rw, from, err)
@@ -84,11 +86,16 @@ const codeBreakGlassLogin = "break-glass-login"
 // line a minute with their count, not one line each.
 const alertEvery = time.Minute
 
-// breakGlassAlert raises the alert of a try as the break-glass admin that ended with err. The alert is critical, so
-// it logs at error. The audit log entry of the try names the client address.
-//
-// TODO(#109): the alert break-glass-login with its state in the database.
-func (w *Web) breakGlassAlert(err error) {
+// breakGlassAlert writes the log line of the alert of a try as the break-glass admin that ended with err. The alert
+// is critical, so it logs at error. The audit log entry of the try names the client address. On the admin port the
+// stored alert comes with that entry (AuthAuditWithAlerts). On another port the break-glass admin does not exist,
+// so the entry names no account, and the alert is raised here without it.
+func (w *Web) breakGlassAlert(ctx context.Context, err error) {
+	if w.port != auth.AdminPort && w.api != nil && w.api.alerts != nil {
+		// A failed write is held in memory and logged by the alert state; the try was refused either way.
+		_ = w.api.alerts.Raise(context.WithoutCancel(ctx), alerts.Event{Kind: codeBreakGlassLogin,
+			Subject: alerts.Subject{Port: string(w.port)}})
+	}
 	w.alert.add(err != nil, func(tries, failed int) {
 		w.log.Error("alert: logins as the break-glass admin", "alert", codeBreakGlassLogin, "port", string(w.port),
 			"tries", tries, "failed", failed)

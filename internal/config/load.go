@@ -9,6 +9,7 @@ import "time"
 var rootKeys = []string{
 	"version", "storage", "database", "repository", "user", "admin", "tls", "log", "metrics", "host", "api",
 	"policy", "types", "mirrors", "cache", "exemptions", "malware_releases", "pins", "oidc", "auth", "feed", "update",
+	"alerts",
 }
 
 // Load reads a config file and returns its settings, with the built-in defaults for every key the file does not
@@ -194,5 +195,10 @@ func (l *loader) agreedSettings(root tbl) {
 	if r, ok := root.sub("update"); ok {
 		r.keys("check")
 		r.boolean("check", &l.s.Update.Check)
+	}
+	if r, ok := root.sub("alerts"); ok {
+		r.keys("keep_ended")
+		// "30d" or longer: docs/concepts/12-alerts-and-metrics.md, "Where the state is kept".
+		r.duration("keep_ended", span{min: 30 * day}, &l.s.Alerts.KeepEnded)
 	}
 }
