@@ -230,3 +230,55 @@ func (l *lockout) evict(now time.Time) {
 	delete(l.m, oldest.Value.(*lockEntry).key)
 	from.Remove(oldest)
 }
+
+// auditThrottle bounds the login.fail entries of the requests that the metrics port refuses while their client is
+// locked out: one entry per client key and minute, which carries the number of the refusals it stands for. A failed
+// credential itself always writes its entry; the lockout bounds those to failLimit a minute.
+type auditThrottle struct {
+	mu sync.Mutex
+	m  map[netip.Prefix]*throttleEntry
+}
+
+type throttleEntry struct {
+	last    time.Time
+	skipped int
+}
+
+func newAuditThrottle() *auditThrottle { return &auditThrottle{m: map[netip.Prefix]*throttleEntry{}} }
+
+// take reports whether a refusal of addr at now writes its entry, and how many refusals since the last entry did
+// not; those count in the entry that take allows.
+func (t *auditThrottle) take(addr netip.Addr, now time.Time) (bool, int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	key := lockKey(addr)
+	e, ok := t.m[key]
+	if !ok {
+		if len(t.m) >= maxLockEntries {
+			t.prune(now)
+		}
+		if len(t.m) >= maxLockEntries {
+			// The table holds the most recent clients of a flood; a new one writes and is not tracked.
+			return true, 0
+		}
+		e = &throttleEntry{}
+		t.m[key] = e
+	}
+	if !e.last.IsZero() && now.Sub(e.last) < failWindow {
+		e.skipped++
+		return false, 0
+	}
+	skipped := e.skipped
+	e.last, e.skipped = now, 0
+	return true, skipped
+}
+
+// prune drops the clients whose last entry is older than a lock: their next refusal writes an entry anyway. The
+// count of refusals that no entry carried yet is lost with them, at most one minute of a flood per client.
+func (t *auditThrottle) prune(now time.Time) {
+	for k, e := range t.m {
+		if now.Sub(e.last) >= lockTime {
+			delete(t.m, k)
+		}
+	}
+}

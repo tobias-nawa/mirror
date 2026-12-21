@@ -214,6 +214,11 @@ func (r *reload) commit(ctx context.Context) {
 	n.certs = r.issuer
 	n.user.set(portHandler(r.next.User.API, n.userAPI, r.userUI))
 	n.admin.set(portHandler(r.next.Admin.API, n.adminAPI, r.adminUI))
+	sources := certSources{}
+	for _, rp := range r.ports {
+		sources.add(rp.spec.name, rp.cfg)
+	}
+	n.tlsPorts.Store(&sources)
 	servers := make([]*port, 0, len(r.pending))
 	for _, pp := range r.pending {
 		if err := pp.pending.Commit(); err != nil {
@@ -236,7 +241,7 @@ func (r *reload) commit(ctx context.Context) {
 // closePort shuts the server of a port down that a reload turned off, and lets its requests finish in the
 // background, at most until the time of a stop. The caller holds n.reloadMu.
 func (n *node) closePort(p *port) {
-	n.log.Info("port is off: web_ui and api are false", "port", p.name)
+	n.log.Info("port is off: "+offReason(p.name), "port", p.name)
 	done := make(chan struct{})
 	n.draining = append(n.draining, done)
 	go func() {

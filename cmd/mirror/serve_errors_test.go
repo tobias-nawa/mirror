@@ -47,7 +47,7 @@ func TestServeRefusesToStart(t *testing.T) {
 		want  string
 	}{
 		{name: "unknown key", extra: "\n[policy]\ncooldwon = \"7d\"\n", want: "mirror.toml:18:1: unknown key"},
-		{name: "metrics port", extra: "\n[metrics]\nenabled = true\n", want: "metrics.enabled is true"},
+		{name: "metrics port", extra: "\n[metrics]\nenabled = true\naddresses = [\"192.0.2.1\"]\n", want: "port metrics: listen on 192.0.2.1"},
 		{name: "database without key", prep: func(t *testing.T, root string) {
 			writeAt(t, filepath.Join(root, "data", "db", "mirror.db"), "")
 		}, want: "database.key_file: the database exists"},
@@ -135,8 +135,8 @@ func TestServeWithoutPorts(t *testing.T) {
 	path := testConfig(t, t.TempDir(), "\n[user]\nweb_ui = false\napi = false\n\n[admin]\nweb_ui = false\napi = false\n"+
 		"\n[log]\nformat = \"json\"\nlevel = \"debug\"\n")
 	code, stderr := serveOnce(t, path)
-	if code != exitOK || strings.Count(stderr, `"msg":"port is off`) != 2 {
-		t.Errorf("exit code %d, stderr:\n%s\nwant 0 and two ports off", code, stderr)
+	if code != exitOK || strings.Count(stderr, `"msg":"port is off`) != 3 {
+		t.Errorf("exit code %d, stderr:\n%s\nwant 0 and three ports off", code, stderr)
 	}
 }
 

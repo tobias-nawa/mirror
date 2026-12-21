@@ -12,6 +12,9 @@ import (
 // packageTypes are the words of the package path /<type>/<name>/ (docs/use/config-reference.md, Levels).
 var packageTypes = []string{"go", "pypi", "npm", "oci", "cargo", "maven", "nuget", "rpm", "apt", "apk", "pacman"}
 
+// PackageTypes returns the package types, the fixed set of the label type of the metrics (decision 0053).
+func PackageTypes() []string { return slices.Clone(packageTypes) }
+
 // typesWithCooldown have a publish time that the cooldown counts from (decision 0005). A cooldown key for another
 // type stops the start: a key that does nothing would look like protection.
 var typesWithCooldown = []string{"go", "pypi", "npm", "cargo", "maven", "nuget"}

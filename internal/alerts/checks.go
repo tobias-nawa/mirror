@@ -6,6 +6,7 @@ package alerts
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -63,5 +64,33 @@ func (a *Alerts) CheckStates(ctx context.Context) (map[string]CheckState, error)
 			out[name] = CheckState{Since: t}
 		}
 	}
+	return out, nil
+}
+
+// KindCount is the number of active alerts of one kind on this node: the cluster alerts and its node alerts.
+type KindCount struct {
+	Kind     string
+	Severity Severity
+	Scope    Scope
+	Count    int
+}
+
+// KindCounts returns a count for every kind that mirror raises, in the order of the names, with 0 for a kind
+// without an active alert, for the metrics (docs/concepts/12-alerts-and-metrics.md, "Metric families"). A kind of
+// another version is left out: a metric takes only label values that this version fixes (decision 0053).
+func (a *Alerts) KindCounts(ctx context.Context) ([]KindCount, error) {
+	counts, err := a.st.ActiveCounts(ctx, a.node)
+	if err != nil {
+		return nil, err
+	}
+	active := map[string]int{}
+	for _, c := range counts {
+		active[c.Kind] += c.Count
+	}
+	out := make([]KindCount, 0, len(kinds))
+	for name, k := range kinds {
+		out = append(out, KindCount{Kind: name, Severity: k.severity, Scope: k.scope, Count: active[name]})
+	}
+	slices.SortFunc(out, func(x, y KindCount) int { return strings.Compare(x.Kind, y.Kind) })
 	return out, nil
 }

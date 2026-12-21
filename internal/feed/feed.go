@@ -260,6 +260,19 @@ func (f *Feed) LastRead(context.Context) (time.Time, error) {
 	return oldest, nil
 }
 
+// ReadTimes returns the start of the last complete update of each package type that has one.
+func (f *Feed) ReadTimes() map[string]time.Time {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	out := make(map[string]time.Time, len(f.readAt))
+	for typ, t := range f.readAt {
+		if !t.IsZero() {
+			out[typ] = t
+		}
+	}
+	return out
+}
+
 func (f *Feed) setReadAt(typ string, t time.Time) {
 	f.mu.Lock()
 	f.readAt[typ] = t

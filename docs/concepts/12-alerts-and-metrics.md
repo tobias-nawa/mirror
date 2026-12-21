@@ -480,7 +480,8 @@ Node, cluster, and alerts:
 | Token check | the `metrics` package imports nothing; the route has the token checked through the one function that `cmd/mirror` passes in ([architecture](06-architecture.md)) |
 | Rate limit | per token: 2 requests at the same time and 12 per minute; per client address: 10 refused credentials per minute, then `429` for 5 minutes. Starting values; a scrape every 15 seconds uses 4 a minute. |
 | Compression | gzip when the request asks for it |
-| Audit log | no entry per scrape: a scrape changes nothing, and at a 15 second interval it would add 5,760 entries a day. The last use of the token is node state. Every refused credential writes an entry. |
+| Setup mode | a scrape is answered before the first user exists: the token comes from the host, and a node in setup is worth watching |
+| Audit log | no entry per scrape: a scrape changes nothing, and at a 15 second interval it would add 5,760 entries a day. The last use of the token is node state. Every failed credential writes a `login.fail` entry: actor `address:<client>`, no port, and the notes `port=metrics`, `method=token`, `result=failed`. A request refused while its address is locked writes `result=locked`, one entry per client address (for IPv6 its /64 prefix, as the lockout counts) and minute; the next one carries the note `refused` with the number of requests it stands for, so a flood cannot fill the log. |
 
 Create the token on the host, and give the monitoring system the CA certificate (`mirror config ca`,
 [configuration](07-configuration.md#the-ca-of-mirror)):

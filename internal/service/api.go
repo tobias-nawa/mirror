@@ -96,8 +96,13 @@ type API struct {
 	rate       *rateLimiter
 	statusRate *rateLimiter
 	statusGate *gate
-	lock       *lockout
-	jobs       *jobs
+	// metricsRate and metricsGate limit the scrapes of a token on the metrics port, and refused bounds the audit
+	// entries of the credentials it refuses.
+	metricsRate *rateLimiter
+	metricsGate *gate
+	refused     *auditThrottle
+	lock        *lockout
+	jobs        *jobs
 	// verifyLimit is the time limit of a chain check; tests make it short.
 	verifyLimit time.Duration
 	// maxEntries is the most entries of one list on one scope (store.MaxEntriesPerScope); tests make it small.
@@ -136,6 +141,9 @@ func NewAPI(opts APIOptions) (*API, error) {
 	a.rate = newRateLimiter(float64(rate), burstFactor*rate)
 	a.statusRate = newRateLimiter(statusPerMinute/60.0, statusPerMinute)
 	a.statusGate = newGate(statusAtOnce)
+	a.metricsRate = newRateLimiter(statusPerMinute/60.0, statusPerMinute)
+	a.metricsGate = newGate(statusAtOnce)
+	a.refused = newAuditThrottle()
 	a.lock = newLockout()
 	a.jobs = newJobs(a.now, a.logger)
 	a.verifyLimit = verifyLimit

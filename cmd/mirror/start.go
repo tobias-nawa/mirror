@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/alerts"
@@ -65,6 +66,7 @@ type node struct {
 	// repository, user, and admin are the handlers of the three ports; userAPI and adminAPI are the APIs that the
 	// handlers of the user port and the admin port route to when api is on.
 	repository http.Handler
+	metrics    http.Handler
 	user       *swapHandler
 	admin      *swapHandler
 	userAPI    http.Handler
@@ -76,6 +78,9 @@ type node struct {
 	// changes the node only while it is set.
 	reloadMu reloadLock
 	servers  []*port
+	// tlsPorts holds the certificate sources of the ports in force, for the metrics, which read it while a reload
+	// replaces it.
+	tlsPorts atomic.Pointer[certSources]
 	// contents are the contents of the files that the settings in force name, to show a renewed certificate.
 	contents map[string]config.Content
 	running  bool
@@ -131,9 +136,6 @@ func loadSettings(path string, stderr io.Writer) (*config.Settings, error) {
 		fmt.Fprintln(stderr, err)
 		return nil, errReported
 	}
-	if err := checkMetrics(s); err != nil {
-		return nil, err
-	}
 	return s, nil
 }
 
@@ -154,16 +156,6 @@ func checkedSettings(path string) (*config.Settings, error) {
 		return nil, err
 	}
 	return s, nil
-}
-
-// checkMetrics refuses metrics.enabled: a port that is turned on and cannot be opened stops the start
-// (docs/concepts/02-user-flows.md), and a reload changes nothing.
-func checkMetrics(s *config.Settings) error {
-	if s.Metrics.Enabled {
-		return errors.New("metrics.enabled is true, and this version has no metrics port yet. Remove the key " +
-			"or set enabled = false")
-	}
-	return nil
 }
 
 // newLogger returns the log of log.level and log.format on stderr (docs/use/config-reference.md, Logging).
@@ -299,7 +291,11 @@ func (n *node) openCore(opts startOptions) error {
 		return err
 	}
 	n.repository = repositoryHandler(n.core, n.adapters, n.log)
-	return n.openAPI(log)
+	if err := n.openAPI(log); err != nil {
+		return err
+	}
+	n.metrics = n.metricsHandler()
+	return nil
 }
 
 // auditOpeners writes a config.start entry for each setting in force that opens a strict default
