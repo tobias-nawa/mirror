@@ -24,8 +24,16 @@ not tested.
 
 A CA whose `tls.names` holds only IP addresses excludes every host name. GnuTLS and Java then also check the common
 name of a server certificate without a host name against that exclusion: they refused a server certificate with the
-common name `mirror` and only IP addresses, which Go, OpenSSL, and .NET accepted. With an empty subject every tested
-client accepted it.
+common name `mirror` and only IP addresses, which Go, OpenSSL, .NET, and Firefox accepted. With an empty subject every tested
+client accepted it:
+
+| Client | IP-only CA: empty subject | IP-only CA: common name `mirror` | Certificate for client authentication below the CA |
+|---|---|---|---|
+| Go `crypto/x509` | accepted | accepted | refused |
+| OpenSSL (curl, Python, Node, .NET on Linux) | accepted | accepted | refused |
+| GnuTLS | accepted | refused | refused |
+| Java (JSSE) | accepted | refused | refused |
+| Firefox | accepted | accepted | refused |
 
 Name constraints limit only the names in a certificate. A certificate for S/MIME, code signing, or client
 authentication needs no host name, so a stolen key could sign one that passes every constraint. The extended key
