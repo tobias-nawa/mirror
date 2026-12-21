@@ -232,3 +232,20 @@ func btoi(b bool) int {
 	}
 	return 0
 }
+
+// TestTagStoreFails: a tag whose digest cannot be read or written is refused, never served with the digest of the
+// upstream.
+func TestTagStoreFails(t *testing.T) {
+	e, a := tagEnv(t, nil)
+	pointTag(e, "1", manifestA)
+	if got := pullTag(t, e, a, "1"); got != digestOf(manifestA) {
+		t.Fatalf("first sight: %s", got)
+	}
+	pointTag(e, "1", manifestB)
+	if err := e.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := pullTag(t, e, a, "1"); got != codePolicyUnavailable {
+		t.Errorf("a closed database: %s", got)
+	}
+}
