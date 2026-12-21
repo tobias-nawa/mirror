@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -258,12 +257,10 @@ func TestPyPIClientsThroughMirror(t *testing.T) {
 	for name, uvBin := range clients {
 		t.Run(name, func(t *testing.T) {
 			// The mirror needs the URL of the front for its file URLs, so the handler comes after the start.
-			inner := &lateHandler{}
-			front := httptest.NewServer(inner)
-			t.Cleanup(front.Close)
+			front, setFront := frontServer(t)
 			w := wheelWorld{pypiWorld{t}}
 			e := newE2E(t, "pypi", w, func(s *config.Settings) { s.Repository.PublicURL = front.URL })
-			inner.set(clientAddress(e.port.Config.Handler))
+			setFront(clientAddress(e.port.Config.Handler))
 			base, err := url.Parse(front.URL + "/pypi/main/")
 			if err != nil {
 				t.Fatal(err)

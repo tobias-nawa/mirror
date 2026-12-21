@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -242,22 +241,6 @@ func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings))
 	h.set(repoapi.New(core, repoapi.Options{Adapters: []ecosystem.Adapter{w.adapter(e.up)}}))
 	e.core, e.accounts, e.log, e.settings = core, accounts, log, s
 	return e
-}
-
-// lateHandler is the handler of a server that started before the handler existed. A request can come from another
-// process, such as a client the test runs, which gives the race detector no order between the write of a plain
-// variable and its read; the atomic pointer gives it one.
-type lateHandler struct{ h atomic.Pointer[http.Handler] }
-
-func (l *lateHandler) set(h http.Handler) { l.h.Store(&h) }
-
-func (l *lateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h := l.h.Load()
-	if h == nil {
-		http.Error(w, "the handler is not set yet", http.StatusServiceUnavailable)
-		return
-	}
-	(*h).ServeHTTP(w, r)
 }
 
 // get sends a GET for path below the mirror, with the token as the password of Basic authentication.
