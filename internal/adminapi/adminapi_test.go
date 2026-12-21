@@ -83,7 +83,7 @@ func TestGetStatus(t *testing.T) {
 	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
 		t.Errorf("%d\n%s\nwant\n%s", w.Code, w.Body, want)
 	}
-	if f.cred.Port != admin.AdminPort || len(f.cred.Authorization) != 1 || f.cred.Cookies[0] != "c" {
+	if f.cred.Port != admin.AdminPort || len(f.cred.Authorization) != 1 || f.cred.Cookie[0] != "c=1" {
 		t.Errorf("credentials %+v", f.cred)
 	}
 	f.status = admin.Status{}

@@ -3,9 +3,9 @@
 How the people who run the machine operate mirror on that machine: the commands, the terminal UI, and the local socket
 through which both reach the running mirror.
 
-Planned design: today `mirror serve`, `mirror config`, `mirror version`, `mirror status`, and the local socket exist;
-the other commands and the terminal UI do not. The terms are defined in `docs/concepts/01-overview.md`. Screens are in
-`docs/screens/` (see [Screens](#screens)).
+Planned design: today `mirror serve`, `mirror config`, `mirror version`, `mirror status`, `mirror token`, and the
+local socket exist; the other commands and the terminal UI do not. The terms are defined in
+`docs/concepts/01-overview.md`. Screens are in `docs/screens/` (see [Screens](#screens)).
 
 ## Who does what
 
@@ -386,14 +386,23 @@ host, which may create, list, rotate, and revoke machine tokens and list and rev
 | `mirror token create --kind api --name <name> --scope <scope>... [--expires <duration>]` | `token.create` | as above, with `scopes` | as above, with the scopes |
 | `mirror token rotate <id>` | `token.rotate` | the new token on stdout, as `create`. Exit code 1 for a personal token: only its owner rotates it. | `token.rotate`, with both ids |
 | `mirror token list` | `token.list` | one line per token, also expired, revoked, and rotated ones: id, name, kind, owner (`machine` or the user name), created by (`local:<name>`, or for `user:<id>` the user name), scopes, mirrors, created, expires, last used, state (`active`, `expired`, `revoked`, `rotated`) | none |
-| `mirror token revoke <id>` | `token.revoke` | `revoked <id>`; for a token that is revoked already, `revoked <id> on <date>`, exit code 0, and no entry | `token.revoke` |
+| `mirror token revoke <id> [--yes]` | `token.revoke`, with `"confirmed": true` | on a terminal first the question `Revoke token <id>? Builds that use it stop. [y/N]` on stderr, and only `y` goes on; `--yes` skips the question; without a terminal and without `--yes`, exit code 1 and nothing changes. Then `revoked <id>`; for a token that is revoked already, `revoked <id> on <date>`, exit code 0, and no entry | `token.revoke` |
 
 - The list shows a stored `user:<id>` as the current name of that user; the record keeps the id, so a renamed user
-  stays the creator. With `--json` the object has both, `created_by` and `created_by_name`.
+  stays the creator. With `--json` the object has both, `created_by` and `created_by_name`, and the other fields
+  have the names of the `Token` schema of the admin API (`api/openapi.yaml`).
+- The node does not record the last use of a token yet: the list shows `unknown`, and `--json` leaves out
+  `last_used_at`.
 - `<duration>` has the form of the config file (`"90d"`, `"12h"`) and must be at most `auth.token_max_expiry`;
   without it the token expires after `auth.token_expiry` ([config reference](../use/config-reference.md)).
 - A mirror that does not exist, an unknown scope, a scope that no token may hold, and a name that breaks the rules of
-  `docs/concepts/05-roles-and-auth.md` are refused with exit code 1 and the value in the message.
+  `docs/concepts/05-roles-and-auth.md` are refused with exit code 1 and the value in the message. A lifetime is
+  named in the form of the config file, such as `400d` or `30h`.
+- A revocation destroys a credential, so the server refuses `token.revoke` without `"confirmed": true`. Only a
+  terminal is asked; the null device and a pipe are not terminals.
+- An argument that may be a token (`mirror_pull_`, `mirror_api_`, or 32 hex digits in a row, as in the secret of a
+  token) is refused with exit code 1 before anything else, and no message repeats it. A wrong token id and a wrong
+  value of a switch such as `--yes` are not repeated either.
 - The token is written once, to stdout, and never to stderr, the log, or the audit log. stdout that is a terminal
   gets the token and a line break; a pipe gets the same.
 

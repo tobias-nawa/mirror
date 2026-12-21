@@ -26,11 +26,26 @@ const (
 // ErrPasswordRule means a new password breaks a rule. The message says which one; it never holds the password.
 var ErrPasswordRule = errors.New("the password does not meet the rules")
 
+// ErrInvalid means the input of a change breaks a rule: a name, a kind, a scope, a mirror, a lifetime, or the state
+// of the token it is about. Nothing changed. The message says which rule; it holds no secret and may be shown.
+var ErrInvalid = errors.New("the input breaks a rule")
+
+// invalidError is an error that wraps ErrInvalid with a message of its own, so the message stays as it was written.
+type invalidError struct{ msg string }
+
+func (e *invalidError) Error() string { return e.msg }
+func (e *invalidError) Unwrap() error { return ErrInvalid }
+
+// invalidf returns an error that wraps ErrInvalid.
+func invalidf(format string, args ...any) error {
+	return &invalidError{msg: fmt.Sprintf(format, args...)}
+}
+
 // checkPassword applies the rules for a new password of user name: minLen to 128 characters, where one code point
 // counts as one character, valid UTF-8 without control characters, and not the user name. The bytes are compared as
 // they are: Unicode is not normalized.
 //
-// TODO(#27): compare the whole password with a list of common and leaked passwords built into the binary.
+// TODO(#214): compare the whole password with a list of common and leaked passwords built into the binary.
 func checkPassword(pw, name string, minLen int) error {
 	if !utf8.ValidString(pw) {
 		return fmt.Errorf("%w: it is not valid UTF-8", ErrPasswordRule)
@@ -59,18 +74,18 @@ const maxNameLen = 64
 // audit log (safetext), which refuse the form of a token, so the entry of a new user or token never fails late.
 func checkName(what, name string) error {
 	if name == "" || len(name) > maxNameLen {
-		return fmt.Errorf("a %s name has 1 to %d characters", what, maxNameLen)
+		return invalidf("a %s name has 1 to %d characters", what, maxNameLen)
 	}
 	for i := range len(name) {
 		c := name[i]
 		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || strings.IndexByte(".-_@", c) >= 0
 		if !ok {
-			return fmt.Errorf("%s name %q: use ASCII letters, digits, and . _ - @", what, name)
+			return invalidf("%s name %q: use ASCII letters, digits, and . _ - @", what, name)
 		}
 	}
 	// The name is not shown: it may be a token pasted by mistake.
 	if err := safetext.Check(name, maxNameLen); err != nil {
-		return fmt.Errorf("the %s name has the form of a token (mirror_pull_ or mirror_api_ in any case), which the "+
+		return invalidf("the %s name has the form of a token (mirror_pull_ or mirror_api_ in any case), which the "+
 			"audit log refuses; choose another name", what)
 	}
 	return nil

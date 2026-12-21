@@ -169,9 +169,6 @@ func TestAuditOnAClosedStore(t *testing.T) {
 	if _, err := s.AuditEntryAt(ctx, "node-1", 1); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("AuditEntryAt: %v", err)
 	}
-	if _, err := s.SessionCounts(ctx, time.Now()); err == nil {
-		t.Error("SessionCounts passed")
-	}
 	if _, err := s.VerifyAudit(ctx, AuditFilter{}, nil); err == nil {
 		t.Error("VerifyAudit passed")
 	}

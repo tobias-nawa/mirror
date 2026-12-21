@@ -64,31 +64,7 @@ func TestServe(t *testing.T) {
 	}
 }
 
-func TestCookieNamesAndTimeText(t *testing.T) {
-	// Past 3000 parts, http.Request.Cookies returns nothing; the split here still finds the name.
-	flood := "mirror_admin=abc" + strings.Repeat(";", 4000)
-	for _, c := range []struct {
-		name    string
-		headers []string
-		want    string
-		present bool
-	}{
-		{"none", nil, "", false},
-		{"two", []string{"a=secret; b=2"}, "a,b", true},
-		{"two headers", []string{"a=1", " b = 2 ;c"}, "a,b,c", true},
-		{"empty parts", []string{flood}, "mirror_admin", true},
-		{"no name", []string{";;; =x; \t"}, "", true},
-		{"empty", []string{""}, "", true},
-	} {
-		r := httptest.NewRequest("GET", "/", nil)
-		for _, h := range c.headers {
-			r.Header.Add("Cookie", h)
-		}
-		names, present := CookieNames(r)
-		if strings.Join(names, ",") != c.want || present != c.present {
-			t.Errorf("%s: %q %v", c.name, names, present)
-		}
-	}
+func TestTimeText(t *testing.T) {
 	at := time.Date(2026, 12, 18, 14, 5, 0, 0, time.FixedZone("x", 3600))
 	if TimeText(at) != "2026-12-18T13:05:00Z" || TimeText(time.Time{}) != "" {
 		t.Errorf("TimeText %q", TimeText(at))

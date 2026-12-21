@@ -124,11 +124,15 @@ func TestAuthenticateChecks(t *testing.T) {
 		"two headers":    {Credentials{Port: AdminAPIPort, Authorization: []string{"Bearer a", "Bearer b"}}, ProblemUnauthenticated},
 		"wrong token":    {bearer(AdminAPIPort, "mirror_api_wrong"), ProblemUnauthenticated},
 		"pull token":     {bearer(AdminAPIPort, pull), ProblemUnauthenticated},
-		"session cookie": {Credentials{Port: AdminAPIPort, Cookies: []string{"other", "__Host-mirror_admin"}}, ProblemSessionOnAPI},
+		"session cookie": {Credentials{Port: AdminAPIPort, Cookie: []string{"other=1", "__Host-mirror_admin=x"}}, ProblemSessionOnAPI},
+		"after 4000 parts": {Credentials{Port: AdminAPIPort, Authorization: []string{basic},
+			Cookie: []string{"mirror_admin=abc" + strings.Repeat(";", 4000)}}, ProblemSessionOnAPI},
+		"part without a name": {Credentials{Port: AdminAPIPort, Authorization: []string{basic},
+			Cookie: []string{"a=1; =x"}}, ProblemSessionOnAPI},
 		"cookie header without a name": {Credentials{Port: AdminAPIPort, Authorization: []string{basic},
-			CookieHeader: true}, ProblemSessionOnAPI},
-		"other cookie": {Credentials{Port: AdminAPIPort, Authorization: []string{basic}, Cookies: []string{"a"},
-			CookieHeader: true}, ""},
+			Cookie: []string{";;; ", ""}}, ProblemSessionOnAPI},
+		"other cookie": {Credentials{Port: AdminAPIPort, Authorization: []string{basic}, Cookie: []string{"a=1"}},
+			""},
 	} {
 		who, err := x.api.Authenticate(addrCtx("192.0.2.1"), c.cred)
 		if codeOf(err) != c.want || (c.want == "" && (err != nil || who.TokenID() == "")) {

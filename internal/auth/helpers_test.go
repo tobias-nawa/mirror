@@ -6,6 +6,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"path/filepath"
 	"testing"
 	"time"
@@ -43,7 +44,7 @@ type recorder struct {
 
 var errRecord = errors.New("the audit log cannot be written")
 
-func (r *recorder) Record(_ context.Context, _ *store.Agreed, rec Record) error {
+func (r *recorder) Record(_ context.Context, _ *store.AuditWriter, rec Record) error {
 	r.calls++
 	if r.calls == r.failAt {
 		return errRecord
@@ -89,6 +90,15 @@ func (f *fixture) user(t *testing.T, name string, role Role) Person {
 		t.Fatalf("CreateUser %s: %v", name, err)
 	}
 	return Person{ID: id, Name: name, Role: role}
+}
+
+// testAddr is the client address of the logins of the tests.
+var testAddr = netip.MustParseAddr("192.0.2.1")
+
+// login logs name in on port from testAddr and returns the person.
+func (f *fixture) login(port Port, name, pw string) (Person, error) {
+	p, _, err := f.m.Login(f.ctx, Origin{Port: port, Address: testAddr}, name, pw)
+	return p, err
 }
 
 func (f *fixture) token(t *testing.T, by Actor, req TokenRequest) IssuedToken {

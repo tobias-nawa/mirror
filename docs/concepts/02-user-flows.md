@@ -112,7 +112,7 @@ planned design; the binary only prints its version today.
 - Precondition: a mirror exists. A client on another machine needs the repository port on an address it can reach
   and a name for it that is in the server certificate.
 - Screens: `login`, `client-setup`, `tokens`. A developer uses the user web UI, an admin the admin web UI.
-- Commands: `mirror token create --name <name>`.
+- Commands: `mirror token create --kind pull --name <name>`.
 
 1. `client-setup`, open to every role: choose the mirror. The page shows the snippet for its package type, with the
    address under which clients reach the repository port. It offers the CA certificate as a file and, per client,
@@ -299,9 +299,9 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 5. `mirror serve` starts mirror and prints the fingerprint of the CA certificate. The routes of a web UI that is
    turned off are not registered. A port with its web UI and its API both off is not opened. The repository port
    cannot be turned off.
-6. `mirror token create --name ci-build` prints a pull token for a client, once. When a web UI or an API stays on,
-   `mirror user add <name> --role <role>` creates its users. Both reach the running mirror through the local socket
-   ([Operate on the host](#operate-on-the-host)).
+6. `mirror token create --kind pull --name ci-build` prints a pull token for a client, once. When a web UI or an API
+   stays on, `mirror user add <name> --role <role>` creates its users. Both reach the running mirror through the local
+   socket ([Operate on the host](#operate-on-the-host)).
 7. `mirror config show` prints the effective value of every setting and where it comes from, without secrets.
 8. Give the clients the CA certificate. It is a file on the host; `docs/concepts/07-configuration.md` says where
    and names the command that prints its path and fingerprint. The CA key next to it never leaves the host.

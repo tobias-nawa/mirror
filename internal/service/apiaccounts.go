@@ -89,9 +89,9 @@ func (a *API) ListUsers(ctx context.Context, who APICaller, q Query) (Page[UserV
 	if err != nil {
 		return Page[UserView]{}, a.readFailed("the users", err)
 	}
-	sessions, err := a.st.SessionCounts(ctx, a.now())
+	sessions, err := a.sessionCounts(ctx)
 	if err != nil {
-		return Page[UserView]{}, a.readFailed("the sessions", err)
+		return Page[UserView]{}, err
 	}
 	field, desc := sortOf(f[3])
 	var all []sortable[UserView]
@@ -111,6 +111,23 @@ func (a *API) ListUsers(ctx context.Context, who APICaller, q Query) (Page[UserV
 	return listPage(a, all, desc, page)
 }
 
+// sessionCounts returns the number of sessions of each user that have not reached their end, on both ports. The
+// idle timeout can end a counted session earlier; the next request or sweep of the session ends it.
+func (a *API) sessionCounts(ctx context.Context) (map[int64]int, error) {
+	sessions, err := a.st.Sessions(ctx)
+	if err != nil {
+		return nil, a.readFailed("the sessions", err)
+	}
+	now := a.now()
+	out := map[int64]int{}
+	for _, s := range sessions {
+		if s.ExpiresAt.After(now) {
+			out[s.UserID]++
+		}
+	}
+	return out, nil
+}
+
 // keep reports whether a filter that is empty or equal to v keeps v.
 func keep(filter, v string) bool { return filter == "" || filter == v }
 
@@ -127,9 +144,9 @@ func (a *API) GetUser(ctx context.Context, who APICaller, rawID string) (UserVie
 	if err != nil {
 		return UserView{}, a.readFailed("the user", err)
 	}
-	sessions, err := a.st.SessionCounts(ctx, a.now())
+	sessions, err := a.sessionCounts(ctx)
 	if err != nil {
-		return UserView{}, a.readFailed("the sessions", err)
+		return UserView{}, err
 	}
 	return viewUser(u, sessions), nil
 }

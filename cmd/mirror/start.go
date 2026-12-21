@@ -37,6 +37,7 @@ type node struct {
 	core     *service.Core
 	feed     *feed.Feed
 	updater  *feedRunner
+	sweeps   *sweeper
 	ca       *certs.CA
 	certs    *certs.Server
 	api      *service.API
@@ -131,7 +132,7 @@ func (n *node) open(opts startOptions) error {
 		return err
 	}
 	if !opts.noLocal {
-		if err := n.openLocal(); err != nil {
+		if err := n.openLocal(opts.localCalls); err != nil {
 			return err
 		}
 	}
@@ -139,6 +140,7 @@ func (n *node) open(opts startOptions) error {
 		return err
 	}
 	n.startFeed()
+	n.startSweeps()
 	return nil
 }
 
@@ -189,7 +191,8 @@ func (n *node) openCore(opts startOptions) error {
 	a := n.settings.Auth
 	n.accounts, err = auth.NewManager(n.st, auth.Settings{LocalAccounts: a.LocalAccounts, TokenExpiry: a.TokenExpiry,
 		TokenMaxExpiry: a.TokenMaxExpiry, TokenRotationOverlap: a.TokenRotationOverlap,
-		PasswordMinLength: a.PasswordMinLength}, service.AuthAudit(log))
+		PasswordMinLength: a.PasswordMinLength, MaxSessionAge: a.MaxSessionAge, IdleTimeout: a.IdleTimeout},
+		service.AuthAudit(log))
 	if err != nil {
 		return err
 	}
@@ -301,6 +304,9 @@ func (n *node) shutdown(ctx context.Context) error {
 	if err := n.waitFeed(ctx); err != nil {
 		errs = append(errs, err)
 	}
+	if err := n.stopSweeps(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	if n.core != nil {
 		if err := n.core.Close(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("downloads: %w", err))
@@ -334,6 +340,9 @@ func (n *node) close() error {
 	}
 	var errs []error
 	if err := n.closeLocal(context.Background()); err != nil {
+		errs = append(errs, err)
+	}
+	if err := n.stopSweeps(context.Background()); err != nil {
 		errs = append(errs, err)
 	}
 	if n.st != nil {

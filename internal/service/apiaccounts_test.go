@@ -5,6 +5,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -128,6 +130,29 @@ func TestGetUser(t *testing.T) {
 		if _, err := x.api.GetUser(ctx, x.who, raw); codeOf(err) != want {
 			t.Errorf("%s: %v", raw, err)
 		}
+	}
+}
+
+// TestUserSessions counts the sessions of a user that have not reached their end, from the sessions of the store.
+func TestUserSessions(t *testing.T) {
+	x := newAccountsTest(t)
+	ctx := context.Background()
+	for i, end := range []time.Duration{time.Hour, 2 * time.Hour, -time.Minute} {
+		login := x.clock.Add(-3 * time.Hour)
+		err := x.st.WriteAgreed(ctx, func(a *store.Agreed) error {
+			return a.CreateSession(ctx, store.Session{IDSHA256: sha256.Sum256([]byte{byte(i)}), UserID: x.admin.ID,
+				Port: store.SessionAdminPort, CreatedAt: login, ExpiresAt: x.clock.Add(end)})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u, err := x.api.GetUser(ctx, x.who, strconv.FormatInt(x.admin.ID, 10)); err != nil || u.Sessions != 2 {
+		t.Errorf("getUser: %+v, %v", u, err)
+	}
+	p, err := x.api.ListUsers(ctx, x.who, query(t, "prefix=alice", UserListParams))
+	if err != nil || len(p.Items) != 1 || p.Items[0].Sessions != 2 {
+		t.Errorf("listUsers: %+v, %v", p, err)
 	}
 }
 

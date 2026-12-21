@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/store"
 )
@@ -27,8 +28,15 @@ type recordStep struct {
 	changes []Change
 }
 
-// snapshot is every user and token, the state that a write changes.
-func snapshot(t *testing.T, st *store.Store) ([]store.User, []store.Token) {
+// state is every user, token, and session: the state that a write changes.
+type state struct {
+	users    []store.User
+	tokens   []store.Token
+	sessions []store.Session
+}
+
+// snapshot reads the state that a write changes.
+func snapshot(t *testing.T, st *store.Store) state {
 	t.Helper()
 	users, err := st.Users(context.Background())
 	if err != nil {
@@ -38,15 +46,19 @@ func snapshot(t *testing.T, st *store.Store) ([]store.User, []store.Token) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return users, tokens
+	sessions, err := st.Sessions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state{users: users, tokens: tokens, sessions: sessions}
 }
 
 // runStep runs s once for each entry it writes, with that entry failing, and checks that each failed run leaves
-// every user and token as it was; then it runs s with no failure and checks the entries.
+// every user, token, and session as it was; then it runs s with no failure and checks the entries.
 func runStep(t *testing.T, f *fixture, s recordStep) {
 	t.Helper()
 	for k := 1; ; k++ {
-		users, tokens := snapshot(t, f.st)
+		before := snapshot(t, f.st)
 		f.rec.start(k)
 		err := s.op()
 		if f.rec.calls < k {
@@ -59,8 +71,8 @@ func runStep(t *testing.T, f *fixture, s recordStep) {
 		if !errors.Is(err, errRecord) {
 			t.Fatalf("%s with entry %d failing: %v, want the audit log error", s.name, k, err)
 		}
-		if u, tk := snapshot(t, f.st); !reflect.DeepEqual(u, users) || !reflect.DeepEqual(tk, tokens) {
-			t.Fatalf("%s with entry %d failing changed the users or tokens", s.name, k)
+		if !reflect.DeepEqual(snapshot(t, f.st), before) {
+			t.Fatalf("%s with entry %d failing changed the users, tokens, or sessions", s.name, k)
 		}
 	}
 }
@@ -181,10 +193,80 @@ func TestEveryWriteRecords(t *testing.T) {
 	f.m.params.Time++
 	from := Origin{Port: UserPort, Address: netip.MustParseAddr("198.51.100.7")}
 	runStep(t, f, recordStep{name: "Login with a rehash", by: PersonActor(carol).From(from),
-		kinds: []string{KindUserSignInChange}, op: func() error {
-			_, err := f.m.Login(ctx, from, "carol", strongPassword)
+		kinds: []string{KindUserSignInChange, KindLogin}, op: func() error {
+			_, _, err := f.m.Login(ctx, from, "carol", strongPassword)
 			return err
 		}, notes: []Note{userNote(carol), {"password", "rehashed"}}})
+	sessionSteps(t, f, admin, carol, from)
+}
+
+// sessionSteps runs the writes of sessions: a login, a failed login, a logout, the ends by the user, by an admin,
+// and by time, and the 100th failed login, which disables the password.
+func sessionSteps(t *testing.T, f *fixture, admin Actor, carol Person, from Origin) {
+	t.Helper()
+	ctx := f.ctx
+	by := PersonActor(carol).From(from)
+	var sid SessionID
+	login := func() error {
+		var err error
+		_, sid, err = f.m.Login(ctx, from, "carol", strongPassword)
+		return err
+	}
+	// failed returns nil for the refusal of a login, which is the outcome the step wants.
+	failed := func(err error) error {
+		if errors.Is(err, ErrUnauthenticated) && !errors.Is(err, ErrUnavailable) {
+			return nil
+		}
+		return err
+	}
+	runStep(t, f, recordStep{name: "Login", by: by, kinds: []string{KindLogin}, op: login,
+		notes: []Note{userNote(carol), {"session_port", "user"}, {"method", "local"}}})
+	runStep(t, f, recordStep{name: "Logout", by: by, kinds: []string{KindLogout}, op: func() error {
+		return f.m.Logout(ctx, from, sid.Reveal())
+	}, notes: []Note{userNote(carol)}})
+	runStep(t, f, recordStep{name: "Login fails", by: clientActor(from), kinds: []string{KindLoginFail},
+		op: func() error {
+			_, _, err := f.m.Login(ctx, from, "carol", otherPassword)
+			return failed(err)
+		}, notes: []Note{userNote(carol), {"result", "wrong"}}})
+	mustLogin := func() {
+		t.Helper()
+		f.rec.start(0)
+		if err := login(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustLogin()
+	runStep(t, f, recordStep{name: "EndSessions own", by: by, kinds: []string{KindSessionEnd}, op: func() error {
+		_, err := f.m.EndSessions(ctx, by, carol.ID)
+		return err
+	}, notes: []Note{userNote(carol), {"reason", "own"}}})
+	mustLogin()
+	list, err := f.m.Sessions(ctx, admin, carol.ID)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("sessions of carol: %+v, %v", list, err)
+	}
+	runStep(t, f, recordStep{name: "EndSession by an admin", by: admin, kinds: []string{KindSessionEnd},
+		op:    func() error { return f.m.EndSession(ctx, admin, list[0].Ref) },
+		notes: []Note{userNote(carol), {"reason", "admin"}}})
+	mustLogin()
+	f.clock.advance(time.Hour)
+	runStep(t, f, recordStep{name: "Session ends by time", by: SystemActor(from), kinds: []string{KindSessionEnd},
+		op: func() error {
+			_, err := f.m.CheckSession(ctx, from, sid.Reveal())
+			return failed(err)
+		}, notes: []Note{userNote(carol), {"reason", "idle"}}})
+	f.rec.start(0)
+	for range disableAtFails - 1 {
+		f.clock.advance(time.Hour)
+		_, _, _ = f.m.Login(ctx, from, "carol", otherPassword)
+	}
+	runStep(t, f, recordStep{name: "100th failed login", by: clientActor(from),
+		kinds: []string{KindLoginFail, KindUserSignInChange}, op: func() error {
+			f.clock.advance(time.Hour)
+			_, _, err := f.m.Login(ctx, from, "carol", otherPassword)
+			return failed(err)
+		}, notes: []Note{userNote(carol), {"result", "wrong"}}})
 }
 
 // checkRevokes checks the entries of the last revocations: the token in the overlap of its rotation names the token
@@ -321,7 +403,7 @@ func TestOriginIsCopied(t *testing.T) {
 	if a.Origin().Notes[0].Value != "1" {
 		t.Errorf("origin notes %v, want pid 1", a.Origin().Notes)
 	}
-	if len(RecordKinds()) != 8 {
+	if len(RecordKinds()) != 12 {
 		t.Errorf("RecordKinds() = %v", RecordKinds())
 	}
 }
@@ -344,7 +426,7 @@ func TestNoOpWritesNothing(t *testing.T) {
 		{"same role", func() error { return f.m.SetRole(f.ctx, admin, dev.ID, Developer) }},
 		{"enable an enabled user", func() error { return f.m.SetDisabled(f.ctx, admin, carol.ID, false) }},
 	} {
-		users, tokens := snapshot(t, f.st)
+		before := snapshot(t, f.st)
 		f.rec.start(1)
 		if err := c.op(); err != nil {
 			t.Errorf("%s: %v", c.name, err)
@@ -352,8 +434,8 @@ func TestNoOpWritesNothing(t *testing.T) {
 		if f.rec.calls != 0 {
 			t.Errorf("%s wrote %d entries", c.name, f.rec.calls)
 		}
-		if u, tk := snapshot(t, f.st); !reflect.DeepEqual(u, users) || !reflect.DeepEqual(tk, tokens) {
-			t.Errorf("%s changed the users or tokens", c.name)
+		if !reflect.DeepEqual(snapshot(t, f.st), before) {
+			t.Errorf("%s changed the users, tokens, or sessions", c.name)
 		}
 	}
 }

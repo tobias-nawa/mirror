@@ -67,7 +67,7 @@ func TestGetMe(t *testing.T) {
 	if strings.TrimSpace(w.Body.String()) != want {
 		t.Errorf("body\n%s\nwant\n%s", w.Body, want)
 	}
-	if f.cred.Port != user.UserPort || len(f.cred.Authorization) != 1 || strings.Join(f.cred.Cookies, ",") != "a,b" {
+	if f.cred.Port != user.UserPort || len(f.cred.Authorization) != 1 || strings.Join(f.cred.Cookie, ",") != "a=1; b=2" {
 		t.Errorf("credentials %+v", f.cred)
 	}
 	f.me = user.Me{Token: user.TokenView{Scopes: []string{"packages.read"}, Mirrors: []string{"npm"}}}

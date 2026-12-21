@@ -66,17 +66,23 @@ func TestUpgradeWithAlertsWriteToken(t *testing.T) {
 	}
 }
 
-// TestUpgradeAddsTheReadScopes opens a database of schema version 6, which refuses the read scopes, and checks that
-// the upgrade keeps its tokens and takes settings.read, users.read, and tokens.read, and still refuses a scope that
-// no token holds.
+// TestUpgradeAddsTheReadScopes opens databases of schema versions 6 and 7, which refuse the read scopes, and checks
+// that the upgrade keeps their tokens, takes settings.read, users.read, and tokens.read, and still refuses a scope
+// that no token holds.
 func TestUpgradeAddsTheReadScopes(t *testing.T) {
+	for _, from := range []int{6, 7} {
+		t.Run(strconv.Itoa(from), func(t *testing.T) { upgradeAddsTheReadScopes(t, from) })
+	}
+}
+
+func upgradeAddsTheReadScopes(t *testing.T, from int) {
 	s, dir := rawStore(t)
 	ctx := context.Background()
 	ms, err := loadMigrations(migrationFiles, "migrations")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.migrate(ctx, ms[:6], testOptions); err != nil {
+	if err := s.migrate(ctx, ms[:from], testOptions); err != nil {
 		t.Fatal(err)
 	}
 	create := func(st *Store, tk Token) error {
@@ -86,7 +92,7 @@ func TestUpgradeAddsTheReadScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := create(s, sampleToken("m2", 0, "api", "users.read")); err == nil {
-		t.Fatal("schema version 6 took users.read")
+		t.Fatalf("schema version %d took users.read", from)
 	}
 	path := s.path
 	if err := s.Close(); err != nil {
