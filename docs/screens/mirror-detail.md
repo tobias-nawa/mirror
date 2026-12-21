@@ -9,11 +9,11 @@ Built so far, at `/mirrors/<name>` on both web UIs:
   the policy rows with the level of each value and `config file` for a value of the file. Then the deny and allow
   entries with `Add` and `Remove` (a confirmation that names the entry and sends its ETag); the entries of the
   package type come first, without `Remove`.
-- `Edit policy`, `Edit`, and `Remove` show for an admin on a mirror of the database while
-  `database.ignore_settings` is off. `updateMirror` and `deleteMirror` need `mirrors.write`, which a security admin
-  does not have, so a security admin gets none of the three, and a mirror of the file gets none. `Edit policy` sends
-  the cooldown, the dry run, and the install scripts as one change with the ETag the form read; a stale ETag gets
-  `412`. `Remove` asks for the name again before it calls the core.
+- `Edit policy` shows for a security admin and an admin, `Edit` and `Remove` for an admin only, each on a mirror of
+  the database while `database.ignore_settings` is off. `Edit policy` sends the cooldown, the dry run, and the
+  install scripts as one change with the ETag the form read: keys of the policy table alone need `policy.write`,
+  any other key `mirrors.write` as well. A stale ETag gets `412`. `Remove` needs `mirrors.write` and asks for the
+  name again before it calls the core.
 - User web UI: the same head without the upstream address and the levels, and without controls.
 - `Pull token` shows `not required` while `pull_without_token` is on, with `!` while the repository port also
   listens on an address that is not loopback.

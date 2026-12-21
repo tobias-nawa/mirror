@@ -56,6 +56,8 @@ type fixture struct {
 	fetches map[string]service.UpstreamFetch
 
 	admin, reader, writer service.APICaller
+	// policy has policy.write and no mirrors.write, as a security admin.
+	policy service.APICaller
 }
 
 var start = time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
@@ -111,6 +113,7 @@ func newFixture(t testing.TB) *fixture {
 		auth.PackagesRead)
 	f.reader = f.caller(m, "reader", auth.SettingsRead, auth.PackagesRead)
 	f.writer = f.caller(m, "writer", auth.MirrorsWrite)
+	f.policy = f.caller(m, "policy", auth.PolicyWrite, auth.SettingsRead, auth.PackagesRead)
 	return f
 }
 

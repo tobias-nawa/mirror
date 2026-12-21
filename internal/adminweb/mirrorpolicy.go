@@ -204,10 +204,7 @@ func (p pages) changePolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	who, err := p.caller(r)
 	if err == nil {
-		_, err = p.ops.UpdateMirror(r.Context(), who, name, etag(r.PostForm), func(req *admin.MirrorPatch) error {
-			*req = patch
-			return nil
-		})
+		_, err = p.ops.UpdateMirrorPolicy(r.Context(), who, name, etag(r.PostForm), patch)
 	}
 	if err != nil {
 		status, detail := user.Refusal(err)

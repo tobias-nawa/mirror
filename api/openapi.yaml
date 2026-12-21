@@ -189,7 +189,7 @@ paths:
       tags: ["admin-api"]
       x-mirror-audit-kind: "mirror.change"
       summary: "Change the keys of a mirror"
-      description: "A merge patch of the keys of mirrors.<name>. null removes the value from the database. A key from the config file gets set-in-file. The policy and cache of the mirror are changed through updateSettings."
+      description: "A merge patch of the keys of mirrors.<name> outside its policy and cache tables. null removes the value from the database. A key from the config file gets set-in-file. Needs mirrors.write, checked before the body is read. The policy and cache of the mirror are changed through updateSettings; a key of the policy table needs policy.write, there and in the admin web UI, where Edit policy changes policy keys alone with policy.write and a change of both kinds needs mirrors.write and policy.write."
       servers:
         - url: "https://localhost:4477"
       security:

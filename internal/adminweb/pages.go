@@ -76,6 +76,8 @@ type Ops interface {
 		error)
 	UpdateMirror(ctx context.Context, who admin.Caller, name string, ifMatch []string,
 		body func(*admin.MirrorPatch) error) (admin.MirrorConfig, error)
+	UpdateMirrorPolicy(ctx context.Context, who admin.Caller, name string, ifMatch []string,
+		patch admin.MirrorPatch) (admin.MirrorConfig, error)
 	DeleteMirror(ctx context.Context, who admin.Caller, name string, ifMatch []string) error
 }
 

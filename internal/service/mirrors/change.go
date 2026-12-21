@@ -5,7 +5,9 @@ package mirrors
 
 import (
 	"context"
+	"maps"
 	"slices"
+	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/config"
@@ -81,8 +83,10 @@ func (t target) current(cur *config.Settings) (*config.Mirror, error) {
 }
 
 // Update changes the keys of a mirror of the database with a merge patch (updateMirror). The type and the name do
-// not change; the policy and the cache of the mirror change through the settings. A changed upstream gets the test
-// request. body decodes the patch after the check of the scope; ifMatch are the If-Match headers of the request.
+// not change. A changed upstream gets the test request. The patch of the API holds no key of the policy table
+// (docs/concepts/08-api.md), so mirrors.write is checked before body decodes it; a key of the policy table, as the
+// form Edit of the admin web UI sends one, needs policy.write as well. ifMatch are the If-Match
+// headers of the request.
 func (o *Ops) Update(ctx context.Context, who service.APICaller, name string, ifMatch []string,
 	body func(*PatchRequest) error) (ConfigView, error) {
 	if err := o.api.Require(who, scopeWrite); err != nil {
@@ -90,6 +94,27 @@ func (o *Ops) Update(ctx context.Context, who service.APICaller, name string, if
 	}
 	var req PatchRequest
 	if err := body(&req); err != nil {
+		return ConfigView{}, err
+	}
+	return o.update(ctx, who, name, ifMatch, req)
+}
+
+// UpdatePolicy changes the keys of the policy table of a mirror of the database, as the form Edit policy of the
+// admin web UI sends them: keys of the policy table alone need policy.write, which a security admin has, and any
+// other key in req needs mirrors.write as well (docs/concepts/05-roles-and-auth.md).
+func (o *Ops) UpdatePolicy(ctx context.Context, who service.APICaller, name string, ifMatch []string,
+	req PatchRequest) (ConfigView, error) {
+	// A caller with neither scope gets forbidden before anything else, also for a patch without keys.
+	if err := o.api.Require(who, scopePolicy); err != nil && o.api.Require(who, scopeWrite) != nil {
+		return ConfigView{}, err
+	}
+	return o.update(ctx, who, name, ifMatch, req)
+}
+
+// update runs a patch after the check of its scopes.
+func (o *Ops) update(ctx context.Context, who service.APICaller, name string, ifMatch []string,
+	req PatchRequest) (ConfigView, error) {
+	if err := o.patchScopes(who, req); err != nil {
 		return ConfigView{}, err
 	}
 	if err := checkSecret(req.Secret); err != nil {
@@ -142,6 +167,35 @@ func (o *Ops) Update(ctx context.Context, who service.APICaller, name string, if
 		})
 	})
 	return out, err
+}
+
+// patchScopes requires policy.write for a key of the policy table and mirrors.write for any other key, so a patch
+// of policy keys alone needs policy.write and a mixed patch needs both (docs/concepts/05-roles-and-auth.md). A key
+// counts as a policy key only when it is in policyKeys: any other, such as the whole table, needs mirrors.write.
+func (o *Ops) patchScopes(who service.APICaller, req PatchRequest) error {
+	policy, other := false, req.Secret != nil
+	for _, key := range append(slices.Collect(maps.Keys(req.Set)), req.Null...) {
+		if policyKey(key) {
+			policy = true
+		} else {
+			other = true
+		}
+	}
+	if other {
+		if err := o.api.Require(who, scopeWrite); err != nil {
+			return err
+		}
+	}
+	if policy {
+		return o.api.Require(who, scopePolicy)
+	}
+	return nil
+}
+
+// policyKey reports whether key is a key of the policy table of a mirror.
+func policyKey(key string) bool {
+	leaf, ok := strings.CutPrefix(key, "policy.")
+	return ok && slices.Contains(policyKeys, leaf)
 }
 
 // patched returns the keys k with the patch req applied: a key of Null removed, and a key of Set put in.

@@ -36,8 +36,8 @@ func TestWebMirrorDetail(t *testing.T) {
 		"Deny entries <bdi>0</bdi>")
 	sam := e.login(t, e.admin, "sam", "__Host-mirror_admin")
 	w := get(e.admin, page, sam)
-	want(t, "the mirror for a security admin", w, http.StatusOK, "Deny entries")
-	if strings.Contains(w.Body.String(), page+`/policy"`) || strings.Contains(w.Body.String(), page+`/remove"`) {
+	want(t, "the mirror for a security admin", w, http.StatusOK, "Deny entries", page+`/policy"`)
+	if strings.Contains(w.Body.String(), page+`/edit"`) || strings.Contains(w.Body.String(), page+`/remove"`) {
 		t.Errorf("a security admin gets a control that needs mirrors.write:\n%s", w.Body)
 	}
 	dev := e.login(t, e.user, "dev", "__Host-mirror_user")
@@ -52,13 +52,17 @@ func TestWebMirrorDetail(t *testing.T) {
 		"install_scripts": {"flag"}}
 	want(t, "a stale ETag", post(e.admin, page+"/policy", alice, change), http.StatusPreconditionFailed,
 		"not changed:")
-	want(t, "a policy change by a security admin", post(e.admin, page+"/policy", sam, change), http.StatusForbidden,
-		"not changed:")
 	change.Set("etag", tag)
-	if w := post(e.admin, page+"/policy", alice, change); w.Code != http.StatusSeeOther {
-		t.Fatalf("the policy change: %d\n%s", w.Code, w.Body)
+	if w := post(e.admin, page+"/policy", sam, change); w.Code != http.StatusSeeOther {
+		t.Fatalf("the policy change by a security admin: %d\n%s", w.Code, w.Body)
 	}
 	want(t, "the new cooldown", get(e.admin, page, alice), http.StatusOK, "5 d", ">"+name+"<")
+	change.Set("etag", hidden(t, get(e.admin, page+"/policy", alice).Body.String(), page+"/policy"))
+	change.Set("cooldown", "6")
+	if w := post(e.admin, page+"/policy", alice, change); w.Code != http.StatusSeeOther {
+		t.Fatalf("the policy change by an admin: %d\n%s", w.Code, w.Body)
+	}
+	want(t, "the cooldown of the admin", get(e.admin, page, alice), http.StatusOK, "6 d")
 
 	confirm := get(e.admin, page+"/remove", alice)
 	tag = hidden(t, confirm.Body.String(), page+"/remove")

@@ -21,7 +21,8 @@ func TestMirrorsNeedACaller(t *testing.T) {
 	_, err5 := o.ListMirrors(ctx, Caller{}, Query{})
 	_, err6 := o.GetMirror(ctx, Caller{}, "npm-main")
 	_, err7 := o.ClientSetup(ctx, Caller{}, "npm-main")
-	for i, err := range []error{err1, err2, err3, err4, err5, err6, err7} {
+	_, err8 := o.UpdateMirrorPolicy(ctx, Caller{}, "npm-main", nil, MirrorPatch{})
+	for i, err := range []error{err1, err2, err3, err4, err5, err6, err7, err8} {
 		if err == nil {
 			t.Errorf("operation %d answered a call without a caller", i+1)
 		}

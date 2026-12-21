@@ -57,6 +57,12 @@ func (f *fakeOps) UpdateMirror(_ context.Context, _ admin.Caller, name string, i
 	return f.mirrors.update(name, ifMatch, patch, err)
 }
 
+// UpdateMirrorPolicy answers as UpdateMirror, with no error of the body.
+func (f *fakeOps) UpdateMirrorPolicy(_ context.Context, _ admin.Caller, name string, ifMatch []string,
+	patch admin.MirrorPatch) (admin.MirrorConfig, error) {
+	return f.mirrors.update(name, ifMatch, patch, nil)
+}
+
 func (f *fakeOps) DeleteMirror(_ context.Context, _ admin.Caller, name string, ifMatch []string) error {
 	return f.mirrors.remove(name, ifMatch)
 }

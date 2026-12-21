@@ -95,8 +95,8 @@ func TestMirrorDetailHead(t *testing.T) {
 		"required", "3 d", "global, config file", ">default<", "flag", `href="/mirrors/npm-main/policy"`,
 		`href="/mirrors/npm-main/edit"`, `href="/mirrors/npm-main/remove"`, "Deny entries <bdi>1</bdi>")
 	w := do(f.handler(t, "security-admin"), http.MethodGet, "/mirrors/npm-main", nil)
-	expect(t, "a security admin", w, http.StatusOK, "Deny entries")
-	for _, control := range []string{"/npm-main/policy\"", "/npm-main/edit\"", "/npm-main/remove\""} {
+	expect(t, "a security admin", w, http.StatusOK, "Deny entries", `href="/mirrors/npm-main/policy"`)
+	for _, control := range []string{"/npm-main/edit\"", "/npm-main/remove\""} {
 		if strings.Contains(w.Body.String(), control) {
 			t.Errorf("a security admin gets %s, which needs mirrors.write", control)
 		}

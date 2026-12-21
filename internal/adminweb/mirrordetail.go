@@ -156,8 +156,11 @@ func (p pages) head(r *http.Request, who user.Caller, name string) (mirrorHead, 
 		Policy: policyRows(c), FromFile: len(c.FromFile) > 0}
 	h.Exposed = h.PullWithoutToken && p.acc.MirrorForm().OpenRepository
 	view, _ := p.view(r.Context())
-	h.Edit = view.Role == "admin" && !h.FromFile && !p.acc.MirrorForm().IgnoreSettings
-	h.EditPolicy, h.Remove = h.Edit, h.Edit
+	// Edit policy needs policy.write, which a security admin has too; Edit and Remove need mirrors.write.
+	changeable := !h.FromFile && !p.acc.MirrorForm().IgnoreSettings
+	h.EditPolicy = changeable && (view.Role == "admin" || view.Role == "security-admin")
+	h.Edit = changeable && view.Role == "admin"
+	h.Remove = h.Edit
 	return h, nil
 }
 
