@@ -86,7 +86,9 @@ func (r *request) serveFile(ctx context.Context, vf *versionFacts, ff *fileFacts
 	if out.fail != nil {
 		return r.failed(ctx, d.subject, out.fail)
 	}
-	f, err := r.openBlob(ctx, out.digest)
+	// The download of this mirror verified these bytes against its own metadata. An encrypted blob that its plain
+	// copy could not replace holds the same bytes, so this request serves them from it.
+	f, err := r.c.blobs.Open(ctx, out.digest)
 	if err != nil {
 		r.c.logger.Error("a blob cannot be opened after its download", "mirror", r.m.name, "error", logErr(err))
 		return refuse(r.req, codeBlobDamaged, msgBlobDamaged)
@@ -153,8 +155,7 @@ func (r *request) openRecorded(ctx context.Context, rec *store.HashRecord) (*blo
 var errPrivateBlob = errors.New("the blob is stored for a mirror with credentials")
 
 // openBlob opens the blob d for this mirror. A public mirror never opens an encrypted blob: such a blob was written
-// for a mirror whose upstream needs credentials (docs/concepts/09-storage-and-cache.md, Hash records and their
-// scope).
+// for a mirror whose upstream needs credentials (docs/concepts/09-storage-and-cache.md, Scope of records).
 func (r *request) openBlob(ctx context.Context, d blob.Digest) (*blob.File, error) {
 	f, err := r.c.blobs.Open(ctx, d)
 	if err == nil && f.Encrypted() && !r.m.credentials {

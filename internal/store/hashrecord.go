@@ -32,7 +32,7 @@ const (
 // HashKey names one file of one version. Package is the name as the adapter of the package type writes it; the store
 // compares it byte for byte. A key without Mirror is the same on every public mirror and upstream of the package
 // type. A key with Mirror belongs to that mirror alone: the records of a mirror whose upstream needs credentials are
-// private to it (docs/concepts/09-storage-and-cache.md, Hash records and their scope).
+// private to it (docs/concepts/09-storage-and-cache.md, Scope of records).
 type HashKey struct {
 	// Mirror is the mirror of a private record, or "" for the type-wide record of public mirrors.
 	Mirror string
@@ -55,12 +55,8 @@ func (k HashKey) String() string {
 
 // table is the table of the record of k, and the condition and the arguments that select it.
 func (k HashKey) table() (table, where string, args []any) {
-	args = []any{k.Type, k.Package, k.Version, k.File}
-	if k.Mirror == "" {
-		return "hash_records", "type = ? AND package = ? AND version = ? AND file = ?", args
-	}
-	return "mirror_hash_records", "mirror = ? AND type = ? AND package = ? AND version = ? AND file = ?",
-		append([]any{k.Mirror}, args...)
+	return scoped("hash_records", k.Mirror, "type = ? AND package = ? AND version = ? AND file = ?", k.Type,
+		k.Package, k.Version, k.File)
 }
 
 // HashRecord is the hash of a file the first time mirror saw it. It never changes.

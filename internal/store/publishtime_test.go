@@ -6,6 +6,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -222,14 +223,14 @@ func TestVersionSights(t *testing.T) {
 		{"npm", "1.0", []string{"demo"}, false},
 		{"pypi", "1.0", nil, false},
 	} {
-		if got, err := s.VersionSighted(ctx, c.typ, c.version, c.names...); err != nil || got != c.want {
+		if got, err := s.VersionSighted(ctx, c.typ, "", c.version, c.names...); err != nil || got != c.want {
 			t.Errorf("%+v: %v %v", c, got, err)
 		}
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.VersionSighted(ctx, "pypi", "1.0", "demo"); err == nil {
+	if _, err := s.VersionSighted(ctx, "pypi", "", "1.0", "demo"); err == nil {
 		t.Error("a closed database")
 	}
 }
@@ -273,5 +274,79 @@ func TestVersionSightGuards(t *testing.T) {
 	}
 	if err := put(VersionSight{Type: "npm", Package: "many", Version: "w", FirstSeen: at}); err == nil {
 		t.Error("a package with too many sights took one more")
+	}
+}
+
+// TestPrivatePublishTimes: a mirror with credentials keeps its own publish times and sights. A public mirror never
+// reads them, and the private mirror reads its own times only, while its exemptions see the public rows as well.
+func TestPrivatePublishTimes(t *testing.T) {
+	s := newStore(t)
+	priv := samplePublishTime()
+	priv.Mirror = "corp"
+	pub := samplePublishTime()
+	pub.Published = time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	for _, p := range []PublishTime{priv, priv, pub} {
+		if err := putPublishTime(s, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := priv
+	other.Published = pub.Published
+	if err := putPublishTime(s, other); !errors.Is(err, ErrPublishTimeChanged) ||
+		!strings.Contains(err.Error(), `of mirror "corp"`) {
+		t.Fatalf("another private time: %v", err)
+	}
+	wantScopedTimes(t, s, priv.Published, pub.Published)
+	wantPrivateSight(t, s, pub.FirstSeen)
+}
+
+// wantScopedTimes checks that each scope reads its own time, and SeenVersions of the private scope the public row
+// without its time.
+func wantScopedTimes(t *testing.T, s *Store, private, public time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	priv, pub := samplePublishTime(), samplePublishTime()
+	priv.Published, pub.Published = private, public
+	for _, c := range []struct {
+		mirror string
+		want   time.Time
+	}{{"", pub.Published}, {"corp", priv.Published}} {
+		got, err := s.PublishTime(ctx, PublishKey{Mirror: c.mirror, Type: "npm", Package: "left-pad", Version: "1.3.0"})
+		if err != nil || !got.Published.Equal(c.want.Truncate(time.Microsecond)) {
+			t.Errorf("mirror %q: %v %v", c.mirror, got.Published, err)
+		}
+	}
+	if _, err := s.PublishTime(ctx, PublishKey{Mirror: "other", Type: "npm", Package: "left-pad",
+		Version: "1.3.0"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another mirror reads the private time: %v", err)
+	}
+	for scope, want := range map[string][]time.Time{"": {pub.Published}, "corp": {{}, priv.Published}} {
+		got, err := s.SeenVersions(ctx, "npm", scope, "left-pad")
+		var times []time.Time
+		for _, v := range got {
+			times = append(times, v.Published)
+		}
+		slices.SortFunc(times, time.Time.Compare)
+		if err != nil || len(times) != len(want) || !times[len(times)-1].Equal(want[len(want)-1].Truncate(time.Microsecond)) ||
+			!times[0].Equal(want[0].Truncate(time.Microsecond)) {
+			t.Errorf("SeenVersions of %q: %v, %v", scope, times, err)
+		}
+	}
+}
+
+// wantPrivateSight checks that a sight of a mirror with credentials shows to that mirror only.
+func wantPrivateSight(t *testing.T, s *Store, at time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	sight := VersionSight{Mirror: "corp", Type: "npm", Package: "acme", Version: "1.0", FirstSeen: at}
+	for range 2 {
+		if err := write(s, func(ctx context.Context, a *Agreed) error { return a.PutVersionSight(ctx, sight) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for scope, want := range map[string]bool{"": false, "corp": true, "other": false} {
+		if got, err := s.VersionSighted(ctx, "npm", scope, "1.0", "acme"); err != nil || got != want {
+			t.Errorf("VersionSighted of %q: %v %v", scope, got, err)
+		}
 	}
 }

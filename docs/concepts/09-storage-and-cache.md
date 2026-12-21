@@ -213,23 +213,28 @@ mirror requires one, and the policy decided to serve (`docs/concepts/04-policy-m
 - `hash-mismatch` raises an alert with the expected and the received hash. What the block means for later requests is
   in `docs/concepts/04-policy-model.md`.
 
-### Scope of hash records
-
-- A mirror without credentials (`upstream_auth = "none"`) reads and writes the hash records of its package type.
-  Every such mirror of the type shares them, so a second public mirror of npm checks the first download of the
-  other.
-- A mirror with credentials reads and writes its own hash records, under its name. No other mirror reads them, and
-  it reads no record of the type. A private package has a name, version, and file that a public registry can list
-  too; a shared record would let the public mirror serve the private bytes, or let the private file block the
-  public one.
-- A public mirror treats a blob in the encrypted format as a miss: it never opens it. It downloads the file from its
-  own upstream, which must match the upstream metadata and its own hash record. The same bytes from a public
-  upstream replace the encrypted blob with a plain one; the mirror with credentials opens a plain blob as well.
-- The checks of the malware feed read both kinds of records. The versions a mirror has seen, for an exemption, are
-  the records of the type plus the records of that mirror when it has credentials.
 - At start, before a port opens, mirror removes every file in `tmp/`. No download runs at that time.
 - Outside Unix, `os.Rename` is not atomic ([package os](https://pkg.go.dev/os#Rename)). mirror does not depend on it:
   the target name is the hash of the content, and rule 4 checks the bytes before every serve.
+
+### Scope of records
+
+Hash records, publish times, and sights of a version are kept per scope:
+
+- A mirror without credentials (`upstream_auth = "none"`) reads and writes the records of its package type. Every
+  such mirror of the type shares them, so a second public mirror of npm checks the first download of the other.
+- A mirror with credentials writes its own records, under its name, and no other mirror reads them. A private
+  package has a name, version, and file that a public registry can list too; a shared record would let the public
+  mirror serve the private bytes or take the old publish time of the private version, or let the private file
+  block the public one.
+- A pull through a mirror with credentials decides by its own hash records and publish times only. Its exemptions
+  and its sights also count the versions the records of the type hold, since an exemption only lifts a block that
+  its own check still decides. The checks of the malware feed read the records of every scope.
+- A public mirror treats a blob in the encrypted format as a miss: it never opens it. It downloads the file from its
+  own upstream, which must match the upstream metadata and its own hash record. The same bytes from a public
+  upstream replace the encrypted blob with a plain one; the mirror with credentials opens a plain blob as well.
+  Where the encrypted blob cannot be replaced while a serve reads it, as on Windows, the public mirror serves its
+  verified download and the blob stays as it is.
 
 ## Read path
 
@@ -359,7 +364,7 @@ mirror encrypts the blobs of an upstream that needs credentials, with AES-GCM fr
 
 - What is encrypted: every blob that a mirror with `upstream_auth` other than `"none"` stores. A blob that a public
   upstream also sent is stored once, as a plain blob: the public download replaces an encrypted copy, and an
-  encrypted download keeps a plain copy ([scope of hash records](#scope-of-hash-records)). A mirror that gets
+  encrypted download keeps a plain copy ([scope of hash records](#scope-of-records)). A mirror that gets
   credentials later keeps the plain blobs it stored before.
 - A file is split into chunks of 64 KiB, and each chunk is sealed under a key of its own for the file, with its
   place in the file. A changed, cut, reordered, or swapped chunk fails.

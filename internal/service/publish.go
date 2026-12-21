@@ -177,12 +177,12 @@ func (r *request) recordSight(ctx context.Context, v ecosystem.Version) {
 	if err != nil {
 		return
 	}
-	if seen, err := r.c.st.VersionSighted(ctx, r.m.typ, version, name); err == nil && seen {
+	if seen, err := r.c.st.VersionSighted(ctx, r.m.typ, r.m.recordScope(), version, name); err == nil && seen {
 		return
 	}
 	err = r.c.st.WriteAgreed(ctx, func(a *store.Agreed) error {
-		return a.PutVersionSight(ctx, store.VersionSight{Type: r.m.typ, Package: name, Version: version,
-			FirstSeen: r.now})
+		return a.PutVersionSight(ctx, store.VersionSight{Mirror: r.m.recordScope(), Type: r.m.typ, Package: name,
+			Version: version, FirstSeen: r.now})
 	})
 	if err != nil {
 		r.c.logger.Error("the sight of a version cannot be stored", "mirror", r.m.name, "error", logErr(err))

@@ -43,11 +43,11 @@ func TestKeyReplacementRecord(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	wantLoggedOnce(t, dir, keyPath, first.Run)
+	wantLoggedOnce(t, dir, keyPath, first.Run, 2)
 }
 
 // wantLoggedOnce reads the record as the start does, then drops it as the start does after the audit entry.
-func wantLoggedOnce(t *testing.T, dir, keyPath, run string) {
+func wantLoggedOnce(t *testing.T, dir, keyPath, run string, removed int64) {
 	t.Helper()
 	s, err := OpenWithKey(dir, mustReadKey(t, keyPath))
 	if err != nil {
@@ -55,7 +55,7 @@ func wantLoggedOnce(t *testing.T, dir, keyPath, run string) {
 	}
 	defer func() { _ = s.Close() }()
 	m, found, err := s.KeyReplacement()
-	if err != nil || !found || !m.Current || m.Run != run || m.Removed != 2 {
+	if err != nil || !found || !m.Current || m.Run != run || m.Removed != removed {
 		t.Fatalf("KeyReplacement: %+v %v %v", m, found, err)
 	}
 	if err := s.DropKeyReplacement(); err != nil {
@@ -149,4 +149,60 @@ func TestKeyReplacementFileDamaged(t *testing.T) {
 	if _, _, err := s.KeyReplacement(); !errors.Is(err, ErrReplacedDamaged) {
 		t.Fatalf("a folder: %v", err)
 	}
+}
+
+// TestKeyReplacementResumesTheKeyID: a run that stopped after its last record and before the key id leaves a folder
+// that the start refuses and a record that the command would wait to be logged. The next run writes the key id, and
+// the start then logs the record.
+func TestKeyReplacementResumesTheKeyID(t *testing.T) {
+	s, dir, _ := newKeyStore(t)
+	mustWriteEncrypted(t, s, testPlain(10))
+	keyPath := refuseLocked(t, s, dir)
+	oldID, err := os.ReadFile(filepath.Join(dir, keyIDName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := OpenKeyReplacer(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	first, err := r.Replace(context.Background(), keyPath, "local:ops", time.Unix(1000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The crash: the folder still holds the key id of the old key.
+	if err := r.s.writeKeyID(oldID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenWithKey(dir, mustReadKey(t, keyPath)); err == nil {
+		t.Fatal("the start took a folder with the old key id")
+	}
+	got, err := r.Replace(context.Background(), keyPath, "local:other", time.Now())
+	if err != nil || got.Run != first.Run || !got.Current {
+		t.Fatalf("the run after the crash: %+v %v", got, err)
+	}
+	if _, err := r.Replace(context.Background(), keyPath, "local:ops", time.Now()); !errors.Is(err,
+		ErrReplacementNotLogged) {
+		t.Fatalf("a run after the key id is written: %v", err)
+	}
+	// A key file that is not the key of the record is not resumed.
+	if err := r.s.writeKeyID(oldID); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), KeyFileName)
+	if err := CreateKey(other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Replace(context.Background(), other, "local:ops", time.Now()); !errors.Is(err,
+		ErrReplacementNotLogged) {
+		t.Fatalf("another key file: %v", err)
+	}
+	if err := r.s.writeKeyID(keyID(mustReadKey(t, keyPath))); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wantLoggedOnce(t, dir, keyPath, first.Run, 1)
 }

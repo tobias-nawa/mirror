@@ -553,8 +553,10 @@ command works with mirror stopped, because the running mirror holds the key in m
 It prints `replaced blob.key; deleted <n> encrypted blobs, mirror fetches them again`.
 
 A run that stops half way leaves a key id that does not match the new key, so mirror refuses to start until a new
-run finishes. The new run keeps the run id, the time, and the account of the first and adds its count. A run after a
-finished one that no start has logged yet is refused: start mirror once, then run the command again.
+run finishes. The new run keeps the run id, the time, and the account of the first and adds its count. A run that
+stopped after its last record and before the key id is finished by the next run, which writes the key id of the
+new key. Any other run after a finished one that no start has logged yet is refused: start mirror once, then run the
+command again.
 
 At the next start, `mirror serve` reads `key-replaced`. When its key id is the key id of the storage folder, it
 writes the entry `storage.key-replace` with that account and the notes `run`, `replaced` (the time), and `removed`,

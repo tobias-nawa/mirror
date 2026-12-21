@@ -5,8 +5,21 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/tobias-nawa/mirror/internal/service"
 )
 
 func TestRun(t *testing.T) {
@@ -43,4 +56,179 @@ func TestRun(t *testing.T) {
 			}
 		})
 	}
+}
+
+// npmPackage is version 1.0.0 of one package in a scopedRegistry: the bytes served, the integrity the metadata
+// states (or none), and the publish time.
+type npmPackage struct {
+	name, integrity string
+	body            []byte
+	published       time.Time
+}
+
+// tarball is the path of the file of p.
+func (p npmPackage) tarball() string {
+	return "/" + p.name + "/-/" + path.Base(p.name) + "-1.0.0.tgz"
+}
+
+// scopedRegistry is an npm registry at host with p.
+func scopedRegistry(t *testing.T, host string, p npmPackage) *fakeRegistry {
+	t.Helper()
+	dist := map[string]any{"tarball": "https://" + host + p.tarball()}
+	if p.integrity != "" {
+		dist["integrity"] = p.integrity
+	}
+	doc, err := json.Marshal(map[string]any{"name": p.name,
+		"versions": map[string]any{"1.0.0": map[string]any{"name": p.name, "version": "1.0.0", "dist": dist}},
+		"time":     map[string]any{"1.0.0": p.published.UTC().Format("2006-01-02T15:04:05.000Z")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &fakeRegistry{files: map[string][]byte{"/" + p.name: doc, p.tarball(): p.body}}
+	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		b, ok := r.files[req.URL.Path]
+		if !ok {
+			http.NotFound(w, req)
+			return
+		}
+		_, _ = w.Write(b)
+	}))
+	t.Cleanup(r.Close)
+	return r
+}
+
+func npmIntegrity(b []byte) string {
+	sum := sha512.Sum512(b)
+	return "sha512-" + base64.StdEncoding.EncodeToString(sum[:])
+}
+
+// TestPrivateFilesStayWithTheirMirror is the dependency confusion of a private package: corp, a mirror with
+// credentials, stores @corp/x 1.0.0; npmjs, a public mirror, lists the same name, version, and file. The public
+// mirror never serves the private bytes: not with no hash, not with the hash of the private file over other bytes.
+// With the same bytes from its own upstream, it serves its own download, which replaces the encrypted blob.
+func TestPrivateFilesStayWithTheirMirror(t *testing.T) {
+	setUpstreamToken(t)
+	private := []byte("private bytes of corp x")
+	cases := []struct {
+		name      string
+		body      []byte
+		integrity string
+		status    int
+	}{
+		{"no hash", []byte("attacker bytes"), "", http.StatusForbidden},
+		{"hash of the private file", []byte("attacker bytes"), npmIntegrity(private), http.StatusBadGateway},
+		{"the same public file", private, npmIntegrity(private), http.StatusOK},
+		// The private record does not count for the public mirror: no hash-mismatch for its own file.
+		{"another public file", []byte("public bytes"), npmIntegrity([]byte("public bytes")), http.StatusOK},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			old := time.Now().Add(-30 * 24 * time.Hour)
+			corp := scopedRegistry(t, "npm.corp.example", npmPackage{"@corp/x", npmIntegrity(private), private, old})
+			public := scopedRegistry(t, "registry.example", npmPackage{"@corp/x", c.integrity, c.body, old})
+			path := testConfig(t, root, pullWithoutToken+"\n[mirrors.corp]\ntype = \"npm\"\n"+
+				"upstream = \"https://npm.corp.example/\"\n"+credentialsMirror+pullWithoutToken)
+			r := startServe(t, path, public, func(o *startOptions) {
+				o.upstreams = map[string]service.Doer{"npmjs": public.doer(), "corp": corp.doer()}
+			})
+			r.want(r.url("repository", "/npm/corp/@corp/x/-/x-1.0.0.tgz"), "", http.StatusOK, string(private))
+			wantEncrypted(t, root, private)
+			got, body := r.get(r.url("repository", "/npm/npmjs/@corp/x/-/x-1.0.0.tgz"), "")
+			if got != c.status || got == http.StatusOK && body != string(c.body) ||
+				!bytes.Equal(c.body, private) && strings.Contains(body, string(private)) {
+				t.Fatalf("public mirror: %d %q, want %d", got, body, c.status)
+			}
+			r.want(r.url("repository", "/npm/corp/@corp/x/-/x-1.0.0.tgz"), "", http.StatusOK, string(private))
+			if bytes.Equal(c.body, private) {
+				// The public record names the blob, and the blob is encrypted again: the public mirror treats it
+				// as a miss and fetches its own copy.
+				removeStored(t, root)
+				r.want(r.url("repository", "/npm/corp/@corp/x/-/x-1.0.0.tgz"), "", http.StatusOK, string(private))
+				wantEncrypted(t, root, private)
+				r.want(r.url("repository", "/npm/npmjs/@corp/x/-/x-1.0.0.tgz"), "", http.StatusOK, string(private))
+			}
+			r.stop()
+			if bytes.Equal(c.body, private) {
+				for _, b := range storedFiles(t, root, "blobs") {
+					if string(b) != string(private) {
+						t.Fatal("the public download did not replace the encrypted blob")
+					}
+				}
+			}
+		})
+	}
+}
+
+// removeStored deletes every blob under root.
+func removeStored(t *testing.T, root string) {
+	t.Helper()
+	err := filepath.WalkDir(filepath.Join(root, "data", "storage", "blobs"), func(p string, e fs.DirEntry, err error) error {
+		if err != nil || !e.Type().IsRegular() {
+			return err
+		}
+		return os.Remove(p)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPrivatePublishTimesStayWithTheirMirror: a private registry has acme-utils 1.0.0 from 2022, and the mirror with
+// credentials pulls it first. Today an attacker publishes acme-utils 1.0.0 on the public registry. The public mirror
+// decides by the time its own upstream states and holds the file back for the cooldown.
+func TestPrivatePublishTimesStayWithTheirMirror(t *testing.T) {
+	setUpstreamToken(t)
+	root := t.TempDir()
+	private, attack := []byte("acme utils of corp"), []byte("acme utils of an attacker")
+	corp := scopedRegistry(t, "npm.corp.example", npmPackage{"acme-utils", npmIntegrity(private), private,
+		time.Date(2022, 3, 1, 0, 0, 0, 0, time.UTC)})
+	public := scopedRegistry(t, "registry.example", npmPackage{"acme-utils", npmIntegrity(attack), attack,
+		time.Now().Add(-time.Hour)})
+	path := testConfig(t, root, pullWithoutToken+"\n[mirrors.corp]\ntype = \"npm\"\n"+
+		"upstream = \"https://npm.corp.example/\"\n"+credentialsMirror+pullWithoutToken)
+	r := startServe(t, path, public, func(o *startOptions) {
+		o.upstreams = map[string]service.Doer{"npmjs": public.doer(), "corp": corp.doer()}
+	})
+	defer r.stop()
+	r.want(r.url("repository", "/npm/corp/acme-utils/-/acme-utils-1.0.0.tgz"), "", http.StatusOK, string(private))
+	got, body := r.get(r.url("repository", "/npm/npmjs/acme-utils/-/acme-utils-1.0.0.tgz"), "")
+	if got != http.StatusForbidden || !strings.Contains(body, "cooldown-active") {
+		t.Fatalf("public mirror: %d %q, want a cooldown-active block", got, body)
+	}
+}
+
+// TestPublicMirrorServesWhenTheBlobStaysEncrypted: when the plain download cannot replace the encrypted blob of the
+// same content, as on Windows while a serve reads it, the public mirror serves the bytes it verified, and the blob
+// stays as it is. A folder without write rights makes the rename fail here.
+func TestPublicMirrorServesWhenTheBlobStaysEncrypted(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder that refuses a rename by its mode")
+	}
+	setUpstreamToken(t)
+	root := t.TempDir()
+	body := []byte("acme utils, public and private")
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	corp := scopedRegistry(t, "npm.corp.example", npmPackage{"acme-utils", npmIntegrity(body), body, old})
+	public := scopedRegistry(t, "registry.example", npmPackage{"acme-utils", npmIntegrity(body), body, old})
+	path := testConfig(t, root, pullWithoutToken+"\n[mirrors.corp]\ntype = \"npm\"\n"+
+		"upstream = \"https://npm.corp.example/\"\n"+credentialsMirror+pullWithoutToken)
+	r := startServe(t, path, public, func(o *startOptions) {
+		o.upstreams = map[string]service.Doer{"npmjs": public.doer(), "corp": corp.doer()}
+	})
+	defer r.stop()
+	r.want(r.url("repository", "/npm/corp/acme-utils/-/acme-utils-1.0.0.tgz"), "", http.StatusOK, string(body))
+	wantEncrypted(t, root, body)
+	shards, err := filepath.Glob(filepath.Join(root, "data", "storage", "blobs", "sha256", "*"))
+	if err != nil || len(shards) != 1 {
+		t.Fatalf("shard folders: %v %v", shards, err)
+	}
+	if err := os.Chmod(shards[0], 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(shards[0], 0o700) }()
+	for range 2 {
+		r.want(r.url("repository", "/npm/npmjs/acme-utils/-/acme-utils-1.0.0.tgz"), "", http.StatusOK, string(body))
+	}
+	wantEncrypted(t, root, body)
 }

@@ -421,7 +421,7 @@ func TestSightOfAVersion(t *testing.T) {
 		ver{v: "seven", files: []upFile{{name: "demo-seven.tar.gz", content: "d"}}})
 	// A version the rules of the type cannot read leaves no sight.
 	got, body := x.get("file/demo@seven/demo-seven.tar.gz", goodToken)
-	if n, err := x.st.VersionSighted(ctx, "pypi", "seven", "demo"); err != nil || n || got == http.StatusOK {
+	if n, err := x.st.VersionSighted(ctx, "pypi", "", "seven", "demo"); err != nil || n || got == http.StatusOK {
 		t.Errorf("a version pypi cannot read: %d %s, sighted %v %v", got, body, n, err)
 	}
 	if _, err := x.core.StoredDecision(ctx, "main", "demo", "demo", "7.0"); !errors.Is(err, ErrNotSeen) {

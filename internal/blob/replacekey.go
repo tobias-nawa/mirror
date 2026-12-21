@@ -5,6 +5,7 @@ package blob
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -37,7 +38,9 @@ func (r *KeyReplacer) Close() error { return r.s.Close() }
 // blobs are deleted, not moved to quarantine: a leaked old key must not open a later copy of the folder. It records
 // the run in key-replaced before it changes anything, and again with the count and the new key id before it writes
 // that key id, so the next start logs the replacement also after a crash. A run after one that stopped half way
-// continues its record; a finished run that no start logged yet refuses a new one with ErrReplacementNotLogged.
+// continues its record. A finished run that stopped before it wrote the key id gets the key id now, so neither the
+// start nor the command waits for the other; any other finished run that no start logged yet refuses a new one with
+// ErrReplacementNotLogged.
 func (r *KeyReplacer) Replace(ctx context.Context, keyPath, actor string, now time.Time) (KeyReplacement, error) {
 	s := r.s
 	m, found, err := s.readReplaced()
@@ -45,7 +48,7 @@ func (r *KeyReplacer) Replace(ctx context.Context, keyPath, actor string, now ti
 	case err != nil:
 		return KeyReplacement{}, err
 	case found && m.Complete:
-		return m, ErrReplacementNotLogged
+		return r.finish(keyPath, m)
 	case !found:
 		m = newRun(actor, now)
 	}
@@ -74,6 +77,24 @@ func (r *KeyReplacer) Replace(ctx context.Context, keyPath, actor string, now ti
 	}
 	m.Current = true
 	return m, s.writeKeyID(keyID(k))
+}
+
+// finish writes the key id of a finished run whose key file holds its new key, when the folder does not hold that
+// key id yet: the run stopped between its last record and the key id.
+func (r *KeyReplacer) finish(keyPath string, m KeyReplacement) (KeyReplacement, error) {
+	k, err := ReadKey(keyPath)
+	if err != nil || subtle.ConstantTimeCompare(m.keyID[:], keyID(k)) != 1 {
+		return m, ErrReplacementNotLogged
+	}
+	got, err := r.s.readKeyID()
+	switch {
+	case err == nil && subtle.ConstantTimeCompare(got, m.keyID[:]) == 1:
+		return m, ErrReplacementNotLogged
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return m, err
+	}
+	m.Current = true
+	return m, r.s.writeKeyID(m.keyID[:])
 }
 
 // newKey writes a new key over the file at keyPath and reads it back as the start does.

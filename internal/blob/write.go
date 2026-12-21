@@ -195,7 +195,9 @@ func (t *Temp) Discard() error {
 // earlier download or one that ran at the same time, the temp file goes (step 7 of the write path): the name is the
 // hash, so both hold the same bytes, and the read path checks them anyway. One exception: a plain temp file, from a
 // public mirror, replaces an encrypted blob, which a public mirror never serves; the content is the same, and it
-// came from a public upstream.
+// came from a public upstream. Where the encrypted blob cannot be replaced, such as on a Windows file system that
+// refuses a rename over an open file, it stays and the temp file goes: the caller downloaded and verified the same
+// bytes, so it may serve them from the blob that holds them.
 func (s *Store) place(tmp string, d Digest, fi fs.FileInfo, plain bool) error {
 	unlock := s.locks.lock(d)
 	defer unlock()
@@ -205,7 +207,8 @@ func (s *Store) place(tmp string, d Digest, fi fs.FileInfo, plain bool) error {
 	}
 	defer func() { _ = sr.Close() }()
 	name := d.String()
-	if done, err := existingIn(sr, name); err != nil || done && !(plain && s.sealedBlob(d)) {
+	done, err := existingIn(sr, name)
+	if err != nil || done && !(plain && s.sealedBlob(d)) {
 		return errors.Join(err, s.tmp.Remove(tmp))
 	}
 	if err := sameName(s.tmp, tmp, fi); err != nil {
@@ -217,7 +220,10 @@ func (s *Store) place(tmp string, d Digest, fi fs.FileInfo, plain bool) error {
 	if err := errors.Join(s.rootDirIs(dirTmp, s.tmp), s.rootDirIs(shard, sr)); err != nil {
 		return err
 	}
-	if err := s.root.Rename(filepath.Join(dirTmp, tmp), filepath.Join(shard, name)); err != nil {
+	if err := s.rename(filepath.Join(dirTmp, tmp), filepath.Join(shard, name)); err != nil {
+		if done {
+			return s.tmp.Remove(tmp)
+		}
 		return fmt.Errorf("store blob %s: %w", d, err)
 	}
 	return syncDir(sr, ".")

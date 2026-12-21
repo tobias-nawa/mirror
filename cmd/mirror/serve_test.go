@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -328,107 +327,4 @@ func snapshot(t *testing.T, r *running) state {
 		t.Errorf("no setup code without users: %v", err)
 	}
 	return state{key: string(key), fingerprint: r.n.ca.Fingerprint(), nodeID: r.n.nodeID}
-}
-
-// scopedRegistry is an npm registry at host with @corp/x 1.0.0, published 30 days ago: the bytes served, and the
-// integrity the metadata states, or none.
-func scopedRegistry(t *testing.T, host string, body []byte, integrity string) *fakeRegistry {
-	t.Helper()
-	dist := map[string]any{"tarball": "https://" + host + "/@corp/x/-/x-1.0.0.tgz"}
-	if integrity != "" {
-		dist["integrity"] = integrity
-	}
-	doc, err := json.Marshal(map[string]any{"name": "@corp/x",
-		"versions": map[string]any{"1.0.0": map[string]any{"name": "@corp/x", "version": "1.0.0", "dist": dist}},
-		"time":     map[string]any{"1.0.0": time.Now().UTC().Add(-30 * 24 * time.Hour).Format("2006-01-02T15:04:05.000Z")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := &fakeRegistry{files: map[string][]byte{"/@corp/x": doc, "/@corp/x/-/x-1.0.0.tgz": body}}
-	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		b, ok := r.files[req.URL.Path]
-		if !ok {
-			http.NotFound(w, req)
-			return
-		}
-		_, _ = w.Write(b)
-	}))
-	t.Cleanup(r.Close)
-	return r
-}
-
-func npmIntegrity(b []byte) string {
-	sum := sha512.Sum512(b)
-	return "sha512-" + base64.StdEncoding.EncodeToString(sum[:])
-}
-
-// TestPrivateFilesStayWithTheirMirror is the dependency confusion of a private package: corp, a mirror with
-// credentials, stores @corp/x 1.0.0; npmjs, a public mirror, lists the same name, version, and file. The public
-// mirror never serves the private bytes: not with no hash, not with the hash of the private file over other bytes.
-// With the same bytes from its own upstream, it serves its own download, which replaces the encrypted blob.
-func TestPrivateFilesStayWithTheirMirror(t *testing.T) {
-	setUpstreamToken(t)
-	private := []byte("private bytes of corp x")
-	cases := []struct {
-		name      string
-		body      []byte
-		integrity string
-		status    int
-	}{
-		{"no hash", []byte("attacker bytes"), "", http.StatusForbidden},
-		{"hash of the private file", []byte("attacker bytes"), npmIntegrity(private), http.StatusBadGateway},
-		{"the same public file", private, npmIntegrity(private), http.StatusOK},
-		// The private record does not count for the public mirror: no hash-mismatch for its own file.
-		{"another public file", []byte("public bytes"), npmIntegrity([]byte("public bytes")), http.StatusOK},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			root := t.TempDir()
-			corp := scopedRegistry(t, "npm.corp.example", private, npmIntegrity(private))
-			public := scopedRegistry(t, "registry.example", c.body, c.integrity)
-			path := testConfig(t, root, pullWithoutToken+"\n[mirrors.corp]\ntype = \"npm\"\n"+
-				"upstream = \"https://npm.corp.example/\"\n"+credentialsMirror+pullWithoutToken)
-			r := startServe(t, path, public, func(o *startOptions) {
-				o.upstreams = map[string]service.Doer{"npmjs": public.doer(), "corp": corp.doer()}
-			})
-			r.want(r.url("repository", "/npm/corp/@corp/x/-/x-1.0.0.tgz"), "", http.StatusOK, string(private))
-			wantEncrypted(t, root, private)
-			got, body := r.get(r.url("repository", "/npm/npmjs/@corp/x/-/x-1.0.0.tgz"), "")
-			if got != c.status || got == http.StatusOK && body != string(c.body) ||
-				!bytes.Equal(c.body, private) && strings.Contains(body, string(private)) {
-				t.Fatalf("public mirror: %d %q, want %d", got, body, c.status)
-			}
-			r.want(r.url("repository", "/npm/corp/@corp/x/-/x-1.0.0.tgz"), "", http.StatusOK, string(private))
-			if bytes.Equal(c.body, private) {
-				// The public record names the blob, and the blob is encrypted again: the public mirror treats it
-				// as a miss and fetches its own copy.
-				removeStored(t, root)
-				r.want(r.url("repository", "/npm/corp/@corp/x/-/x-1.0.0.tgz"), "", http.StatusOK, string(private))
-				wantEncrypted(t, root, private)
-				r.want(r.url("repository", "/npm/npmjs/@corp/x/-/x-1.0.0.tgz"), "", http.StatusOK, string(private))
-			}
-			r.stop()
-			if bytes.Equal(c.body, private) {
-				for _, b := range storedFiles(t, root, "blobs") {
-					if string(b) != string(private) {
-						t.Fatal("the public download did not replace the encrypted blob")
-					}
-				}
-			}
-		})
-	}
-}
-
-// removeStored deletes every blob under root.
-func removeStored(t *testing.T, root string) {
-	t.Helper()
-	err := filepath.WalkDir(filepath.Join(root, "data", "storage", "blobs"), func(p string, e fs.DirEntry, err error) error {
-		if err != nil || !e.Type().IsRegular() {
-			return err
-		}
-		return os.Remove(p)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 }

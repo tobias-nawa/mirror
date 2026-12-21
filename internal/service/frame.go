@@ -66,8 +66,8 @@ func (c *Core) StoredDecision(ctx context.Context, mirror, pkg, raw, version str
 			PublishedKnown: !published.IsZero(), Hash: policy.HashFirstSeen}}), nil
 }
 
-// seenAt returns the publish time the store holds of version, with the hash records of scope (mirror.recordScope), compared in the exact form of the package type, under
-// any of names. The time of the whole version counts first; otherwise the latest time of a file, as Maven keeps one
+// seenAt returns the publish time the store holds of version, in the records of scope (mirror.recordScope), compared
+// in the exact form of the package type, under any of names. The time of the whole version counts first; otherwise the latest time of a file, as Maven keeps one
 // per file (a request decides each file by its own time, facts.go). A version with only a hash record has no time.
 // None of either gives ErrNotSeen.
 func (c *Core) seenAt(ctx context.Context, typ, scope, version string, names ...string) (time.Time, error) {
@@ -102,7 +102,7 @@ func (c *Core) seenAt(ctx context.Context, typ, scope, version string, names ...
 	if !seen {
 		// A version the upstream listed at a pull, with no time and no file stored, such as one blocked with
 		// publish-time-missing.
-		if seen, err = c.st.VersionSighted(ctx, typ, want, names...); err != nil {
+		if seen, err = c.st.VersionSighted(ctx, typ, scope, want, names...); err != nil {
 			return time.Time{}, err
 		}
 	}

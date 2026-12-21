@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -16,10 +17,12 @@ import (
 // publish-time-changed (decision 0043). PutPublishTime leaves the stored time as it was.
 var ErrPublishTimeChanged = errors.New("the publish time differs from the stored one")
 
-// PublishKey names the version whose publish time is stored, the same on every mirror and every upstream of the
-// package type. File is empty for the time of the whole version, or names the file where the package type gives a
-// time per file, as PyPI does with upload-time.
+// PublishKey names the version whose publish time is stored. Mirror is "" for the time that every mirror without
+// credentials of the package type shares, or the name of a mirror with credentials, whose times no other mirror
+// reads (docs/concepts/09-storage-and-cache.md, Scope of records). File is empty for the time of the whole version,
+// or names the file where the package type gives a time per file, as PyPI does with upload-time.
 type PublishKey struct {
+	Mirror  string
 	Type    string
 	Package string
 	Version string
@@ -28,10 +31,28 @@ type PublishKey struct {
 
 // String names the version for errors and logs. The names come from an upstream, so they are quoted.
 func (k PublishKey) String() string {
-	if k.File == "" {
-		return fmt.Sprintf("%s package %q version %q", k.Type, k.Package, k.Version)
+	s := fmt.Sprintf("%s package %q version %q", k.Type, k.Package, k.Version)
+	if k.File != "" {
+		s += fmt.Sprintf(" file %q", k.File)
 	}
-	return fmt.Sprintf("%s package %q version %q file %q", k.Type, k.Package, k.Version, k.File)
+	if k.Mirror != "" {
+		s += fmt.Sprintf(" of mirror %q", k.Mirror)
+	}
+	return s
+}
+
+// table is the table of the time of k, and the condition and the arguments that select it.
+func (k PublishKey) table() (table, where string, args []any) {
+	return scoped("publish_times", k.Mirror, "type = ? AND package = ? AND version = ? AND file = ?",
+		k.Type, k.Package, k.Version, k.File)
+}
+
+// scoped is the public table, or the table of the private rows of mirror with the mirror in the condition.
+func scoped(table, mirror, where string, args ...any) (string, string, []any) {
+	if mirror == "" {
+		return table, where, args
+	}
+	return "mirror_" + table, "mirror = ? AND " + where, append([]any{mirror}, args...)
 }
 
 // PublishTime is the first publish time mirror saw for a version or a file. It never changes.
@@ -67,9 +88,14 @@ func (a *Agreed) PutPublishTime(ctx context.Context, p PublishTime) error {
 	stored, err := publishTime(ctx, a.tx, p.PublishKey)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		_, err = a.tx.ExecContext(ctx, `INSERT INTO publish_times
-			(type, package, version, file, published_at, first_seen_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			p.Type, p.Package, p.Version, p.File, micros(p.Published), micros(p.FirstSeen))
+		table, _, args := p.table()
+		cols := "type, package, version, file, published_at, first_seen_at"
+		if p.Mirror != "" {
+			cols = "mirror, " + cols
+		}
+		args = append(args, micros(p.Published), micros(p.FirstSeen))
+		_, err = a.tx.ExecContext(ctx, "INSERT INTO "+table+" ("+cols+") VALUES ("+
+			strings.TrimSuffix(strings.Repeat("?, ", len(args)), ", ")+")", args...)
 		if err != nil {
 			return fmt.Errorf("store the publish time of %s: %w", p.PublishKey, err)
 		}
@@ -103,9 +129,9 @@ func (s *Store) PublishTime(ctx context.Context, key PublishKey) (PublishTime, e
 
 func publishTime(ctx context.Context, q querier, key PublishKey) (PublishTime, error) {
 	var published, firstSeen int64
-	err := q.QueryRowContext(ctx, `SELECT published_at, first_seen_at FROM publish_times
-		WHERE type = ? AND package = ? AND version = ? AND file = ?`,
-		key.Type, key.Package, key.Version, key.File).Scan(&published, &firstSeen)
+	table, where, args := key.table()
+	err := q.QueryRowContext(ctx, "SELECT published_at, first_seen_at FROM "+table+" WHERE "+where, args...).
+		Scan(&published, &firstSeen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PublishTime{}, fmt.Errorf("publish time of %s: %w", key, ErrNotFound)
 	}
@@ -126,29 +152,29 @@ type SeenVersion struct {
 const maxSeen = 100000
 
 // SeenVersions returns what the store holds of every version of the packages names of the package type typ: the
-// publish times and the hash records, as many rows as they have files. The hash records are the public ones and,
-// when mirror is not "", the private ones of that mirror; a public mirror passes "" and never sees the records of a
-// mirror with credentials. The caller compares the versions in the form of the package type, since the store keeps
-// them as the upstream wrote them.
+// publish times and the hash records, as many rows as they have files. They are the public ones and, when mirror is
+// not "", the private ones of that mirror; a public mirror passes "" and never sees the rows of a mirror with
+// credentials. A mirror with credentials decides by its own times only, so a public time counts for it as a version
+// seen without a time. The caller compares the versions in the form of the package type, since the store keeps them as the
+// upstream wrote them.
 func (s *Store) SeenVersions(ctx context.Context, typ, mirror string, names ...string) ([]SeenVersion, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
 	in := strings.TrimSuffix(strings.Repeat("?, ", len(names)), ", ")
-	args := make([]any, 0, 3*len(names)+5)
-	for _, n := range append([]string{typ}, names...) {
-		args = append(args, n)
+	public := append([]any{typ}, anys(names)...)
+	private := append([]any{mirror}, public...)
+	args := slices.Concat(public, public, private, private, []any{maxSeen})
+	publicTime := "published_at"
+	if mirror != "" {
+		publicTime = "0"
 	}
-	args = append(args, args...)
-	args = append(args, mirror)
-	for _, n := range append([]string{typ}, names...) {
-		args = append(args, n)
-	}
-	args = append(args, maxSeen)
-	rows, err := s.db.QueryContext(ctx, "SELECT package, version, file, published_at FROM publish_times "+
+	rows, err := s.db.QueryContext(ctx, "SELECT package, version, file, "+publicTime+" FROM publish_times "+
 		"WHERE type = ? AND package IN ("+in+") UNION ALL SELECT package, version, file, 0 FROM hash_records "+
-		"WHERE type = ? AND package IN ("+in+") UNION ALL SELECT package, version, file, 0 FROM mirror_hash_records "+
-		"WHERE mirror = ? AND type = ? AND package IN ("+in+") LIMIT ?", args...)
+		"WHERE type = ? AND package IN ("+in+") UNION ALL SELECT package, version, file, published_at "+
+		"FROM mirror_publish_times WHERE mirror = ? AND type = ? AND package IN ("+in+") UNION ALL "+
+		"SELECT package, version, file, 0 FROM mirror_hash_records WHERE mirror = ? AND type = ? AND "+
+		"package IN ("+in+") LIMIT ?", args...)
 	if err != nil {
 		return nil, fmt.Errorf("read the versions seen of %s: %w", typ, err)
 	}
@@ -171,9 +197,19 @@ func (s *Store) SeenVersions(ctx context.Context, typ, mirror string, names ...s
 	return out, nil
 }
 
+func anys(names []string) []any {
+	out := make([]any, len(names))
+	for i, n := range names {
+		out[i] = n
+	}
+	return out
+}
+
 // VersionSight is a version that the upstream metadata listed when a pull of one of its files was decided: the name
-// in its normal form and the version as the exact key of its package type.
+// in its normal form and the version as the exact key of its package type. Mirror is "" or a mirror with
+// credentials, as in PublishKey.
 type VersionSight struct {
+	Mirror                 string
 	Type, Package, Version string
 	FirstSeen              time.Time
 }
@@ -188,12 +224,18 @@ func (a *Agreed) PutVersionSight(ctx context.Context, s VersionSight) error {
 	if err := checkTime("the time of the sight", s.FirstSeen); err != nil {
 		return err
 	}
+	table, where, args := scoped("version_sights", s.Mirror, "type = ? AND package = ? AND version = ?", s.Type,
+		s.Package, s.Version)
+	cols := "type, package, version, first_seen_at"
+	if s.Mirror != "" {
+		cols = "mirror, " + cols
+	}
 	var n int
-	err := a.tx.QueryRowContext(ctx, `SELECT count(*) FROM version_sights WHERE type = ? AND package = ? AND
-		version = ?`, s.Type, s.Package, s.Version).Scan(&n)
+	err := a.tx.QueryRowContext(ctx, "SELECT count(*) FROM "+table+" WHERE "+where, args...).Scan(&n)
 	if err == nil && n == 0 {
-		_, err = a.tx.ExecContext(ctx, `INSERT INTO version_sights (type, package, version, first_seen_at)
-			VALUES (?, ?, ?, ?)`, s.Type, s.Package, s.Version, micros(s.FirstSeen))
+		args = append(args, micros(s.FirstSeen))
+		_, err = a.tx.ExecContext(ctx, "INSERT INTO "+table+" ("+cols+") VALUES ("+
+			strings.TrimSuffix(strings.Repeat("?, ", len(args)), ", ")+")", args...)
 	}
 	if err != nil {
 		return fmt.Errorf("store the sight of a version of %s: %w", s.Type, err)
@@ -201,18 +243,19 @@ func (a *Agreed) PutVersionSight(ctx context.Context, s VersionSight) error {
 	return nil
 }
 
-// VersionSighted reports whether the database holds a sight of version, in its exact key, under one of names.
-func (s *Store) VersionSighted(ctx context.Context, typ, version string, names ...string) (bool, error) {
+// VersionSighted reports whether the database holds a sight of version, in its exact key, under one of names: a
+// public one or, when mirror is not "", one of that mirror, as SeenVersions reads them.
+func (s *Store) VersionSighted(ctx context.Context, typ, mirror, version string, names ...string) (bool, error) {
 	if len(names) == 0 {
 		return false, nil
 	}
-	args := []any{typ, version}
-	for _, n := range names {
-		args = append(args, n)
-	}
+	in := strings.TrimSuffix(strings.Repeat("?, ", len(names)), ", ")
+	public := append([]any{typ, version}, anys(names)...)
+	args := slices.Concat(public, []any{mirror}, public)
 	var n int
-	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM version_sights WHERE type = ? AND version = ? AND "+
-		"package IN ("+strings.TrimSuffix(strings.Repeat("?, ", len(names)), ", ")+")", args...).Scan(&n)
+	err := s.db.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM version_sights WHERE type = ? AND version = ? "+
+		"AND package IN ("+in+")) + (SELECT count(*) FROM mirror_version_sights WHERE mirror = ? AND type = ? AND "+
+		"version = ? AND package IN ("+in+"))", args...).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("read the sights of %s: %w", typ, err)
 	}

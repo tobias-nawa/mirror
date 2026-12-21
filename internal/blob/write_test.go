@@ -5,9 +5,11 @@ package blob
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -172,5 +174,45 @@ func TestTempCommitRefusesUnverified(t *testing.T) {
 				t.Errorf("tmp: %v", got)
 			}
 		})
+	}
+}
+
+// TestPlainReplacesEncrypted: a plain download of a public mirror replaces an encrypted blob of the same content,
+// an encrypted download keeps a plain blob, and an encrypted blob that the rename cannot replace stays, with no
+// error and no temp file left.
+func TestPlainReplacesEncrypted(t *testing.T) {
+	for _, failing := range []bool{false, true} {
+		s, dir, _ := newKeyStore(t)
+		plain := testPlain(100)
+		d := mustWriteEncrypted(t, s, plain)
+		if failing {
+			s.rename = func(string, string) error { return errors.New("the file is open") }
+		}
+		if got := mustWrite(t, s, plain); got != d {
+			t.Fatalf("digest %s, want %s", got, d)
+		}
+		f, err := s.Open(context.Background(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Encrypted() != failing {
+			t.Errorf("rename fails %v: encrypted %v", failing, f.Encrypted())
+		}
+		_ = f.Close()
+		if n := countFiles(t, filepath.Join(dir, dirTmp)); n != 0 {
+			t.Errorf("rename fails %v: %d temp files", failing, n)
+		}
+		s.rename = s.root.Rename
+		mustWriteEncrypted(t, s, plain)
+		if f, err := s.Open(context.Background(), d); err != nil || f.Encrypted() != failing {
+			t.Errorf("an encrypted download replaced the blob: %v", err)
+		} else {
+			_ = f.Close()
+		}
+	}
+	s, _, _ := newKeyStore(t)
+	s.rename = func(string, string) error { return errors.New("no space") }
+	if _, _, err := s.Write(bytes.NewReader(testPlain(5)), WriteOptions{MaxSize: 64, Expect: sum(testPlain(5))}); err == nil {
+		t.Fatal("a failed rename of a new blob was no error")
 	}
 }

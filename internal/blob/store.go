@@ -59,6 +59,8 @@ type Store struct {
 	key *Key
 	// replacing is set by ReplaceKey: the key id is written, not compared.
 	replacing bool
+	// rename is os.Root.Rename of root; a test sets a rename that fails, as Windows can over an open file.
+	rename func(oldname, newname string) error
 }
 
 // Open checks and prepares the storage folder at dir, an absolute path. It creates the folder, private, if its parent
@@ -100,7 +102,7 @@ func open(dir string, k *Key, replacing bool) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open storage folder: %w", err)
 	}
-	s := &Store{root: root, key: k, replacing: replacing}
+	s := &Store{root: root, key: k, replacing: replacing, rename: root.Rename}
 	if err := s.prepare(dir); err != nil {
 		_ = s.Close()
 		return nil, err
