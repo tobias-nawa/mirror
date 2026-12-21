@@ -28,7 +28,7 @@ func (f fakeSessions) TryLogin(http.ResponseWriter, *http.Request) user.LoginRes
 
 // StartOIDC sends the browser to the provider, and FinishOIDC refuses an account without a mapped group.
 func (f fakeSessions) StartOIDC(http.ResponseWriter, *http.Request) user.LoginResult {
-	return user.LoginResult{Code: user.LoginRedirect, Status: http.StatusSeeOther,
+	return user.LoginResult{Code: user.LoginRedirect, Status: http.StatusOK,
 		Location: "https://idp.example.com/auth?state=s"}
 }
 

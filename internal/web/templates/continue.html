@@ -1,4 +1,4 @@
 {{define "content"}}{{with .Data}}
 <h1>{{t "login.title"}}</h1>
-<p class="line"><span class="label">{{t "login.logged-in"}}</span><a class="next" href="{{.}}">{{t "login.continue"}}</a></p>
+<p class="line"><span class="label">{{if .Provider}}{{t "login.oidc"}}{{else}}{{t "login.logged-in"}}{{end}}</span><a class="next" href="{{.Href}}">{{t "login.continue"}}</a></p>
 {{end}}{{end}}

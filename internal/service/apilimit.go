@@ -9,6 +9,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/tobias-nawa/mirror/internal/auth"
 )
 
 // The fixed limits of the API (docs/concepts/08-api.md, "Limits"; docs/concepts/12-alerts-and-metrics.md, "The
@@ -138,20 +140,8 @@ func (g *gate) leave(key string) {
 	g.m[key]--
 }
 
-// lockKey is the address that the lockout counts: an IPv4 address, or the /64 prefix of an IPv6 address, because
-// one host can use every address of its prefix (docs/concepts/08-api.md, "Limits").
-func lockKey(addr netip.Addr) netip.Prefix {
-	addr = addr.Unmap().WithZone("")
-	if !addr.IsValid() {
-		return netip.Prefix{}
-	}
-	bits := 32
-	if addr.Is6() {
-		bits = 64
-	}
-	p, _ := addr.Prefix(bits)
-	return p
-}
+// lockKey is the address that the lockout counts; the OIDC login counts its open logins by the same key.
+func lockKey(addr netip.Addr) netip.Prefix { return auth.ClientKey(addr) }
 
 type lockEntry struct {
 	in          *list.List // the list of the lockout that holds the entry

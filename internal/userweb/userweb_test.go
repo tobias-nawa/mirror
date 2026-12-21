@@ -29,7 +29,7 @@ func (f fakeSessions) TryLogin(http.ResponseWriter, *http.Request) user.LoginRes
 
 // StartOIDC sends the browser to the provider, and FinishOIDC refuses an account without a mapped group.
 func (f fakeSessions) StartOIDC(http.ResponseWriter, *http.Request) user.LoginResult {
-	return user.LoginResult{Code: user.LoginRedirect, Status: http.StatusSeeOther,
+	return user.LoginResult{Code: user.LoginRedirect, Status: http.StatusOK,
 		Location: "https://idp.example.com/auth?state=s"}
 }
 
@@ -214,8 +214,9 @@ func TestOIDCLogin(t *testing.T) {
 			t.Errorf("OIDC %v: the button shows: %v", on, got)
 		}
 		start := send(h, http.MethodPost, user.OIDCStartPath, "en")
-		if start.Code != http.StatusSeeOther || start.Header().Get("Location") != "https://idp.example.com/auth?state=s" {
-			t.Errorf("start: %d %q", start.Code, start.Header().Get("Location"))
+		if start.Code != http.StatusOK ||
+			!strings.Contains(start.Body.String(), `content="0; url=https://idp.example.com/auth?state=s"`) {
+			t.Errorf("start: %d %s", start.Code, start.Body.String())
 		}
 		back := send(h, http.MethodGet, user.OIDCCallbackPath+"?code=c&state=s", "en")
 		if back.Code != http.StatusForbidden || !strings.Contains(back.Body.String(), "no role for this account") {

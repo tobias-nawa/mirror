@@ -121,16 +121,19 @@ func (s *Site) LoginSubmit() http.Handler {
 }
 
 // oidcStep is the handler of a step of the OIDC login: the start sends the browser to the provider, and the
-// callback ends like a login with a password.
+// callback ends like a login with a password, with a page that moves on instead of a redirect.
 func (s *Site) oidcStep(step func(w http.ResponseWriter, r *http.Request) LoginResult) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		res := step(w, r)
 		switch res.Code {
 		case LoginRedirect:
-			w.Header().Set("Cache-Control", "no-store")
-			http.Redirect(w, r, res.Location, http.StatusSeeOther)
+			s.forward(w, r, Forward{Provider: true, Href: res.Location})
 		case LoginOK:
-			s.continuePage(w, r, res.Next)
+			next, ok := s.o.LocalPath(res.Next)
+			if !ok {
+				next = "/"
+			}
+			s.forward(w, r, Forward{Href: next})
 		case LoginOIDCOff:
 			Plain(w, http.StatusNotFound, "not found")
 		default:
@@ -139,19 +142,25 @@ func (s *Site) oidcStep(step func(w http.ResponseWriter, r *http.Request) LoginR
 	})
 }
 
-// continuePage ends an OIDC login with a page that sends the browser on to next. A redirect would not do: the way
-// back from the provider is a navigation that the page of another site started, and a redirect stays part of it, so
-// the SameSite=Strict session cookie would be missing on the next page (draft-ietf-httpbis-rfc6265bis, section
-// 5.6.7.1). The refresh of this page is a navigation that a page of mirror starts.
-func (s *Site) continuePage(w http.ResponseWriter, r *http.Request, next string) {
-	next, ok := s.o.LocalPath(next)
-	if !ok {
-		next = "/"
-	}
+// Forward is the content of a page that sends the browser on at once, without a script: to the provider at the
+// start of an OIDC login, or back to a page of mirror at its end.
+type Forward struct {
+	Provider bool
+	Href     string
+}
+
+// forward answers with a page that sends the browser on to f.Href. Neither step of the OIDC login can answer with a
+// redirect. The start is a form, and a browser may apply CSP form-action 'self' (CSP Level 3, section 6.4.1) to the
+// redirect that follows a form submission, and then refuse the redirect to the provider. The way back from the
+// provider is a navigation that the page of another site started, and a redirect stays part of it, so the
+// SameSite=Strict session cookie would be missing on the next page (draft-ietf-httpbis-rfc6265bis, section
+// 5.6.7.1). The refresh of this page is a navigation that a page of mirror starts. html/template escapes Href as a
+// URL in the refresh, so only an http, https, or relative address gets in.
+func (s *Site) forward(w http.ResponseWriter, r *http.Request, f Forward) {
 	w.Header().Set("Cache-Control", "no-store")
 	lang, fromHeader := s.o.Lang(r)
-	s.r.Render(w, Page{Name: "continue", Lang: lang, FromHeader: fromHeader, Admin: s.o.Admin, Data: next,
-		Refresh: next})
+	s.r.Render(w, Page{Name: "continue", Lang: lang, FromHeader: fromHeader, Admin: s.o.Admin, Data: f,
+		Refresh: f.Href})
 }
 
 // answer writes the end of a login: a success goes to the page the login came from, a local path. A failure shows

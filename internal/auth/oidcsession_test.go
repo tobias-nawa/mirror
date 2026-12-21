@@ -24,7 +24,7 @@ func hashName(sub string) string {
 }
 
 func (f *fixture) oidcLogin(port Port, id OIDCIdentity) (Person, SessionID, error) {
-	return f.m.LoginOIDC(f.ctx, Origin{Port: port, Address: testAddr}, id, "")
+	return f.m.LoginOIDC(f.ctx, Origin{Port: port, Address: testAddr}, id)
 }
 
 // kinds returns the kinds of the audit log entries of the current run, with the method note of a login.
@@ -78,6 +78,12 @@ func TestLoginOIDCName(t *testing.T) {
 		{"s4", "break-glass", hashName("s4")},
 		{"s5", "", hashName("s5")},
 		{"s6", "dave", "dave"},
+		{"s7", "oidc-0123456789ab", hashName("s7")},
+		{"s8", "OIDC-x", hashName("s8")},
+		{"s9", "System", hashName("s9")},
+		{"s10", "mirror", hashName("s10")},
+		{"s11", "admin", hashName("s11")},
+		{"s12", "oidc", "oidc"},
 	}
 	for _, tc := range cases {
 		p, _, err := f.oidcLogin(UserPort, identity(tc.sub, tc.preferred, Reader))
@@ -87,6 +93,10 @@ func TestLoginOIDCName(t *testing.T) {
 		if p.Name != tc.want || p.ID == local.ID {
 			t.Errorf("%s with %q: user %d %q, want a new user %q", tc.sub, tc.preferred, p.ID, p.Name, tc.want)
 		}
+	}
+	// The prefix of the names that mirror makes is kept from local users too.
+	if _, err := f.m.CreateUser(f.ctx, f.root, NewUser{Name: "Oidc-1", Role: Reader, Password: strongPassword}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a local user with the prefix oidc-: %v", err)
 	}
 }
 
@@ -145,7 +155,7 @@ func TestLoginOIDCRefuses(t *testing.T) {
 		{"no subject", Origin{Port: UserPort, Address: testAddr}, identity("", "", Reader)},
 	}
 	for _, tc := range bad {
-		if _, _, err := f.m.LoginOIDC(f.ctx, tc.from, tc.id, ""); err == nil {
+		if _, _, err := f.m.LoginOIDC(f.ctx, tc.from, tc.id); err == nil {
 			t.Errorf("%s: accepted", tc.name)
 		}
 	}
@@ -164,5 +174,79 @@ func TestRecordOIDCFail(t *testing.T) {
 	f.rec.start(1)
 	if err := f.m.RecordOIDCFail(f.ctx, Origin{Port: UserPort, Address: testAddr}, "oidc-expired"); err == nil {
 		t.Error("an entry that cannot be written was not reported")
+	}
+}
+
+// TestLoginOIDCDemotes checks that a refused login of a known user still stores what the provider says: a role
+// without the admin port is stored, then refused there, and no mapped group disables the user, which ends its
+// sessions and tokens. A new identity is not created for a refused login.
+func TestLoginOIDCDemotes(t *testing.T) {
+	f := newFixture(t)
+	p, sid, err := f.oidcLogin(AdminPort, identity("s1", "gina", Admin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.rec.start(0)
+	if _, _, err := f.oidcLogin(AdminPort, identity("s1", "gina", Developer)); !errors.Is(err, ErrNoAdminRole) {
+		t.Fatalf("developer on the admin port: %v", err)
+	}
+	if u, err := f.st.User(f.ctx, p.ID); err != nil || u.Role != string(Developer) {
+		t.Errorf("stored role %q, %v; want developer", u.Role, err)
+	}
+	if _, err := f.check(AdminPort, sid); err == nil {
+		t.Error("the admin session works after the role was lowered")
+	}
+	if _, _, err := f.oidcLogin(UserPort, identity("s1", "gina", "")); !errors.Is(err, ErrNoRole) {
+		t.Fatalf("no mapped group: %v", err)
+	}
+	if u, err := f.st.User(f.ctx, p.ID); err != nil || !u.Disabled {
+		t.Errorf("the user without a role is not disabled: %+v, %v", u, err)
+	}
+	if _, _, err := f.oidcLogin(UserPort, identity("s1", "gina", Developer)); !errors.Is(err, ErrUnauthenticated) {
+		t.Errorf("a disabled user logs in again: %v", err)
+	}
+	want := []string{"user.change", "login.fail oidc no-admin-role", "user.disable", "login.fail oidc no-role",
+		"login.fail oidc disabled"}
+	if !slices.Equal(f.kinds(), want) {
+		t.Errorf("entries %v, want %v", f.kinds(), want)
+	}
+	f.rec.start(0)
+	for _, tc := range []struct {
+		port Port
+		role Role
+		err  error
+	}{{UserPort, "", ErrNoRole}, {AdminPort, Reader, ErrNoAdminRole}} {
+		if _, _, err := f.oidcLogin(tc.port, identity("new", "hank", tc.role)); !errors.Is(err, tc.err) {
+			t.Errorf("a new identity with role %q: %v", tc.role, err)
+		}
+	}
+	if _, err := f.st.UserByName(f.ctx, "hank"); err == nil {
+		t.Error("a refused first login created the user")
+	}
+	if want := []string{"login.fail oidc no-role", "login.fail oidc no-admin-role"}; !slices.Equal(f.kinds(), want) {
+		t.Errorf("entries %v, want %v", f.kinds(), want)
+	}
+}
+
+// TestOIDCNameRace checks that a first login whose preferred name another user took after the check falls back to
+// the name made from the identity, and that a second first login of one identity finds the user.
+func TestOIDCNameRace(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.m.CreateUser(f.ctx, f.root, NewUser{Name: "ivy", Role: Reader, Password: strongPassword}); err != nil {
+		t.Fatal(err)
+	}
+	from := Origin{Port: UserPort, Address: testAddr}
+	id := identity("s9", "ivy", Developer)
+	u, err := f.m.firstOIDCLogin(f.ctx, from, id, "ivy")
+	if err != nil || u.Name != hashName("s9") {
+		t.Fatalf("user %+v, %v; want the name %s", u, err, hashName("s9"))
+	}
+	again, err := f.m.firstOIDCLogin(f.ctx, from, id, "ivy")
+	if err != nil || again.ID != u.ID {
+		t.Errorf("the second first login: %+v, %v", again, err)
+	}
+	id.Role = Admin
+	if _, err := f.m.firstOIDCLogin(f.ctx, from, id, "ivy"); err == nil {
+		t.Error("a second first login with another role took the user of the first")
 	}
 }

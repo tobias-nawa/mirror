@@ -30,7 +30,8 @@ func send(h http.Handler, method, target string) *httptest.ResponseRecorder {
 // TestOIDCSteps checks the answers of the two steps of the OIDC login.
 func TestOIDCSteps(t *testing.T) {
 	on := LoginState{SetupDone: true, LocalAccounts: true, OIDC: true}
-	redirect := LoginResult{Code: LoginRedirect, Status: http.StatusSeeOther, Location: "https://idp.example/auth"}
+	redirect := LoginResult{Code: LoginRedirect, Status: http.StatusOK,
+		Location: "https://idp.example/auth?state=s&code_challenge=c"}
 	cases := []struct {
 		name        string
 		start, back LoginResult
@@ -40,8 +41,10 @@ func TestOIDCSteps(t *testing.T) {
 		location    string
 		body        string
 	}{
-		{"start", redirect, LoginResult{}, http.MethodPost, OIDCStartPath, http.StatusSeeOther,
-			"https://idp.example/auth", ""},
+		{"start", redirect, LoginResult{}, http.MethodPost, OIDCStartPath, http.StatusOK, "",
+			`<meta http-equiv="refresh" content="0; url=https://idp.example/auth?state=s&amp;code_challenge=c">`},
+		{"start to a script address", LoginResult{Code: LoginRedirect, Location: "javascript:alert(1)"},
+			LoginResult{}, http.MethodPost, OIDCStartPath, http.StatusOK, "", `url=#ZgotmplZ`},
 		{"start on a port without OIDC", LoginResult{Code: LoginOIDCOff}, LoginResult{}, http.MethodPost,
 			OIDCStartPath, http.StatusNotFound, "", "not found"},
 		{"start while OIDC is the only way in", LoginResult{Code: LoginOIDCOnly}, LoginResult{}, http.MethodPost,
@@ -62,6 +65,10 @@ func TestOIDCSteps(t *testing.T) {
 				t.Errorf("answer %d to %q, want %d to %q", w.Code, w.Header().Get("Location"), tc.status, tc.location)
 			}
 			contains(t, tc.name, w.Body.String(), []string{tc.body}, nil)
+			if w.Code == http.StatusOK && (w.Header().Get("Cache-Control") != "no-store" ||
+				w.Header().Get("Referrer-Policy") != "no-referrer") {
+				t.Errorf("a page that moves on: %v", w.Header())
+			}
 		})
 	}
 }

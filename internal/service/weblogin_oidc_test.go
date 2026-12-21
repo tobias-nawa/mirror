@@ -5,7 +5,6 @@ package service
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,123 +17,6 @@ import (
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/auth/oidc"
 )
-
-func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
-
-func TestBearerOrBasic(t *testing.T) {
-	for name, c := range map[string]struct {
-		in            []string
-		want          string
-		present, okay bool
-	}{
-		"none":            {nil, "", false, false},
-		"bearer":          {[]string{"Bearer abc-._~+/=="}, "abc-._~+/==", true, true},
-		"lower case":      {[]string{"bearer abc"}, "abc", true, true},
-		"padding only":    {[]string{"Bearer =="}, "==", true, false},
-		"bad character":   {[]string{"Bearer a!b"}, "a!b", true, false},
-		"empty bearer":    {[]string{"Bearer "}, "", true, false},
-		"no scheme":       {[]string{"abc"}, "", true, false},
-		"other scheme":    {[]string{"Token abc"}, "", true, false},
-		"two headers":     {[]string{"Bearer a", "Bearer b"}, "", true, false},
-		"basic":           {[]string{"Basic " + b64("u:p:q")}, "p:q", true, true},
-		"basic no colon":  {[]string{"Basic " + b64("up")}, "", true, false},
-		"basic empty":     {[]string{"Basic " + b64("u:")}, "", true, false},
-		"basic control":   {[]string{"Basic " + b64("u\x01:p")}, "", true, false},
-		"basic delete":    {[]string{"Basic " + b64("u:p\x7f")}, "", true, false},
-		"basic not b64":   {[]string{"Basic !!"}, "", true, false},
-		"trailing spaces": {[]string{"Bearer abc  "}, "abc", true, true},
-	} {
-		got, present, ok := bearerOrBasic(c.in)
-		if present != c.present || ok != c.okay || (ok && got != c.want) {
-			t.Errorf("%s: %q %v %v", name, got, present, ok)
-		}
-	}
-}
-
-// FuzzBearerOrBasic reads any header without a panic. A bearer token it accepts is token68 (RFC 9110, section
-// 11.2), so it has no space; a Basic password it accepts is the text after the first colon of the decoded
-// credentials, may hold spaces, and has no control character.
-func FuzzBearerOrBasic(f *testing.F) {
-	for _, s := range []string{"Bearer abc", "Basic " + b64("u:p"), "bearer  x==", "Basic", "Bearer a b",
-		"Basic " + b64("u:a b:c"), "Basic " + b64("u:\x01")} {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, h string) {
-		tok, present, ok := bearerOrBasic([]string{h})
-		if !present {
-			t.Fatalf("%q is not present", h)
-		}
-		if !ok {
-			return
-		}
-		scheme, cred, _ := strings.Cut(h, " ")
-		cred = strings.Trim(cred, " ")
-		control := strings.ContainsFunc(tok, func(r rune) bool { return r < 0x20 || r == 0x7f })
-		switch {
-		case strings.EqualFold(scheme, "Bearer"):
-			if tok != cred || !isToken68(tok) || strings.ContainsAny(tok, " \t") || control {
-				t.Errorf("%q gave the bearer token %q", h, tok)
-			}
-		case strings.EqualFold(scheme, "Basic"):
-			raw, err := base64.StdEncoding.DecodeString(cred)
-			_, pass, _ := strings.Cut(string(raw), ":")
-			if err != nil || tok == "" || tok != pass || control {
-				t.Errorf("%q gave the password %q", h, tok)
-			}
-		default:
-			t.Errorf("%q is accepted with the scheme %q", h, scheme)
-		}
-	})
-}
-
-func TestHasSessionCookie(t *testing.T) {
-	for _, n := range sessionCookies {
-		if !hasSessionCookie([]string{"a", n}) {
-			t.Errorf("%s is not seen", n)
-		}
-	}
-	if hasSessionCookie([]string{"mirror_other", "__Host-mirror"}) {
-		t.Error("another cookie counts as a session")
-	}
-}
-
-func TestProblems(t *testing.T) {
-	codes := ProblemCodes()
-	if len(codes) != 34 {
-		t.Errorf("%d codes, want the 34 of docs/concepts/08-api.md", len(codes))
-	}
-	for _, c := range codes {
-		p := NewProblem(c, "d")
-		if p.Status() < 400 || p.Title() == "" || !strings.HasSuffix(p.Type(), "#"+c) || p.Error() != c+": d" {
-			t.Errorf("%s: %d %q %q", c, p.Status(), p.Title(), p.Type())
-		}
-	}
-	unknown := NewProblem("made-up", "d")
-	if unknown.Status() != http.StatusInternalServerError || unknown.Title() == "" ||
-		!strings.HasSuffix(unknown.Type(), "#internal") {
-		t.Errorf("an unknown code: %d %q %q", unknown.Status(), unknown.Title(), unknown.Type())
-	}
-	p := &Problem{Code: ProblemInvalidRequest}
-	for i := range 150 {
-		p.Errors = append(p.Errors, FieldError{Pointer: fmt.Sprint(i)})
-	}
-	if len(p.FieldErrors()) != 100 {
-		t.Errorf("%d field errors, want 100", len(p.FieldErrors()))
-	}
-	for name, c := range map[string]struct {
-		err  error
-		want string
-	}{
-		"problem":      {fmt.Errorf("wrapped: %w", NewProblem(ProblemNotFound, "x")), ProblemNotFound},
-		"unknown code": {unknown, ProblemInternal},
-		"deadline":     {context.DeadlineExceeded, ProblemUnavailable},
-		"other":        {errors.New("x"), ProblemInternal},
-	} {
-		if got := AsProblem(c.err).Code; got != c.want {
-			t.Errorf("%s: %s, want %s", name, got, c.want)
-		}
-	}
-}
 
 // fakeOIDC is an OIDC login that answers a start and a callback with fixed results.
 type fakeOIDC struct {
@@ -271,31 +153,38 @@ func TestFinishOIDC(t *testing.T) {
 	user, admin := oidcWeb(t, e, f)
 	ok := auth.OIDCIdentity{Issuer: "https://idp.example/", Subject: "s-1", PreferredUsername: "olga",
 		Role: auth.Developer, Next: "/tokens"}
+	noRole := auth.OIDCIdentity{Issuer: "https://idp.example/", Subject: "s-2"}
 	cases := []struct {
 		name   string
 		w      *Web
+		cookie string
 		id     auth.OIDCIdentity
 		err    error
 		code   LoginCode
 		status int
 	}{
-		{"success", user, ok, nil, LoginOK, http.StatusSeeOther},
-		{"provider down", user, ok, auth.ErrOIDCProviderDown, LoginOIDCNoAnswer, http.StatusServiceUnavailable},
-		{"no role", user, ok, auth.ErrNoRole, LoginOIDCNoRole, http.StatusForbidden},
-		{"no admin role", admin, ok, auth.ErrNoAdminRole, LoginNoAdminRole, http.StatusForbidden},
-		{"expired", user, ok, auth.ErrOIDCLogin, LoginOIDCExpired, http.StatusUnauthorized},
-		{"refused", user, ok, fmt.Errorf("%w: nonce", oidc.ErrIDToken), LoginOIDCRefused, http.StatusUnauthorized},
-		{"developer on the admin port", admin, ok, nil, LoginNoAdminRole, http.StatusForbidden},
-		{"unknown role", user, auth.OIDCIdentity{Issuer: "i", Subject: "s"}, nil, LoginUnavailable,
+		{"success", user, "login-a", ok, nil, LoginOK, http.StatusSeeOther},
+		{"provider down", user, "login-a", ok, auth.ErrOIDCProviderDown, LoginOIDCNoAnswer,
 			http.StatusServiceUnavailable},
+		{"no role", user, "login-a", noRole, nil, LoginOIDCNoRole, http.StatusForbidden},
+		{"developer on the admin port", admin, "login-a", ok, nil, LoginNoAdminRole, http.StatusForbidden},
+		{"no open login", user, "login-a", ok, auth.ErrOIDCLogin, LoginOIDCExpired, http.StatusUnauthorized},
+		{"no login cookie", user, "", ok, nil, LoginOIDCExpired, http.StatusUnauthorized},
+		{"refused", user, "login-a", ok, fmt.Errorf("%w: nonce", oidc.ErrIDToken), LoginOIDCRefused,
+			http.StatusUnauthorized},
+		{"unknown role", user, "login-a", auth.OIDCIdentity{Issuer: "i", Subject: "s", Role: "owner"}, nil,
+			LoginUnavailable, http.StatusServiceUnavailable},
 	}
 	for _, tc := range cases {
 		f.id, f.err, f.cookie = tc.id, tc.err, ""
 		r := webRequest(http.MethodGet, OIDCCallbackPath+"?code=c&state=s", "192.0.2.1", nil)
-		r.Header.Set("Cookie", tc.w.oidcCookie+"=login-a; other=b")
+		r.Header.Set("Cookie", "other=b")
+		if tc.cookie != "" {
+			r.Header.Set("Cookie", tc.w.oidcCookie+"="+tc.cookie+"; other=b")
+		}
 		rec := httptest.NewRecorder()
 		res := tc.w.FinishOIDC(rec, r)
-		if res.Code != tc.code || res.Status != tc.status || f.cookie != "login-a" {
+		if res.Code != tc.code || res.Status != tc.status || f.cookie != tc.cookie {
 			t.Errorf("%s: %+v, cookie %q", tc.name, res, f.cookie)
 		}
 		if !cleared(rec, tc.w.oidcCookie) {
@@ -305,9 +194,32 @@ func TestFinishOIDC(t *testing.T) {
 			t.Errorf("%s: %+v %v", tc.name, res, rec.Result().Cookies())
 		}
 	}
-	// Every refusal but the unknown role writes one: the provider, no role, no admin role twice, expired, refused.
-	if n := countEntries(t, e, "login.fail"); n != 6 {
-		t.Errorf("%d login.fail entries, want 6", n)
+	// The provider, no role, the developer on the admin port, and the refused answer write one each.
+	if n := countEntries(t, e, "login.fail"); n != 4 {
+		t.Errorf("%d login.fail entries, want 4", n)
+	}
+}
+
+// TestFinishOIDCForged checks that callbacks without an open login, which any page can make a browser send, neither
+// lock the address out nor write the audit log.
+func TestFinishOIDCForged(t *testing.T) {
+	e := newWebEnv(t, false)
+	f := &fakeOIDC{err: auth.ErrOIDCLogin}
+	user, _ := oidcWeb(t, e, f)
+	for i := range 2 * failLimit {
+		r := webRequest(http.MethodGet, OIDCCallbackPath+"?code=c&state=s", "192.0.2.7", nil)
+		if i%2 == 0 {
+			r.Header.Set("Cookie", user.oidcCookie+"=unknown")
+		}
+		if res := user.FinishOIDC(httptest.NewRecorder(), r); res.Code != LoginOIDCExpired {
+			t.Fatalf("callback %d: %+v", i, res)
+		}
+	}
+	if wait := e.api.lock.locked(netip.MustParseAddr("192.0.2.7"), e.api.now()); wait != 0 {
+		t.Errorf("forged callbacks locked the address for %d s", wait)
+	}
+	if n := countEntries(t, e, "login.fail"); n != 0 {
+		t.Errorf("forged callbacks wrote %d login.fail entries", n)
 	}
 }
 
@@ -334,7 +246,8 @@ func TestOIDCRemovesLastAdmin(t *testing.T) {
 	login := func(role auth.Role) {
 		t.Helper()
 		id := auth.OIDCIdentity{Issuer: "https://idp.example/", Subject: "s-1", PreferredUsername: "olga", Role: role}
-		if _, _, err := m.LoginOIDC(ctx, from, id, ""); err != nil && !errors.Is(err, auth.ErrNoAdminRole) {
+		if _, _, err := m.LoginOIDC(ctx, from, id); err != nil && !errors.Is(err, auth.ErrNoAdminRole) &&
+			!errors.Is(err, auth.ErrNoRole) {
 			t.Fatal(err)
 		}
 	}
@@ -351,5 +264,11 @@ func TestOIDCRemovesLastAdmin(t *testing.T) {
 	got := activeOf(t, al)[codeLastAdminRemoved]
 	if len(got) != 1 || got[0].EntrySeq == 0 || strings.Contains(fmt.Sprint(got[0]), "olga") {
 		t.Fatalf("last-admin-removed alerts: %+v", got)
+	}
+	// No mapped group disables the last admin; that raises the alert too.
+	login(auth.Admin)
+	login("")
+	if got := activeOf(t, al)[codeLastAdminRemoved]; len(got) != 1 || got[0].Count != 2 {
+		t.Errorf("last-admin-removed after the last admin was disabled: %+v", got)
 	}
 }

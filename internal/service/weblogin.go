@@ -356,12 +356,16 @@ func (w *Web) StartOIDC(rw http.ResponseWriter, r *http.Request) LoginResult {
 	// (docs/concepts/05-roles-and-auth.md, "Sessions").
 	http.SetCookie(rw, &http.Cookie{Name: w.oidcCookie, Value: cookie.Reveal(), Path: "/", MaxAge: oidcCookieAge,
 		Secure: !w.plain, HttpOnly: true, SameSite: http.SameSiteLaxMode})
-	return LoginResult{Code: LoginRedirect, Status: http.StatusSeeOther, Location: location}
+	return LoginResult{Code: LoginRedirect, Status: http.StatusOK, Location: location}
 }
 
 // FinishOIDC ends the OIDC login of the login cookie of r at the callback and writes no body: it checks the answer
 // of the provider, finds or creates the user, and sets the session cookie. The login cookie is cleared whatever
-// the result. A refusal writes login.fail with a fixed result and never what the provider or the browser sent.
+// the result. The callback is a GET that any page can send, so one without an open login gets a fixed answer and
+// counts nothing; only an answer to an open login that fails a check counts toward the lockout of the address and
+// writes login.fail. An entry never names what the provider or the browser sent. The old session of the browser is
+// not ended here: its SameSite=Strict cookie does not come with the way back from the provider, and the limits of
+// the sessions end it.
 func (w *Web) FinishOIDC(rw http.ResponseWriter, r *http.Request) LoginResult {
 	from, res, ok := w.oidcGate(rw, r)
 	if !ok {
@@ -370,13 +374,20 @@ func (w *Web) FinishOIDC(rw http.ResponseWriter, r *http.Request) LoginResult {
 	raw, _ := cookieValue(r.Header.Values("Cookie"), w.oidcCookie)
 	http.SetCookie(rw, &http.Cookie{Name: w.oidcCookie, Value: "", Path: "/", MaxAge: -1, Secure: !w.plain,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	if raw == "" {
+		return LoginResult{Code: LoginOIDCExpired, Status: http.StatusUnauthorized}
+	}
 	id, err := w.oidc.Callback(r.Context(), w.port, raw, w.callback, r.URL.RawQuery)
 	if err != nil {
 		return w.oidcRefused(rw, r.Context(), from, err)
 	}
-	replaces, _ := w.sessionID(r)
-	_, sid, err := w.m.LoginOIDC(r.Context(), from, id, replaces)
+	_, sid, err := w.m.LoginOIDC(r.Context(), from, id)
 	switch {
+	case errors.Is(err, auth.ErrUnavailable):
+		w.log.Error("the OIDC login failed", "port", string(w.port), "cause", authFailure(err))
+		return LoginResult{Code: LoginUnavailable, Status: http.StatusServiceUnavailable}
+	case errors.Is(err, auth.ErrNoRole):
+		return LoginResult{Code: LoginOIDCNoRole, Status: http.StatusForbidden}
 	case errors.Is(err, auth.ErrNoAdminRole):
 		return LoginResult{Code: LoginNoAdminRole, Status: http.StatusForbidden}
 	case errors.Is(err, auth.ErrUnauthenticated):
@@ -414,21 +425,16 @@ func (w *Web) oidcGate(rw http.ResponseWriter, r *http.Request) (auth.Origin, Lo
 	return from, LoginResult{}, true
 }
 
-// oidcRefused maps the refusal of a callback to its code. A callback without a valid login, or with an answer that
-// fails a check, counts toward the lockout of the address. The log names the stage, never the error text: it can
-// hold what the provider sent.
+// oidcRefused maps the refusal of a callback to its code. A callback without an open login counts nothing, as
+// FinishOIDC says. An answer to an open login that fails a check counts toward the lockout of the address. The log
+// names the stage, never the error text: it can hold what the provider sent.
 func (w *Web) oidcRefused(rw http.ResponseWriter, ctx context.Context, from auth.Origin, err error) LoginResult {
 	switch {
+	case errors.Is(err, auth.ErrOIDCLogin):
+		return LoginResult{Code: LoginOIDCExpired, Status: http.StatusUnauthorized}
 	case errors.Is(err, auth.ErrOIDCProviderDown):
 		w.log.Error("the OIDC provider did not answer", "port", string(w.port))
 		return w.oidcFailed(ctx, from, LoginOIDCNoAnswer, http.StatusServiceUnavailable)
-	case errors.Is(err, auth.ErrNoRole):
-		return w.oidcFailed(ctx, from, LoginOIDCNoRole, http.StatusForbidden)
-	case errors.Is(err, auth.ErrNoAdminRole):
-		return w.oidcFailed(ctx, from, LoginNoAdminRole, http.StatusForbidden)
-	case errors.Is(err, auth.ErrOIDCLogin):
-		w.api.lock.fail(from.Address, w.api.now())
-		return w.oidcFailed(ctx, from, LoginOIDCExpired, http.StatusUnauthorized)
 	}
 	w.api.lock.fail(from.Address, w.api.now())
 	w.log.Warn("an OIDC login was refused", "port", string(w.port), "stage", auth.OIDCStage(err))

@@ -195,9 +195,13 @@ and the method `S256` ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), `sta
 6. mirror finds or creates the user, works out the role from the claims, and starts a session on that port. The
    answer is a page that sends the browser on to the page the login started from: the session cookie is
    `SameSite=Strict`, and a browser does not send it on a redirect that follows the way back from the provider.
+   For the same reason the new session does not end a session that the browser held before: its cookie does not
+   come with the way back. That session ends with its idle timeout or its lifetime.
 
 The login button posts to `/login/oidc`; the callback address is `/login/oidc/callback` under the public address of
-the port.
+the port. The start answers with a page that sends the browser on to the provider, not with a redirect: a browser
+may apply the `form-action 'self'` of the [content security policy](06-architecture.md) to a redirect that follows
+a form.
 
 | Setting | Rule |
 |---|---|
@@ -218,15 +222,17 @@ the port.
 | Case | Behavior |
 |---|---|
 | Several groups match | the highest role counts |
-| No group matches | the login is refused: `no role for this account; ask an admin to map one of your groups`. There is no default role, so a new account at the provider gets no access until someone maps a group |
+| No group matches | the login is refused: `no role for this account; ask an admin to map one of your groups`. There is no default role, so a new account at the provider gets no access until someone maps a group. A user that mirror knows is disabled, which ends its sessions and revokes its tokens at once; only an admin enables it again |
+| A role without the admin port, on the admin port | the role is stored for a user that mirror knows, which ends its sessions, and the login is refused. A first login is refused without creating the user |
 | The groups change at the provider | the role is worked out at every login and cannot be edited in mirror; a change takes effect at the next login, at most 12 hours later (the session lifetime) |
 | The user is removed at the provider | mirror learns it only at that user's next login, and personal tokens work until they expire. When a person leaves, disable the user in mirror: that ends the sessions and the tokens at once |
-| Provider down: new OIDC login | refused: `OIDC login failed` with `the provider did not answer; try again, or use the break-glass admin` After a failed discovery, mirror asks the provider again at the next login at the earliest 10 seconds later, so a flood of logins does not flood the provider |
+| Provider down: new OIDC login | refused: `OIDC login failed` with `the provider did not answer; try again, or use the break-glass admin`. After a failed discovery, mirror asks the provider again at the next login at the earliest 10 seconds later, so a flood of logins does not flood the provider |
 | The provider rotates its keys | an ID token signed with a key that mirror does not know makes mirror fetch the key set again, at most once in 10 seconds ([Core](https://openid.net/specs/openid-connect-core-1_0.html), section 10.1.1). A token without `kid` whose signature fails against the one key of the set counts the same. The next login after a rotation works without a restart. mirror fetches the discovery document and the key set again at the first login a day after the last fetch, so a key that the provider withdrew checks tokens for at most a day |
-| Many logins at once | mirror keeps at most 10000 open logins of 10 minutes each, and at most 10 of one client address. A new login past either limit pushes out the oldest open login of the same client address, or is refused until older ones expire, before the provider is asked. One address cannot fill the table, so it cannot push out the logins of others. The record holds only a hash of the login cookie |
-| A callback without a valid login, or with an answer that fails a check | refused: `the login expired or was used; start it again` or `the answer of the provider failed a check` Each counts toward the lockout of the client address, like a wrong password. The log names only the stage that failed (`callback`, `token`, `id-token`, `userinfo`), never what the provider or the browser sent |
+| Many logins at once | mirror keeps at most 10000 open logins of 10 minutes each, and at most 10 of one client: an IPv4 address or an IPv6 /64, as the lockout counts. A new login past either limit pushes out the oldest open login of the same client, or is refused until older ones expire, before the provider is asked. One client cannot fill the table, so it cannot push out the logins of others. Clients behind one NAT share the 10. The record holds only a hash of the login cookie |
+| A callback without an open login | answered with `the login expired or was used; start it again`, and nothing else happens: no lockout count, no audit log entry. The callback is a `GET` that any page can make a browser send, so counting it would let another site lock a client out |
+| An answer to an open login that fails a check | refused: `the answer of the provider failed a check`. It counts toward the lockout of the client address, like a wrong password, and writes `login.fail`. The log names only the stage that failed (`callback`, `token`, `id-token`, `userinfo`), never what the provider or the browser sent |
 | Before the setup | the OIDC login is closed: the first admin comes from the setup, not from a group mapping |
-| OIDC would be the only way in | while local accounts are off (`auth.local_accounts`) and no break-glass admin exists, the OIDC login stays closed and says so: `OIDC would be the only way in; create the break-glass admin on the host` mirror still starts, so that the command line on the host can create the break-glass admin |
+| OIDC would be the only way in | while local accounts are off (`auth.local_accounts`) and no break-glass admin exists, the OIDC login stays closed and says so: `OIDC would be the only way in; create the break-glass admin on the host`. mirror still starts, so that the command line on the host can create the break-glass admin |
 | Provider down: sessions that exist, tokens, local accounts, and the break-glass admin | keep working; mirror checks them without the provider |
 | Provider down: start of mirror | mirror starts and serves packages; only the OIDC login stays closed until the provider answers |
 
@@ -236,9 +242,9 @@ the port.
 |---|---|
 | Identity | the pair of `iss` and `sub`, stored as such. Never `email` or `preferred_username`: both can change or be given to another person |
 | First login | creates the user with the role of its groups and writes `user.create` with the source `oidc-login` |
-| User name | `preferred_username` when it passes the rules of a local user name and no other user has it; otherwise `oidc-` and the first 12 hex digits of the SHA-256 of the issuer, a zero byte, and the subject |
+| User name | `preferred_username` when it passes the rules of a local user name, is not reserved, and no other user has it; otherwise `oidc-` and the first 12 hex digits of the SHA-256 of the issuer, a zero byte, and the subject. Reserved are `break-glass`, `system`, `mirror`, `admin`, `root`, and every name that starts with `oidc-`, in any case. A local user cannot take a name that starts with `oidc-` either, so a made name never collides with a picked one. When another user took the name between the check and the write, the user gets the made name |
 | Later login | finds the user by `iss` and `sub`. It never renames the user. When the groups give another role, mirror sets it, ends the other sessions of the user, and writes `user.change` |
-| The last enabled admin loses the role | a later login may set a role below admin for the last enabled admin: the provider is the authority on the groups, and the break-glass admin is the way back. The `user.change` entry then carries the note `last-admin=removed`, and mirror raises the critical alert `last-admin-removed`, whose text names no user ([alerts](12-alerts-and-metrics.md#security-events)) |
+| The last enabled admin loses the role | a later login may set a role below admin for the last enabled admin, or disable it when no group maps: the provider is the authority on the groups, and the break-glass admin is the way back. The `user.change` or `user.disable` entry then carries the note `last-admin=removed`, and mirror raises the critical alert `last-admin-removed`, whose text names no user ([alerts](12-alerts-and-metrics.md#security-events)) |
 | A local user with the same name | an OIDC identity never attaches to an existing local user by name; only an admin can link the two |
 | A disabled user | the login is refused with `login.fail` |
 | Audit | `login.ok` and `login.fail` with the method `oidc`. An entry never holds a code, a token, or a claim that the provider sent |

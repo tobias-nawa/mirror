@@ -229,7 +229,7 @@ func (o *OIDC) Start(ctx context.Context, from Origin, callback, next string) (o
 	if from.Port != UserPort && from.Port != AdminPort {
 		return oidc.Secret{}, "", fmt.Errorf("oidc: no OIDC login on the %s port", from.Port)
 	}
-	if err := o.logins.room(from.Address, o.now()); err != nil {
+	if err := o.logins.room(ClientKey(from.Address), o.now()); err != nil {
 		return oidc.Secret{}, "", err
 	}
 	l, authURL, err := o.flow.Begin(ctx, callback)
@@ -238,7 +238,7 @@ func (o *OIDC) Start(ctx context.Context, from Origin, callback, next string) (o
 	}
 	// rand.Text holds 128 random bits from crypto/rand.
 	id := oidc.NewSecret(rand.Text())
-	rec := pendingLogin{login: l, port: from.Port, client: from.Address, callback: callback, next: next,
+	rec := pendingLogin{login: l, port: from.Port, client: ClientKey(from.Address), callback: callback, next: next,
 		expires: o.now().Add(oidcLoginLife)}
 	if err := o.logins.add(id.Reveal(), rec, o.now()); err != nil {
 		return oidc.Secret{}, "", err
@@ -247,8 +247,9 @@ func (o *OIDC) Start(ctx context.Context, from Origin, callback, next string) (o
 }
 
 // Callback ends the login that the login cookie names, on the port and with the callback address where it
-// started. The record is removed first, so a callback is used once whatever its result. It returns the person and
-// the role their groups map to; on the admin port the role must be one of the admin roles.
+// started. The record is removed first, so a callback is used once whatever its result. A callback without such a
+// login is ErrOIDCLogin. It returns the person and the role their groups map to, empty when no group maps to one;
+// LoginOIDC refuses that and a role without the admin port, after it stored the role of a known user.
 func (o *OIDC) Callback(ctx context.Context, port Port, cookie, callback, rawQuery string) (OIDCIdentity, error) {
 	rec, ok := o.logins.take(cookie, o.now())
 	if !ok || rec.port != port || rec.callback != callback {
@@ -258,13 +259,8 @@ func (o *OIDC) Callback(ctx context.Context, port Port, cookie, callback, rawQue
 	if err != nil {
 		return OIDCIdentity{}, err
 	}
-	role, err := RoleForGroups(o.roleMap, u.Groups)
-	if err != nil {
-		return OIDCIdentity{}, err
-	}
-	if port == AdminPort && !role.Has(PackagesBlock) {
-		return OIDCIdentity{}, ErrNoAdminRole
-	}
+	// No mapped group leaves the role empty: ErrNoRole is the only error of RoleForGroups.
+	role, _ := RoleForGroups(o.roleMap, u.Groups)
 	return OIDCIdentity{Issuer: u.Issuer, Subject: u.Subject, Email: u.Email, Name: u.Name,
 		PreferredUsername: u.PreferredUsername, Role: role, Next: rec.next}, nil
 }
@@ -302,11 +298,26 @@ func (m *Manager) CheckOIDCOnly(ctx context.Context, localAccounts bool) error {
 		"auth.local_accounts")
 }
 
+// ClientKey is the client that the limits of failed and open logins count: an IPv4 address, or the /64 prefix of
+// an IPv6 address, because one host can use every address of its prefix (docs/concepts/08-api.md, "Limits").
+func ClientKey(addr netip.Addr) netip.Prefix {
+	addr = addr.Unmap().WithZone("")
+	if !addr.IsValid() {
+		return netip.Prefix{}
+	}
+	bits := 32
+	if addr.Is6() {
+		bits = 64
+	}
+	p, _ := addr.Prefix(bits)
+	return p
+}
+
 // pendingLogin is one open login.
 type pendingLogin struct {
 	login    oidc.Login
 	port     Port
-	client   netip.Addr
+	client   netip.Prefix
 	callback string
 	next     string
 	expires  time.Time
@@ -319,7 +330,7 @@ type pendingLogins struct {
 }
 
 // room makes room for one more login of client, see makeRoom.
-func (p *pendingLogins) room(client netip.Addr, now time.Time) error {
+func (p *pendingLogins) room(client netip.Prefix, now time.Time) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.makeRoom(client, now)
@@ -328,7 +339,7 @@ func (p *pendingLogins) room(client netip.Addr, now time.Time) error {
 // makeRoom makes room for one more record of client. A client with maxLoginsPerClient open records, or any client
 // while the table is full, pushes out its own oldest record, so one client address cannot fill the table; the
 // expired records go first. The caller holds p.mu.
-func (p *pendingLogins) makeRoom(client netip.Addr, now time.Time) error {
+func (p *pendingLogins) makeRoom(client netip.Prefix, now time.Time) error {
 	var oldest [32]byte
 	var oldestAt time.Time
 	own := 0

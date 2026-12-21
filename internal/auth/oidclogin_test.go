@@ -62,8 +62,8 @@ func newTestOIDC(f *fakeFlow, c *clock) *OIDC {
 	return &OIDC{flow: f, roleMap: testRoleMap, now: c.now, logins: pendingLogins{m: map[[32]byte]pendingLogin{}}}
 }
 
-// TestOIDCLoginRole checks the role of a login by its groups and port: the highest mapped role counts, no mapped
-// group refuses the login, and the admin port needs an admin role.
+// TestOIDCLoginRole checks the role of a login by its groups: the highest mapped role counts, and no mapped group
+// leaves it empty. The callback refuses neither: LoginOIDC stores the role of a known user first.
 func TestOIDCLoginRole(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -75,9 +75,9 @@ func TestOIDCLoginRole(t *testing.T) {
 		{"developer", UserPort, []string{"other", "engineering"}, Developer, nil},
 		{"highest of several", UserPort, []string{"engineering", "mirror-admins", "mirror-security"}, Admin, nil},
 		{"security admin on the admin port", AdminPort, []string{"mirror-security"}, SecurityAdmin, nil},
-		{"developer on the admin port", AdminPort, []string{"engineering"}, "", ErrNoAdminRole},
-		{"no mapped group", UserPort, []string{"other"}, "", ErrNoRole},
-		{"no group", UserPort, nil, "", ErrNoRole},
+		{"developer on the admin port", AdminPort, []string{"engineering"}, Developer, nil},
+		{"no mapped group", UserPort, []string{"other"}, "", nil},
+		{"no group", UserPort, nil, "", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -197,7 +197,7 @@ func TestPendingLoginsBound(t *testing.T) {
 	f := &fakeFlow{}
 	o := newTestOIDC(f, c)
 	for i := range maxPendingLogins {
-		rec := pendingLogin{client: clientAddr(i), expires: c.now().Add(oidcLoginLife)}
+		rec := pendingLogin{client: ClientKey(clientAddr(i)), expires: c.now().Add(oidcLoginLife)}
 		if err := o.logins.add(strconv.Itoa(i), rec, c.now()); err != nil {
 			t.Fatal(err)
 		}
@@ -360,5 +360,25 @@ func TestOIDCStage(t *testing.T) {
 		if got := OIDCStage(fmt.Errorf("%w: text of the provider", err)); got != want {
 			t.Errorf("OIDCStage(%v) = %q, want %q", err, got, want)
 		}
+	}
+}
+
+// TestPendingLoginsPerPrefix checks that the open logins of one IPv6 /64 count as one client: a host cannot get
+// past the limit with the many addresses of its prefix.
+func TestPendingLoginsPerPrefix(t *testing.T) {
+	c := &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
+	o := newTestOIDC(&fakeFlow{}, c)
+	base := netip.MustParseAddr("2001:db8::1")
+	for i := range maxLoginsPerClient + 3 {
+		from := Origin{Port: UserPort, Address: netip.AddrFrom16([16]byte(append(base.AsSlice()[:15], byte(i))))}
+		if _, _, err := o.Start(context.Background(), from, userCallback, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(o.logins.m) != maxLoginsPerClient {
+		t.Errorf("%d open logins of one /64, want %d", len(o.logins.m), maxLoginsPerClient)
+	}
+	if got := ClientKey(netip.MustParseAddr("::ffff:192.0.2.1")).String(); got != "192.0.2.1/32" {
+		t.Errorf("ClientKey of a mapped address = %s", got)
 	}
 }

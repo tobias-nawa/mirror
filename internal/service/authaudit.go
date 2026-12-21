@@ -66,7 +66,7 @@ const codeLastAdminRemoved = "last-admin-removed"
 // lastAdmin raises last-admin-removed for the user.change entry that carries auth.NoteLastAdmin, in the transaction
 // of the change, so the change is not written without its alert.
 func (a authAudit) lastAdmin(ctx context.Context, w *store.AuditWriter, r auth.Record, entry audit.Entry) error {
-	if r.Kind != auth.KindUserChange || !slices.Contains(r.Notes, auth.NoteLastAdmin) {
+	if (r.Kind != auth.KindUserChange && r.Kind != auth.KindUserDisable) || !slices.Contains(r.Notes, auth.NoteLastAdmin) {
 		return nil
 	}
 	_, err := a.alerts.RaiseIn(ctx, w, alerts.Event{Kind: codeLastAdminRemoved, Entry: &entry})

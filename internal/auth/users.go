@@ -46,6 +46,10 @@ func (m *Manager) CreateUser(ctx context.Context, by Actor, u NewUser) (int64, e
 	if strings.EqualFold(u.Name, breakGlassName) {
 		return 0, fmt.Errorf("user name %q is kept for the break-glass admin; choose another", u.Name)
 	}
+	if hasOIDCPrefix(u.Name) {
+		return 0, fmt.Errorf("%w: user names that start with %q are kept for OIDC users; choose another", ErrInvalid,
+			oidcNamePrefix)
+	}
 	if _, err := ParseRole(string(u.Role)); err != nil {
 		return 0, err
 	}
@@ -225,27 +229,37 @@ func (m *Manager) setDisabled(ctx context.Context, a *store.Agreed, by Actor, id
 			return err
 		}
 	}
-	if err := a.SetUserDisabled(ctx, id, disabled); err != nil {
+	if disabled {
+		return m.disable(ctx, a, by, u)
+	}
+	if err := a.SetUserDisabled(ctx, id, false); err != nil {
 		return err
 	}
-	change := []Change{{Key: "disabled", Old: boolText(u.Disabled), New: boolText(disabled)}}
-	if !disabled {
-		return m.record(ctx, a, by, KindUserEnable, change, userNotes(id, u.Name)...)
+	return m.record(ctx, a, by, KindUserEnable, []Change{{Key: "disabled", Old: "true", New: "false"}},
+		userNotes(id, u.Name)...)
+}
+
+// disable disables user u in the transaction of a, revokes its tokens, and ends its sessions. It writes
+// user.disable, with the notes extra, and a token.revoke for each revoked token. The caller checks the rules.
+func (m *Manager) disable(ctx context.Context, a *store.Agreed, by Actor, u store.User, extra ...Note) error {
+	if err := a.SetUserDisabled(ctx, u.ID, true); err != nil {
+		return err
 	}
-	revoked, err := a.RevokeTokensOf(ctx, id, m.now())
+	revoked, err := a.RevokeTokensOf(ctx, u.ID, m.now())
 	if err != nil {
 		return err
 	}
-	n, err := a.EndSessions(ctx, id)
+	n, err := a.EndSessions(ctx, u.ID)
 	if err != nil {
 		return err
 	}
-	notes := append(userNotes(id, u.Name), sessionsNote(n))
-	if err := m.record(ctx, a, by, KindUserDisable, change, notes...); err != nil {
+	notes := append(append(userNotes(u.ID, u.Name), extra...), sessionsNote(n))
+	if err := m.record(ctx, a, by, KindUserDisable, []Change{{Key: "disabled", Old: "false", New: "true"}},
+		notes...); err != nil {
 		return err
 	}
 	for _, t := range revoked {
-		if err := m.recordRevoke(ctx, a, by, t, Note{Name: "owner_disabled", Value: userRef(id)}); err != nil {
+		if err := m.recordRevoke(ctx, a, by, t, Note{Name: "owner_disabled", Value: userRef(u.ID)}); err != nil {
 			return err
 		}
 	}

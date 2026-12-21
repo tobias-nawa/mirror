@@ -169,7 +169,7 @@ mirror admin
 | Element | Shows | Value from | Action |
 |---|---|---|---|
 | User name, password | empty fields; paste and password managers work | | `POST`; checks the local account ([local accounts](../concepts/05-roles-and-auth.md#local-accounts)); starts a session of this port with a new id; writes the audit log |
-| Log in with OIDC | only when OIDC is set up and the port has a public address | `oidc.issuer`, `user.public_url` or `admin.public_url` | starts the authorization code flow ([OIDC login](../concepts/05-roles-and-auth.md#oidc-login)) |
+| Log in with OIDC | only when OIDC is set up and the port has a public address | `oidc.issuer`, `user.public_url` or `admin.public_url` | starts the authorization code flow ([OIDC login](../concepts/05-roles-and-auth.md#oidc-login)) with a page `Log in with OIDC   Continue >` that sends the browser on to the provider at once |
 | Local login fields | only while local accounts are on | `auth.local_accounts` | |
 | Break-glass | admin port only | whether a break-glass admin exists | link to the break-glass form |
 | Secret | an empty field | | `POST`; logs in the break-glass admin for 1 hour at most; every attempt writes the audit log and raises an alert ([break-glass admin](../concepts/05-roles-and-auth.md#break-glass-admin)) |
