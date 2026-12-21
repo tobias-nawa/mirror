@@ -54,6 +54,7 @@ type fixture struct {
 	ops         *Ops
 	settings    *config.Settings
 	admin, read service.APICaller
+	hold        *holder
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -80,14 +81,15 @@ func newFixture(t *testing.T) *fixture {
 	if f.settings, err = config.Load("mirror.toml", []byte(pinsFile)); err != nil {
 		t.Fatal(err)
 	}
+	f.hold = &holder{}
 	f.api, err = service.NewAPI(service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: f.settings,
-		NodeID: "node-1", MaxEntries: 2, Now: func() time.Time { return now },
+		NodeID: "node-1", MaxEntries: 2, Now: func() time.Time { return now }, Applier: f.hold,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.api.Close(context.Background()) })
-	f.st, f.ops = st, New(f.api)
+	f.st, f.ops, f.hold.api = st, New(f.api), f.api
 	if _, err := m.CreateUser(f.ctx, operator(), auth.NewUser{Name: "alice", Role: auth.Admin,
 		Password: "correct horse battery staple"}); err != nil {
 		t.Fatal(err)
@@ -303,20 +305,52 @@ func TestPinsIgnored(t *testing.T) {
 	}
 }
 
-// TestPinOnModeOffInTheDatabase: a cache.mode off that the database holds already refuses a pin, also before the
-// settings in force show it.
-func TestPinOnModeOffInTheDatabase(t *testing.T) {
-	f := newFixture(t)
-	err := f.st.WriteAgreed(f.ctx, func(a *store.Agreed) error {
-		return a.SetSetting(f.ctx, store.Setting{Key: "mirrors.npm-main.cache.mode", Value: `"off"`,
-			ChangedBy: "token:x", ChangedAt: now})
-	})
-	if err != nil {
-		t.Fatal(err)
+// TestPinOnModeOffInForce: the mode is read under the lock of the reloads from the settings in force, at the
+// global level and at the mirror, so a change that turned the cache off after the first check refuses the pin.
+func TestPinOnModeOffInForce(t *testing.T) {
+	for _, extra := range []string{"\n[cache]\nmode = \"off\"\n", "\n[mirrors.npm-main.cache]\nmode = \"off\"\n"} {
+		f := newFixture(t)
+		s, err := config.Load("mirror.toml", []byte("version = 1\n[mirrors.npm-main]\ntype = \"npm\"\n"+
+			"upstream = \"https://registry.npmjs.org/\"\n"+extra))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.hold.s = s
+		if _, err := f.create(Request{Mirror: "npm-main", Package: "a"}); code(err) != service.ProblemPinned {
+			t.Errorf("%q: create: %v", extra, err)
+		}
+		f.hold.s = nil
+		if _, err := f.create(Request{Mirror: "npm-main", Package: "a"}); err != nil {
+			t.Errorf("create: %v", err)
+		}
+		pypi, err := config.Load("mirror.toml", []byte("version = 1\n[mirrors.npm-main]\ntype = \"pypi\"\n"+
+			"upstream = \"https://pypi.org/simple/\"\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.hold.s = pypi
+		if _, err := f.create(Request{Mirror: "npm-main", Package: "b"}); code(err) != service.ProblemNotFound {
+			t.Errorf("a mirror of another type in force: %v", err)
+		}
 	}
-	if _, err := f.create(Request{Mirror: "npm-main", Package: "a"}); code(err) != service.ProblemPinned {
-		t.Errorf("create: %v", err)
+}
+
+// holder runs Hold with the settings s, or the settings of the API while s is nil.
+type holder struct {
+	api *service.API
+	s   *config.Settings
+}
+
+func (h *holder) Apply(context.Context, func(context.Context) (config.Stored, error),
+	func(old, next *config.Settings) error) error {
+	return errors.New("no change of the settings in this test")
+}
+
+func (h *holder) Hold(_ context.Context, fn func(*config.Settings) error) error {
+	if h.s != nil {
+		return fn(h.s)
 	}
+	return fn(h.api.Settings())
 }
 
 func TestPinsReadFails(t *testing.T) {

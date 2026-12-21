@@ -88,10 +88,12 @@ func TestUpdate(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Value != `"12h"` {
 		t.Errorf("stored %+v, %v", rows, err)
 	}
-	if _, err := f.patch(f.policy, `{"feed.max_age":null,"update.check":null}`); err != nil {
+	// Back to the default of 24 hours is a longer age, so it needs a reason (decision 0076).
+	if _, err := f.patch(f.policy, `{"feed.max_age":null,"update.check":null,"policy.reason":"the default"}`); err != nil {
 		t.Fatal(err)
 	}
-	if rows, _ := f.st.Settings(f.ctx); len(rows) != 0 || f.api.Settings().Feed.MaxAge != 24*time.Hour {
+	if rows, _ := f.st.Settings(f.ctx); len(rows) != 1 || rows[0].Key != "policy.reason" ||
+		f.api.Settings().Feed.MaxAge != 24*time.Hour {
 		t.Errorf("after the removal: %+v", rows)
 	}
 }
@@ -123,6 +125,38 @@ func TestUpdateReasons(t *testing.T) {
 		{`{"mirrors.pypi-main.pull_without_token":true}`, service.ProblemInvalidRequest},
 		{`{"mirrors.pypi-main.pull_without_token":true,"mirrors.pypi-main.pull_without_token_reason":"ci",` +
 			`"mirrors.pypi-main.pull_without_token_owner":"alice"}`, ""},
+	} {
+		if _, err := f.patch(f.all, c.body); code(err) != c.want {
+			t.Errorf("%s: %v, want %q", c.body, err, c.want)
+		}
+	}
+}
+
+// TestUpdateReasonText: a reason that is null or empty does not count, for a policy key that relaxes, for a longer
+// feed.max_age, and for a key that opens a strict default.
+func TestUpdateReasonText(t *testing.T) {
+	f := newFixture(t)
+	const pkg = `mirrors.npm-main.packages.left-pad.policy.`
+	for _, c := range []struct {
+		body, want string
+	}{
+		{`{"mirrors.pypi-main.policy.cooldown":"1d","mirrors.pypi-main.policy.reason":null}`,
+			service.ProblemInvalidRequest},
+		{`{"mirrors.npm-main.policy.install_scripts":"flag","mirrors.npm-main.policy.reason":""}`,
+			service.ProblemInvalidRequest},
+		{`{"mirrors.npm-main.policy.install_scripts":"flag","mirrors.npm-main.policy.reason":" "}`,
+			service.ProblemInvalidRequest},
+		{`{"policy.exemption_max_lifetime":"60d","policy.reason":""}`, service.ProblemInvalidRequest},
+		{`{"` + pkg + `cooldown":"1d","` + pkg + `reason":""}`, service.ProblemInvalidRequest},
+		{`{"feed.max_age":"48h"}`, service.ProblemInvalidRequest},
+		{`{"feed.max_age":"48h","policy.reason":null}`, service.ProblemInvalidRequest},
+		{`{"mirrors.pypi-main.pull_without_token":true,"mirrors.pypi-main.pull_without_token_reason":"",` +
+			`"mirrors.pypi-main.pull_without_token_owner":"alice"}`, service.ProblemInvalidRequest},
+		{`{"feed.max_age":"12h"}`, ""},
+		{`{"feed.max_age":"48h","policy.reason":"a feed outage"}`, ""},
+		{`{"mirrors.npm-main.policy.install_scripts":"flag","mirrors.npm-main.policy.reason":"a build"}`, ""},
+		{`{"policy.exemption_max_lifetime":"60d","policy.reason":"a long review"}`, ""},
+		{`{"` + pkg + `cooldown":"1d","` + pkg + `reason":"a fix"}`, ""},
 	} {
 		if _, err := f.patch(f.all, c.body); code(err) != c.want {
 			t.Errorf("%s: %v, want %q", c.body, err, c.want)
@@ -253,7 +287,11 @@ func TestStoreRemovalNoRow(t *testing.T) {
 	f := newFixture(t)
 	k, _ := config.ParseKey("feed.max_age")
 	err := f.st.WriteAgreed(f.ctx, func(tx *store.Agreed) error {
-		return f.ops.store(f.ctx, tx, f.all, change{key: k}, "")
+		removed, err := f.ops.store(f.ctx, tx, f.all, change{key: k}, "")
+		if removed != "" {
+			t.Errorf("removed %q", removed)
+		}
+		return err
 	})
 	if err != nil {
 		t.Errorf("a removal of a key the database does not hold: %v", err)
@@ -272,5 +310,80 @@ func TestPointerOf(t *testing.T) {
 		if got := pointerOf(k); got != want {
 			t.Errorf("%s: %q", path, got)
 		}
+	}
+}
+
+// TestUpdateTextRefused: a string or a list entry that the audit log refuses gets invalid-request with the pointer
+// of its member, and nothing changes.
+func TestUpdateTextRefused(t *testing.T) {
+	f := newFixture(t)
+	token := "mirror_" + "api_" + strings.Repeat("a", 20)
+	for _, c := range []struct{ body, ptr string }{
+		{`{"feed.max_age":"1h\u0007"}`, "/feed.max_age"},
+		{`{"mirrors.pypi-main.policy.cooldown":"1d","mirrors.pypi-main.policy.reason":"a\u202efix"}`,
+			"/mirrors.pypi-main.policy.reason"},
+		{`{"mirrors.pypi-main.upstream_file_hosts":["` + token + `"]}`, "/mirrors.pypi-main.upstream_file_hosts"},
+		{`{"mirrors.pypi-main.policy.reason":"` + strings.Repeat("r", 4097) + `"}`, "/mirrors.pypi-main.policy.reason"},
+	} {
+		_, err := f.patch(f.all, c.body)
+		p := service.AsProblem(err)
+		if p.Code != service.ProblemInvalidRequest || len(p.Errors) != 1 || p.Errors[0].Pointer != c.ptr ||
+			strings.Contains(p.Error(), token) {
+			t.Errorf("%.60s: %+v", c.body, p)
+		}
+	}
+	if rows, _ := f.st.Settings(f.ctx); len(rows) != 0 {
+		t.Errorf("a refused change stored %+v", rows)
+	}
+}
+
+// TestUpdateOpensDefault: a change that opens a strict default writes the entry that a reload writes for it, with
+// the key, the value, the owner, and the reason, in the transaction of the change.
+func TestUpdateOpensDefault(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.patch(f.all, `{"mirrors.pypi-main.pull_without_token":true,`+
+		`"mirrors.pypi-main.pull_without_token_reason":"ci runners","mirrors.pypi-main.pull_without_token_owner":"alice"}`); err != nil {
+		t.Fatal(err)
+	}
+	e := f.lastAudit()
+	d := string(e.Details)
+	if e.Kind != "setting.change" || e.Mirror != "pypi-main" || e.Reason != "ci runners" ||
+		!strings.Contains(d, `"mirrors.pypi-main.pull_without_token"`) || !strings.Contains(d, `"alice"`) {
+		t.Errorf("entry %s %s %q %s", e.Kind, e.Mirror, e.Reason, d)
+	}
+}
+
+// TestUpdateRemovesUnderIgnore: with database.ignore_settings, a member with null removes a row of the database,
+// also one of a mirror that is not in force, so a row that stops the start can go; a value is still refused.
+func TestUpdateRemovesUnderIgnore(t *testing.T) {
+	text := testFile + "\n[database]\nignore_settings = true\n"
+	f := newFixtureWith(t, text, &applier{file: text})
+	err := f.st.WriteAgreed(f.ctx, func(a *store.Agreed) error {
+		for _, k := range []string{"feed.max_age", "mirrors.gone.cache.max_unused"} {
+			if err := a.SetSetting(f.ctx, store.Setting{Key: k, Value: `"1h`, ChangedBy: "token:x",
+				ChangedAt: now}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.patch(f.cache, `{"feed.max_age":null}`); code(err) != service.ProblemForbidden {
+		t.Errorf("a removal without the scope of its table: %v", err)
+	}
+	if _, err := f.patch(f.all, `{"feed.max_age":null,"mirrors.gone.cache.max_unused":null}`); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := f.st.Settings(f.ctx); len(rows) != 0 {
+		t.Errorf("rows left: %+v", rows)
+	}
+	if e := f.lastAudit(); e.Kind != "setting.change" || !strings.Contains(string(e.Details),
+		`"mirrors.gone.cache.max_unused"`) || !strings.Contains(string(e.Details), `"feed.max_age"`) {
+		t.Errorf("entry %s %s", e.Kind, e.Details)
+	}
+	if _, err := f.patch(f.all, `{"feed.max_age":"1h","update.check":null}`); code(err) != service.ProblemSettingsIgnored {
+		t.Errorf("a value with ignore_settings: %v", err)
 	}
 }

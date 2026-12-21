@@ -27,10 +27,10 @@ var noFile = []byte("version = 1\n")
 // data nil stands for the built-in defaults, without a file.
 //
 // The file wins: a key the file sets keeps the value of the file. With database.ignore_settings the file is the
-// whole truth and st is not read. A setting of a mirror that neither the file nor st defines (no type) is left out
-// and kept: it is in force again when a mirror of that name comes back, as an entry of the database is. A setting
-// that mirror cannot apply, such as one in a start setting or in an unknown key, is an error and names its key, so
-// a start or a change never runs with a part of the settings.
+// whole truth and st is not read. A setting of a mirror that is not in force, or that the file now defines with
+// another package type, is left out with a warning (see mirrorOf). A setting that mirror cannot apply, such as one
+// in a start setting or in an unknown key, is an error that names its key and how to start anyway, so a start or a
+// change never runs with a part of the settings.
 func LoadStored(name string, data []byte, st Stored) (*Settings, error) {
 	text := data
 	if data == nil {
@@ -41,10 +41,11 @@ func LoadStored(name string, data []byte, st Stored) (*Settings, error) {
 		return nil, err
 	}
 	var inserted []string
+	var left ErrorList
 	fileNS := map[string][]string{}
 	if !ignoresSettings(doc) {
 		fileNS = namespacesOf(doc)
-		if inserted, err = addStored(doc, st); err != nil {
+		if inserted, left, err = addStored(doc, st); err != nil {
 			return nil, err
 		}
 	}
@@ -52,6 +53,7 @@ func LoadStored(name string, data []byte, st Stored) (*Settings, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.warnings = append(s.warnings, left...)
 	if data == nil {
 		delete(s.origin, "version")
 	}
@@ -84,43 +86,60 @@ func ignoresSettings(doc *Document) bool {
 	return e != nil && e.val.kind == kindBool && e.val.flag
 }
 
-// addStored adds the settings and namespaces of st to doc and returns the paths of the keys it added.
-func addStored(doc *Document, st Stored) ([]string, error) {
+// Hints of a setting of the database that stops the start. A key that the file sets is not read from the
+// database, and database.ignore_settings lets mirror start without the database, so that updateSettings can remove
+// the row.
+const (
+	hintUnknown = ". Set database.ignore_settings = true in the config file to start without the settings of the " +
+		"database."
+	hintRemove = ". Set the key in the config file, which wins over the database, or set database.ignore_settings " +
+		"= true in the config file and remove the setting with updateSettings (value null)."
+)
+
+// addStored adds the settings and namespaces of st to doc and returns the paths of the keys it added, and a warning
+// for each mirror whose settings it left out (see mirrorOf).
+func addStored(doc *Document, st Stored) ([]string, ErrorList, error) {
 	var inserted []string
-	var errs ErrorList
-	fail := func(key, msg string) {
+	var errs, warnings ErrorList
+	fail := func(key, msg, hint string) {
 		errs = append(errs, &Error{File: doc.name, Msg: "the database holds the setting " + key + ", which " + msg +
-			". Remove it with updateSettings, or set the key in the config file."})
+			hint})
 	}
-	keys := make([]string, 0, len(st.Settings))
-	for k := range st.Settings {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for _, path := range keys {
+	// The mirrors are judged by the file alone, before a setting adds to its tables.
+	left := leftOut(doc, st)
+	for _, path := range sortedKeys(st.Settings) {
 		k, err := ParseKey(path)
 		switch {
 		case err != nil:
-			fail(fmt.Sprintf("%q", path), "names no key of the config reference")
+			fail(fmt.Sprintf("%q", path), "names no key of the config reference", hintUnknown)
+			continue
+		case fileSets(doc, k.Names):
+			// The file wins, so the row is not read.
 			continue
 		case !Storable(k):
-			fail(path, "only the config file can set")
+			fail(path, "only the config file can set", hintRemove)
 			continue
-		case dormant(doc, k, st):
+		}
+		if _, ok := left[k.Names[1]]; ok && k.Names[0] == "mirrors" {
 			continue
 		}
 		v, err := storedValue(st.Settings[path])
 		if err != nil {
-			fail(path, "has a value that cannot be read")
+			fail(path, "has a value that cannot be read", hintRemove)
 			continue
 		}
 		added, err := insert(doc, k.Names, v)
 		switch {
 		case err != nil:
-			fail(path, "does not fit the tables of the config file")
+			fail(path, "does not fit the tables of the config file", hintRemove)
 		case added:
 			inserted = append(inserted, path)
 		}
+	}
+	for _, name := range sortedKeys(left) {
+		warnings = append(warnings, &Error{File: doc.name, Msg: "warning: the database holds settings of the mirror " +
+			name + ", which " + left[name] + ", so they are not applied. Remove them with updateSettings (value " +
+			"null) if the mirror does not come back."})
 	}
 	for _, typ := range sortedKeys(st.Namespaces) {
 		added, err := addNamespaces(doc, typ, st.Namespaces[typ])
@@ -134,27 +153,70 @@ func addStored(doc *Document, st Stored) ([]string, error) {
 		}
 	}
 	if len(errs) > 0 {
-		return nil, errs
+		return nil, nil, errs
 	}
-	return inserted, nil
+	return inserted, warnings, nil
+}
+
+// leftOut returns the mirrors whose settings of the database are left out, each with the reason of mirrorOf.
+func leftOut(doc *Document, st Stored) map[string]string {
+	out := map[string]string{}
+	for path := range st.Settings {
+		k, err := ParseKey(path)
+		if err != nil || k.Names[0] != "mirrors" {
+			continue
+		}
+		if why := mirrorOf(doc, k.Names[1], st); why != "" {
+			out[k.Names[1]] = why
+		}
+	}
+	return out
+}
+
+// fileSets reports whether doc holds a value at names.
+func fileSets(doc *Document, names []string) bool {
+	t := doc.root
+	for _, name := range names[:len(names)-1] {
+		e := t.entries[name]
+		if e == nil || e.val.kind != kindTable {
+			return false
+		}
+		t = e.val.table
+	}
+	return t.entries[names[len(names)-1]] != nil
+}
+
+// mirrorOf returns why the settings of the database of the mirror name are left out, or "" when they apply. The
+// settings of a mirror apply only under its own name, to the mirror of that name in force: one of the file, or one
+// that the database defines with its type. A mirror that neither defines is not in force; its settings stay and are
+// in force again when it comes back. A mirror of the file whose package type differs from the type that the
+// database holds for the name is another mirror, and does not get the settings of the old one.
+func mirrorOf(doc *Document, name string, st Stored) string {
+	stored, hasType := st.Settings["mirrors."+quoteKey(name)+".type"]
+	var file *Table
+	if mirrors := doc.root.entries["mirrors"]; mirrors != nil && mirrors.val.kind == kindTable {
+		if e := mirrors.val.table.entries[name]; e != nil && e.val.kind == kindTable {
+			file = e.val.table
+		}
+	}
+	switch {
+	case file == nil && !hasType:
+		return "is not in force"
+	case file == nil || !hasType:
+		return ""
+	}
+	typ := file.entries["type"]
+	v, err := storedValue(stored)
+	if typ == nil || err != nil || v.kind != typ.val.kind || v.str != typ.val.str {
+		return "the config file defines with another package type"
+	}
+	return ""
 }
 
 // Storable reports whether a setting of the database can set the key k: an agreed setting that is no path on the
 // host, no secret reference, and no list that is merged by entry.
 func Storable(k Key) bool {
 	return k.Kind == KindAgreed && k.Type != TypePath && k.Type != TypeSecret && k.Type != TypeEntries
-}
-
-// dormant reports whether k is a key of a mirror that neither the file nor st defines.
-func dormant(doc *Document, k Key, st Stored) bool {
-	if k.Names[0] != "mirrors" {
-		return false
-	}
-	if _, ok := st.Settings["mirrors."+quoteKey(k.Names[1])+".type"]; ok {
-		return false
-	}
-	mirrors := doc.root.entries["mirrors"]
-	return mirrors == nil || mirrors.val.kind != kindTable || mirrors.val.table.entries[k.Names[1]] == nil
 }
 
 // storedValue reads the value of a setting as the config file writes it.

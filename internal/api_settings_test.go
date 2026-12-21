@@ -88,6 +88,12 @@ func (a *testApplier) Apply(ctx context.Context, stored func(context.Context) (c
 	return nil
 }
 
+func (a *testApplier) Hold(_ context.Context, fn func(*config.Settings) error) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return fn(a.api.Settings())
+}
+
 // settingsTarget returns the id of a new pin or private namespace for a path of one of them.
 func (e *apiEnv) settingsTarget(t *testing.T, pattern string) string {
 	t.Helper()

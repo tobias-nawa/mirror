@@ -78,7 +78,7 @@ func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostca
 		return hostapi.Reloaded{}, invalid("the reload stops serving something, and the call did not confirm " +
 			"it. Answer the question, or pass --yes. Nothing changed.")
 	}
-	r.contents, r.opened = contents, newlyOpened(n.settings(), next)
+	r.contents, r.opened = contents, config.NewlyOpened(n.settings(), next)
 	if err := r.open(); err != nil {
 		return hostapi.Reloaded{}, invalid(err.Error() + ". Nothing changed; the old listeners stay open.")
 	}
@@ -166,7 +166,7 @@ func (n *node) recordReload(ctx context.Context, rec reloadRecord) error {
 		for _, o := range rec.opened {
 			oe := audit.Event{Time: now, Kind: audit.ConfigReload, Actor: rec.actor, Port: audit.LocalSocket,
 				Mirror: o.Mirror, Package: o.Package, Version: o.Version, Reason: o.Reason,
-				Notes: append(slices.Clone(rec.notes), openedNotes(o)...)}
+				Notes: append(slices.Clone(rec.notes), service.OpenedNotes(o)...)}
 			if _, err := n.audit.Append(ctx, w, oe); err != nil {
 				return fmt.Errorf("%s: %w", o.Key, err)
 			}

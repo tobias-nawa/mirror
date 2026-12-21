@@ -290,6 +290,10 @@ type Applier interface {
 	// settings are in force. A finding about the new settings is a *Refused; nothing changed then.
 	Apply(ctx context.Context, stored func(ctx context.Context) (config.Stored, error),
 		write func(old, next *config.Settings) error) error
+	// Hold holds the lock of the reloads and calls fn with the settings in force, for a change that depends on
+	// them without changing them, such as a pin that a mirror with cache.mode "off" refuses. No reload and no
+	// Apply runs until fn returned.
+	Hold(ctx context.Context, fn func(s *config.Settings) error) error
 }
 
 // Refused is a change of the settings that a check of the new settings refuses: a finding of the config reference,
@@ -312,7 +316,20 @@ func (a *API) Apply(ctx context.Context, stored func(ctx context.Context) (confi
 	if a.applier == nil {
 		return errNoApplier
 	}
-	err := a.applier.Apply(ctx, stored, write)
+	return a.applied(a.applier.Apply(ctx, stored, write))
+}
+
+// Hold runs fn under the lock of the reloads with the settings in force (see Applier.Hold). A problem of fn reaches
+// the caller; any other failure is logged with a fixed text.
+func (a *API) Hold(ctx context.Context, fn func(s *config.Settings) error) error {
+	if a.applier == nil {
+		return errNoApplier
+	}
+	return a.applied(a.applier.Hold(ctx, fn))
+}
+
+// applied maps the error of an Applier to the answer of the API.
+func (a *API) applied(err error) error {
 	var p *Problem
 	var r *Refused
 	var list config.ErrorList
@@ -380,3 +397,18 @@ func (a *API) AppendAuditParts(ctx context.Context, tx *store.Agreed, who APICal
 
 // MaxEntries is the most entries of one list on one scope; tests make it small.
 func (a *API) MaxEntries() int { return a.maxEntries }
+
+// OpenedNotes returns the notes of the audit log entry of a setting that opens a strict default: the key first, then
+// each fact that o has. A start, a reload, and a change through the admin API write the same notes.
+func OpenedNotes(o config.Opened) []audit.Note {
+	notes := []audit.Note{{Name: "key", Value: o.Key}}
+	for _, n := range []audit.Note{{Name: "value", Value: o.Value}, {Name: "owner", Value: o.Owner}} {
+		if n.Value != "" {
+			notes = append(notes, n)
+		}
+	}
+	if !o.Expires.IsZero() {
+		notes = append(notes, audit.Note{Name: "expires", Value: o.Expires.UTC().Format(time.RFC3339)})
+	}
+	return notes
+}

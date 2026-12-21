@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/config"
@@ -39,7 +40,7 @@ func (n *node) Apply(ctx context.Context, stored func(context.Context) (config.S
 	if err != nil {
 		return &service.Refused{Msg: refusedText(err)}
 	}
-	r.contents, r.opened = n.contents, newlyOpened(old, next)
+	r.contents, r.opened = n.contents, config.NewlyOpened(old, next)
 	if err := r.open(); err != nil {
 		return err
 	}
@@ -49,6 +50,20 @@ func (n *node) Apply(ctx context.Context, stored func(context.Context) (config.S
 	}
 	r.commit(ctx)
 	return nil
+}
+
+// Hold runs fn with the settings in force under the reload lock, so no reload and no Apply changes them meanwhile.
+func (n *node) Hold(ctx context.Context, fn func(s *config.Settings) error) error {
+	n.reloadMu.Lock()
+	defer n.reloadMu.Unlock()
+	if !n.running {
+		return service.NewProblem(service.ProblemUnavailable, "mirror is starting or stopping; nothing changed, "+
+			"try again")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fn(n.settings())
 }
 
 // refusedText is the message of a check of the reload that refuses the new settings. A message that may hold a
@@ -76,5 +91,15 @@ func (n *node) withStored(ctx context.Context, name string, data []byte, s *conf
 	if len(st.Settings) == 0 && len(st.Namespaces) == 0 {
 		return s, nil
 	}
-	return config.LoadStored(name, data, st)
+	next, err := config.LoadStored(name, data, st)
+	if err != nil && !strings.Contains(err.Error(), "ignore_settings") {
+		// The file alone passed its checks, so a setting of the database is the cause.
+		return nil, fmt.Errorf("%w\n%s", err, storedHint)
+	}
+	return next, err
 }
+
+// storedHint says how to start when a setting of the database breaks a rule of the config reference.
+const storedHint = "A setting of the database causes this. Set the key in the config file, which wins over the " +
+	"database, or set database.ignore_settings = true in the config file and remove the setting with " +
+	"updateSettings (value null)."

@@ -10,7 +10,7 @@
 -- row from one has no known type, and the copy refuses it by the name of the constraint, so the upgrade stops with that name
 -- instead of guessing.
 
-CREATE TABLE pins_13 (
+CREATE TABLE pins_rebuilt (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     mirror    TEXT    NOT NULL CHECK (mirror <> ''),
     type      TEXT    NOT NULL CONSTRAINT pin_has_package_type
@@ -23,12 +23,12 @@ CREATE TABLE pins_13 (
     pinned_at INTEGER NOT NULL
 ) STRICT;
 
-INSERT INTO pins_13 (id, mirror, type, package, version, pinned_by, pinned_at)
+INSERT INTO pins_rebuilt (id, mirror, type, package, version, pinned_by, pinned_at)
 SELECT id, mirror, '', package, version, pinned_by, pinned_at
 FROM pins;
 
 DROP TABLE pins;
-ALTER TABLE pins_13 RENAME TO pins;
+ALTER TABLE pins_rebuilt RENAME TO pins;
 CREATE UNIQUE INDEX pins_once ON pins (mirror, package, ifnull(version, ''));
 
 -- A pin is added and removed, never edited, so the audit log names every pin that was ever in force. An INSERT OR

@@ -14,7 +14,7 @@ import (
 // Setting is a setting saved in the admin web UI or the admin API, for a key that the config file does not set
 // (decision 0007). The store keeps the value as text; the config package reads it.
 //
-// TODO(#24): a secret value, such as the client secret of OIDC, is sealed per field with AES-GCM before it is
+// TODO(#240): a secret value, such as the client secret of OIDC, is sealed per field with AES-GCM before it is
 // stored (decision 0032). Until then a setting holds no secret.
 type Setting struct {
 	// Key is the path of the key in the config reference, such as mirrors.npm-main.policy.cooldown.

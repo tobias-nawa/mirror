@@ -32,6 +32,13 @@ func (f fixedApplier) Apply(ctx context.Context, stored func(context.Context) (c
 	return write(f.s, f.s)
 }
 
+func (f fixedApplier) Hold(_ context.Context, fn func(*config.Settings) error) error {
+	if f.err != nil {
+		return f.err
+	}
+	return fn(f.s)
+}
+
 func TestApply(t *testing.T) {
 	noop := func(context.Context) (config.Stored, error) { return config.Stored{}, nil }
 	write := func(_, _ *config.Settings) error { return nil }
@@ -61,6 +68,14 @@ func TestApply(t *testing.T) {
 		if got != c.want || err != nil && strings.Contains(err.Error(), "/etc") {
 			t.Errorf("%v: %v, want %q", c.err, err, c.want)
 		}
+	}
+	hold := func(*config.Settings) error { return nil }
+	if err := x.api.Hold(context.Background(), hold); AsProblem(err).Code != ProblemInternal {
+		t.Errorf("Hold without an applier: %v", err)
+	}
+	held := newAPITest(t, false, func(o *APIOptions) { o.Applier = fixedApplier{s: config.Defaults()} })
+	if err := held.api.Hold(context.Background(), hold); err != nil {
+		t.Errorf("Hold: %v", err)
 	}
 	if (&Refused{Msg: "no"}).Error() != "no" {
 		t.Error("Refused.Error")

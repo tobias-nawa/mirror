@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/safetext"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
@@ -42,7 +44,7 @@ func (o *Ops) Update(ctx context.Context, who service.APICaller, values []string
 	if err != nil {
 		return View{}, err
 	}
-	if o.api.Settings().Database.IgnoreSettings {
+	if o.api.Settings().Database.IgnoreSettings && !removalsOnly(members) {
 		return View{}, errIgnored
 	}
 	changes := make([]change, 0, len(members))
@@ -105,6 +107,12 @@ func (o *Ops) check(who service.APICaller, m Member) (change, error) {
 			"path as listSettings shows it, such as policy.cooldown")
 	}
 	ptr := pointerOf(k)
+	if err := checkText(ptr, m.Value); err != nil {
+		return change{}, err
+	}
+	if m.Value == nil && o.api.Settings().Database.IgnoreSettings {
+		return o.removal(who, k)
+	}
 	switch {
 	case k.Kind == config.KindNode:
 		return change{}, service.NewProblem(service.ProblemStartSetting, k.Path+" is a start setting of the "+
@@ -141,6 +149,54 @@ func (o *Ops) check(who service.APICaller, m Member) (change, error) {
 	return change{key: k, text: text}, nil
 }
 
+// removal checks a member that removes a setting of the database while database.ignore_settings is on: the way
+// to remove a row that stops the start, which the file then names (config.LoadStored). Any key of the config
+// reference can be removed, also one of a mirror that is not in force; the scope of its table is needed, and a key
+// of no table with a scope needs every scope of updateSettings.
+func (o *Ops) removal(who service.APICaller, k config.Key) (change, error) {
+	scopes := []string{scopeOf(k)}
+	if scopes[0] == "" {
+		scopes = []string{scopePolicy, scopeMirrors, scopeCache}
+	}
+	for _, s := range scopes {
+		if err := o.api.Require(who, s); err != nil {
+			return change{}, err
+		}
+	}
+	return change{key: k}, nil
+}
+
+// removalsOnly reports whether every member of a patch removes its value.
+func removalsOnly(members []Member) bool {
+	for _, m := range members {
+		if m.Value != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// checkText refuses a string, or an entry of a list, that the audit log would refuse (safetext.Check), before
+// anything changes: the value goes into the setting.change entry, and a reason or an owner into its fields. The
+// answer names the member and quotes nothing of the value.
+func checkText(ptr string, v any) error {
+	var texts []string
+	switch x := v.(type) {
+	case string:
+		texts = []string{x}
+	case []string:
+		texts = x
+	}
+	for _, t := range texts {
+		if err := safetext.Check(t, safetext.MaxReason); err != nil {
+			return service.Invalid(ptr, "the value has more than "+strconv.Itoa(safetext.MaxReason)+
+				" bytes, is not UTF-8, has a control character, or has the form of a token, which the audit log "+
+				"refuses")
+		}
+	}
+	return nil
+}
+
 // secretRefused refuses a secret: a reference gets secret-reference-refused (api/openapi.yaml, SettingsPatch), and
 // a literal secret is refused too, as this version cannot store a secret in the database sealed.
 func secretRefused(ptr string, v any) error {
@@ -149,7 +205,7 @@ func secretRefused(ptr string, v any) error {
 			"variable of one node; send the secret, or set the reference in the config file",
 			Errors: []service.FieldError{{Pointer: ptr, Message: "a reference is refused"}}}
 	}
-	// TODO(#24): store a literal secret sealed with the key of the database.
+	// TODO(#240): store a literal secret sealed with the key of the database.
 	return service.Invalid(ptr, "this version stores no secret in the database; set the reference in the config "+
 		"file")
 }
@@ -164,24 +220,29 @@ func pointerOf(k config.Key) string {
 }
 
 // checkReasons applies the reason rules of docs/concepts/08-api.md, "Changes": a change of a policy level that
-// relaxes it needs <level>.policy.reason in the same request, and a key that opens a strict default anew needs its
-// own <key>_reason and <key>_owner in the same request.
+// relaxes it needs <level>.policy.reason in the same request, a longer feed.max_age needs policy.reason, and a key
+// that opens a strict default anew needs its own <key>_reason and <key>_owner in the same request. Each of them
+// must be a text that is not empty: null or "" does not count. A member that leaves the value in force as it was
+// relaxes nothing.
 func checkReasons(old, next *config.Settings, members []Member) error {
-	named := map[string]bool{}
+	texts := map[string]bool{}
 	for _, m := range members {
-		named[m.Path] = true
+		k, _ := config.ParseKey(m.Path)
+		s, ok := m.Value.(string)
+		texts[k.Path] = ok && strings.TrimSpace(s) != ""
+	}
+	changed := map[string]bool{}
+	for _, d := range config.Diff(old, next) {
+		changed[d.Key] = true
 	}
 	for _, m := range members {
 		k, _ := config.ParseKey(m.Path)
-		level, ok := policyLevel(k)
-		if !ok || !relaxes(old.PolicyAt(level), next.PolicyAt(level), k.Names[len(k.Names)-1]) {
+		reason, relaxed := relaxedBy(old, next, k)
+		if !relaxed || !changed[k.Path] || texts[reason] {
 			continue
 		}
-		reason := joinNames(level, "policy", "reason")
-		if !named[reason] {
-			return service.Invalid(pointerOf(k), "the change relaxes the policy of its level, so it needs "+
-				reason+" in the same request")
-		}
+		return service.Invalid(pointerOf(k), "the change relaxes a strict setting, so it needs "+reason+
+			" with a text in the same request")
 	}
 	before := map[string]string{}
 	for _, o := range old.Opened() {
@@ -191,12 +252,27 @@ func checkReasons(old, next *config.Settings, members []Member) error {
 		if v, ok := before[o.Key]; ok && v == o.Value || o.Reason == "" && o.Owner == "" {
 			continue
 		}
-		if !named[o.Key+"_reason"] || !named[o.Key+"_owner"] {
+		if !texts[o.Key+"_reason"] || !texts[o.Key+"_owner"] {
 			return service.InvalidBody(o.Key + " opens a strict default, so the request needs " + o.Key +
-				"_reason and " + o.Key + "_owner")
+				"_reason and " + o.Key + "_owner, each with a text")
 		}
 	}
 	return nil
+}
+
+// relaxedBy reports whether the change of k from old to next relaxes a strict setting, and names the member that
+// must give the reason.
+func relaxedBy(old, next *config.Settings, k config.Key) (string, bool) {
+	if k.Path == "feed.max_age" {
+		// A longer age serves longer on feed data that may miss a report (docs/concepts/03-security-defaults.md).
+		return "policy.reason", next.Feed.MaxAge > old.Feed.MaxAge
+	}
+	level, ok := policyLevel(k)
+	if !ok {
+		return "", false
+	}
+	return joinNames(level, "policy", "reason"), relaxes(old.PolicyAt(level), next.PolicyAt(level),
+		k.Names[len(k.Names)-1])
 }
 
 // joinNames writes level, then names, as a key path.
@@ -265,40 +341,64 @@ func (o *Ops) write(ctx context.Context, who service.APICaller, old, next *confi
 		}
 	}
 	diff := config.Diff(old, next)
+	inDiff := map[string]bool{}
+	for _, d := range diff {
+		inDiff[d.Key] = true
+	}
 	return o.api.Change(ctx, func(tx *store.Agreed) error {
 		if err := checkPins(ctx, tx, old, next); err != nil {
 			return err
-		}
-		for _, c := range changes {
-			if err := o.store(ctx, tx, who, c, reason); err != nil {
-				return err
-			}
 		}
 		ev := audit.Event{Kind: audit.SettingChange, Reason: reason}
 		for _, d := range diff {
 			ev.Changes = append(ev.Changes, audit.Change{Key: d.Key, Old: d.Old, New: d.New})
 		}
-		return o.api.AppendAuditParts(ctx, tx, who, ev)
+		for _, c := range changes {
+			removed, err := o.store(ctx, tx, who, c, reason)
+			if err != nil {
+				return err
+			}
+			// A removed row that was not in force, with database.ignore_settings or of a mirror that is not in
+			// force, changes no value in force; the entry still names it.
+			if removed != "" && !inDiff[c.key.Path] {
+				ev.Changes = append(ev.Changes, audit.Change{Key: c.key.Path, Old: removed, New: "not set"})
+			}
+		}
+		if err := o.api.AppendAuditParts(ctx, tx, who, ev); err != nil {
+			return err
+		}
+		// Each setting that the change opens anew gets the entry that a reload writes for it
+		// (docs/concepts/07-configuration.md); the node raises the alert default-opened once the change is in force.
+		for _, op := range config.NewlyOpened(old, next) {
+			e := audit.Event{Kind: audit.SettingChange, Mirror: op.Mirror, Package: op.Package, Version: op.Version,
+				Reason: op.Reason, Notes: service.OpenedNotes(op)}
+			if err := o.api.AppendAudit(ctx, tx, who, e); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
-// store saves or removes one setting in the transaction tx.
-func (o *Ops) store(ctx context.Context, tx *store.Agreed, who service.APICaller, c change, reason string) error {
+// store saves or removes one setting in the transaction tx. For a removal it returns the value of the row it
+// removed, or "" when there was none.
+func (o *Ops) store(ctx context.Context, tx *store.Agreed, who service.APICaller, c change, reason string) (string,
+	error) {
 	if c.text != "" {
-		return tx.SetSetting(ctx, store.Setting{Key: c.key.Path, Value: c.text, Reason: reason,
+		return "", tx.SetSetting(ctx, store.Setting{Key: c.key.Path, Value: c.text, Reason: reason,
 			ChangedBy: audit.Token(who.TokenID()).String(), ChangedAt: o.api.Now()})
 	}
 	rows, err := tx.Settings(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, r := range rows {
 		if r.Key == c.key.Path {
-			return tx.DeleteSetting(ctx, c.key.Path)
+			return r.Value, tx.DeleteSetting(ctx, c.key.Path)
 		}
 	}
 	// A merge patch removes a member that is not there without a word (RFC 7396, section 2).
-	return nil
+	return "", nil
 }
 
 // checkPins refuses a cache.mode that turns off on a mirror with pins, of the file or of the database

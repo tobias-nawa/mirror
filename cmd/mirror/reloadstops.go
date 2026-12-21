@@ -6,7 +6,6 @@ package main
 import (
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/tobias-nawa/mirror/internal/config"
 )
@@ -98,34 +97,4 @@ func covers(confirmed, stops []string) bool {
 		}
 	}
 	return true
-}
-
-// openedEntry is an entry of config.Settings.Opened without its reason and owner: a reload that changes one of
-// these fields opens the default anew, and raises the alert default-opened again (decision 0029).
-type openedEntry struct {
-	key, value, mirror, pkg, version, expires string
-}
-
-func entryOf(o config.Opened) openedEntry {
-	var expires string
-	if !o.Expires.IsZero() {
-		expires = o.Expires.UTC().Format(time.RFC3339Nano)
-	}
-	return openedEntry{o.Key, o.Value, o.Mirror, o.Package, o.Version, expires}
-}
-
-// newlyOpened returns the entries of next.Opened that old does not have with the same key, value, mirror, package,
-// version, and end: a replaced malware release, a wider list of a setting, or a port from tls = "proxy" to "off".
-func newlyOpened(old, next *config.Settings) []config.Opened {
-	before := map[openedEntry]bool{}
-	for _, o := range old.Opened() {
-		before[entryOf(o)] = true
-	}
-	var out []config.Opened
-	for _, o := range next.Opened() {
-		if !before[entryOf(o)] {
-			out = append(out, o)
-		}
-	}
-	return out
 }

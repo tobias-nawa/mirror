@@ -84,7 +84,8 @@ For each key, the first source in this order that has a value
 | The source is decided per key, before inheritance. | The file sets `cooldown = "7d"` under `[policy]`. An admin sets the cooldown of the mirror `npmjs` to 1 day in the UI. These are two keys, so both are in force; `docs/concepts/04-policy-model.md` defines which one applies to a request. To fix the cooldown of a mirror, set it for that mirror in the file. |
 | A write to a key from the file is refused. | The UI disables the field. The admin API answers with an error that names the key and the file, and stores nothing. |
 | A key that the file starts to set leaves the database. | An admin saved a cooldown of 5 days in the UI, and the file then sets `cooldown = "7d"` under `[policy]`. At the start or at the reload mirror deletes the value in the database, and the audit log entry holds the old value, for a secret only that one was set. When the key leaves the file again, the default applies and not a value that somebody saved long ago. |
-| The file can be the whole truth. | `ignore_settings = true` under `[database]` makes mirror ignore every setting and every list entry in the database. Users and tokens stay. The admin web UI then shows every setting read-only, and the admin API refuses a write to a setting. Without the key, a mirror or an exemption that was once added in the UI stays in force, and only `mirror config show` reveals it. |
+| The file can be the whole truth. | `ignore_settings = true` under `[database]` makes mirror ignore every setting and every list entry in the database. Users and tokens stay. The admin web UI then shows every setting read-only, and the admin API refuses a write to a setting; it still removes a setting (`null`), so a setting that stops the start can go, with an audit log entry. Without the key, a mirror or an exemption that was once added in the UI stays in force, and only `mirror config show` reveals it. |
+| The settings of a mirror apply to that mirror only. | A setting under `mirrors.<name>.` applies to the mirror of that name in force. For a mirror that is not in force, or that the file defines with another package type than the one the database holds for the name, the settings are not applied, and the start and the reload warn with the name of the mirror. |
 | A mirror name that the file uses is defined in the file. | An exemption, a pin, or a release in the file for a mirror without a `[mirrors.<name>]` table in the file is an error, also in `mirror config check`, which opens no database. A file that passed the check must not stop the start. An entry for a mirror that was made in the UI is added in the UI. |
 
 ## The format of the file
@@ -378,7 +379,7 @@ admin web UI also offers what the user web UI offers. A screen may add an action
 | Allow the approval of an own request | admin | `policy.approve_own_request`, with its own reason and owner |
 | Change the cache limits and the scrub, globally, for a package type, or for a mirror | admin | `[cache]`, `[types.<type>.cache]`, `[mirrors.<name>.cache]` |
 | Pin a package or a version in the cache, or remove the pin | admin | `[[pins]]` |
-| Set the maximum feed age | admin | `feed.max_age` |
+| Set the maximum feed age, at most 30 days; a longer value needs a reason ([decision 0076](../decisions/0076-feed-max-age-bound.md)) | admin | `feed.max_age` |
 | Set up OIDC login and map its groups to roles | admin | `[oidc]`, `[oidc.role_map]`, `public_url` in `[user]` and `[admin]` |
 | Change the login settings | admin | `[auth]` |
 | Turn the check for a new version of mirror off | admin | `update.check` |

@@ -49,6 +49,7 @@ func TestApplyKeepsTheSettingsOfTheDatabase(t *testing.T) {
 	ctx := context.Background()
 	demo := r.url("repository", "/npm/npmjs/demo")
 	r.want(demo, "", 401, "")
+	logged := len(r.stderr.String())
 	var old, next *config.Settings
 	err := r.n.Apply(ctx, stored(anonymous), func(o, n *config.Settings) error {
 		old, next = o, n
@@ -59,6 +60,15 @@ func TestApplyKeepsTheSettingsOfTheDatabase(t *testing.T) {
 	}
 	if old.Mirrors["npmjs"].PullWithoutToken || !next.FromDatabase("mirrors.npmjs.pull_without_token") {
 		t.Errorf("Apply passed %v and %v", old.Mirrors["npmjs"], next.Mirrors["npmjs"])
+	}
+	if alert := "alert=" + alertDefaultOpened + " setting=mirrors.npmjs.pull_without_token"; !strings.Contains(
+		r.stderr.String()[logged:], alert) {
+		t.Errorf("no %s after the change", alert)
+	}
+	var held *config.Settings
+	if err := r.n.Hold(ctx, func(s *config.Settings) error { held = s; return nil }); err != nil ||
+		held != r.n.settings() {
+		t.Errorf("Hold: %v", err)
 	}
 	r.want(demo, "", 200, `"1.0.0"`)
 	if code, out, errOut := cli("config", "reload", "--config", path); code != exitOK {
@@ -99,6 +109,15 @@ func TestApplyWhileStopping(t *testing.T) {
 	if p := service.AsProblem(err); p.Code != service.ProblemUnavailable {
 		t.Errorf("%v", err)
 	}
+	if p := service.AsProblem(n.Hold(context.Background(), nil)); p.Code != service.ProblemUnavailable {
+		t.Errorf("Hold while stopping: %v", p)
+	}
+	n.running = true
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := n.Hold(ctx, nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("Hold with an ended context: %v", err)
+	}
 }
 
 func TestRefusedText(t *testing.T) {
@@ -126,7 +145,22 @@ func TestStartRefusesABrokenSettingOfTheDatabase(t *testing.T) {
 	var stderr bytes.Buffer
 	code := serve(ctx, path, &stderr, startOptions{feed: notListed{}, noLocal: true, anyPort: true,
 		feedClient: offline{}})
-	if code == exitOK || !strings.Contains(stderr.String(), "the settings of the database") {
+	if code == exitOK || !strings.Contains(stderr.String(), "the settings of the database") ||
+		!strings.Contains(stderr.String(), "database.ignore_settings = true") {
 		t.Errorf("serve = %d, %s", code, stderr.String())
+	}
+}
+
+// TestWithStoredNamesTheWayOnce: the hint about ignore_settings comes once, from the check of the setting or from
+// the start.
+func TestWithStoredNamesTheWayOnce(t *testing.T) {
+	r, path, _ := reloadMirror(t, "")
+	ctx := context.Background()
+	if err := saveSettings(ctx, r.n, map[string]string{"policy.nothing": "1"})(nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.n.withStored(ctx, path, r.n.file, r.n.settings())
+	if err == nil || strings.Count(err.Error(), "ignore_settings") != 1 {
+		t.Errorf("withStored: %v", err)
 	}
 }

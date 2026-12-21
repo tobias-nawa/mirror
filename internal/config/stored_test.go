@@ -321,3 +321,64 @@ func TestLoadStoredMirrors(t *testing.T) {
 		t.Error("a broken file was read")
 	}
 }
+
+// TestLoadStoredLeavesOutOtherMirrors: a setting of a mirror that is not in force, or of a mirror whose package
+// type the file now sets to another one, is not applied, and a warning names the mirror.
+func TestLoadStoredLeavesOutOtherMirrors(t *testing.T) {
+	file := storedFile + "\n[mirrors.py]\ntype = \"pypi\"\nupstream = \"https://pypi.org/simple/\"\n"
+	s, err := LoadStored("mirror.toml", []byte(file), Stored{Settings: map[string]string{
+		"mirrors.gone.cache.max_unused": `"3d"`,
+		"mirrors.py.type":               `"npm"`, "mirrors.py.cache.max_unused": `"4d"`,
+		"mirrors.npmjs.type": `"npm"`, "mirrors.npmjs.cache.max_unused": `"5d"`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Mirrors["gone"] != nil || s.Mirrors["py"].Cache.MaxUnused != nil || s.FromDatabase("mirrors.py.cache.max_unused") {
+		t.Errorf("a setting of another mirror is in force: %+v", s.Mirrors["py"].Cache)
+	}
+	if got := s.Mirrors["npmjs"].Cache.MaxUnused; got == nil || *got != 5*day {
+		t.Errorf("the setting of a mirror of the same type: %v", got)
+	}
+	var text []string
+	for _, w := range s.Warnings(time.Now()) {
+		text = append(text, w.Error())
+	}
+	all := strings.Join(text, "\n")
+	for _, want := range []string{"mirror gone, which is not in force", "mirror py, which the config file defines " +
+		"with another package type"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("warnings %q, want %q", all, want)
+		}
+	}
+}
+
+// TestLoadStoredNamesTheWayOut: a setting that stops the start names the key of the file and
+// database.ignore_settings, and a setting that the file sets is not read at all.
+func TestLoadStoredNamesTheWayOut(t *testing.T) {
+	_, err := LoadStored("mirror.toml", []byte(storedFile), Stored{Settings: map[string]string{
+		"feed.max_age": `"12h`}})
+	if err == nil || !strings.Contains(err.Error(), "Set the key in the config file") ||
+		!strings.Contains(err.Error(), "database.ignore_settings = true") ||
+		strings.Contains(err.Error(), "Remove it with updateSettings") {
+		t.Errorf("error %v, want the key of the file and ignore_settings", err)
+	}
+	_, err = LoadStored("mirror.toml", []byte(storedFile), Stored{Settings: map[string]string{"policy.nothing": "1"}})
+	if err == nil || !strings.Contains(err.Error(), "database.ignore_settings = true") {
+		t.Errorf("error %v, want ignore_settings", err)
+	}
+	if _, err := LoadStored("mirror.toml", []byte(storedFile), Stored{Settings: map[string]string{
+		"policy.cooldown": `"7d`}}); err != nil {
+		t.Errorf("a broken setting of a key that the file sets: %v", err)
+	}
+}
+
+func TestFeedMaxAgeBound(t *testing.T) {
+	if _, err := Load("mirror.toml", []byte("version = 1\n[feed]\nmax_age = \"31d\"\n")); err == nil ||
+		!strings.Contains(err.Error(), `at most "30d"`) {
+		t.Errorf("feed.max_age of 31 days: %v", err)
+	}
+	if s, err := Load("mirror.toml", []byte("version = 1\n[feed]\nmax_age = \"30d\"\n")); err != nil ||
+		s.Feed.MaxAge != 30*day {
+		t.Errorf("feed.max_age of 30 days: %v", err)
+	}
+}

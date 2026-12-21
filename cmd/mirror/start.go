@@ -316,7 +316,7 @@ func (n *node) auditOpeners(ctx context.Context, log *audit.Log) error {
 	err := n.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
 		for _, o := range opened {
 			e := audit.Event{Time: now, Kind: audit.ConfigStart, Actor: audit.System, Mirror: o.Mirror,
-				Package: o.Package, Version: o.Version, Reason: o.Reason, Notes: openedNotes(o)}
+				Package: o.Package, Version: o.Version, Reason: o.Reason, Notes: service.OpenedNotes(o)}
 			if _, err := log.Append(ctx, w, e); err != nil {
 				return fmt.Errorf("%s: %w", o.Key, err)
 			}
@@ -343,20 +343,6 @@ func (n *node) alertOpened(o config.Opened) {
 
 // alertDefaultOpened is the alert of a setting in force that opens a strict default.
 const alertDefaultOpened = "default-opened"
-
-// openedNotes returns the notes of the config.start entry of o: the key first, then each fact that o has.
-func openedNotes(o config.Opened) []audit.Note {
-	notes := []audit.Note{{Name: "key", Value: o.Key}}
-	for _, n := range []audit.Note{{Name: "value", Value: o.Value}, {Name: "owner", Value: o.Owner}} {
-		if n.Value != "" {
-			notes = append(notes, n)
-		}
-	}
-	if !o.Expires.IsZero() {
-		notes = append(notes, audit.Note{Name: "expires", Value: o.Expires.UTC().Format(time.RFC3339)})
-	}
-	return notes
-}
 
 // shutdown cancels the feed updater, closes the ports and lets the requests in progress finish, then waits for the
 // updater and lets the downloads of the core finish, all until ctx ends, and then closes the database and the

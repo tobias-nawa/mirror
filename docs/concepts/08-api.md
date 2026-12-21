@@ -192,7 +192,7 @@ Every error is a problem details object, `application/problem+json`
 | `already-exists` | 409 | an object with the same key exists |
 | `wrong-state` | 409 | the action does not fit the state, such as approving a withdrawn request |
 | `set-in-file` | 409 | the config file sets this key or entry; `detail` names the key (`docs/concepts/07-configuration.md`) |
-| `settings-ignored` | 409 | `database.ignore_settings` is `true` |
+| `settings-ignored` | 409 | `database.ignore_settings` is `true`; a patch that only removes values (`null`) still runs, so a setting of the database that stops the start can be removed |
 | `start-setting` | 409 | the key is a start setting of the node and exists only in the file |
 | `not-exemptable` | 409 | the version is served, or blocked with a code that an exemption does not lift; `detail` names the code |
 | `version-not-seen` | 409 | mirror holds no publish time, hash record, or sight of the version; a pull of one of its files records it when the upstream lists it, and then it can be asked for |
@@ -327,8 +327,11 @@ reach it answers 503 `node-unreachable`. On a single node nothing is forwarded.
   ([which value wins](07-configuration.md#which-value-wins)).
 - A change that relaxes the policy needs `reason` in the same request
   ([decision 0017](../decisions/0017-operators-set-their-policy.md)). For settings this is the key `policy.reason` of
-  the same level. A key that opens a strict default needs its own `<key>_reason` and `<key>_owner` in the same request
-  ([settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default)).
+  the same level, and `policy.reason` for a longer `feed.max_age`
+  ([decision 0076](../decisions/0076-feed-max-age-bound.md)). A key that opens a strict default needs its own
+  `<key>_reason` and `<key>_owner` in the same request
+  ([settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default)). Each of
+  them is a text that is not empty; `null` or `""` is refused with `invalid-request`.
 - Settings are one object, `/api/v1/settings`, with one member per key, read with `GET` and changed with a merge
   patch. Every key needs the scope that owns its table: `policy.write` for a `policy` table at any level, `[feed]`,
   and `[update]`; `cache.write` for a `cache` table; `mirrors.write` for the keys of a mirror outside those two

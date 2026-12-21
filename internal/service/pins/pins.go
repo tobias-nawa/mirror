@@ -289,16 +289,26 @@ func (o *Ops) Create(ctx context.Context, who service.APICaller, body func(*Requ
 	row := store.Pin{Mirror: req.Mirror, Type: typ, Package: name, Version: req.Version,
 		PinnedBy: audit.Token(who.TokenID()).String(), PinnedAt: o.api.Now()}
 	var out store.Pin
-	err = o.api.Change(ctx, func(tx *store.Agreed) error {
-		if err := o.admit(ctx, tx, req.Mirror, typ, key); err != nil {
-			return err
+	// The lock of the reloads keeps updateSettings and a reload from turning the cache off between the check of the
+	// mode in force and the commit of the pin.
+	err = o.api.Hold(ctx, func(s *config.Settings) error {
+		if mc := s.Mirrors[req.Mirror]; mc == nil || mc.Type != typ {
+			return service.NewProblem(service.ProblemNotFound, "no mirror of this name exists; check the name")
 		}
-		if out, err = tx.AddPin(ctx, row); err != nil {
-			return err
+		if s.CacheMode(req.Mirror) == "off" {
+			return errModeOff
 		}
-		return o.api.AppendAudit(ctx, tx, who, audit.Event{Kind: audit.CachePin, Mirror: out.Mirror,
-			Package: out.Package, Version: out.Version,
-			Notes: []audit.Note{{Name: "pin", Value: strconv.FormatInt(out.ID, 10)}}})
+		return o.api.Change(ctx, func(tx *store.Agreed) error {
+			if err := o.admit(ctx, tx, req.Mirror, typ, key); err != nil {
+				return err
+			}
+			if out, err = tx.AddPin(ctx, row); err != nil {
+				return err
+			}
+			return o.api.AppendAudit(ctx, tx, who, audit.Event{Kind: audit.CachePin, Mirror: out.Mirror,
+				Package: out.Package, Version: out.Version,
+				Notes: []audit.Note{{Name: "pin", Value: strconv.FormatInt(out.ID, 10)}}})
+		})
 	})
 	if err != nil {
 		return View{}, err
@@ -306,19 +316,9 @@ func (o *Ops) Create(ctx context.Context, who service.APICaller, body func(*Requ
 	return dbView(out), nil
 }
 
-// admit refuses, in the transaction of a create, a pin that the database holds already, a mirror whose list is
-// full, and a mirror that a change of the settings in the database just turned off.
+// admit refuses, in the transaction of a create, a pin that the database holds already and a mirror whose list is
+// full.
 func (o *Ops) admit(ctx context.Context, tx *store.Agreed, mirror, typ, key string) error {
-	settings, err := tx.Settings(ctx)
-	if err != nil {
-		return err
-	}
-	modeKey := "mirrors." + config.QuoteKey(mirror) + ".cache.mode"
-	for _, s := range settings {
-		if s.Key == modeKey && s.Value == `"off"` {
-			return errModeOff
-		}
-	}
 	rows, err := tx.Pins(ctx, mirror)
 	if err != nil {
 		return err

@@ -82,6 +82,15 @@ func (a *applier) Apply(ctx context.Context, stored func(context.Context) (confi
 	return nil
 }
 
+func (a *applier) Hold(_ context.Context, fn func(*config.Settings) error) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.err != nil {
+		return a.err
+	}
+	return fn(a.api.Settings())
+}
+
 type fixture struct {
 	t                        *testing.T
 	ctx                      context.Context
