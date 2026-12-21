@@ -98,3 +98,29 @@ func TestServeWebUI(t *testing.T) {
 	r.want(r.url("admin", "/login"), "", http.StatusOK, "no account exists yet")
 	r.want(r.url("user", "/static/htmx.min.js"), "", http.StatusOK, "htmx")
 }
+
+// TestWebUIsErrors checks that a web UI that cannot be built is an error of the start or the reload.
+func TestWebUIsErrors(t *testing.T) {
+	n := openNode(t)
+	if err := n.openCore(startOptions{feed: notListed{}}); err != nil {
+		t.Fatal(err)
+	}
+	adminOnly := config.Defaults()
+	adminOnly.User.WebUI = false
+	text, api := n.text, n.api
+	for name, c := range map[string]struct {
+		s     *config.Settings
+		broke func()
+	}{
+		"user port without text":         {config.Defaults(), func() { n.text = nil }},
+		"admin port without text":        {adminOnly, func() { n.text = nil }},
+		"user port without the lockout":  {config.Defaults(), func() { n.api = nil }},
+		"admin port without the lockout": {adminOnly, func() { n.api = nil }},
+	} {
+		c.broke()
+		if _, _, err := n.webUIs(c.s); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+		n.text, n.api = text, api
+	}
+}
