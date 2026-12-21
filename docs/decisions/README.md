@@ -99,6 +99,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0074](0074-htmx-2-0-11-vendored.md) | The web UIs ship htmx 2.0.11 as one vendored file, pinned by SHA-256 | accepted |
 | [0075](0075-api-mirrors-are-settings-checked-as-the-file.md) | A mirror added through the admin API is stored as settings and checked as a mirror of the config file | accepted |
 | [0079](0079-oci-mirrors-under-v2.md) | An OCI mirror is the first path segment after /v2/ on the repository port | accepted |
+| [0080](0080-install-scripts-check-a-signed-sha256sums.md) | The install scripts check a signed SHA256SUMS with ssh-keygen | accepted |
 | [0081](0081-oci-tag-moves-wait-for-the-cooldown.md) | A moved OCI tag serves its recorded digest for the length of the cooldown | accepted |
 
 ## Open decisions

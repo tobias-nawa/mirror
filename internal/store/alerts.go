@@ -118,13 +118,13 @@ func (w *AlertWriter) Insert(ctx context.Context, a Alert) error {
 	return nil
 }
 
-// Seen counts one more event of the active alert id at at, and sets its severity, which never goes down.
-func (w *AlertWriter) Seen(ctx context.Context, id string, at time.Time, severity string) error {
+// Seen counts n more events of the active alert id, the last at at, and sets its severity, which never goes down.
+func (w *AlertWriter) Seen(ctx context.Context, id string, at time.Time, severity string, n int64) error {
 	if err := checkTime("the time of the event", at); err != nil {
 		return err
 	}
-	return w.update(ctx, id, `UPDATE alerts SET count = count + 1, last_seen_at = max(last_seen_at, ?),
-		severity = ? WHERE id = ? AND state = 'active'`, micros(at), severity, id)
+	return w.update(ctx, id, `UPDATE alerts SET count = count + ?, last_seen_at = max(last_seen_at, ?),
+		severity = ? WHERE id = ? AND state = 'active'`, max(n, 1), micros(at), severity, id)
 }
 
 // End ends the active alert id at at: cleared, or acknowledged by by with note.
