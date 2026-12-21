@@ -37,3 +37,10 @@ func TestMeChecksTheCaller(t *testing.T) {
 		t.Errorf("Me: %v", err)
 	}
 }
+
+// TestSessionViewer: a context that passed no session check has no person.
+func TestSessionViewer(t *testing.T) {
+	if v, ok := SessionViewer(context.Background()); ok {
+		t.Errorf("SessionViewer = %+v", v)
+	}
+}

@@ -31,8 +31,15 @@ func (n *node) openAPI(log *audit.Log) error {
 	n.api = api
 	s := n.settings()
 	n.userAPI, n.adminAPI = userAPI(api, n.log), adminAPI(api, n.log)
-	n.user = newSwapHandler(portHandler(s.User.API, n.userAPI))
-	n.admin = newSwapHandler(portHandler(s.Admin.API, n.adminAPI))
+	if err := n.openText(); err != nil {
+		return err
+	}
+	userUI, adminUI, err := n.webUIs(s)
+	if err != nil {
+		return err
+	}
+	n.user = newSwapHandler(portHandler(s.User.API, n.userAPI, userUI))
+	n.admin = newSwapHandler(portHandler(s.Admin.API, n.adminAPI, adminUI))
 	return nil
 }
 
@@ -51,15 +58,16 @@ func adminAPI(api *service.API, log *slog.Logger) http.Handler {
 }
 
 // portHandler is the handler of the user port or the admin port: /api/ goes to the API when the API of the port is
-// on, and every other path to the web UI. Without the API, /api/ answers 404 like every path of the web UI, which is
-// not built yet. State-changing cross-origin requests to the web UI are refused already, as it will need
-// (docs/concepts/05-roles-and-auth.md, "Sessions").
-//
-// TODO(#30): the routes of userweb and adminweb.
-func portHandler(apiOn bool, api http.Handler) http.Handler {
-	// The API has its own cross-origin check, which answers with problem details.
+// on, and every other path to the web UI when web_ui is on. A part that is off answers 404 for each of its paths. The
+// web UI runs behind the protection against requests from another origin of docs/concepts/05-roles-and-auth.md,
+// "Sessions"; with web_ui off, a state-changing cross-origin request is refused all the same.
+func portHandler(apiOn bool, api, ui http.Handler) http.Handler {
 	web := http.NewCrossOriginProtection().Handler(http.NotFoundHandler())
+	if ui != nil {
+		web = service.Protect(ui, nil)
+	}
 	return withClientAddress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The API has its own cross-origin check, which answers with problem details.
 		if apiOn && strings.HasPrefix(r.URL.Path, "/api/") {
 			api.ServeHTTP(w, r)
 			return

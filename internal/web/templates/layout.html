@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"selfRequestsOnly":true,"historyCacheSize":0,"refreshOnHistoryMiss":true}'>
+<title>{{if .Admin}}{{t "common.brand-admin"}}{{else}}{{t "common.brand"}}{{end}}</title>
+<link rel="stylesheet" href="/static/mirror.css">
+<script src="/static/htmx.min.js" defer></script>
+</head>
+<body>
+<header>
+<div class="bar">
+<a class="brand" href="/">{{if .Admin}}{{t "common.brand-admin"}}{{else}}{{t "common.brand"}}{{end}}</a>
+{{- with .Viewer}}
+<details class="menu">
+<summary><bdi>{{.Name}}</bdi><span class="role">{{.Role}}</span></summary>
+<form method="post" action="/logout"><button type="submit">{{t "common.menu.log-out"}}</button></form>
+</details>
+{{- end}}
+</div>
+{{- if .Nav}}
+<nav>
+{{- range .Nav}}
+<a href="{{.Path}}"{{if eq .Path $.Path}} aria-current="page"{{end}}>{{t .Key}}</a>
+{{- end}}
+</nav>
+{{- end}}
+</header>
+<main>
+{{template "content" .}}
+</main>
+</body>
+</html>

@@ -1,0 +1,36 @@
+{{define "content"}}{{with .Data}}
+{{- with .PlainHTTP}}
+<p class="line danger">! <span class="label">{{t "login.plain-http"}}</span>{{t "login.clear-text"}} <code>{{.Key}} = "off"</code> <span class="muted">{{.File}}</span></p>
+{{- end}}
+<h1>{{if .BreakGlassForm}}{{t "login.break-glass"}}{{else}}{{t "login.title"}}{{end}}</h1>
+{{- if .SetupNotDone}}
+<p class="line danger" role="alert">! <span class="label">{{t "login.setup-not-done"}}</span>{{t "login.no-account"}}</p>
+{{- else}}
+{{- with .Ended}}
+<p class="line"><span class="label">{{t "login.session-ended"}}</span>{{msg .}}</p>
+{{- end}}
+{{- with .Error}}
+<p class="line danger" role="alert">! <span class="label">{{t "login.failed"}}</span>{{msg .}}</p>
+{{- end}}
+{{- if .UserWebURL}}
+<p class="line"><span class="label"></span><a class="next" href="{{.UserWebURL}}">{{t "login.user-web-ui"}}</a></p>
+{{- end}}
+{{- if .BreakGlassForm}}
+<form class="login" method="post" action="/login">
+<div class="field"><label class="label" for="secret">{{t "login.break-glass-secret"}}</label><input id="secret" name="secret" type="password" autocomplete="off" required></div>
+<div class="field"><span class="label"></span><span class="muted">{{t "login.break-glass-alert"}}</span></div>
+<div class="actions"><button class="primary" type="submit"{{if .Wait}} disabled{{end}}>{{t "login.submit"}}</button>{{with .Wait}} <span class="muted">{{msg .}}</span>{{end}}</div>
+</form>
+<p class="line"><a class="next" href="/login">{{t "login.back"}}</a></p>
+{{- else if .LocalForm}}
+<form class="login" method="post" action="/login">
+<div class="field"><label class="label" for="name">{{t "login.user-name"}}</label><input id="name" name="name" type="text" autocomplete="username" value="{{.Name}}" required></div>
+<div class="field"><label class="label" for="password">{{t "login.password"}}</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
+<div class="actions"><button class="primary" type="submit"{{if .Wait}} disabled{{end}}>{{t "login.submit"}}</button>{{with .Wait}} <span class="muted">{{msg .}}</span>{{end}}</div>
+</form>
+{{- end}}
+{{- if .BreakGlassLink}}
+<p class="line"><a class="next" href="/login?form=break-glass">{{t "login.break-glass"}}</a></p>
+{{- end}}
+{{- end}}
+{{end}}{{end}}

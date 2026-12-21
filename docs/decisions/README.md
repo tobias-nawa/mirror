@@ -93,6 +93,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0068](0068-each-language-is-a-row-of-code.md) | Each language of the UIs is a row of code and one translation file | accepted |
 | [0069](0069-shared-http-package-for-both-apis.md) | One shared package holds the HTTP code of the user API and the admin API | accepted |
 | [0070](0070-common-password-list-from-seclists.md) | The list of common and leaked passwords comes from SecLists, cut to 15 to 128 characters | accepted |
+| [0072](0072-htmx-2-0-11-vendored.md) | The web UIs ship htmx 2.0.11 as one vendored file, pinned by SHA-256 | accepted |
 
 ## Open decisions
 

@@ -16,3 +16,9 @@ path = "internal/auth/common-passwords.txt"
 precedence = "override"
 SPDX-FileCopyrightText = "2018 Daniel Miessler"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "internal/web/static/htmx.min.js"
+precedence = "override"
+SPDX-FileCopyrightText = "the htmx authors, https://github.com/bigskysoftware/htmx"
+SPDX-License-Identifier = "0BSD"

@@ -1,0 +1,275 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xliff xmlns="urn:oasis:names:tc:xliff:document:2.0" version="2.0" srcLang="en" trgLang="de">
+  <file id="ui">
+    <unit id="common.brand">
+      <segment>
+        <source>mirror</source>
+        <target>mirror</target>
+      </segment>
+    </unit>
+    <unit id="common.brand-admin">
+      <segment>
+        <source>mirror admin</source>
+        <target>mirror admin</target>
+      </segment>
+    </unit>
+    <unit id="common.menu.log-out">
+      <segment>
+        <source>Log out</source>
+        <target>Abmelden</target>
+      </segment>
+    </unit>
+    <unit id="common.nav.audit-log">
+      <segment>
+        <source>Audit log</source>
+        <target>Audit-Log</target>
+      </segment>
+    </unit>
+    <unit id="common.nav.client-setup">
+      <segment>
+        <source>Client setup</source>
+        <target>Client-Einrichtung</target>
+      </segment>
+    </unit>
+    <unit id="common.nav.dashboard">
+      <segment>
+        <source>Dashboard</source>
+        <target>&#xDC;bersicht</target>
+      </segment>
+    </unit>
+    <unit id="common.nav.exemptions">
+      <segment>
+        <source>Exemptions</source>
+        <target>Ausnahmen</target>
+      </segment>
+    </unit>
+    <unit id="common.nav.mirrors">
+      <segment>
+        <source>Mirrors</source>
+        <target>Mirrors</target>
+      </segment>
+    </unit>
+    <unit id="common.nav.quarantine">
+      <segment>
+        <source>Quarantine</source>
+        <target>Quarant&#xE4;ne</target>
+      </segment>
+    </unit>
+    <unit id="common.nav.security">
+      <segment>
+        <source>Security</source>
+        <target>Sicherheit</target>
+      </segment>
+    </unit>
+    <unit id="common.nav.storage">
+      <segment>
+        <source>Storage</source>
+        <target>Speicher</target>
+      </segment>
+    </unit>
+    <unit id="common.nav.tokens">
+      <segment>
+        <source>Tokens</source>
+        <target>Tokens</target>
+      </segment>
+    </unit>
+    <unit id="common.nav.users">
+      <segment>
+        <source>Users</source>
+        <target>Benutzer</target>
+      </segment>
+    </unit>
+    <unit id="common.time-utc">
+      <segment>
+        <source><ph id="date"/> <ph id="time"/> UTC</source>
+        <target><ph id="date"/> <ph id="time"/> UTC</target>
+      </segment>
+    </unit>
+    <unit id="dashboard.version">
+      <segment>
+        <source>mirror</source>
+        <target>mirror</target>
+      </segment>
+    </unit>
+    <unit id="login.address-locked">
+      <segment>
+        <source>too many failed logins from this address; retry later</source>
+        <target>zu viele fehlgeschlagene Anmeldungen von dieser Adresse; sp&#xE4;ter erneut versuchen</target>
+      </segment>
+    </unit>
+    <unit id="login.back">
+      <segment>
+        <source>Log in</source>
+        <target>Anmelden</target>
+      </segment>
+    </unit>
+    <unit id="login.break-glass">
+      <segment>
+        <source>Break-glass</source>
+        <target>Break-Glass</target>
+      </segment>
+    </unit>
+    <unit id="login.break-glass-alert">
+      <segment>
+        <source>each attempt: alert</source>
+        <target>jeder Versuch: Alarm</target>
+      </segment>
+    </unit>
+    <unit id="login.break-glass-secret">
+      <segment>
+        <source>Secret</source>
+        <target>Geheimnis</target>
+      </segment>
+    </unit>
+    <unit id="login.clear-text">
+      <segment>
+        <source>password and session in clear text</source>
+        <target>Passwort und Sitzung im Klartext</target>
+      </segment>
+    </unit>
+    <unit id="login.disabled-for">
+      <segment>
+        <source>disabled for <ph id="seconds"/> s</source>
+        <target>gesperrt f&#xFC;r <ph id="seconds"/> s</target>
+      </segment>
+    </unit>
+    <unit id="login.failed">
+      <segment>
+        <source>Login failed</source>
+        <target>Anmeldung fehlgeschlagen</target>
+      </segment>
+    </unit>
+    <unit id="login.form-unreadable">
+      <segment>
+        <source>the login form cannot be read</source>
+        <target>das Anmeldeformular ist nicht lesbar</target>
+      </segment>
+    </unit>
+    <unit id="login.no-account">
+      <segment>
+        <source>no account exists yet</source>
+        <target>es gibt noch kein Konto</target>
+      </segment>
+    </unit>
+    <unit id="login.no-admin-role">
+      <segment>
+        <source>this account has no admin role; use the user web UI</source>
+        <target>dieses Konto hat keine Admin-Rolle; verwenden Sie die Benutzer-Web-UI</target>
+      </segment>
+    </unit>
+    <unit id="login.password">
+      <segment>
+        <source>Password</source>
+        <target>Passwort</target>
+      </segment>
+    </unit>
+    <unit id="login.plain-http">
+      <segment>
+        <source>Plain HTTP</source>
+        <target>HTTP ohne TLS</target>
+      </segment>
+    </unit>
+    <unit id="login.session-age">
+      <segment>
+        <source><ph id="hours"/> h after the login</source>
+        <target><ph id="hours"/> h nach der Anmeldung</target>
+      </segment>
+    </unit>
+    <unit id="login.session-ended">
+      <segment>
+        <source>Session ended</source>
+        <target>Sitzung beendet</target>
+      </segment>
+    </unit>
+    <unit id="login.session-idle">
+      <segment>
+        <source><ph id="minutes"/> min without a request</source>
+        <target><ph id="minutes"/> min ohne Anfrage</target>
+      </segment>
+    </unit>
+    <unit id="login.setup-not-done">
+      <segment>
+        <source>Setup not done</source>
+        <target>Einrichtung nicht abgeschlossen</target>
+      </segment>
+    </unit>
+    <unit id="login.submit">
+      <segment>
+        <source>Log in</source>
+        <target>Anmelden</target>
+      </segment>
+    </unit>
+    <unit id="login.title">
+      <segment>
+        <source>Log in</source>
+        <target>Anmelden</target>
+      </segment>
+    </unit>
+    <unit id="login.unavailable">
+      <segment>
+        <source>mirror cannot check the login now; retry later</source>
+        <target>mirror kann die Anmeldung gerade nicht pr&#xFC;fen; sp&#xE4;ter erneut versuchen</target>
+      </segment>
+    </unit>
+    <unit id="login.unknown-role">
+      <segment>
+        <source>the role of this account is unknown to this version of mirror; ask an admin</source>
+        <target>die Rolle dieses Kontos ist dieser Version von mirror unbekannt; fragen Sie einen Admin</target>
+      </segment>
+    </unit>
+    <unit id="login.user-name">
+      <segment>
+        <source>User name</source>
+        <target>Benutzername</target>
+      </segment>
+    </unit>
+    <unit id="login.user-web-ui">
+      <segment>
+        <source>User web UI</source>
+        <target>Benutzer-Web-UI</target>
+      </segment>
+    </unit>
+    <unit id="login.wait">
+      <segment>
+        <source><ph id="count"/> failures; next try in <ph id="seconds"/> s</source>
+        <target><ph id="count"/> Fehlversuche; n&#xE4;chster Versuch in <ph id="seconds"/> s</target>
+      </segment>
+    </unit>
+    <unit id="login.wrong">
+      <segment>
+        <source>wrong user name or password</source>
+        <target>falscher Benutzername oder falsches Passwort</target>
+      </segment>
+    </unit>
+    <unit id="unit.age">
+      <segment>
+        <source><ph id="days"/> d <ph id="hours"/> h</source>
+        <target><ph id="days"/> d <ph id="hours"/> h</target>
+      </segment>
+    </unit>
+    <unit id="unit.age-d">
+      <segment>
+        <source><ph id="days"/> d</source>
+        <target><ph id="days"/> d</target>
+      </segment>
+    </unit>
+    <unit id="unit.age-h">
+      <segment>
+        <source><ph id="hours"/> h</source>
+        <target><ph id="hours"/> h</target>
+      </segment>
+    </unit>
+    <unit id="unit.age-h-min">
+      <segment>
+        <source><ph id="hours"/> h <ph id="minutes"/> min</source>
+        <target><ph id="hours"/> h <ph id="minutes"/> min</target>
+      </segment>
+    </unit>
+    <unit id="unit.age-min">
+      <segment>
+        <source><ph id="minutes"/> min</source>
+        <target><ph id="minutes"/> min</target>
+      </segment>
+    </unit>
+  </file>
+</xliff>

@@ -24,6 +24,7 @@ Adding a dependency needs an accepted issue, a pin, a row here, and a
 | `github.com/mattn/go-isatty` | `go.mod`, `go.sum` | MIT | required by `modernc.org/libc`, macOS and Windows only |
 | `github.com/ncruces/go-strftime` | `go.mod`, `go.sum` | MIT | required by `modernc.org/libc`, macOS and Windows only |
 | SecLists `Passwords/Common-Credentials/Pwdb_top-10000000.txt` | SHA-256 of `internal/auth/common-passwords.txt` in `internal/auth/blocklist.go` and [decision 0070](../decisions/0070-common-password-list-from-seclists.md) | MIT | the list of common and leaked passwords, cut to 15 to 128 characters |
+| htmx 2.0.11, `dist/htmx.min.js` of the npm package `htmx.org` (<https://registry.npmjs.org/htmx.org/-/htmx.org-2.0.11.tgz>) | SHA-256 of `internal/web/static/htmx.min.js` in `internal/web/static.go` and [decision 0072](../decisions/0072-htmx-2-0-11-vendored.md) | 0BSD | partial page updates in the web UIs ([decision 0002](../decisions/0002-server-rendered-web-ui.md)) |
 
 The third-party modules in the binary are the database driver, `golang.org/x/sys`, `golang.org/x/crypto`,
 `golang.org/x/mod`, and the modules the driver requires. `go.sum` pins each by hash, and the go command checks each against the Go checksum database.

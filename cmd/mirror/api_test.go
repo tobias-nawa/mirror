@@ -30,7 +30,7 @@ func TestPortHandler(t *testing.T) {
 			r.Header.Set("Sec-Fetch-Site", "cross-site")
 		}
 		w := httptest.NewRecorder()
-		portHandler(c.on, api).ServeHTTP(w, r)
+		portHandler(c.on, api, nil).ServeHTTP(w, r)
 		if w.Code != c.want {
 			t.Errorf("%s: %d, want %d", name, w.Code, c.want)
 		}
