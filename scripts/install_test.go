@@ -88,8 +88,34 @@ type result struct {
 	tmp    []os.DirEntry
 }
 
-// runScript runs the script at path with args, with its own temporary folder and without a terminal.
-func runScript(t *testing.T, path string, args ...string) result {
+// shell runs a script: /bin/sh for install.sh; Windows PowerShell 5.1 and, where installed, PowerShell 7 for
+// install.ps1, since a person may start the script in either.
+type shell struct {
+	name string
+	argv []string
+}
+
+func shells() []shell {
+	if runtime.GOOS != "windows" {
+		return []shell{{"sh", []string{"/bin/sh"}}}
+	}
+	ps := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"}
+	out := []shell{{"powershell", append([]string{"powershell.exe"}, ps...)}}
+	if pwsh, err := exec.LookPath("pwsh"); err == nil {
+		out = append(out, shell{"pwsh", append([]string{pwsh}, ps...)})
+	}
+	return out
+}
+
+// forShells runs f once per shell as a subtest.
+func forShells(t *testing.T, f func(t *testing.T, sh shell)) {
+	for _, sh := range shells() {
+		t.Run(sh.name, func(t *testing.T) { f(t, sh) })
+	}
+}
+
+// runScript runs the script at path with args in sh, with its own temporary folder and without a terminal.
+func runScript(t *testing.T, sh shell, path string, args ...string) result {
 	t.Helper()
 	dir := t.TempDir()
 	tmp := filepath.Join(dir, "tmp")
@@ -97,13 +123,8 @@ func runScript(t *testing.T, path string, args ...string) result {
 		t.Fatal(err)
 	}
 	logPath := filepath.Join(dir, "calls.log")
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.Command("powershell.exe", append([]string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy",
-			"Bypass", "-File", path}, args...)...)
-	} else {
-		cmd = exec.Command("/bin/sh", append([]string{path}, args...)...)
-	}
+	argv := append(append(append([]string(nil), sh.argv...), path), args...)
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = append(os.Environ(), "TMPDIR="+tmp, "TMP="+tmp, "TEMP="+tmp, "FAKE_MIRROR_LOG="+logPath)
 	detach(cmd)
 	var out bytes.Buffer

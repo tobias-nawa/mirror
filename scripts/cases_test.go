@@ -20,17 +20,22 @@ func userArgs() []string {
 }
 
 func TestShippedScriptRefusesWithoutReleaseKey(t *testing.T) {
-	s := scriptForSystem()
-	res := runScript(t, s.path, "--yes")
-	if res.code == 0 || !strings.Contains(res.output, "holds no release key yet") || len(res.calls) != 0 ||
-		len(res.tmp) != 0 {
-		t.Fatalf("shipped script = %d, calls %q, tmp %d:\n%s", res.code, res.calls, len(res.tmp), res.output)
-	}
+	forShells(t, func(t *testing.T, sh shell) {
+		res := runScript(t, sh, scriptForSystem().path, "--yes")
+		if res.code == 0 || !strings.Contains(res.output, "holds no release key yet") || len(res.calls) != 0 ||
+			len(res.tmp) != 0 {
+			t.Fatalf("shipped script = %d, calls %q, tmp %d:\n%s", res.code, res.calls, len(res.tmp), res.output)
+		}
+	})
 }
 
 func TestInstallOfAGoodRelease(t *testing.T) {
 	needSSHKeygen(t)
 	s, key, bin := scriptForSystem(), newReleaseKey(t), fakeMirror(t)
+	forShells(t, func(t *testing.T, sh shell) { goodRelease(t, sh, s, key, bin) })
+}
+
+func goodRelease(t *testing.T, sh shell, s script, key releaseKey, bin []byte) {
 	for _, c := range []struct {
 		name, dir string
 		args      []string
@@ -43,7 +48,7 @@ func TestInstallOfAGoodRelease(t *testing.T) {
 			r.publish(key, c.dir, "v1.2.3", bin)
 			path := copyScript(t, s, t.TempDir(), testEdits(s, r, key))
 			args := append(append(c.args, userArgs()...), "--yes")
-			res := runScript(t, path, args...)
+			res := runScript(t, sh, path, args...)
 			install := strings.TrimSpace("install " + strings.Join(userArgs(), " "))
 			want := []string{install, install + " --apply --yes"}
 			if res.code != 0 || !slices.Equal(res.calls, want) || len(res.tmp) != 0 {
@@ -61,12 +66,15 @@ func TestInstallWithoutTerminalStopsAfterTheDryRun(t *testing.T) {
 	needSSHKeygen(t)
 	s, key, r := scriptForSystem(), newReleaseKey(t), newRelease(t)
 	r.publish(key, "latest/download", "v1.2.3", fakeMirror(t))
-	res := runScript(t, copyScript(t, s, t.TempDir(), testEdits(s, r, key)), userArgs()...)
-	install := strings.TrimSpace("install " + strings.Join(userArgs(), " "))
-	if res.code == 0 || !strings.Contains(res.output, "no terminal to ask") ||
-		!slices.Equal(res.calls, []string{install}) || len(res.tmp) != 0 {
-		t.Fatalf("install = %d, calls %q, tmp %d:\n%s", res.code, res.calls, len(res.tmp), res.output)
-	}
+	path := copyScript(t, s, t.TempDir(), testEdits(s, r, key))
+	forShells(t, func(t *testing.T, sh shell) {
+		res := runScript(t, sh, path, userArgs()...)
+		install := strings.TrimSpace("install " + strings.Join(userArgs(), " "))
+		if res.code == 0 || !strings.Contains(res.output, "no terminal to ask") ||
+			!slices.Equal(res.calls, []string{install}) || len(res.tmp) != 0 {
+			t.Fatalf("install = %d, calls %q, tmp %d:\n%s", res.code, res.calls, len(res.tmp), res.output)
+		}
+	})
 }
 
 // failure is a release that a script must refuse before it runs anything.
@@ -81,6 +89,10 @@ type failure struct {
 func TestInstallRefusesBadReleases(t *testing.T) {
 	needSSHKeygen(t)
 	s, key, other, bin := scriptForSystem(), newReleaseKey(t), newReleaseKey(t), fakeMirror(t)
+	forShells(t, func(t *testing.T, sh shell) { badReleases(t, sh, s, key, other, bin) })
+}
+
+func badReleases(t *testing.T, sh shell, s script, key, other releaseKey, bin []byte) {
 	latest := func(r *release, key, _ releaseKey, bin []byte) { r.publish(key, "latest/download", "v1.2.3", bin) }
 	for _, c := range []failure{
 		{"signed by another key", func(r *release, _, other releaseKey, bin []byte) {
@@ -115,7 +127,7 @@ func TestInstallRefusesBadReleases(t *testing.T) {
 			if c.arch {
 				edits = append(edits, edit{s.archLine, unknownArch(s)})
 			}
-			res := runScript(t, copyScript(t, s, t.TempDir(), edits), append(c.args, "--yes")...)
+			res := runScript(t, sh, copyScript(t, s, t.TempDir(), edits), append(c.args, "--yes")...)
 			if res.code == 0 || !strings.Contains(res.output, c.want) || len(res.calls) != 0 || len(res.tmp) != 0 {
 				t.Fatalf("install = %d, want the reason %q, calls %q, tmp %d:\n%s", res.code, c.want, res.calls,
 					len(res.tmp), res.output)
