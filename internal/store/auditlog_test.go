@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -323,6 +324,31 @@ func TestCreateKey(t *testing.T) {
 	}
 	if err := CreateKey(filepath.Join(dir, "missing", "database.key")); err == nil {
 		t.Error("CreateKey in a missing folder passed")
+	}
+}
+
+// TestCreateKeyIsAtomic checks that the key is written under another name and linked when whole, so a crash never
+// leaves a short key under the name of the key.
+func TestCreateKeyIsAtomic(t *testing.T) {
+	dir := tempDir(t)
+	key := filepath.Join(dir, "database.key")
+	defer func(f func(string) (*os.File, error)) { createKeyFile = f }(createKeyFile)
+	createKeyFile = func(p string) (*os.File, error) {
+		if p == key {
+			t.Error("the key is written under its own name")
+		}
+		f, err := os.Create(p)
+		if err == nil {
+			// A closed file fails the write, as a full disk would.
+			err = f.Close()
+		}
+		return f, err
+	}
+	if err := CreateKey(key); err == nil {
+		t.Fatal("a failed write passed")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("left %d files after a failed write", len(entries))
 	}
 }
 

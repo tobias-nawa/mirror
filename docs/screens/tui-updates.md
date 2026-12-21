@@ -56,7 +56,7 @@ no install key.
 |---|---|---|
 | running | the version of this node and when it started | `mirror status` |
 | newest | the newest signed release and its release date | `mirror update check` |
-| cooldown | the date from which the new version is offered (issue #105) | `mirror update check` |
+| cooldown | the date from which the new version is offered ([updates](../concepts/15-updates.md#cooldown)) | `mirror update check` |
 | last, next | the last check with its result; the next one | `mirror update check` |
 | `c` | check now; one row with a bar while it runs | `mirror update check --now` |
 
