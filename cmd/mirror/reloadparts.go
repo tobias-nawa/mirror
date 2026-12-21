@@ -180,9 +180,7 @@ func (r *reload) abort() {
 // turned off close, and their requests in progress finish.
 func (r *reload) commit(ctx context.Context) {
 	n := r.n
-	if n.logs.root != nil {
-		n.logs.set(r.logs)
-	}
+	n.logs.set(r.logs)
 	old := n.settings()
 	n.live.Store(r.next)
 	for _, c := range r.commits {

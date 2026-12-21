@@ -6,6 +6,7 @@ package hostapi
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/hostcall"
@@ -61,5 +62,25 @@ func TestReloadCall(t *testing.T) {
 				t.Errorf("caller %+v, args %+v", ops.caller, ops.args)
 			}
 		})
+	}
+}
+
+// TestReloadCallTooLarge checks that an answer that does not fit a frame ends the call before its end frame, so the
+// client never takes a cut answer for a whole one.
+func TestReloadCallTooLarge(t *testing.T) {
+	large := strings.Repeat("x", hostcall.MaxAnswer)
+	for name, res := range map[string]Reloaded{
+		"head":   {Head: hostcall.ConfigReloadHead{File: "/m.toml", Warnings: []string{large}}},
+		"change": {Head: hostcall.ConfigReloadHead{File: "/m.toml"}, Changes: []hostcall.ConfigChange{{Key: large}}},
+	} {
+		h := &Handler{Version: version, Calls: map[string]Call{hostcall.CallConfigReload: ReloadCall(
+			&fakeReload{res: res})}}
+		frames, _ := exchange(t, h, request(t, hostcall.Request{Protocol: hostcall.Protocol, Version: version,
+			Call: hostcall.CallConfigReload, Args: json.RawMessage(`{"file":"/m.toml"}`)}), nil)
+		for _, f := range frames {
+			if f.Frame == hostcall.FrameEnd && f.Error == nil {
+				t.Errorf("%s: the call ended as done", name)
+			}
+		}
 	}
 }

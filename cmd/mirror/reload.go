@@ -17,6 +17,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/hostapi"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
 	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 var _ hostapi.ConfigOps = (*node)(nil)
@@ -81,13 +82,26 @@ func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostca
 	if err := r.open(); err != nil {
 		return hostapi.Reloaded{}, invalid(err.Error() + ". Nothing changed; the old listeners stay open.")
 	}
-	rec := service.Reload{Time: time.Now(), Actor: actor, Notes: notes, File: file, Changes: changes}
-	if err := service.RecordReload(ctx, n.st, n.audit, rec); err != nil {
+	if err := n.recordReload(ctx, actor, notes, file, changes); err != nil {
 		r.abort()
 		return hostapi.Reloaded{}, n.unrecorded(err)
 	}
 	r.commit(ctx)
 	return res, nil
+}
+
+// recordReload writes the config.reload entry: the file, the number of keys, and each changed key with its old and
+// new value (docs/concepts/07-configuration.md, Reload). A value is never a secret: the settings hold only
+// references. A reload with many changes gets several entries, written together. An error means nothing was written.
+func (n *node) recordReload(ctx context.Context, actor audit.Actor, notes []audit.Note, file string,
+	changes []config.Change) error {
+	e := audit.Event{Time: time.Now(), Kind: audit.ConfigReload, Actor: actor, Port: audit.LocalSocket,
+		Notes: append(append([]audit.Note(nil), notes...), audit.Note{Name: "file", Value: file},
+			audit.Note{Name: "keys", Value: strconv.Itoa(len(changes))})}
+	for _, c := range changes {
+		e.Changes = append(e.Changes, audit.Change{Key: c.Key, Old: c.Old, New: c.New})
+	}
+	return n.st.WriteAudit(ctx, func(w *store.AuditWriter) error { return n.audit.AppendParts(ctx, w, e) })
 }
 
 // otherFile is the message for a reload with another config file than the one of the start.

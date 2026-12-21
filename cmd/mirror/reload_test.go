@@ -15,6 +15,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
+	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // reloadMirror starts a mirror with the local socket on the config file of testConfig with extra, and returns it
@@ -154,12 +155,9 @@ func TestConfigReloadRestartKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := t.TempDir()
+	// CreateKey makes the file private on every system, which the checks of the start ask of a key file.
 	keyCopy := filepath.Join(other, "other.key")
-	key, err := os.ReadFile(r.n.paths.keyFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(keyCopy, key, 0o600); err != nil {
+	if err := store.CreateKey(keyCopy); err != nil {
 		t.Fatal(err)
 	}
 	before := r.n.settings()

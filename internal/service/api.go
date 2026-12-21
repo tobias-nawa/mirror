@@ -132,3 +132,21 @@ func (a *API) setupMode(ctx context.Context) error {
 	a.hasUsers.Store(true)
 	return nil
 }
+
+// PrepareReload checks the API settings of s and returns the function that puts them in force: api.rate_limit
+// counts from the next request, and a bucket that holds more than the new burst is cut to it.
+func (a *API) PrepareReload(s *config.Settings) (commit func(), err error) {
+	rate := s.API.RateLimit
+	if err := checkRate(rate); err != nil {
+		return nil, err
+	}
+	return func() { a.rate.setRate(float64(rate), burstFactor*rate) }, nil
+}
+
+// checkRate applies the range of api.rate_limit in the config reference.
+func checkRate(rate int) error {
+	if rate < 1 || rate > 1000 {
+		return errors.New("service: api.rate_limit must be from 1 to 1000")
+	}
+	return nil
+}

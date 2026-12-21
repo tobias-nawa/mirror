@@ -216,3 +216,24 @@ func (c *Core) Serve(ctx context.Context, req ecosystem.Pull) ecosystem.Answer {
 func confirmation() policy.Confirmation {
 	return policy.Confirmation{Held: true, MaxAge: policy.DefaultConfirmationMaxAge}
 }
+
+// newCoreState builds every mirror of s with its upstream client from doers.
+func newCoreState(s *config.Settings, doers map[string]Doer) (*coreState, error) {
+	mirrors, err := buildMirrors(s, doers)
+	if err != nil {
+		return nil, err
+	}
+	return &coreState{mirrors: mirrors, feedMaxAge: s.Feed.MaxAge}, nil
+}
+
+// PrepareReload builds the mirrors of s with the upstream clients doers, with the checks of New, and returns the
+// function that puts them in force. It changes nothing: a mirror that does not build refuses the whole reload. A
+// request that is being answered finishes with the mirror it started with (docs/concepts/07-configuration.md,
+// Reload).
+func (c *Core) PrepareReload(s *config.Settings, doers map[string]Doer) (commit func(), err error) {
+	st, err := newCoreState(s, doers)
+	if err != nil {
+		return nil, err
+	}
+	return func() { c.state.Store(st) }, nil
+}

@@ -149,9 +149,6 @@ func TestLocalAccountsOff(t *testing.T) {
 	if err := f.m.Reload(f.ctx, bad); err == nil || f.m.settings().IdleTimeout != off.IdleTimeout {
 		t.Errorf("a reload with a bad setting: %v", err)
 	}
-	if bad.Check() == nil || off.Check() != nil {
-		t.Error("Check does not run the checks of Reload")
-	}
 	// A session that a request finds while the setting is off ends there.
 	if err := f.m.Reload(f.ctx, DefaultSettings()); err != nil {
 		t.Fatal(err)
@@ -249,5 +246,13 @@ func TestLoginReplaces(t *testing.T) {
 		Replaces: other.Reveal()})
 	if !errors.Is(err, ErrUnavailable) {
 		t.Errorf("a login with a closed store: %v", err)
+	}
+}
+
+func TestSettingsCheck(t *testing.T) {
+	bad := DefaultSettings()
+	bad.IdleTimeout = time.Hour
+	if bad.Check() == nil || DefaultSettings().Check() != nil {
+		t.Error("Check does not run the checks of Reload")
 	}
 }

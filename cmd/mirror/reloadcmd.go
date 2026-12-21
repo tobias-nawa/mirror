@@ -76,6 +76,14 @@ func (r *reloadAnswer) item(raw json.RawMessage) error {
 func reloadCall(ctx context.Context, c *hostcall.Client, a hostcall.ConfigReloadArgs, stdout, stderr io.Writer) int {
 	var ans reloadAnswer
 	exit, err := c.Call(ctx, hostcall.CallConfigReload, a, false, ans.item)
+	if code := printReload(stdout, stderr, a, ans, err); code != exitOK {
+		return code
+	}
+	return exit
+}
+
+// printReload prints the answer to the call a, or the error err of the call.
+func printReload(stdout, stderr io.Writer, a hostcall.ConfigReloadArgs, ans reloadAnswer, err error) int {
 	for _, w := range ans.head.Warnings {
 		fmt.Fprintln(stderr, printable(w))
 	}
@@ -104,7 +112,7 @@ func reloadCall(ctx context.Context, c *hostcall.Client, a hostcall.ConfigReload
 		fmt.Fprintf(stdout, "reloaded %s: %s changed\n", file, keys(n))
 	}
 	printChanges(stdout, ans.changes)
-	return exit
+	return exitOK
 }
 
 func keys(n int) string {
