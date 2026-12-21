@@ -26,7 +26,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `ecosystem` | the adapter interface and the types of a package request | know a single package type |
 | `ecosystem/<type>` | one adapter each: `gomod`, `pypi`, `npm`, `oci`, `cargo`, `maven`, `nuget` | open a connection, write a file, decide policy |
 | `ecosystem/distro` | what the Linux distribution formats share: signed metadata passed through, the list of files and checksums | the same as an adapter |
-| `ecosystem/distro/<format>` | one adapter each: `rpm`, `apt`, `apk`, `pacman` | the same as an adapter |
+| `ecosystem/distro/<format>` | one adapter each: `rpm`; planned: `apt`, `apk`, `pacman` | the same as an adapter |
 | `audit` | the audit log: the event types and the one function that appends | change or remove an event, record a secret |
 | `alerts` | the alert state of [alerts and metrics](12-alerts-and-metrics.md): raising, folding, clearing, and deleting alerts, the acknowledgment by a person ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md)), and the reads of the status and the admin API. Each change writes its audit log entry in the transaction that changes the alert. | send an alert anywhere ([decision 0052](../decisions/0052-mirror-sends-no-alert-itself.md)); write a field of the subject to the log; take an acknowledgment from a token |
 | `command` | the changes to agreed state: one command per kind of change, with a kind, a version, and every input that could differ between nodes; the one apply function (see [Agreed state and node state](#agreed-state-and-node-state)) | read the clock, a random number, or a setting of the node; depend on the order of a map; skip a command of an unknown kind |
@@ -84,8 +84,10 @@ defines it.
 
 ## Layer rules
 
-The table is the content of the planned test `internal/layers_test.go`. A package may import only the packages in its
-row. Every row names only rows above it, so the table has no cycle.
+`internal/layers_test.go` reads this table and checks every import of the packages that build the binary. A package
+may import only the packages in its row. Every row names only rows above it, so the table has no cycle. A row marked
+"(planned)" names a package that does not exist yet
+([decision 0085](../decisions/0085-leaf-packages-above-the-core.md)).
 
 | Package | May import | Attack or failure the row prevents |
 |---|---|---|
@@ -105,42 +107,52 @@ row. Every row names only rows above it, so the table has no cycle.
 | `ecosystem/distro/<format>` | `ecosystem`, `ecosystem/distro` | the same |
 | `audit` | `store`, `safetext` | |
 | `alerts` | `store`, `audit`, `safetext` | an alert that changes without its audit log entry; an acknowledgment that a token can give |
-| `command` | `store`, `audit` | a change that is written without the applied index or without its audit log entry; an apply that leaves two nodes with different state |
-| `cluster` | `store`, `command` | a message from another node that reaches an operation, the policy, an upstream, or a blob: a node hands over commands and nothing else |
+| `command` (planned) | `store`, `audit` | a change that is written without the applied index or without its audit log entry; an apply that leaves two nodes with different state |
+| `cluster` (planned) | `store`, `command` | a message from another node that reaches an operation, the policy, an upstream, or a blob: a node hands over commands and nothing else |
 | `feed` | `fileperm`, `store`, `upstream`, `version` | a feed update that is pointed at an internal address |
 | `gosumdb` | `store`, `upstream`, `ecosystem` | a lookup that is pointed at an internal address |
 | `release` | nothing | a check of a release that reads the network or a file decides on more than the signed bytes it was given |
-| `auth` | `store`, `upstream`, `safetext` | a login that is pointed at an internal address; a user or token name that the audit log refuses after it was accepted |
+| `auth/oidc` | nothing | code that parses provider documents and tokens gets a path to the network, the database, or the disk: `auth` hands it the client of `upstream` |
+| `auth` | `store`, `upstream`, `safetext`, `auth/oidc` | a login that is pointed at an internal address; a user or token name that the audit log refuses after it was accepted |
 | `repoapi` | `ecosystem` | an operation of a user or an admin, a token function, or a database call linked into the repository port |
-| `metrics` | nothing | an operation of a user or an admin linked into the metrics port: a stolen metrics token reads numbers and nothing else |
+| `metrics` (planned) | nothing | an operation of a user or an admin linked into the metrics port: a stolen metrics token reads numbers and nothing else |
 | `certs` | `fileperm` | code that holds the CA key gets a path to the network or the database |
 | `server` | `certs` | a certificate that is signed anywhere but in `certs`: only `server` and `cmd/mirror` import it |
 | `web` | nothing | |
 | `apihttp` | nothing | shared API code that reaches the core: the operations a port may call stay in the row of its API |
 | `i18n` | nothing | translated text in an API error, a log line, or a reason code, where scripts and searches need one fixed text. Only `userweb`, `adminweb`, and `tui` import it. |
 | `hostcall` | nothing | a command that opens the database next to the running server: two writers on one file, and a change that skips the core |
-| `tui` | `i18n`, `hostcall` | the same, for the terminal UI |
+| `tui` (planned) | `i18n`, `hostcall` | the same, for the terminal UI |
 | `service/entries` | `config`, `store`, `version`, `policy` | |
 | `service` | `config`, `store`, `blob`, `upstream`, `archive`, `version`, `policy`, `ecosystem`, `audit`, `alerts`, `command`, `cluster`, `feed`, `auth`, `metrics`, `service/entries` | |
 | `service/exemptions` | `config`, `store`, `audit`, `alerts`, `policy`, `service`, `service/entries` | the same, for a decision on an exemption |
 | `service/pins` | `config`, `store`, `audit`, `service`, `service/entries` | a pin that keeps the blob of a mirror that stores nothing |
-| `service/settings` | `config`, `store`, `audit`, `service` | a setting of the database in force without the checks of the config file |
+| `service/settings` | `config`, `store`, `audit`, `safetext`, `service` | a setting of the database in force without the checks of the config file |
 | `service/mirrors` | `config`, `store`, `audit`, `service` | the same, for a change of a mirror |
-| `service/user` | `store`, `service`, `service/exemptions`, `service/mirrors` | a user operation that skips the permission check or the audit log entry of the core |
-| `service/admin` | `store`, `service`, `service/exemptions`, `service/mirrors`, `service/pins`, `service/settings` | the same, for an admin operation |
+| `service/login` (planned) | `config`, `store`, `audit`, `alerts`, `auth`, `service` | the login, the session cookies, and the lockout of a web UI change the core only through the exported frame of `service` |
+| `service/accounts` (planned) | `store`, `auth`, `service` | the same, for the reads of users and tokens |
+| `service/auditlog` (planned) | `config`, `store`, `audit`, `service` | the same, for the reads, checks, and exports of the audit log |
+| `service/user` | `store`, `service`, `service/exemptions`, `service/mirrors`, `service/login`, `service/accounts`, `service/auditlog` | a user operation that skips the permission check or the audit log entry of the core |
+| `service/admin` | `store`, `service`, `service/exemptions`, `service/mirrors`, `service/pins`, `service/settings`, `service/accounts`, `service/auditlog` | the same, for an admin operation |
 | `userapi` | `service/user`, `apihttp` | an admin operation linked into the user port: a stolen admin password changes nothing there |
 | `userweb` | `web`, `i18n`, `service/user` | the same |
 | `adminapi` | `service/admin`, `apihttp` | a handler that changes something without the permission check and the audit log entry |
 | `hostapi` | `hostcall`, `service/admin` | the same, for a call on the local socket |
 | `adminweb` | `web`, `i18n`, `service/user`, `service/admin` | the same |
+| `cmd/mirror/internal/cliflag` (planned) | `config`, `auth`, `safetext` | two rules for one argument: the command line and the handler of the local socket check a token or session argument by one function |
+| `cmd/mirror/internal/cli` (planned) | `cmd/mirror/internal/cliflag`, `config`, `hostcall`, `auth`, `safetext` | a command on the host that opens the database, the blobs, or the core next to the running server: it reaches the server through the local socket only |
 
-- A key is a path under `internal/`. `<type>` and `<format>` match every directory at that depth; a literal row wins.
-  A row covers its own directory only: `service` does not cover `service/user`.
-- A directory under `internal/` without a row fails the test. So does a row without a directory.
+- A key is a path under `internal/`, or a path from the root of the repository when it starts with `cmd/`. `<type>`
+  and `<format>` match every directory at that depth; a literal row wins. A row covers its own directory only:
+  `service` does not cover `service/user`.
+- A directory with Go files under `internal/` or `cmd/mirror/internal/` without a row fails the test. So does a row
+  without a directory, and a row marked "(planned)" whose directory exists.
 - `cmd/mirror` may import every package. It passes the core to `repoapi` and to `metrics`, the routers and the
   handler of the local socket to `server`, and the CA certificate, which is public, to the core. No package under
   `internal/` imports `cmd/`.
-- Test files follow the same rows. A test that needs several packages lives next to `layers_test.go`.
+- Test files follow the same rows. A test that needs several packages lives next to `layers_test.go`. The test checks
+  test files once the package split ([decision 0085](../decisions/0085-leaf-packages-above-the-core.md)) has moved
+  the tests that build their fixtures from packages outside their row.
 - Calls to the feed and to the OIDC provider go through `upstream`
   ([decision 0023](../decisions/0023-oidc-own-implementation.md)). The OIDC provider can be on a private address
   when the operator names its exact host in `oidc.private_host`

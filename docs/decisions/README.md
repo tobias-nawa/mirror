@@ -105,6 +105,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0081](0081-oci-tag-moves-wait-for-the-cooldown.md) | A moved OCI tag serves its recorded digest for the length of the cooldown | accepted |
 | [0082](0082-rpm-repositories.md) | An RPM mirror serves the tree below its upstream and checks each package against its repository | accepted |
 | [0083](0083-one-signed-manifest-and-an-online-timestamp.md) | One release manifest signed offline, and a timestamp signed online | accepted |
+| [0085](0085-leaf-packages-above-the-core.md) | Leaf packages above the core make room in cmd/mirror and internal/service | accepted |
 
 ## Open decisions
 
