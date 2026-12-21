@@ -102,7 +102,7 @@ func (r *reload) prepareCore(ctx context.Context, cur *config.Settings) error {
 	if err != nil {
 		return err
 	}
-	r.commits = append(r.commits, commitAPI, commitCore)
+	r.commits = append(r.commits, commitAPI, commitCore, func() { limitLists(n.adapters, next) })
 	if n.feed != nil {
 		commitFeed, err := n.prepareFeed(ctx, cur, next)
 		if err != nil {

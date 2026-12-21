@@ -68,6 +68,9 @@ func (w *walker) builtins(s *Settings, typ string) {
 	if typ == "npm" && ts.Policy.InstallScripts == "" {
 		w.emit(p+".policy.install_scripts", quoteString(DefaultInstallScripts))
 	}
+	if slices.Contains(listedTypes, typ) && ts.MaxListBytes == nil {
+		w.emit(p+".max_list_bytes", quoteString(DefaultMaxListBytes.String()))
+	}
 	c := typeCache[typ]
 	if ts.Cache.MaxArtifactSize == nil && s.Cache.MaxArtifactSize == nil {
 		w.emit(p+".cache.max_artifact_size", quoteString(c.maxArtifact.String()))

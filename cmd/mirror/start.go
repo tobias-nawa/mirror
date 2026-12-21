@@ -301,6 +301,7 @@ func (n *node) openCore(opts startOptions) error {
 	if n.adapters, err = newAdapters(sums); err != nil {
 		return err
 	}
+	limitLists(n.adapters, n.settings())
 	doers, err := n.upstreams(n.settings())
 	if err != nil {
 		return err

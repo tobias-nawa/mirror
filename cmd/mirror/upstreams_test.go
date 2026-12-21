@@ -17,6 +17,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/certs"
 	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/server"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/upstream"
@@ -98,6 +99,32 @@ func TestMaxArtifactSize(t *testing.T) {
 	mc.Cache.MaxArtifactSize = size(1)
 	if got := maxArtifactSize(s, mc); got != 1 {
 		t.Errorf("mirror level = %d", got)
+	}
+}
+
+// listLimiter records the limit that limitLists sets.
+type listLimiter struct {
+	ecosystem.Adapter
+	typ string
+	n   int64
+}
+
+func (l *listLimiter) Type() string            { return l.typ }
+func (l *listLimiter) SetMaxListBytes(n int64) { l.n = n }
+
+func TestLimitLists(t *testing.T) {
+	s, err := config.Load("m.toml", []byte("version = 1\n[types.rpm]\nmax_list_bytes = \"20MiB\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpm, apt := &listLimiter{typ: "rpm"}, &listLimiter{typ: "apt"}
+	limitLists([]ecosystem.Adapter{rpm, apt, &listLimiter{typ: "npm"}}, s)
+	if rpm.n != 20<<20 || apt.n != int64(config.DefaultMaxListBytes) {
+		t.Errorf("rpm = %d, apt = %d", rpm.n, apt.n)
+	}
+	limitLists([]ecosystem.Adapter{rpm}, config.Defaults())
+	if rpm.n != int64(config.DefaultMaxListBytes) {
+		t.Errorf("after a reload without the key: %d", rpm.n)
 	}
 }
 

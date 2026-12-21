@@ -91,4 +91,6 @@ ships on the three systems or comes from the system itself, and the key is the r
 
 ## Status
 
-Accepted.
+Superseded in part by [0083](0083-one-signed-manifest-and-an-online-timestamp.md): the scripts check the release
+manifest, signed by the main or the spare release key, and the release timestamp in place of a signed `SHA256SUMS`
+(the format: [updates](../concepts/15-updates.md#the-release-files)). The rest of this record stands.

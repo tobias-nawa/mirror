@@ -75,8 +75,12 @@ func (a *fakeAdapter) Parse(method, path, accept string) (ecosystem.Request, err
 
 func (a *fakeAdapter) Metadata(ctx context.Context, f ecosystem.Fetcher,
 	req ecosystem.Request) (ecosystem.Metadata, error) {
-	if req.Package == "" {
+	switch req.Package {
+	case "":
 		return ecosystem.Metadata{Raw: []byte("root")}, nil
+	case "index-full":
+		return ecosystem.Metadata{}, &ecosystem.Error{Code: ecosystem.CodeSizeLimit, Msg: "full",
+			Err: ecosystem.ErrIndexFull}
 	}
 	rc, err := f.Get(ctx, "doc/"+req.Package, "application/json")
 	if err != nil {

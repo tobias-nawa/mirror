@@ -8,6 +8,7 @@ package scripts
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,22 +19,13 @@ import (
 func shellCopy(t *testing.T) (*release, []byte) {
 	t.Helper()
 	needSSHKeygen(t)
-	s, key, r := scriptForSystem(), newReleaseKey(t), newRelease(t)
-	r.publish(key, "latest/download", "v1.2.3", fakeMirror(t))
-	data, err := os.ReadFile(copyScript(t, s, t.TempDir(), testEdits(s, r, key)))
+	s, k, r := scriptForSystem(), newKeys(t), newRelease(t)
+	latest(r, k, fakeMirror(t))
+	data, err := os.ReadFile(copyScript(t, s, t.TempDir(), testEdits(s, r, k)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r, data
-}
-
-func installCalls(extra ...string) []string {
-	install := strings.TrimSpace("install " + strings.Join(userArgs(), " "))
-	out := []string{install}
-	for _, e := range extra {
-		out = append(out, install+" "+e)
-	}
-	return out
 }
 
 // TestPipedScriptInstalls runs the script the way the README shows, as `curl ... | sh`. The text after the last line
@@ -72,16 +64,16 @@ func TestTruncatedScriptRunsNothing(t *testing.T) {
 // uname and sysctl.proc_translated tells the truth.
 func TestRosettaShellGetsTheNativeBinary(t *testing.T) {
 	needSSHKeygen(t)
-	s, key, bin := scriptForSystem(), newReleaseKey(t), fakeMirror(t)
+	s, k, bin := scriptForSystem(), newKeys(t), fakeMirror(t)
 	for _, c := range []struct{ translated, want string }{{"1", "darwin_arm64"}, {"0", "darwin_amd64"}} {
 		t.Run("proc_translated "+c.translated, func(t *testing.T) {
 			r := newRelease(t)
-			r.publishAs(key, "latest/download", "v1.2.3", bin, "mirror_v1.2.3_darwin_amd64",
+			r.publishAs(k, "latest/download", "v1.2.3", bin, "mirror_v1.2.3_darwin_amd64",
 				"mirror_v1.2.3_darwin_arm64")
 			tools := t.TempDir()
 			writeTool(t, tools, "uname", "case $1 in -s) echo Darwin ;; -m) echo x86_64 ;; esac")
 			writeTool(t, tools, "sysctl", "echo "+c.translated)
-			path := copyScript(t, s, t.TempDir(), testEdits(s, r, key))
+			path := copyScript(t, s, t.TempDir(), testEdits(s, r, k))
 			res := start(t, shells()[0], invocation{path: path, args: []string{"--user", "--yes"},
 				env: []string{"PATH=" + tools + string(os.PathListSeparator) + os.Getenv("PATH")}})
 			got := r.requests()
@@ -112,5 +104,55 @@ func TestNoexecTempFolderNamesTMPDIR(t *testing.T) {
 	if res.code == 0 || !strings.Contains(res.output, "TMPDIR") || !slices.Equal(res.calls, installCalls()) ||
 		len(res.tmp) != 0 {
 		t.Fatalf("install = %d, calls %q, tmp %d:\n%s", res.code, res.calls, len(res.tmp), res.output)
+	}
+}
+
+// oldCurl puts a curl first on the PATH that drops --max-filesize, as curl before 8.4.0 ignores it when the server
+// sends no size, and returns the variable for the script.
+func oldCurl(t *testing.T) []string {
+	t.Helper()
+	real, err := exec.LookPath("curl")
+	if err != nil {
+		t.Skip("curl is missing")
+	}
+	tools := t.TempDir()
+	writeTool(t, tools, "curl", `skip=
+for a; do
+    shift
+    if [ -n "$skip" ]; then skip=; continue; fi
+    if [ "$a" = --max-filesize ]; then skip=1; continue; fi
+    set -- "$@" "$a"
+done
+exec '`+real+`' "$@"`)
+	return []string{"PATH=" + tools + string(os.PathListSeparator) + os.Getenv("PATH")}
+}
+
+// TestCurlVersion fakes the version that curl reports: the script needs 7.63.0 for -w %{stderr}.
+func TestCurlVersion(t *testing.T) {
+	needSSHKeygen(t)
+	real, err := exec.LookPath("curl")
+	if err != nil {
+		t.Skip("curl is missing")
+	}
+	s, k, bin := scriptForSystem(), newKeys(t), fakeMirror(t)
+	for _, c := range []struct{ version, want string }{
+		{"7.61.1", "curl 7.61.1 is older than 7.63.0"},
+		{"6.99.0", "older than 7.63.0"},
+		{"x", "older than 7.63.0"},
+		{"7.63.0", "matches the release manifest"},
+		{"8.0.0", "matches the release manifest"},
+	} {
+		t.Run(c.version, func(t *testing.T) {
+			r := newRelease(t)
+			latest(r, k, bin)
+			tools := t.TempDir()
+			writeTool(t, tools, "curl", `if [ "$1" = --version ]; then echo "curl `+c.version+` (fake)"; exit 0; fi
+exec '`+real+`' "$@"`)
+			res := start(t, shells()[0], invocation{path: copyScript(t, s, t.TempDir(), testEdits(s, r, k)),
+				args: []string{"--user", "--yes"}, env: []string{"PATH=" + tools + string(os.PathListSeparator) + os.Getenv("PATH")}})
+			if !strings.Contains(res.output, c.want) {
+				t.Fatalf("install = %d, want %q:\n%s", res.code, c.want, res.output)
+			}
+		})
 	}
 }

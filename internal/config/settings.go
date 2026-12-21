@@ -187,6 +187,9 @@ type TypeSettings struct {
 	PrivateNamespaces []string `key:"private_namespaces" kind:"entries"`
 	Policy            Policy   `key:"policy"`
 	Cache             Cache    `key:"cache"`
+	// MaxListBytes bounds the memory of the package lists that a node keeps for a distribution type; nil means
+	// DefaultMaxListBytes.
+	MaxListBytes *Size `key:"max_list_bytes"`
 }
 
 // Mirror is the table [mirrors.<name>].
