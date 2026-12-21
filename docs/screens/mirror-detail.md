@@ -1,7 +1,13 @@
 # mirror-detail
 
 One mirror: its upstream, its effective policy with the level each value comes from, its entries, and the way to its
-packages. Planned design.
+packages.
+
+Built so far: the deny entries and the allow entries of a mirror on the admin web UI, at `/mirrors/<name>`, with
+`Add` and `Remove` (a confirmation that names the entry, and the ETag of the entry, so a change in between is
+refused). The rows show the entries of the package type first, without `Remove`, then those of this mirror. The
+upstream, the policy, the cache, the private namespaces, the exemptions line, `Find`, `Edit`, `Remove` of the
+mirror, and the page on the user web UI are planned design.
 
 | | |
 |---|---|
@@ -255,3 +261,13 @@ no entry of another mirror.
 | `mirror-detail.no-such-mirror` | no such mirror |
 | `mirror-detail.opened-reason` | Reason |
 | `mirror-detail.opened-owner` | Owner |
+| `mirror-detail.add` | Add |
+| `mirror-detail.add-deny` | Add deny entry |
+| `mirror-detail.add-allow` | Add allow entry |
+| `mirror-detail.version-hint` | empty for every version |
+| `mirror-detail.remove` | Remove |
+| `mirror-detail.remove-confirm` | decides nothing from the next request |
+| `mirror-detail.source-file` | config file |
+| `mirror-detail.no-such-entry` | no such entry of the database on this mirror |
+| `mirror-detail.not-added` | not added: <reason> |
+| `mirror-detail.not-removed` | not removed: <reason> |

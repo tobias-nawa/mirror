@@ -55,7 +55,7 @@ func (o *Ops) Ask(ctx context.Context, who service.APICaller, body func(*AskRequ
 		return RequestView{}, err
 	}
 	row := store.ExemptionRequest{Mirror: t.mirror, Type: t.typ, Package: t.pkg, Version: t.version,
-		Reason: req.Reason, RequesterID: requester, RequestedBy: audit.Token(who.TokenID()).String(),
+		Reason: req.Reason, RequesterID: requester, RequestedBy: who.AuditActor().String(),
 		BlockCode: string(d.Code), CreatedAt: o.api.Now()}
 	row.BlockUntil = cooldownEnd(d)
 	// The names are read before the change: a read after the commit could fail and answer internal for a request

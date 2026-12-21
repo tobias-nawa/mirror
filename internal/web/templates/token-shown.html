@@ -1,0 +1,12 @@
+{{define "content"}}{{with .Data}}
+<h1><a href="/tokens">{{t "tokens.title"}}</a> &gt; <bdi>{{.Name}}</bdi></h1>
+<p class="line"><span class="label">{{t "tokens.token"}}</span><code class="secret">{{.Value}}</code></p>
+<p class="line"><span class="label"></span><span class="muted">{{t "tokens.shown-once"}}</span></p>
+<p class="line"><span class="label">{{t "tokens.id"}}</span>{{.ID}}</p>
+<p class="line"><span class="label">{{t "tokens.scope"}}</span>{{.Kind}} {{if .Scope}}{{join .Scope}}{{else if eq .Kind "pull"}}{{t "tokens.all-mirrors"}}{{end}}</p>
+<p class="line"><span class="label">{{t "tokens.expires"}}</span>{{utc .Expires}}</p>
+{{- if not .OldWorksUntil.IsZero}}
+<p class="line"><span class="label">{{t "tokens.old-token"}}</span>{{template "msg" (m "tokens.works-until" "time" (utc .OldWorksUntil))}}</p>
+{{- end}}
+<p class="actions"><a class="button primary" href="/tokens">{{t "tokens.done"}}</a> <a href="/client-setup">{{t "common.nav.client-setup"}}</a></p>
+{{end}}{{end}}

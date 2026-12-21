@@ -30,4 +30,4 @@ Decision: there is no cooldown for OCI images and for Linux distribution package
 
 ## Status
 
-Accepted.
+Accepted. The part on OCI images is superseded by [0081](0081-oci-tag-moves-wait-for-the-cooldown.md).

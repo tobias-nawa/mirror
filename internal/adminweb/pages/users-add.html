@@ -1,0 +1,22 @@
+{{define "content"}}{{with .Data}}
+<h1><a href="/users">{{t "users-roles.title"}}</a> &gt; {{t "users-roles.add-title"}}</h1>
+{{template "refused" .Refused}}
+<form class="form" method="post" action="/users">
+<p class="field"><label class="label" for="name">{{t "users-roles.name"}}</label>
+<input id="name" name="name" value="{{.Name}}" required maxlength="64" autocomplete="off"></p>
+<p class="field"><label class="label" for="role">{{t "users-roles.role"}}</label>
+<select id="role" name="role">
+{{- $role := .Role}}
+{{- range .Roles}}
+<option value="{{.}}"{{if eq . $role}} selected{{end}}>{{.}}</option>
+{{- end}}
+</select></p>
+<p class="field"><label class="label" for="password">{{t "users-roles.one-time-password"}}</label>
+<input id="password" name="password" type="password" required minlength="15" maxlength="128" autocomplete="new-password">
+<span class="muted">{{t "users-roles.password-hint"}}</span></p>
+<p class="field"><label class="label" for="repeat">{{t "users-roles.repeat"}}</label>
+<input id="repeat" name="repeat" type="password" required minlength="15" maxlength="128" autocomplete="new-password"></p>
+<p class="actions"><button class="primary" type="submit">{{t "users-roles.add-submit"}}</button>
+<a href="/users">{{t "common.cancel"}}</a></p>
+</form>
+{{end}}{{end}}

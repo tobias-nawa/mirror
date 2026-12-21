@@ -363,6 +363,10 @@ flowchart TD
   `server` reads the operating system user where the system reports it, and the audit log entry names that user
   ([decision 0034](../decisions/0034-local-socket-for-commands.md)). What this caller may do is defined in
   `docs/concepts/05-roles-and-auth.md`.
+- On a web UI the caller is the person of the session: the page passes the person to the operation, which checks the
+  role at this request, and the audit log entry names the user as `user:<id>`. Through the API the caller is the
+  token, `token:<id>`. The changes that no token may make, such as a new token, a change of a user, or the
+  acknowledgment of an alert, take the person of a session only.
 - Step 6 is one transaction, so no change exists without its audit log entry: the audit log is a table in the
   database ([decision 0027](../decisions/0027-audit-log-in-the-database.md)).
 - On a single node the change is live for the next request, without a restart. When a change is in force on every
