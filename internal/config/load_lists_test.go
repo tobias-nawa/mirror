@@ -138,12 +138,15 @@ func TestLoadOIDCAndAuth(t *testing.T) {
 		{"feed archive small", "[feed]\nmax_archive_size = \"10MB\"", `feed.max_archive_size must be at least "100MB".`},
 		{"feed changed zero", "[feed]\nmax_changed_records = 0", "feed.max_changed_records must be from 1 to 1000000."},
 		{"update string", "[update]\ncheck = \"no\"", "check is a string and must be a boolean."},
+		{"alerts kept too short", "[alerts]\nkeep_ended = \"29d\"", `alerts.keep_ended must be at least "30d".`},
+		{"alerts unknown key", "[alerts]\nkeep = \"30d\"", "unknown key."},
 	})
 	s := mustLoad(t, urls+issuer+"client_secret = \"env:MIRROR_OIDC_CLIENT_SECRET\"\n"+
 		"private_host = \"login.example.com\"\nprivate_host_reason = \"internal provider\"\n"+
 		"private_host_owner = \"bob\"\nca_file = \"/etc/ca.pem\"\nscopes = [\"openid\", \"groups\"]\n"+
 		roles+"\"mirror-security\" = \"security-admin\"\n[auth]\ntoken_expiry = \"30d\"\ntoken_max_expiry = \"30d\"\n"+
-		"local_accounts = false\npassword_min_length = 20\n[feed]\nmax_age = \"12h\"\nmax_archive_size = \"2GiB\"\nmax_changed_records = 20\n[update]\ncheck = false\n")
+		"local_accounts = false\npassword_min_length = 20\n[feed]\nmax_age = \"12h\"\nmax_archive_size = \"2GiB\"\nmax_changed_records = 20\n[update]\ncheck = false\n"+
+		"[alerts]\nkeep_ended = \"30d\"\n")
 	o := s.OIDC
 	if o.ClientSecret.String() != "env:MIRROR_OIDC_CLIENT_SECRET" || o.RoleMap["mirror-security"] != "security-admin" ||
 		len(o.Scopes) != 2 || o.CAFile == "" {
@@ -151,8 +154,8 @@ func TestLoadOIDCAndAuth(t *testing.T) {
 	}
 	if s.Auth.TokenMaxExpiry != 30*day || s.Auth.LocalAccounts || s.Auth.PasswordMinLength != 20 ||
 		s.Feed.MaxAge != 12*time.Hour || s.Feed.MaxArchiveSize != 2<<30 || s.Feed.MaxChangedRecords != 20 ||
-		s.Update.Check {
-		t.Errorf("auth = %+v, feed = %+v", s.Auth, s.Feed)
+		s.Update.Check || s.Alerts.KeepEnded != 30*day {
+		t.Errorf("auth = %+v, feed = %+v, alerts = %+v", s.Auth, s.Feed, s.Alerts)
 	}
 	// With the web UIs off, OIDC needs no public_url.
 	mustLoad(t, "[user]\nweb_ui = false\n[admin]\nweb_ui = false\n"+issuer+roles)

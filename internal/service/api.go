@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
@@ -49,6 +50,8 @@ type APIOptions struct {
 	Version string
 	// CACertificate is the CA certificate of mirror in PEM, which is public; empty when the node has none.
 	CACertificate []byte
+	// Alerts is the alert state of the node. Nil keeps none: the status and the alert list are empty.
+	Alerts *alerts.Alerts
 	// Decider decides a version for a request for an exemption; cmd/mirror passes the Core. Nil decides every
 	// version as policy-unavailable, so nothing can be asked for.
 	Decider Decider
@@ -76,6 +79,7 @@ type API struct {
 	node     string
 	version  string
 	caCert   []byte
+	alerts   *alerts.Alerts
 	now      func() time.Time
 	logger   *slog.Logger
 	started  time.Time
@@ -115,8 +119,8 @@ func NewAPI(opts APIOptions) (*API, error) {
 		return nil, err
 	}
 	a := &API{st: opts.Store, accounts: opts.Accounts, log: opts.Audit,
-		ready: opts.Ready, node: opts.NodeID, version: opts.Version, caCert: opts.CACertificate, now: opts.Now,
-		logger: opts.Logger, decider: opts.Decider, applyMirrors: opts.ApplyMirrors,
+		ready: opts.Ready, node: opts.NodeID, version: opts.Version, caCert: opts.CACertificate, alerts: opts.Alerts,
+		now: opts.Now, logger: opts.Logger, decider: opts.Decider, applyMirrors: opts.ApplyMirrors,
 		checkUpstream: opts.CheckUpstream, health: opts.UpstreamHealth}
 	a.settings.Store(opts.Settings)
 	if a.now == nil {

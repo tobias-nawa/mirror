@@ -21,6 +21,8 @@ import (
 type Core interface {
 	Authenticate(ctx context.Context, cred admin.Credentials) (admin.Caller, error)
 	Status(ctx context.Context, who admin.Caller) (admin.Status, error)
+	ListAlerts(ctx context.Context, who admin.Caller, q admin.Query) (admin.AlertPage, error)
+	GetAlert(ctx context.Context, who admin.Caller, id string) (admin.AlertView, error)
 	ListUsers(ctx context.Context, who admin.Caller, q admin.Query) (admin.UserPage, error)
 	GetUser(ctx context.Context, who admin.Caller, id string) (admin.UserView, error)
 	ListTokens(ctx context.Context, who admin.Caller, q admin.Query) (admin.TokenPage, error)
@@ -76,6 +78,8 @@ func Routes(core Core, opts Options) []apihttp.Route {
 	}
 	routes := []apihttp.Route{
 		a.route(http.MethodGet, "/api/v1/status", "getStatus", nil, a.status),
+		a.route(http.MethodGet, "/api/v1/alerts", "listAlerts", admin.AlertListParams, a.listAlerts),
+		a.route(http.MethodGet, "/api/v1/alerts/{id}", "getAlert", nil, a.getAlert),
 		a.route(http.MethodGet, "/api/v1/users", "listUsers", admin.UserListParams, a.listUsers),
 		a.route(http.MethodGet, "/api/v1/users/{id}", "getUser", nil, a.getUser),
 		a.route(http.MethodGet, "/api/v1/tokens", "listTokens", admin.TokenListParams, a.listTokens),
@@ -161,7 +165,10 @@ func (a *api) status(ctx context.Context, c call) (apihttp.Answer, error) {
 		return apihttp.Answer{}, err
 	}
 	d := statusDTO{Node: s.Node, MirrorVersion: s.Version, Time: apihttp.TimeText(s.Time), Ready: s.Ready,
-		Checks: []checkDTO{}, Alerts: []struct{}{}, Truncated: s.Truncated}
+		Checks: []checkDTO{}, Alerts: make([]alertDTO, 0, len(s.Alerts)), Truncated: s.Truncated}
+	for _, v := range s.Alerts {
+		d.Alerts = append(d.Alerts, alertOf(v))
+	}
 	for _, ch := range s.Checks {
 		d.Checks = append(d.Checks, checkDTO{Name: ch.Name, State: ch.State, Since: apihttp.TimeText(ch.Since),
 			Message: ch.Message})
@@ -176,9 +183,8 @@ type statusDTO struct {
 	Time          string     `json:"time"`
 	Ready         bool       `json:"ready"`
 	Checks        []checkDTO `json:"checks"`
-	// Alerts stays empty until the alert state of docs/concepts/12-alerts-and-metrics.md exists.
-	Alerts    []struct{} `json:"alerts"`
-	Truncated bool       `json:"truncated"`
+	Alerts        []alertDTO `json:"alerts"`
+	Truncated     bool       `json:"truncated"`
 }
 
 // checkDTO is the schema Check.

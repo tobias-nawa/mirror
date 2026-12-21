@@ -37,6 +37,8 @@ type Temp struct {
 	size   int64
 	filled bool
 	closed bool
+	// seal is set for an encrypted blob: Fill writes through it, and Reader decrypts.
+	seal *sealWriter
 }
 
 // CreateTemp creates an empty temp file with a random name and mode 0600. The create fails if the name exists. On
@@ -61,6 +63,23 @@ func (s *Store) CreateTemp() (*Temp, error) {
 	return &Temp{s: s, f: f, name: name}, nil
 }
 
+// CreateEncryptedTemp is CreateTemp for a file of an upstream that needs credentials: Fill encrypts the content with
+// the key of the store before it reaches the disk, and Reader and the read path decrypt it (decision 0072). A store
+// without a key returns ErrNoKey.
+func (s *Store) CreateEncryptedTemp() (*Temp, error) {
+	if s.key == nil {
+		return nil, ErrNoKey
+	}
+	t, err := s.CreateTemp()
+	if err != nil {
+		return nil, err
+	}
+	if t.seal, err = newSealWriter(t.f, s.key); err != nil {
+		return nil, errors.Join(fmt.Errorf("write temp file: %w", err), t.Discard())
+	}
+	return t, nil
+}
+
 // Fill copies r into the temp file and hashes the bytes as they arrive. More than maxSize bytes return ErrTooLarge.
 // On any error the temp file is removed. Fill runs once per Temp.
 func (t *Temp) Fill(r io.Reader, maxSize int64) (Digest, int64, error) {
@@ -72,9 +91,13 @@ func (t *Temp) Fill(r io.Reader, maxSize int64) (Digest, int64, error) {
 		return Digest{}, 0, fmt.Errorf("size limit %d: must be at least 1 byte", maxSize)
 	}
 	h := sha256.New()
-	// TODO(#120): a blob of an upstream with credentials is encrypted here, between the hash of the plain bytes and
-	// the disk, once decision 0026 has its chunk format. File and the scrub then decrypt before they hash.
-	w := io.MultiWriter(t.f, h)
+	// The hash is of the plain bytes, also for an encrypted blob: the name and the hash record are the sha256 of
+	// what the upstream sent (docs/concepts/09-storage-and-cache.md, "Encrypted blobs").
+	var disk io.Writer = t.f
+	if t.seal != nil {
+		disk = t.seal
+	}
+	w := io.MultiWriter(disk, h)
 	// One byte past the limit tells a file at the limit from a larger one. No file reaches math.MaxInt64 bytes, so
 	// that limit is read as is instead of overflowing.
 	limit := maxSize
@@ -90,22 +113,30 @@ func (t *Temp) Fill(r io.Reader, maxSize int64) (Digest, int64, error) {
 		_ = t.Discard()
 		return Digest{}, n, fmt.Errorf("%w: more than %d bytes", ErrTooLarge, maxSize)
 	}
-	d, err := DigestFromBytes(h.Sum(nil))
-	if err != nil {
-		_ = t.Discard()
-		return Digest{}, n, err
+	if t.seal != nil {
+		if err := t.seal.Close(); err != nil {
+			_ = t.Discard()
+			return Digest{}, n, fmt.Errorf("write temp file: %w", err)
+		}
 	}
+	// A sha256 sum always has 32 bytes.
+	d, _ := DigestFromBytes(h.Sum(nil))
 	t.digest, t.size, t.filled = d, n, true
 	return d, n, nil
 }
 
 // Reader returns the content of a filled temp file, for a check that reads inside the file before Commit, or to
-// serve a file that is not stored. It is valid until Commit or Discard.
+// serve a file that is not stored. An encrypted temp file reads as its plain content, and each chunk is
+// authenticated when it is read. It is valid until Commit or Discard.
 func (t *Temp) Reader() (*io.SectionReader, error) {
 	if t.closed || !t.filled {
 		return nil, ErrTempState
 	}
-	return io.NewSectionReader(t.f, 0, t.size), nil
+	var r io.ReaderAt = t.f
+	if t.seal != nil {
+		r = newSealedReader(t.f, t.seal.aead, t.seal.header, t.size)
+	}
+	return io.NewSectionReader(r, 0, t.size), nil
 }
 
 // Commit gives a filled temp file its name under blobs/. want is the digest the caller verified against the hash
@@ -201,6 +232,8 @@ type WriteOptions struct {
 	// Expect is the sha256 the content must have, from the hash record or the upstream metadata. It is required:
 	// for an upstream that names another hash, use CreateTemp, Fill, and Commit, and check that hash in between.
 	Expect Digest
+	// Encrypt stores the blob encrypted, for a file of an upstream that needs credentials. The store needs a key.
+	Encrypt bool
 }
 
 // Write runs the whole write path for a file whose sha256 is known and that needs no other check before Commit: it
@@ -209,7 +242,11 @@ func (s *Store) Write(r io.Reader, opts WriteOptions) (Digest, int64, error) {
 	if opts.Expect.IsZero() {
 		return Digest{}, 0, fmt.Errorf("%w: no expected sha256 given", ErrDigest)
 	}
-	t, err := s.CreateTemp()
+	create := s.CreateTemp
+	if opts.Encrypt {
+		create = s.CreateEncryptedTemp
+	}
+	t, err := create()
 	if err != nil {
 		return Digest{}, 0, err
 	}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/policy"
@@ -186,13 +187,27 @@ func (a *API) Decide(ctx context.Context, mirror, pkg, raw, version string) (pol
 // AppendAudit appends ev in the transaction of a change, as who on the port of the call, at the time of the call.
 // Changes that do not fit one entry go into several (audit.Log.AppendParts).
 func (a *API) AppendAudit(ctx context.Context, tx *store.Agreed, who APICaller, ev audit.Event) error {
+	return a.log.AppendParts(ctx, tx.AuditLog(), a.stamped(ctx, who, ev))
+}
+
+// AppendAuditEntry is AppendAudit in one entry that it returns, for an alert that links it.
+func (a *API) AppendAuditEntry(ctx context.Context, tx *store.Agreed, who APICaller, ev audit.Event) (audit.Entry,
+	error) {
+	return a.log.Append(ctx, tx.AuditLog(), a.stamped(ctx, who, ev))
+}
+
+// stamped returns ev with the time, the actor, the address, and the port of the call of who.
+func (a *API) stamped(ctx context.Context, who APICaller, ev audit.Event) audit.Event {
 	ev.Time, ev.Actor, ev.Address = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx)
 	ev.Port = audit.AdminPort
 	if who.port == UserAPIPort {
 		ev.Port = audit.UserPort
 	}
-	return a.log.AppendParts(ctx, tx.AuditLog(), ev)
+	return ev
 }
+
+// Alerts returns the alert state of the node, nil without one.
+func (a *API) Alerts() *alerts.Alerts { return a.alerts }
 
 // Person returns the user behind the token of who: the owner of a personal token, or the user who created a machine
 // token. A machine token created on the command line belongs to no user; it gets forbidden.

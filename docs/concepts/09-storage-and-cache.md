@@ -80,8 +80,10 @@ mirror-data/
     blobs/sha256/e3/e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
     tmp/<random name>
     quarantine/sha256/e3/e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    blob-key-id            names the key of the encrypted blobs
   mirror.db                database.path
   database.key             database.key_file
+  blob.key                 the key of the encrypted blobs
 ```
 
 - `blobs/` holds one file per blob. The name is the sha256 of the content in 64 hex characters, in a folder named by
@@ -89,8 +91,9 @@ mirror-data/
 - `tmp/` holds downloads that are not verified yet. mirror makes the names from its own random numbers.
 - `quarantine/` holds files that must never be served and are kept for analysis. Who may read or delete them is in
   `docs/concepts/05-roles-and-auth.md`.
-- The storage folder holds nothing else but the version marker of its layout (decision 0030). Its three folders are
-  on one file system, so a rename between them never copies data.
+- The storage folder holds nothing else but the version marker of its layout (decision 0030) and the key id of its
+  [encrypted blobs](#encrypted-blobs). Its three folders are on one file system, so a rename between them never
+  copies data.
 - A metadata document is stored as a blob, byte for byte as the upstream sent it. The database holds its hash, the
   time of the fetch, and the values mirror read from it.
 - One running mirror process owns a storage folder. A second process on the same folder refuses to start. A single
@@ -338,23 +341,29 @@ who turns it on accepts these risks so that clients can resolve versions during 
 
 mirror encrypts the blobs of an upstream that needs credentials, with AES-GCM from
 [`crypto/cipher`](https://pkg.go.dev/crypto/cipher), and stores all other blobs as they are
-([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)).
+([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)). The format is in
+[decision 0072](../decisions/0072-chunk-format-of-encrypted-blobs.md).
 
+- What is encrypted: every file and every metadata document of such an upstream. A blob that a public upstream also
+  sent is stored once; whichever copy was stored first stays.
 - The feature ships together with credentials for upstreams. Until then mirror has no upstream with credentials and
   stores no encrypted blob.
-- A metadata document of such an upstream is a blob and is encrypted like a file.
-- The key is in a second key file next to the database key. If it is lost, the encrypted blobs are fetched again and
-  must match their hash records.
-- Encryption protects a copy of the storage folder, such as a backup or a snapshot. An attacker who is the service
-  user or root on the running host has the key.
-- The `AEAD` interface seals one message as a whole ([package cipher](https://pkg.go.dev/crypto/cipher#AEAD)), so a
-  file of several GB is split into chunks. The chunk format, the key per file, and what the hash checks read get their
-  own decision record before any code.
-- Until that record exists, no blob is encrypted, and rules 1, 4, and 5 hash the stored bytes, which are the bytes the
-  upstream sent. The hash record is the sha256 of the bytes the upstream sent, with and without encryption.
+- A file is split into chunks of 64 KiB, and each chunk is sealed under a key of its own for the file, with its
+  place in the file. A changed, cut, reordered, or swapped chunk fails.
+- The name and the hash record are the sha256 of the bytes the upstream sent, with and without encryption. Rules 1,
+  4, and 5 decrypt an encrypted blob and hash its content; a serve opens each chunk again before it sends it.
+- The key is the file `blob.key` next to the database key. The storage folder holds `blob-key-id`, a value derived
+  from the key. A start with another key, or with no key, on a folder that has encrypted blobs is refused, and no
+  blob is moved. Replacing a lost key is a step of the operator (planned); the encrypted blobs are then fetched
+  again and must match their hash records.
+- A missing key or a cipher that cannot run is an error of the process: the read and the scrub refuse the file and
+  move nothing. Only a chunk that fails its tag, or a file that breaks the format, goes to quarantine.
+- Encryption protects a copy of the storage folder, such as a backup or a snapshot. The copy still shows the sha256
+  and the size of each file. An attacker who is the service user or root on the running host has the key.
 
 ## Open decisions
 
-The two open decisions of this page are decided: blob encryption by
-[decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md) and the ACL on Windows by
-[decision 0025](../decisions/0025-windows-acl-with-x-sys.md). Still open: the chunk format of encrypted blobs.
+The open decisions of this page are decided: blob encryption by
+[decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md), its chunk format by
+[decision 0072](../decisions/0072-chunk-format-of-encrypted-blobs.md), and the ACL on Windows by
+[decision 0025](../decisions/0025-windows-acl-with-x-sys.md).

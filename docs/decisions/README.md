@@ -94,11 +94,11 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0069](0069-shared-http-package-for-both-apis.md) | One shared package holds the HTTP code of the user API and the admin API | accepted |
 | [0070](0070-common-password-list-from-seclists.md) | The list of common and leaked passwords comes from SecLists, cut to 15 to 128 characters | accepted |
 | [0071](0071-exemption-max-lifetime.md) | An exemption lives at most 30 days, and never past the end of the cooldown it lifts | accepted |
+| [0072](0072-chunk-format-of-encrypted-blobs.md) | Encrypted blobs are chunks of 64 KiB, sealed with AES-256-GCM under a key per file | accepted |
 | [0075](0075-api-mirrors-are-settings-checked-as-the-file.md) | A mirror added through the admin API is stored as settings and checked as a mirror of the config file | accepted |
 
 ## Open decisions
 
 These have no record yet. Each gets an issue with the label `decision-needed` and a record when decided.
 
-- The format of encrypted files in the store ([decision 0026](0026-encrypt-blobs-from-private-upstreams.md)).
 - Hugging Face models as a package type.

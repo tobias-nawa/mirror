@@ -263,12 +263,15 @@ func TestRemoveMirror(t *testing.T) {
 		t.Error("the removal of entries did not count as a change of the policy")
 	}
 	checkRemoved(t, s, ctx)
-	err = write(s, func(ctx context.Context, a *Agreed) error {
+}
+
+func TestRemoveMirrorRefusesABadTime(t *testing.T) {
+	err := write(newStore(t), func(ctx context.Context, a *Agreed) error {
 		_, err := a.RemoveMirror(ctx, "kept", "token:t", time.Time{}.AddDate(-1, 0, 0))
 		return err
 	})
 	if err == nil {
-		t.Error("a removal without a time passed")
+		t.Error("a removal in the year 0 passed")
 	}
 }
 
