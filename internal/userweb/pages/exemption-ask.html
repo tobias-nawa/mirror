@@ -1,0 +1,21 @@
+{{define "content"}}{{with .Data}}
+<h1><a href="/exemptions">{{t "exemptions.title"}}</a> &gt; {{t "exemptions.ask-title"}}</h1>
+{{template "refused" .Refused}}
+<form class="form" method="post" action="/exemptions">
+<p class="field"><label class="label" for="mirror">{{t "exemptions.mirror"}}</label>
+<select id="mirror" name="mirror" required>
+{{- $in := .In}}
+{{- range .Mirrors}}
+<option value="{{.}}"{{if eq . $in.Mirror}} selected{{end}}>{{.}}</option>
+{{- end}}
+</select></p>
+<p class="field"><label class="label" for="package">{{t "exemptions.package"}}</label>
+<input id="package" name="package" value="{{.In.Package}}" required maxlength="1024"></p>
+<p class="field"><label class="label" for="version">{{t "exemptions.version"}}</label>
+<input id="version" name="version" value="{{.In.Version}}" required maxlength="256"></p>
+<p class="field"><label class="label" for="reason">{{t "exemptions.reason"}}</label>
+<input id="reason" name="reason" value="{{.In.Reason}}" required maxlength="1000" class="wide"></p>
+<p class="actions"><button class="primary" type="submit">{{t "exemptions.ask-submit"}}</button>
+<a href="/exemptions">{{t "common.cancel"}}</a></p>
+</form>
+{{end}}{{end}}

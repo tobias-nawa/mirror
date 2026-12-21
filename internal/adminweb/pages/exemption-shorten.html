@@ -1,0 +1,14 @@
+{{define "content"}}{{with .Data}}
+<h1><a href="/exemptions">{{t "exemptions.title"}}</a> &gt; {{.Mirror}} <bdi>{{.Package}}</bdi> <bdi>{{.Version}}</bdi></h1>
+{{template "refused" .Refused}}
+<p class="line"><span class="label">{{t "exemptions.owner"}}</span><bdi>{{.Owner}}</bdi></p>
+<p class="line"><span class="label">{{t "exemptions.reason"}}</span>"<bdi>{{.Reason}}</bdi>"</p>
+<p class="line"><span class="label">{{t "exemptions.expires"}}</span>{{utc .Until}}</p>
+<form class="form" method="post" action="/exemptions/in-force/{{.ID}}/shorten">
+<input type="hidden" name="etag" value="{{.ETag}}">
+<p class="field"><label class="label" for="expires">{{t "exemptions.new-expiry"}}</label>
+<input id="expires" name="expires" value="{{.Expires}}" required placeholder="2026-12-31 00:00" size="16"> UTC
+<button class="primary" type="submit">{{t "exemptions.shorten"}}</button>
+<a href="/exemptions">{{t "common.cancel"}}</a></p>
+</form>
+{{end}}{{end}}

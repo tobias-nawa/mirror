@@ -136,3 +136,16 @@ func tokenMayHold(kind TokenKind, machine bool, s Scope) bool {
 // userPortScope reports whether a personal API token with s may be created on the user port; any other scope needs
 // the admin port.
 func userPortScope(s Scope) bool { return s == PackagesRead || s == ExemptionsRequest }
+
+// TokenScopes returns the scopes that an API token created by a person of role r on port p may carry, in the order
+// of Scopes: those the role has and a token may hold, and on the user port for a personal token only packages.read
+// and exemptions.request. CreateToken checks each again.
+func TokenScopes(r Role, machine bool, p Port) []Scope {
+	var out []Scope
+	for _, s := range Scopes() {
+		if r.Has(s) && tokenMayHold(APIToken, machine, s) && (machine || p == AdminPort || userPortScope(s)) {
+			out = append(out, s)
+		}
+	}
+	return out
+}

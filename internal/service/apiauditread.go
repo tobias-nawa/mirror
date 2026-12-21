@@ -325,7 +325,7 @@ func (a *API) VerifyAudit(ctx context.Context, who APICaller, body func(*AuditVe
 	if _, err := a.log.Query(ctx, f, audit.Cursor{}, 1); err != nil {
 		return AuditVerification{}, a.auditFailed(err)
 	}
-	job, err := a.jobs.start(jobAuditVerify, audit.Token(who.TokenID()).String(), a.verifyLimit,
+	job, err := a.jobs.start(jobAuditVerify, who.AuditActor().String(), a.verifyLimit,
 		AuditVerificationPath, func(ctx context.Context, progress *atomic.Int64) (any, error) {
 			return a.runVerify(ctx, f, heads, progress)
 		})
