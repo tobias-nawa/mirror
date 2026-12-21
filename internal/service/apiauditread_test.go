@@ -363,7 +363,9 @@ func TestVerifyAuditEnds(t *testing.T) {
 // TestVerifyAuditTimeLimit: a chain check runs with the time limit of the API and shows its reason.
 func TestVerifyAuditTimeLimit(t *testing.T) {
 	x := newAccountsTest(t)
-	x.api.verifyLimit = time.Nanosecond
+	// A limit that has passed already: Windows clocks can tick in steps of several milliseconds, so a limit of one
+	// nanosecond could still lie ahead when a check of five entries is done.
+	x.api.verifyLimit = -time.Second
 	v, err := x.api.VerifyAudit(context.Background(), x.who, verifyBody(AuditVerifyRequest{}))
 	if err != nil {
 		t.Fatal(err)
