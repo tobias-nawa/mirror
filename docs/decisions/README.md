@@ -98,6 +98,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0073](0073-ca-limited-to-the-names-it-serves.md) | The CA of mirror may sign only for the names it was created for | accepted |
 | [0074](0074-htmx-2-0-11-vendored.md) | The web UIs ship htmx 2.0.11 as one vendored file, pinned by SHA-256 | accepted |
 | [0075](0075-api-mirrors-are-settings-checked-as-the-file.md) | A mirror added through the admin API is stored as settings and checked as a mirror of the config file | accepted |
+| [0076](0076-feed-max-age-bound.md) | `feed.max_age` is at most 30 days, and a longer value counts as relaxing the policy | accepted |
 | [0078](0078-service-setup-per-system.md) | The installer sets mirror up with the service manager of each system and one writable folder | accepted |
 | [0079](0079-oci-mirrors-under-v2.md) | An OCI mirror is the first path segment after /v2/ on the repository port | accepted |
 | [0080](0080-install-scripts-check-a-signed-sha256sums.md) | The install scripts check a signed SHA256SUMS with ssh-keygen | accepted |

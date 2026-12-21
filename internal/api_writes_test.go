@@ -102,7 +102,7 @@ func (e *apiEnv) sample(op string) string {
 	now := time.Now().UTC()
 	return strings.NewReplacer("{n}", strconv.Itoa(e.samples),
 		"{soon}", now.Add(12*time.Hour).Format(time.RFC3339),
-		"{sooner}", now.Add(6*time.Hour).Format(time.RFC3339)).Replace(writeBodies[op])
+		"{sooner}", now.Add(6*time.Hour).Format(time.RFC3339)).Replace(bodyFor(op, e.scope))
 }
 
 // callAt is call with the path target.
@@ -358,7 +358,8 @@ func TestStaleIfMatch(t *testing.T) {
 func TestETagIsTheHashOfTheAnswer(t *testing.T) {
 	e := newAPIEnv(t, true)
 	for _, pattern := range []string{"/api/v1/deny-entries/{id}", "/api/v1/allow-entries/{id}",
-		"/api/v1/me/exemption-requests/{id}", "/api/v1/exemption-requests/{id}", "/api/v1/exemptions/{id}"} {
+		"/api/v1/me/exemption-requests/{id}", "/api/v1/exemption-requests/{id}", "/api/v1/exemptions/{id}", "/api/v1/pins/{id}",
+		"/api/v1/private-namespaces/{id}"} {
 		base := e.target(t, pattern)
 		w := send(e.admin, http.MethodGet, base, e.readToken(t))
 		body := strings.TrimSpace(w.Body.String())
