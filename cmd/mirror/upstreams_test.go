@@ -23,7 +23,7 @@ import (
 )
 
 func TestUpstreamClient(t *testing.T) {
-	ca, err := certs.LoadOrCreate(filepath.Join(t.TempDir(), "ca"), certs.Options{})
+	ca, err := certs.LoadOrCreate(filepath.Join(t.TempDir(), "ca"), []string{"localhost"}, certs.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestPortConfig(t *testing.T) {
 func TestOperatorCertificate(t *testing.T) {
 	newCA := func() string {
 		dir := filepath.Join(t.TempDir(), "ca")
-		if _, err := certs.LoadOrCreate(dir, certs.Options{}); err != nil {
+		if _, err := certs.LoadOrCreate(dir, []string{"localhost", "127.0.0.1", "::1"}, certs.Options{}); err != nil {
 			t.Fatal(err)
 		}
 		return dir
@@ -154,9 +154,9 @@ func TestOperatorCertificate(t *testing.T) {
 	tests := []struct {
 		name, cert, key, want string
 	}{
-		{"pair", filepath.Join(one, "ca.crt"), filepath.Join(one, "ca.key"), ""},
-		{"key of another certificate", filepath.Join(one, "ca.crt"), filepath.Join(two, "ca.key"), "private key"},
-		{"missing key", filepath.Join(one, "ca.crt"), filepath.Join(one, "none.key"), "none.key: the file does not exist"},
+		{"pair", filepath.Join(one, "ca-issuer.crt"), filepath.Join(one, "ca.key"), ""},
+		{"key of another certificate", filepath.Join(one, "ca-issuer.crt"), filepath.Join(two, "ca.key"), "private key"},
+		{"missing key", filepath.Join(one, "ca-issuer.crt"), filepath.Join(one, "none.key"), "none.key: the file does not exist"},
 		{"certificate too large", big, filepath.Join(one, "ca.key"), "larger than"},
 	}
 	for _, tt := range tests {
@@ -181,7 +181,7 @@ func TestOperatorCertificate(t *testing.T) {
 		if err := os.Chmod(key, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := operatorCertificate(filepath.Join(one, "ca.crt"), key); err == nil {
+		if _, err := operatorCertificate(filepath.Join(one, "ca-issuer.crt"), key); err == nil {
 			t.Error("a key file that others can read passes")
 		}
 	}
