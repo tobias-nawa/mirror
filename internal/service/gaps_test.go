@@ -409,3 +409,35 @@ func TestTokenUsers(t *testing.T) {
 		t.Errorf("a closed database: %v", err)
 	}
 }
+
+// TestSightOfAVersion: a version without a publish time has no record before a pull and gets one from a blocked
+// pull, so it can be asked for, as docs/concepts/04-policy-model.md says; a version the upstream never listed stays
+// without a record.
+func TestSightOfAVersion(t *testing.T) {
+	x := newRequestTest(t)
+	ctx := context.Background()
+	x.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "demo.tar.gz", content: "a"}}},
+		ver{v: "7.0", files: []upFile{{name: "demo7.tar.gz", content: "c"}}},
+		ver{v: "seven", files: []upFile{{name: "demo-seven.tar.gz", content: "d"}}})
+	// A version the rules of the type cannot read leaves no sight.
+	got, body := x.get("file/demo@seven/demo-seven.tar.gz", goodToken)
+	if n, err := x.st.VersionSighted(ctx, "pypi", "seven", "demo"); err != nil || n || got == http.StatusOK {
+		t.Errorf("a version pypi cannot read: %d %s, sighted %v %v", got, body, n, err)
+	}
+	if _, err := x.core.StoredDecision(ctx, "main", "demo", "demo", "7.0"); !errors.Is(err, ErrNotSeen) {
+		t.Fatalf("before the pull: %v", err)
+	}
+	for range 2 {
+		got, body := x.get("file/demo@7.0/demo7.tar.gz", goodToken)
+		wantStatus(t, got, body, http.StatusForbidden, "publish-time-missing")
+	}
+	for _, v := range []string{"7.0", "7.0.0"} {
+		d, err := x.core.StoredDecision(ctx, "main", "demo", "Demo", v)
+		if err != nil || d.Code != policy.CodePublishTimeMissing {
+			t.Errorf("%s after the pull: %+v %v", v, d, err)
+		}
+	}
+	if _, err := x.core.StoredDecision(ctx, "main", "demo", "demo", "9.0"); !errors.Is(err, ErrNotSeen) {
+		t.Errorf("a version the upstream never listed: %v", err)
+	}
+}

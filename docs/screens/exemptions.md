@@ -186,7 +186,7 @@ Alert      own-approval
 | Line | When |
 |---|---|
 | `not exemptable` | the version is served, or blocked with a code that an exemption does not lift: `private-namespace`, `deny-list`, `malware`, `feed-unavailable`, `hash-missing`, `hash-mismatch`, `install-script`, `external-source`, `policy-unavailable` |
-| `version not seen` | mirror holds no publish time and no hash record of the version |
+| `version not seen` | mirror holds no publish time, hash record, or sight of the version |
 | `version` | the input names a range, a pattern, or a tag, or a version the package type cannot read |
 | `expires` | the expiry is missing or in the past; it is more than `policy.exemption_max_lifetime` ahead, or after the end of the cooldown of a version in its cooldown; on `Shorten`, it is not earlier than the current expiry |
 | `not approved` | another user decided first, or the requester approves while `policy.approve_own_request` is off |

@@ -98,6 +98,13 @@ func (c *Core) seenAt(ctx context.Context, typ, version string, names ...string)
 			latest = v.Published
 		}
 	}
+	if !seen {
+		// A version the upstream listed at a pull, with no time and no file stored, such as one blocked with
+		// publish-time-missing.
+		if seen, err = c.st.VersionSighted(ctx, typ, want, names...); err != nil {
+			return time.Time{}, err
+		}
+	}
 	switch {
 	case !seen:
 		return time.Time{}, ErrNotSeen

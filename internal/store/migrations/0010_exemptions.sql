@@ -150,5 +150,58 @@ BEGIN
     SELECT RAISE(ABORT, 'a rejection reason is longer than the API allows');
 END;
 
+-- A sight of a version: the upstream metadata listed this exact version when a pull of one of its files was decided,
+-- whatever the decision. It is the record of a version that has no publish time and no hash record, such as one
+-- blocked with publish-time-missing, so that it can be asked for (docs/concepts/04-policy-model.md). package is the
+-- name in its normal form and version the exact key of the package type; nothing comes from the request. A sight is
+-- written once and kept, like a publish time, and a package holds at most 100000 of them: more versions than any
+-- registry lists, so a hostile upstream cannot grow the table without bound.
+CREATE TABLE version_sights (
+    type          TEXT    NOT NULL CHECK (type IN ('go', 'pypi', 'npm', 'oci', 'cargo', 'maven', 'nuget', 'rpm',
+                                                   'apt', 'apk', 'pacman')),
+    package       TEXT    NOT NULL CHECK (package <> ''),
+    version       TEXT    NOT NULL CHECK (version <> ''),
+    first_seen_at INTEGER NOT NULL,
+    PRIMARY KEY (type, package, version)
+) STRICT;
+
+CREATE TRIGGER version_sights_never_replaced BEFORE INSERT ON version_sights
+WHEN EXISTS (SELECT 1 FROM version_sights v
+             WHERE v.type = NEW.type AND v.package = NEW.package AND v.version = NEW.version)
+BEGIN
+    SELECT RAISE(ABORT, 'a sight of a version is never replaced');
+END;
+
+-- The sights of each package, counted on insert, so that the bound costs one read and not a count of the rows.
+CREATE TABLE version_sight_counts (
+    type    TEXT    NOT NULL,
+    package TEXT    NOT NULL,
+    n       INTEGER NOT NULL CHECK (n >= 0),
+    PRIMARY KEY (type, package)
+) STRICT;
+
+CREATE TRIGGER version_sights_fit BEFORE INSERT ON version_sights
+WHEN length(CAST(NEW.package AS BLOB)) > 1024 OR length(CAST(NEW.version AS BLOB)) > 256
+    OR (SELECT c.n FROM version_sight_counts c WHERE c.type = NEW.type AND c.package = NEW.package) >= 100000
+BEGIN
+    SELECT RAISE(ABORT, 'a sight of a version is longer than allowed, or its package has too many');
+END;
+
+CREATE TRIGGER version_sights_count AFTER INSERT ON version_sights
+BEGIN
+    INSERT INTO version_sight_counts (type, package, n) VALUES (NEW.type, NEW.package, 1)
+    ON CONFLICT (type, package) DO UPDATE SET n = n + 1;
+END;
+
+CREATE TRIGGER version_sights_never_changed BEFORE UPDATE ON version_sights
+BEGIN
+    SELECT RAISE(ABORT, 'a sight of a version is never changed');
+END;
+
+CREATE TRIGGER version_sights_never_deleted BEFORE DELETE ON version_sights
+BEGIN
+    SELECT RAISE(ABORT, 'a sight of a version is never deleted');
+END;
+
 -- shortenExemption writes its own kind (docs/concepts/08-api.md, "Audit log entries").
 INSERT INTO audit_kinds (kind) VALUES ('exemption.shorten');

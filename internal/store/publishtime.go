@@ -167,3 +167,51 @@ func (s *Store) SeenVersions(ctx context.Context, typ string, names ...string) (
 	}
 	return out, nil
 }
+
+// VersionSight is a version that the upstream metadata listed when a pull of one of its files was decided: the name
+// in its normal form and the version as the exact key of its package type.
+type VersionSight struct {
+	Type, Package, Version string
+	FirstSeen              time.Time
+}
+
+// PutVersionSight stores the sight s once; a sight that the database holds already is no change, and the time of a
+// later one does not count. A name or a version longer than the schema allows is refused, and so is a new sight of a
+// package that holds as many as the schema allows.
+func (a *Agreed) PutVersionSight(ctx context.Context, s VersionSight) error {
+	if s.Type == "" || s.Package == "" || s.Version == "" {
+		return errors.New("a sight of a version needs its package type, package, and version")
+	}
+	if err := checkTime("the time of the sight", s.FirstSeen); err != nil {
+		return err
+	}
+	var n int
+	err := a.tx.QueryRowContext(ctx, `SELECT count(*) FROM version_sights WHERE type = ? AND package = ? AND
+		version = ?`, s.Type, s.Package, s.Version).Scan(&n)
+	if err == nil && n == 0 {
+		_, err = a.tx.ExecContext(ctx, `INSERT INTO version_sights (type, package, version, first_seen_at)
+			VALUES (?, ?, ?, ?)`, s.Type, s.Package, s.Version, micros(s.FirstSeen))
+	}
+	if err != nil {
+		return fmt.Errorf("store the sight of a version of %s: %w", s.Type, err)
+	}
+	return nil
+}
+
+// VersionSighted reports whether the database holds a sight of version, in its exact key, under one of names.
+func (s *Store) VersionSighted(ctx context.Context, typ, version string, names ...string) (bool, error) {
+	if len(names) == 0 {
+		return false, nil
+	}
+	args := []any{typ, version}
+	for _, n := range names {
+		args = append(args, n)
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM version_sights WHERE type = ? AND version = ? AND "+
+		"package IN ("+strings.TrimSuffix(strings.Repeat("?, ", len(names)), ", ")+")", args...).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("read the sights of %s: %w", typ, err)
+	}
+	return n > 0, nil
+}

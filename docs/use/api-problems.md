@@ -82,8 +82,9 @@ code.
 
 ## version-not-seen
 
-409. mirror holds no publish time and no hash record of the version, so it cannot tell what an exemption would
-lift. Pull the version once: the pull is blocked and records the version. Then ask again.
+409. mirror holds no record of the version: no publish time, no hash record, and no sight from an earlier pull, so
+it cannot tell what an exemption would lift. Pull a file of the version once: the pull is blocked and records the
+version, when the upstream lists it. Then ask again.
 
 ## release-not-allowed
 

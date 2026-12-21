@@ -180,3 +180,82 @@ func TestSeenVersions(t *testing.T) {
 		t.Error("a closed database")
 	}
 }
+
+// TestVersionSights: a sight is stored once and found by its type, version, and any of the names.
+func TestVersionSights(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	put := func(v VersionSight) error {
+		return write(s, func(ctx context.Context, a *Agreed) error { return a.PutVersionSight(ctx, v) })
+	}
+	sight := VersionSight{Type: "pypi", Package: "demo", Version: "1.0", FirstSeen: at}
+	for range 2 {
+		if err := put(sight); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		typ, version string
+		names        []string
+		want         bool
+	}{
+		{"pypi", "1.0", []string{"demo", "Demo"}, true},
+		{"pypi", "1.0", []string{"Demo"}, false},
+		{"pypi", "2.0", []string{"demo"}, false},
+		{"npm", "1.0", []string{"demo"}, false},
+		{"pypi", "1.0", nil, false},
+	} {
+		if got, err := s.VersionSighted(ctx, c.typ, c.version, c.names...); err != nil || got != c.want {
+			t.Errorf("%+v: %v %v", c, got, err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.VersionSighted(ctx, "pypi", "1.0", "demo"); err == nil {
+		t.Error("a closed database")
+	}
+}
+
+// TestVersionSightGuards: the guard triggers refuse a change, a deletion, an oversized row, and a package with too
+// many sights.
+func TestVersionSightGuards(t *testing.T) {
+	s := newStore(t)
+	at := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	put := func(v VersionSight) error {
+		return write(s, func(ctx context.Context, a *Agreed) error { return a.PutVersionSight(ctx, v) })
+	}
+	if err := put(VersionSight{Type: "pypi", Package: "demo", Version: "1.0", FirstSeen: at}); err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string]VersionSight{
+		"no version":   {Type: "pypi", Package: "demo", FirstSeen: at},
+		"no time":      {Type: "pypi", Package: "demo", Version: "3.0", FirstSeen: time.Time{}.Add(-time.Hour)},
+		"long name":    {Type: "pypi", Package: strings.Repeat("a", 1025), Version: "1.0", FirstSeen: at},
+		"long version": {Type: "pypi", Package: "demo", Version: strings.Repeat("1", 257), FirstSeen: at},
+	} {
+		if err := put(v); err == nil {
+			t.Errorf("%s was stored", name)
+		}
+	}
+	for _, q := range []string{"UPDATE version_sights SET first_seen_at = 1", "DELETE FROM version_sights",
+		"INSERT INTO version_sights VALUES ('pypi', 'demo', '1.0', 1)"} {
+		if _, err := s.db.writable.Exec(q); err == nil {
+			t.Errorf("%s ran", q)
+		}
+	}
+	// A package one sight below the bound.
+	if err := put(VersionSight{Type: "npm", Package: "many", Version: "v1", FirstSeen: at}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.writable.Exec("UPDATE version_sight_counts SET n = 99999 WHERE package = 'many'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := put(VersionSight{Type: "npm", Package: "many", Version: "v0", FirstSeen: at}); err != nil {
+		t.Errorf("the last sight of a package: %v", err)
+	}
+	if err := put(VersionSight{Type: "npm", Package: "many", Version: "w", FirstSeen: at}); err == nil {
+		t.Error("a package with too many sights took one more")
+	}
+}

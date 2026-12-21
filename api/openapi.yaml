@@ -572,7 +572,7 @@ paths:
       tags: ["user-api"]
       x-mirror-audit-kind: "exemption.ask"
       summary: "Ask for an exemption for one exact version"
-      description: "A recorded ask that lets nothing through. Only a block with cooldown-active or publish-time-missing can be lifted; any other decision gets not-exemptable. A version that mirror holds no publish time and no hash record of gets version-not-seen: pull it once, the pull is blocked and records the version, then ask."
+      description: "A recorded ask that lets nothing through. Only a block with cooldown-active or publish-time-missing can be lifted; any other decision gets not-exemptable. A version that mirror holds no record of (a publish time, a hash record, or a sight from an earlier pull) gets version-not-seen: pull it once, the pull is blocked and records the version, then ask."
       security:
         - apiToken: ["exemptions.request"]
       requestBody:
@@ -951,7 +951,7 @@ paths:
       tags: ["admin-api"]
       x-mirror-audit-kind: "exemption.grant"
       summary: "Grant an exemption without a request"
-      description: "An own approval of the caller (see ExemptionCreate). A version that mirror holds no publish time and no hash record of gets version-not-seen."
+      description: "An own approval of the caller (see ExemptionCreate). A version that mirror holds no record of (a publish time, a hash record, or a sight from an earlier pull) gets version-not-seen."
       servers:
         - url: "https://localhost:4477"
       security:

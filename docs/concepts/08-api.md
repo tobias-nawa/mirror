@@ -192,7 +192,7 @@ Every error is a problem details object, `application/problem+json`
 | `settings-ignored` | 409 | `database.ignore_settings` is `true` |
 | `start-setting` | 409 | the key is a start setting of the node and exists only in the file |
 | `not-exemptable` | 409 | the version is served, or blocked with a code that an exemption does not lift; `detail` names the code |
-| `version-not-seen` | 409 | mirror holds no publish time and no hash record of the version; a pull records it, and then it can be asked for |
+| `version-not-seen` | 409 | mirror holds no publish time, hash record, or sight of the version; a pull of one of its files records it when the upstream lists it, and then it can be asked for |
 | `release-not-allowed` | 409 | `policy.allow_malware_release` is off, or the feed does not list the version |
 | `pinned` | 409 | the blob is pinned, or `cache.mode` would become `off` while the mirror has pins |
 | `job-running` | 409 | a chain check already runs on this node; `existing` is its path |

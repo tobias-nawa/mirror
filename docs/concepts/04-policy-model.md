@@ -129,8 +129,8 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   `2ga2`: blocking more is the safe side. An allow entry, an exemption, and a release name the version exactly as
   written.
 - A version without a publish time is released only by an allow entry or an exemption. When that exemption expires,
-  the version is blocked again. A pull stores nothing for such a version, so an exemption, which needs a record of
-  the version (below), is possible only for a version that has a publish time for one of its files or a hash record.
+  the version is blocked again. One blocked pull of a file of such a version records that the upstream lists it,
+  and from then on it can be asked for (below).
 - An admin adds and removes deny and allow entries in the database through the admin API. They add to the entries
   of the config file and are in force from the next request: every change counts up a number in the database in the
   same transaction, and a node builds the policy of a mirror again only when that number moved. A list holds at most
@@ -147,9 +147,13 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   `policy.approve_own_request` on, a security admin or an admin can approve an own request, and each such approval
   raises an alert (decision 0029, `docs/concepts/05-roles-and-auth.md`).
 - A request or a grant is taken only for a version that mirror holds a record of: a publish time of the version or
-  of one of its files, or a hash record, compared in the normal form of the package type. Any other version gets
-  `version-not-seen`: pull it once, the pull is blocked and stores its publish time, then ask. mirror asks no
-  upstream for a request, so without a record it cannot tell what the exemption would lift.
+  of one of its files, a hash record, or a sight, compared in the normal form of the package type. A sight is
+  written when a pull of a file is decided from upstream metadata that lists the version, whatever the decision:
+  the package type, the name in its normal form, the version as its exact key, and the time, nothing from the
+  request. It is written once and kept, and a package holds at most 100000. Any other version gets
+  `version-not-seen`: pull it once, the pull is blocked and records the version, then ask. mirror asks no upstream
+  for a request, so without a record it cannot tell what the exemption would lift, and a version the upstream never
+  listed stays without one.
 - A request is taken only for a version that is blocked now with `cooldown-active` or `publish-time-missing`; any
   other block gets `not-exemptable`. mirror decides that from what it stored, with the entries and exemptions of the
   database; for a version with a publish time for each file, the latest one counts. A request lets nothing through.
