@@ -293,3 +293,24 @@ func TestNormalizerThatChangesThePrefixEnd(t *testing.T) {
 		t.Errorf("normalizeName error = %v, want %v", err, errPrefixEnd)
 	}
 }
+
+// FuzzNameRules: every name a rule takes is ASCII without a space, and its normal form is a fixed point: the rule
+// takes it and leaves it as it is, so an entry and a request meet in one form.
+func FuzzNameRules(f *testing.F) {
+	for _, s := range []string{"github.com/BurntSushi/toml", "x.com/nul", "@acme/x", "node_modules", "Event_Stream",
+		"-x", "a~1", "caf\u00e9", ""} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		for i, norm := range []Normalizer{NormalizeGo, NormalizeNPM, NormalizePyPI} {
+			n, err := norm(s)
+			if err != nil {
+				continue
+			}
+			again, err := norm(n)
+			if err != nil || again != n || strings.ContainsFunc(n, func(r rune) bool { return r > 0x7e || r <= ' ' }) {
+				t.Fatalf("rule %d: %q gives %q, then %q, %v", i, s, n, again, err)
+			}
+		}
+	})
+}

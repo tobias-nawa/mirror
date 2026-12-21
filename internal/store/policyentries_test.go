@@ -157,6 +157,12 @@ func TestPolicyEntriesFail(t *testing.T) {
 			return err
 		})
 	})
+	sweep(t, "CountPolicyEntries", func(ctx context.Context) error {
+		return s.WriteAgreed(ctx, func(a *Agreed) error {
+			_, err := a.CountPolicyEntries(ctx, DenyEntries, LevelType, "npm")
+			return err
+		})
+	})
 	sweep(t, "RemovePolicyEntry", func(ctx context.Context) error {
 		return s.WriteAgreed(ctx, func(a *Agreed) error { return a.RemovePolicyEntry(ctx, DenyEntries, e.ID) })
 	})
