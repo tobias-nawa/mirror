@@ -345,7 +345,7 @@ func (n *node) webUIs(s *config.Settings) (userUI, adminUI http.Handler, err err
 			return nil, nil, err
 		}
 		userUI, err = userweb.Handler(userweb.Options{Sessions: sessions, Account: sessions,
-			Exemptions: user.New(n.api), Text: n.text,
+			Exemptions: user.New(n.api), Mirrors: user.New(n.api), Text: n.text,
 			PlainHTTP: n.plainHTTP("user", s.User.Listener), IdleTimeout: s.Auth.IdleTimeout,
 			MaxSessionAge: s.Auth.MaxSessionAge, Logger: n.log})
 		if err != nil {

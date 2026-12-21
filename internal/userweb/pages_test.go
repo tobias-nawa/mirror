@@ -22,6 +22,7 @@ type fakeAccount struct {
 	ownErr   error
 	err      error
 	got      user.TokenRequest
+	form     user.MirrorForm
 }
 
 func (f *fakeAccount) Caller(context.Context) (user.Caller, bool) { return user.Caller{}, !f.noCaller }
@@ -48,6 +49,8 @@ func (f *fakeAccount) RotateToken(context.Context, user.Caller, string) (user.Is
 }
 
 func (f *fakeAccount) RevokeToken(context.Context, user.Caller, string) error { return f.err }
+
+func (f *fakeAccount) MirrorForm() user.MirrorForm { return f.form }
 
 // fakeExemptions are the operations of the own requests with the answers of a test.
 type fakeExemptions struct {

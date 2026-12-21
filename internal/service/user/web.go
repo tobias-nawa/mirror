@@ -53,6 +53,7 @@ type (
 	NewUser          = service.NewUser
 	BreakGlassSecret = service.BreakGlassSecret
 	AckOutcome       = service.AckOutcome
+	MirrorForm       = service.MirrorForm
 )
 
 // Refusal returns the status code and the message of an error of an operation, for the line of a page that names

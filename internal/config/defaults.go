@@ -113,6 +113,9 @@ func Defaults() *Settings {
 	return s
 }
 
+// PackageTypes returns the package types a mirror may have, in the order of the config reference.
+func PackageTypes() []string { return slices.Clone(packageTypes) }
+
 // DefaultInstallScripts is the built-in policy.install_scripts of the package type npm: flagged, not blocked
 // (docs/concepts/03-security-defaults.md).
 const DefaultInstallScripts = "flag"

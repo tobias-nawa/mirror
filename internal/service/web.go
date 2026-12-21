@@ -8,10 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -375,36 +373,6 @@ func (w *Web) Caller(ctx context.Context) (APICaller, bool) {
 		port = AdminAPIPort
 	}
 	return APICaller{actor: a, port: port}, true
-}
-
-// MirrorNames returns the names of the mirrors of the settings in force, sorted, for the lists of a form.
-func (w *Web) MirrorNames() []string {
-	if w.api == nil {
-		return nil
-	}
-	return slices.Sorted(maps.Keys(w.api.Settings().Mirrors))
-}
-
-// MirrorType returns the package type of the mirror name of the settings in force, and "" for a mirror that does
-// not exist.
-func (w *Web) MirrorType(name string) string {
-	if w.api == nil {
-		return ""
-	}
-	if m := w.api.Settings().Mirrors[name]; m != nil {
-		return m.Type
-	}
-	return ""
-}
-
-// ApproveOwnRequest is policy.approve_own_request: while it is on, a person may approve the own request and grant
-// an exemption without a request.
-func (w *Web) ApproveOwnRequest() bool {
-	if w.api == nil {
-		return false
-	}
-	on := w.api.Settings().Policy.ApproveOwnRequest
-	return on != nil && *on
 }
 
 // AckOutcome is the result of the acknowledgment of one alert: Refused is empty when it was acknowledged, and

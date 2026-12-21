@@ -36,7 +36,9 @@ type Options struct {
 	// Account and Exemptions are the core of the token and exemption pages; without them those pages do not exist.
 	Account    Account
 	Exemptions Exemptions
-	Text       *i18n.Catalog
+	// Mirrors is the core of the mirror pages and client setup; without it those pages do not exist.
+	Mirrors Mirrors
+	Text    *i18n.Catalog
 	// Viewer returns the person of the session of a request; nil means user.SessionViewer.
 	Viewer func(ctx context.Context) (user.Viewer, bool)
 	// PlainHTTP is set when the user port speaks plain HTTP on an address that is not loopback.
@@ -100,6 +102,9 @@ func Handler(o Options) (http.Handler, error) {
 		site.Tokens(mux, tokenCore(o.Account))
 		if o.Exemptions != nil {
 			exemptionPages{site: site, acc: o.Account, ops: o.Exemptions}.register(mux)
+		}
+		if o.Mirrors != nil {
+			mirrorPages{site: site, acc: o.Account, ops: o.Mirrors}.register(mux)
 		}
 	}
 	return site.Handler(mux), nil

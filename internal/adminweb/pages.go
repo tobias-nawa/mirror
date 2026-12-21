@@ -33,6 +33,7 @@ type Account interface {
 	EndUserSessions(ctx context.Context, who user.Caller, id int64) (int64, error)
 	NewBreakGlass(ctx context.Context, who user.Caller, rotate bool) (user.BreakGlassSecret, error)
 	AcknowledgeAlerts(ctx context.Context, who user.Caller, ids []string, note string) ([]user.AckOutcome, error)
+	MirrorForm() user.MirrorForm
 }
 
 // Ops are the operations of the core that the pages of the admin port read and change, each with the person of the
@@ -66,6 +67,16 @@ type Ops interface {
 	ShortenExemption(ctx context.Context, who admin.Caller, id string, ifMatch []string,
 		body func(*time.Time) error) (admin.ExemptionView, error)
 	RevokeExemption(ctx context.Context, who admin.Caller, id string, ifMatch []string) error
+	ListMirrors(ctx context.Context, who admin.Caller, q admin.Query) (admin.MirrorPage, error)
+	GetMirror(ctx context.Context, who admin.Caller, name string) (admin.MirrorView, error)
+	ClientSetup(ctx context.Context, who admin.Caller, name string) (admin.ClientSetup, error)
+	CACertificate(ctx context.Context) ([]byte, error)
+	MirrorConfig(ctx context.Context, who admin.Caller, name string) (admin.MirrorConfig, error)
+	CreateMirror(ctx context.Context, who admin.Caller, body func(*admin.MirrorCreate) error) (admin.MirrorConfig,
+		error)
+	UpdateMirror(ctx context.Context, who admin.Caller, name string, ifMatch []string,
+		body func(*admin.MirrorPatch) error) (admin.MirrorConfig, error)
+	DeleteMirror(ctx context.Context, who admin.Caller, name string, ifMatch []string) error
 }
 
 // pages are the pages of the admin port after the login. Each calls one operation of the core per change, with the
@@ -140,4 +151,7 @@ func (p pages) register(mux *http.ServeMux) {
 	p.exemptions(mux)
 	p.audit(mux)
 	p.entries(mux)
+	p.mirrors(mux)
+	p.mirrorAdd(mux)
+	p.mirrorDetail(mux)
 }

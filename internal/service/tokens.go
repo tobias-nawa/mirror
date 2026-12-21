@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/auth"
@@ -204,4 +206,54 @@ func (w *Web) refused(call string, err error) error {
 	}
 	w.log.Error("a change in the web UI failed", "category", "web-ui", "call", call)
 	return NewProblem(ProblemInternal, "the change failed; nothing changed; the log of the node has the details")
+}
+
+// The settings that the forms of the web UIs show beside the operations.
+
+// MirrorNames returns the names of the mirrors of the settings in force, sorted, for the lists of a form.
+func (w *Web) MirrorNames() []string {
+	if w.api == nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(w.api.Settings().Mirrors))
+}
+
+// MirrorType returns the package type of the mirror name of the settings in force, and "" for a mirror that does
+// not exist.
+func (w *Web) MirrorType(name string) string {
+	if w.api == nil {
+		return ""
+	}
+	if m := w.api.Settings().Mirrors[name]; m != nil {
+		return m.Type
+	}
+	return ""
+}
+
+// ApproveOwnRequest is policy.approve_own_request: while it is on, a person may approve the own request and grant
+// an exemption without a request.
+func (w *Web) ApproveOwnRequest() bool {
+	if w.api == nil {
+		return false
+	}
+	on := w.api.Settings().Policy.ApproveOwnRequest
+	return on != nil && *on
+}
+
+// MirrorForm is what the mirror pages show beside the operations: the package types a mirror may have, the port of
+// the repository, and whether database.ignore_settings keeps the mirrors of the database out.
+type MirrorForm struct {
+	Types          []string
+	RepositoryPort int
+	IgnoreSettings bool
+}
+
+// MirrorForm returns the settings in force that the mirror pages show.
+func (w *Web) MirrorForm() MirrorForm {
+	f := MirrorForm{Types: config.PackageTypes()}
+	if w.api != nil {
+		s := w.api.Settings()
+		f.RepositoryPort, f.IgnoreSettings = s.Repository.Port, s.Database.IgnoreSettings
+	}
+	return f
 }

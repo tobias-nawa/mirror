@@ -47,7 +47,8 @@ func newWebEnv(t *testing.T, withUser bool) *webEnv {
 		return w
 	}
 	us := sessions(auth.UserPort)
-	uh, err := userweb.Handler(userweb.Options{Sessions: us, Account: us, Exemptions: user.New(e.api), Text: text,
+	uh, err := userweb.Handler(userweb.Options{Sessions: us, Account: us, Exemptions: user.New(e.api),
+		Mirrors: user.New(e.api), Text: text,
 		Logger: quiet})
 	if err != nil {
 		t.Fatal(err)

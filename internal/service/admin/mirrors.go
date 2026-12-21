@@ -6,6 +6,7 @@ package admin
 import (
 	"context"
 
+	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/service/mirrors"
 )
 
@@ -16,7 +17,31 @@ type (
 	MirrorPatch   = mirrors.PatchRequest
 	MirrorKeys    = mirrors.Keys
 	MirrorSetting = mirrors.EffectiveValue
+	MirrorView    = mirrors.View
+	MirrorPage    = service.Page[mirrors.View]
+	ClientSetup   = mirrors.ClientSetup
 )
+
+// MirrorListParams are the query parameters of listMirrors.
+var MirrorListParams = mirrors.ListParams
+
+// ListMirrors returns one page of the mirrors, as the admin web UI lists them.
+func (o *Ops) ListMirrors(ctx context.Context, who Caller, q Query) (MirrorPage, error) {
+	return o.mi.List(ctx, who, q)
+}
+
+// GetMirror returns one mirror as a client sees it.
+func (o *Ops) GetMirror(ctx context.Context, who Caller, name string) (MirrorView, error) {
+	return o.mi.Get(ctx, who, name)
+}
+
+// ClientSetup returns the address of a mirror and the settings of its client.
+func (o *Ops) ClientSetup(ctx context.Context, who Caller, name string) (ClientSetup, error) {
+	return o.mi.ClientSetup(ctx, who, name)
+}
+
+// CACertificate returns the CA certificate in PEM that the clients of the repository port trust.
+func (o *Ops) CACertificate(context.Context) ([]byte, error) { return o.api.CACertificate() }
 
 // MirrorConfigPath is the path of the keys of a mirror.
 func MirrorConfigPath(name string) string { return mirrors.ConfigPath(name) }

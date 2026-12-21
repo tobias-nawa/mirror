@@ -26,6 +26,8 @@ type fakeAccount struct {
 	create     func(user.TokenRequest) (user.IssuedToken, error)
 	rotate     func(id string) (user.IssuedToken, error)
 	revoke     func(id string) error
+	// mirrors holds the answers of MirrorForm; fakeOps uses its own.
+	mirrors fakeMirrors
 }
 
 func (f *fakeAccount) Caller(context.Context) (user.Caller, bool) { return user.Caller{}, !f.noCaller }
@@ -71,6 +73,7 @@ type fakeOps struct {
 	grant          func(g admin.GrantRequest, bodyErr error) error
 	shorten        func(id string, ifMatch []string, expires time.Time, bodyErr error) error
 	revoke         func(id string, ifMatch []string) error
+	mirrors        fakeMirrors
 }
 
 func (f *fakeOps) ListTokens(_ context.Context, _ admin.Caller, q admin.Query) (admin.TokenPage, error) {

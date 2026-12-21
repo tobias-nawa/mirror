@@ -20,6 +20,7 @@ type Account interface {
 	CreateToken(ctx context.Context, who user.Caller, req user.TokenRequest) (user.IssuedToken, error)
 	RotateToken(ctx context.Context, who user.Caller, id string) (user.IssuedToken, error)
 	RevokeToken(ctx context.Context, who user.Caller, id string) error
+	MirrorForm() user.MirrorForm
 }
 
 // errNoCaller answers a page whose request has no person: the session check runs first, so it does not happen.
