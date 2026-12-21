@@ -373,7 +373,7 @@ The schema names its kind in `x-mirror-audit-kind`; `none` marks a `POST` that c
 | `deletePrivateNamespace` | `namespace.remove` | new kind, with a migration |
 | `createMalwareRelease` | `malware.release` | |
 | `deleteMalwareRelease` | `malware.release-remove` | new kind, with a migration |
-| `updateSettings` | `setting.change` | one entry per request, with every changed key |
+| `updateSettings` | `setting.change` | one entry per request, with every changed key; a patch that changes nothing gets `invalid-request` and no entry |
 | `createPin` | `cache.pin` | |
 | `deletePin` | `cache.unpin` | |
 | `evictBlob` | `cache.evict` | |

@@ -355,7 +355,7 @@ func relaxes(old, next *config.Policy, name string) bool {
 }
 
 // write stores the changes and writes the setting.change entry with every key whose value in force changed, in
-// one transaction. A cache.mode that turns off on a mirror with pins gets pinned, which names the pins.
+// one transaction. A patch that changes no value and removes no row is refused with invalid-request. A cache.mode that turns off on a mirror with pins gets pinned, which names the pins.
 func (o *Ops) write(ctx context.Context, who service.APICaller, old, next *config.Settings, changes []change,
 	members []Member) error {
 	var reason string
@@ -387,6 +387,11 @@ func (o *Ops) write(ctx context.Context, who service.APICaller, old, next *confi
 			if removed != "" && !inDiff[c.key.Path] {
 				ev.Changes = append(ev.Changes, audit.Change{Key: c.key.Path, Old: removed, New: "not set"})
 			}
+		}
+		if len(ev.Changes) == 0 {
+			// An entry that names no change would record nothing; the transaction rolls back the rows it wrote.
+			return service.InvalidBody("the patch changes nothing: every key already has this value; send the " +
+				"keys to change")
 		}
 		if err := o.api.AppendAuditParts(ctx, tx, who, ev); err != nil {
 			return err

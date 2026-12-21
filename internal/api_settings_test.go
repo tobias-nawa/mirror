@@ -44,9 +44,11 @@ func init() {
 // updateSettings needs the scope that owns its table.
 var scopedBodies = map[string]map[string]string{
 	"updateSettings": {
-		"policy.write":  `{"policy.reason":"contract test {n}"}`,
-		"mirrors.write": `{"mirrors.npm-main.upstream_auth":"none"}`,
-		"cache.write":   `{"mirrors.npm-main.cache.max_unused":"{n}d"}`,
+		"policy.write": `{"policy.reason":"contract test {n}"}`,
+		"mirrors.write": `{"mirrors.npm-main.upstream_file_hosts":["files.example"],` +
+			`"mirrors.npm-main.upstream_file_hosts_reason":"contract test {n}",` +
+			`"mirrors.npm-main.upstream_file_hosts_owner":"alice"}`,
+		"cache.write": `{"mirrors.npm-main.cache.max_unused":"{n}d"}`,
 	},
 }
 

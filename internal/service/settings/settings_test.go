@@ -5,6 +5,7 @@ package settings
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -112,7 +113,8 @@ func TestUpdateScopes(t *testing.T) {
 	if _, err := f.patch(f.cache, `{"mirrors.pypi-main.cache.max_unused":"30d"}`); err != nil {
 		t.Errorf("a cache key with cache.write: %v", err)
 	}
-	if _, err := f.patch(f.mirrors, `{"mirrors.npm-main.upstream_auth":"none"}`); err != nil {
+	if _, err := f.patch(f.mirrors, `{"mirrors.npm-main.upstream_file_hosts":["files.example"],`+
+		`"mirrors.npm-main.upstream_file_hosts_reason":"the files host","mirrors.npm-main.upstream_file_hosts_owner":"alice"}`); err != nil {
 		t.Errorf("a mirror key with mirrors.write: %v", err)
 	}
 }
@@ -414,5 +416,37 @@ func TestUpdateKeepsTheMirrorType(t *testing.T) {
 	rows, err := f.st.Settings(f.ctx)
 	if err != nil || len(rows) != 2 || rows[0].MirrorType != "" || rows[1].MirrorType != "pypi" {
 		t.Errorf("rows %+v, %v", rows, err)
+	}
+}
+
+// TestUpdateChangesNothing: a patch that leaves every value as it is, such as install_scripts "flag" while that row
+// holds flag, or a removal of a value that is not stored, answers invalid-request and writes no row and no audit
+// log entry.
+func TestUpdateChangesNothing(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.patch(f.all, `{"mirrors.npm-main.policy.install_scripts":"flag",`+
+		`"mirrors.npm-main.policy.reason":"scripts are flagged","feed.max_age":"12h"}`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.st.Settings(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := f.lastAudit()
+	for _, body := range []string{
+		`{"mirrors.npm-main.policy.install_scripts":"flag"}`,
+		`{"feed.max_age":"12h","update.check":null}`,
+		`{"update.check":null}`,
+	} {
+		if _, err := f.patch(f.all, body); code(err) != service.ProblemInvalidRequest ||
+			!strings.Contains(err.Error(), "changes nothing") {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+	if after, err := f.st.Settings(f.ctx); err != nil || !reflect.DeepEqual(after, rows) {
+		t.Errorf("rows %+v, %v; want %+v", after, err, rows)
+	}
+	if e := f.lastAudit(); e.Seq != before.Seq {
+		t.Errorf("an entry was written: %s %s", e.Kind, e.Details)
 	}
 }
