@@ -257,9 +257,11 @@ func TestScopesOfEveryOperation(t *testing.T) {
 			for _, sc := range l {
 				scopes = append(scopes, auth.Scope(sc))
 			}
+			e.scope = l[0]
 			if w := e.call(t, h, r, e.token(t, r.op+"-ok", scopes...)); w.Code != successStatus(op) {
 				t.Errorf("%s with %v: %d %s", r.op, l, w.Code, w.Body)
 			}
+			e.scope = ""
 		}
 	}
 }

@@ -107,7 +107,8 @@ func (k Keys) rows(name, by string, at time.Time) []store.Setting {
 	for _, key := range k.sorted() {
 		// A string, a bool, or a list of strings always marshals.
 		b, _ := json.Marshal(k[key])
-		out = append(out, store.Setting{Key: prefix(name) + key, Value: string(b), ChangedBy: by, ChangedAt: at})
+		out = append(out, store.Setting{Key: prefix(name) + key, Value: string(b), ChangedBy: by, ChangedAt: at,
+			MirrorType: k.text("type")})
 	}
 	return out
 }
