@@ -64,8 +64,8 @@ func (s Settings) check() error {
 	case s.TokenRotationOverlap < 0 || s.TokenRotationOverlap > 7*day:
 		return fmt.Errorf("auth.token_rotation_overlap is %s; it must be 0 to 7 days", s.TokenRotationOverlap)
 	case s.PasswordMinLength < minPasswordFloor || s.PasswordMinLength > maxPassword:
-		return fmt.Errorf("auth.password_min_length is %d; it must be %d to %d", s.PasswordMinLength,
-			minPasswordFloor, maxPassword)
+		// The value itself is left out: a log line about a password setting holds no value of it.
+		return fmt.Errorf("auth.password_min_length must be %d to %d", minPasswordFloor, maxPassword)
 	case s.MaxSessionAge < 15*time.Minute || s.MaxSessionAge > 12*time.Hour:
 		return fmt.Errorf("auth.max_session_age is %s; it must be 15 minutes to 12 hours", s.MaxSessionAge)
 	case s.IdleTimeout < 5*time.Minute || s.IdleTimeout > 30*time.Minute:
