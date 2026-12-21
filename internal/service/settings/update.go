@@ -229,7 +229,7 @@ func secretRefused(ptr string, v any) error {
 			"variable of one node; send the secret, or set the reference in the config file",
 			Errors: []service.FieldError{{Pointer: ptr, Message: "a reference is refused"}}}
 	}
-	// TODO(#240): store a literal secret sealed with the key of the database.
+	// TODO(#309): store a literal secret sealed with the key of the database.
 	return service.Invalid(ptr, "this version stores no secret in the database; set the reference in the config "+
 		"file")
 }
