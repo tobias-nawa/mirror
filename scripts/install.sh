@@ -7,16 +7,11 @@
 #   curl -fsSL https://github.com/tobias-nawa/mirror/releases/latest/download/install.sh | sh
 #   sh install.sh [--version vX.Y.Z] [--user] [--yes]
 #
-# It downloads the release manifest and its signature into a new private temporary folder, checks the signature with
-# ssh-keygen against the release keys below, reads the manifest by every rule of its format, and takes the size and
-# SHA-256 of the binary from it. Without --version it also checks the release timestamp, which says that this
-# manifest is the newest one; when it cannot, it says so and asks. Any other failed check stops the script before it
-# runs anything. Then it runs `mirror install` as a dry run and, after the person agrees, with --apply; mirror install
-# places the binary and sets up the service. The script writes nothing outside the temporary folder and removes it on
-# exit.
-#
-# Everything runs in functions, and only the last line calls main: a download that stops halfway leaves a script
-# that defines functions and runs nothing.
+# It checks the signed release manifest and takes the size and SHA-256 of the binary from it; without --version it
+# also checks the release timestamp and asks when that cannot confirm the newest release. Any other failed check stops
+# it before it runs anything. Then it runs `mirror install` as a dry run, asks, and runs it with --apply. It writes
+# only into a private temporary folder, which it removes. Only the last line calls main, so a download that stops
+# halfway runs nothing.
 set -eu
 
 # The allowed_signers lines (ssh-keygen(1), ALLOWED SIGNERS) of the main and the spare release key and of the timestamp
@@ -32,19 +27,13 @@ proto='=https'
 nl='
 '
 
+say() { printf 'mirror install script: %s\n' "$1" >&2; }
 die() {
-    printf 'mirror install script: %s\n' "$1" >&2
+    say "$1"
     exit 1
 }
-
-say() {
-    printf 'mirror install script: %s\n' "$1" >&2
-}
-
 # clean removes control characters, so text from the system cannot steer the terminal.
-clean() {
-    printf '%s' "$1" | tr -cd '[:print:]'
-}
+clean() { printf '%s' "$1" | tr -cd '[:print:]'; }
 
 parse_args() {
     version=latest
@@ -57,14 +46,8 @@ parse_args() {
             version=$2
             shift 2
             ;;
-        --user)
-            user=--user
-            shift
-            ;;
-        --yes)
-            yes=1
-            shift
-            ;;
+        --user) user=--user && shift ;;
+        --yes) yes=1 && shift ;;
         *) die "unknown argument \"$(clean "$1")\"; the arguments are --version vX.Y.Z, --user, and --yes" ;;
         esac
     done
@@ -131,21 +114,39 @@ check_tools() {
     fi
 }
 
-# get downloads $1 to $2, at most $3 bytes. -q comes first, so no .curlrc of the person changes the download.
+# get downloads $1 to $2, or prints why it cannot: more than $3 bytes, a failed download, or a redirect to a host
+# other than the release host and release-assets.githubusercontent.com, where GitHub serves release assets
+# (docs/concepts/15-updates.md, The daily check). head stops the copy one byte past the limit, also with curl before
+# 8.4.0, whose --max-filesize does nothing when the server sends no size. -q comes first, so no .curlrc of the person
+# changes the download.
 get() {
-    curl -q -fsSL --proto "$proto" --proto-redir "$proto" --tlsv1.2 --retry 2 --max-filesize "$3" -o "$2" "$1" \
-        2>/dev/null
+    rm -f "$tmp/curl.failed"
+    { curl -q -fsL --proto "$proto" --proto-redir "$proto" --tlsv1.2 --retry 2 --max-filesize "$3" \
+        -w '%{stderr}%{url_effective}' -o - "$1" 2>"$tmp/curl.url" || : >"$tmp/curl.failed"; } |
+        head -c "$(($3 + 1))" >"$2"
+    if [ "$(bytes "$2")" -gt "$3" ]; then
+        echo "$1 has more than $3 bytes"
+        return 1
+    fi
+    if [ -e "$tmp/curl.failed" ]; then
+        echo "cannot download $1, or it has more than $3 bytes"
+        return 1
+    fi
+    home=${releases#*://}
+    home=${home%%/*}
+    host=$(cat "$tmp/curl.url")
+    host=${host#*://}
+    host=${host%%/*}
+    [ "$host" = "$home" ] || [ "$host" = release-assets.githubusercontent.com ] ||
+        { echo "the download of $1 ended on the host $(clean "$host"), not on the release host" && return 1; }
 }
 
 fetch() {
-    get "$@" || die "cannot download $1, or it has more than $3 bytes. Nothing was installed."
+    why=$(get "$@") || die "$why. Nothing was installed."
 }
 
 # bytes prints the size of a file.
-bytes() {
-    n=$(wc -c <"$1")
-    echo $((n + 0))
-}
+bytes() { n=$(wc -c <"$1") && echo $((n + 0)); }
 
 # text_rules prints why a signed text file breaks the rules of concept 15: at most $2 bytes, printable ASCII, a line
 # end after the last line.
@@ -169,34 +170,72 @@ verify() {
         ssh-keygen -Y verify -f "$tmp/allowed_signers" -I "$2" -n "$2" -s "$3" <"$4" >/dev/null 2>&1
 }
 
-# present fails when the signature $1, which ssh-keygen accepted, comes from a security key without the flag "user
-# present" (0x01). It decodes the armor and walks the SSHSIG blob (PROTOCOL.sshsig) to the signature, whose flags
-# byte follows the Ed25519 signature for the key type sk-ssh-ed25519 (PROTOCOL.u2f).
-present() {
-    LC_ALL=C awk '
+# sig_form prints why the SSH signature $1 for the namespace $2 breaks the form that mirror reads, and fails
+# (docs/concepts/15-updates.md, The signature): the armor with its exact begin and end lines, base64 lines of at most
+# 76 characters and nothing else, strict base64; then the blob (PROTOCOL.sshsig) with every length inside its field,
+# version 1, an empty reserved field, the hash sha512, an Ed25519 key or an Ed25519 security key (PROTOCOL.u2f), and
+# no byte left over. A security key signature needs the flag "user present" (0x01). ssh-keygen accepts more, such as
+# spaces in the armor and a reserved field with bytes, so this check comes first.
+sig_form() {
+    [ "$(bytes "$1")" -le 4096 ] || { echo "it has more than 4096 bytes" && return 1; }
+    [ "$(LC_ALL=C tr -d '\n -~' <"$1" | wc -c)" -eq 0 ] || { echo "it holds a byte that is not printable ASCII" && return 1; }
+    LC_ALL=C awk -v ns="$2" '
+    function bad(m) { print m; failed = 1; exit 1 }
+    function u32(p) { return ((b[p] * 256 + b[p + 1]) * 256 + b[p + 2]) * 256 + b[p + 3] }
+    function str(p, e) {
+        if (p + 4 > e || p + 4 + u32(p) > e) bad("a field of the signature is longer than its place")
+        at = p + 4; len = u32(p)
+        return at + len
+    }
+    function text(p, n,   i, t) {
+        for (i = 0; i < n; i++) {
+            if (b[p + i] < 32 || b[p + i] > 126) return "\n"
+            t = t sprintf("%c", b[p + i])
+        }
+        return t
+    }
     BEGIN {
         s = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
         for (i = 0; i < 64; i++) v[substr(s, i + 1, 1)] = i
     }
-    function u32(p) { return ((b[p] * 256 + b[p + 1]) * 256 + b[p + 2]) * 256 + b[p + 3] }
-    /^-----/ { next }
-    { text = text $0 }
+    NR == 1 { if ($0 != "-----BEGIN SSH SIGNATURE-----") bad("the begin line is missing"); next }
+    ended { bad("a line follows the end line") }
+    $0 == "-----END SSH SIGNATURE-----" { ended = 1; next }
+    $0 == "" || length($0) > 76 || /[^A-Za-z0-9+\/=]/ { bad("a line is empty, longer than 76, or not base64") }
+    { body = body $0 }
     END {
-        for (i = 1; i <= length(text); i++) {
-            c = substr(text, i, 1)
-            if (c == "=") break
-            acc = acc * 64 + v[c]; bits += 6
+        if (failed) exit 1
+        if (!ended || body == "") bad("the end line or the base64 lines are missing")
+        m = length(body); pad = 0
+        if (substr(body, m) == "=") pad = 1
+        if (substr(body, m - 1) == "==") pad = 2
+        if (m % 4 != 0 || index(substr(body, 1, m - pad), "=") > 0) bad("the base64 is not strict")
+        for (i = 1; i <= m - pad; i++) {
+            acc = acc * 64 + v[substr(body, i, 1)]; bits += 6
             if (bits >= 8) { bits -= 8; b[n++] = int(acc / 2 ^ bits); acc = acc % 2 ^ bits }
         }
-        p = 10
-        for (f = 0; f < 4; f++) p += 4 + u32(p)
-        end = p + 4 + u32(p); p += 4
-        type = ""
-        for (i = 0; i < u32(p); i++) type = type sprintf("%c", b[p + 4 + i])
-        if (end != n) exit 1
-        if (type !~ /^sk-ssh-ed25519@openssh\.com$/) exit 0
-        p += 4 + u32(p); p += 4 + u32(p)
-        exit !(p + 5 == end && b[p] % 2 == 1)
+        if (acc != 0) bad("the base64 is not strict")
+        if (n < 10 || text(0, 6) != "SSHSIG" || u32(6) != 1) bad("the blob does not start with SSHSIG version 1")
+        p = str(10, n); key = at; keyend = p
+        p = str(p, n); if (text(at, len) != ns) bad("the namespace is not " ns)
+        p = str(p, n); if (len != 0) bad("the reserved field is not empty")
+        p = str(p, n); if (text(at, len) != "sha512") bad("the hash is not sha512")
+        p = str(p, n); sig = at; sigend = p
+        if (p != n) bad("bytes follow the last field")
+        q = str(key, keyend); type = text(at, len)
+        q = str(q, keyend); if (len != 32) bad("the public key is not 32 bytes")
+        sk = type ~ /^sk-ssh-ed25519@openssh\.com$/
+        if (sk) q = str(q, keyend)
+        else if (type != "ssh-ed25519") bad("the key is not an Ed25519 key")
+        if (q != keyend) bad("bytes follow the public key")
+        q = str(sig, sigend); if (text(at, len) != type) bad("the signature and its key have different types")
+        q = str(q, sigend); if (len != 64) bad("the signature is not 64 bytes")
+        if (sk) {
+            if (q + 5 > sigend) bad("the flags of the security key are missing")
+            if (b[q] % 2 != 1) bad("it was made on a security key without the flag \"user present\"")
+            q += 5
+        }
+        if (q != sigend) bad("bytes follow the signature")
     }' "$1"
 }
 
@@ -330,14 +369,12 @@ check_manifest() {
     fi
     fetch "$base/release-manifest" "$tmp/release-manifest" 65536
     fetch "$base/release-manifest.sig" "$tmp/release-manifest.sig" 4096
-    if ! why=$(text_rules "$tmp/release-manifest" 65536); then
-        die "the release manifest breaks its format: $why. Nothing was installed."
-    fi
+    why=$(text_rules "$tmp/release-manifest" 65536) || die "the release manifest breaks its format: $why. Nothing was installed."
+    why=$(sig_form "$tmp/release-manifest.sig" mirror-release) ||
+        die "the signature of the release manifest breaks its form: $why. Nothing was installed."
     if ! verify "$release_main$nl$release_spare" mirror-release "$tmp/release-manifest.sig" "$tmp/release-manifest"; then
         die "the signature of the release manifest does not match the release keys; this download is not a release of mirror. Nothing was installed."
     fi
-    present "$tmp/release-manifest.sig" ||
-        die "the release manifest was signed on a security key without the flag \"user present\". Nothing was installed."
     parse manifest "$tmp/release-manifest" >"$tmp/parsed" ||
         die "the release manifest breaks its format: $(clean "$(cat "$tmp/parsed")"). Nothing was installed."
     check_revokes
@@ -358,24 +395,16 @@ check_manifest() {
 
 # freshness prints why the timestamp does not confirm the manifest as the newest one, and fails; or succeeds.
 freshness() {
-    if ! get "$base/release-timestamp" "$tmp/release-timestamp" 4096 ||
-        ! get "$base/release-timestamp.sig" "$tmp/release-timestamp.sig" 4096; then
-        echo "there is no release timestamp"
-        return 1
-    fi
-    if ! why=$(text_rules "$tmp/release-timestamp" 4096); then
-        echo "the release timestamp breaks its format: $why"
-        return 1
-    fi
-    if ! verify "$release_timestamp" mirror-release-timestamp "$tmp/release-timestamp.sig" "$tmp/release-timestamp"; then
-        echo "the signature of the release timestamp does not match the timestamp key"
-        return 1
-    fi
-    if ! why=$(parse timestamp "$tmp/release-timestamp" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$sequence" \
-        "$(sha256 "$tmp/release-manifest")"); then
-        echo "the release timestamp fails a check: $(clean "$why")"
-        return 1
-    fi
+    ts=$tmp/release-timestamp
+    { why=$(get "$base/release-timestamp" "$ts" 4096) && why=$(get "$base/release-timestamp.sig" "$ts.sig" 4096); } ||
+        { echo "there is no release timestamp: $why" && return 1; }
+    why=$(text_rules "$ts" 4096) || { echo "the release timestamp breaks its format: $why" && return 1; }
+    why=$(sig_form "$ts.sig" mirror-release-timestamp) ||
+        { echo "the signature of the release timestamp breaks its form: $why" && return 1; }
+    verify "$release_timestamp" mirror-release-timestamp "$ts.sig" "$ts" ||
+        { echo "the signature of the release timestamp does not match the timestamp key" && return 1; }
+    why=$(parse timestamp "$ts" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$sequence" "$(sha256 "$tmp/release-manifest")") ||
+        { echo "the release timestamp fails a check: $(clean "$why")" && return 1; }
 }
 
 # confirm_newest asks before it installs a release that the timestamp does not confirm as the newest one. --yes does
@@ -396,26 +425,15 @@ confirm_newest() {
 
 # answer reads one line from the person: from the terminal when the script itself came through a pipe.
 answer() {
-    if [ -t 0 ]; then
-        read -r reply || reply=
-    elif (: </dev/tty) 2>/dev/null; then
-        read -r reply </dev/tty || reply=
-    else
-        return 1
-    fi
+    if [ -t 0 ]; then read -r reply || reply=; elif (: </dev/tty) 2>/dev/null; then read -r reply </dev/tty || reply=
+    else return 1; fi
     printf '%s' "$reply"
 }
 
 # run runs the verified binary. Its questions read from the terminal, also when the script came through a pipe; without
 # a terminal it reads nothing, so it never sees the rest of a piped script.
 run() {
-    if [ -t 0 ]; then
-        "$@"
-    elif (: </dev/tty) 2>/dev/null; then
-        "$@" </dev/tty
-    else
-        "$@" </dev/null
-    fi
+    if [ -t 0 ]; then "$@"; elif (: </dev/tty) 2>/dev/null; then "$@" </dev/tty; else "$@" </dev/null; fi
 }
 
 # dry_run runs mirror install without --apply. Exit code 126 means the system would not run the file.
@@ -442,10 +460,8 @@ main() {
 
     check_manifest
     confirm_newest
+    # get stops past the size; a shorter file fails the SHA-256.
     fetch "$releases/download/$release/$asset" "$tmp/mirror" "$size"
-    if [ "$(bytes "$tmp/mirror")" != "$size" ]; then
-        die "$asset has $(bytes "$tmp/mirror") bytes, but the release manifest says $size. Nothing was installed."
-    fi
     actual=$(sha256 "$tmp/mirror")
     if [ "$actual" != "$expected" ]; then
         die "the SHA-256 of $asset is $actual, but the release manifest says $expected. Nothing was installed."

@@ -175,7 +175,7 @@ func TestInstallRefusesBadReleases(t *testing.T) {
 		{name: "signed in the timestamp namespace", setup: func(r *release, k keys, bin []byte) {
 			m := r.publish(k, "latest/download", "v1.2.3", bin)
 			r.put("/releases/latest/download/release-manifest.sig", k.main.sign(stampNamespace, m))
-		}, want: "does not match the release keys"},
+		}, want: "the namespace is not mirror-release"},
 		{name: "manifest changed after signing", setup: func(r *release, k keys, bin []byte) {
 			m := r.publish(k, "latest/download", "v1.2.3", bin)
 			r.put("/releases/latest/download/release-manifest", append(m, "file x 1 "+strings.Repeat("0", 64)+"\n"...))

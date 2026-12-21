@@ -41,6 +41,9 @@ Every release, also a release candidate, publishes these files in the folder of 
 
 - The manifest is the only file that vouches for other files. The install scripts and `mirror update` read the same
   manifest and check the same signature.
+- The install scripts download over HTTPS only, accept a redirect only to the release host or to
+  `release-assets.githubusercontent.com` (see [The daily check](#the-daily-check)), and count the bytes as they
+  arrive: a file stops one byte past its limit, also when the server sends no size.
 - The timestamp says only which manifest is the newest, and until when. A stolen timestamp key can keep an
   installation on an old release for as long as it signs, and cannot make it install a file.
 - The scheduled job signs a new timestamp for the release that `latest` points to; a release candidate has no
@@ -103,8 +106,9 @@ The dates have one fixed form, so the install scripts compare them as text with 
 ## The signature
 
 Both files carry an SSH signature (SSHSIG) as `ssh-keygen -Y sign -n <namespace>` writes it
-([PROTOCOL.sshsig](https://github.com/openssh/openssh-portable/blob/master/PROTOCOL.sshsig)). The install scripts
-check it with `ssh-keygen -Y verify`. mirror checks it with the standard library of Go only:
+([PROTOCOL.sshsig](https://github.com/openssh/openssh-portable/blob/master/PROTOCOL.sshsig)). mirror checks it with
+the standard library of Go only. The install scripts run steps 1 and 2 themselves, then `ssh-keygen -Y verify`, because
+`ssh-keygen` accepts more: spaces in the base64, a reserved field with bytes, and the hash `sha256`.
 
 1. Read the armor: the line `-----BEGIN SSH SIGNATURE-----`, base64 lines of at most 76 characters, the line
    `-----END SSH SIGNATURE-----`, each line ending in LF. A line with any other character, a CR included, ends the
@@ -133,7 +137,7 @@ The key type decides two details of steps 2 to 5; the files do not depend on it.
   `ssh-keygen`, up to OpenSSH 10.6p2, has no allowed_signers option for that flag and refuses a line with
   `touch-required`, which only the development tree of
   [`sshsig.c`](https://github.com/openssh/openssh-portable/blob/master/sshsig.c) knows. So the key lines of the
-  scripts carry no option, and the scripts read the flag from the signature after `ssh-keygen` accepted it.
+  scripts carry no option, and the scripts read the flag in step 2.
 - The timestamp key signs in a job without a person, so it is an `ssh-ed25519` key in a secret of the release
   workflow.
 - A key type other than these two, such as ECDSA, would change step 5 to `crypto/ecdsa` and is not planned.

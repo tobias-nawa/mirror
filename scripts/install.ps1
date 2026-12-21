@@ -6,30 +6,24 @@
 #   irm https://github.com/tobias-nawa/mirror/releases/latest/download/install.ps1 | iex
 #   powershell -ExecutionPolicy Bypass -File install.ps1 [--version vX.Y.Z] [--yes]
 #
-# It downloads the release manifest and its signature into a new temporary folder that only the current user may
-# open, checks the signature with ssh-keygen against the release keys below, reads the manifest by every rule of its
-# format, and takes the size and SHA-256 of the binary from it. Without --version it also checks the release
-# timestamp, which says that this manifest is the newest one; when it cannot, it says so and asks. Any other failed
-# check stops the script before it runs anything. Then it runs `mirror install` as a dry run and, after the person
-# agrees, with --apply; mirror install places the binary and sets up the service. The script writes nothing outside
-# the temporary folder and removes it on exit.
+# It checks the signed release manifest and takes the size and SHA-256 of the binary from it; without --version it
+# also checks the release timestamp and asks when that cannot confirm the newest release. Any other failed check stops
+# it before it runs anything. Then it runs `mirror install` as a dry run, asks, and runs it with --apply. It writes
+# only into a temporary folder that only the current user may open, and removes it.
 #
 # The whole script is one script block: with `irm | iex` it runs in the session of the person, and the block keeps its
 # variables and functions out of that session.
 & {
     $ErrorActionPreference = 'Stop'
 
-    # The allowed_signers lines (ssh-keygen(1), ALLOWED SIGNERS) of the main and the spare release key and of the
-    # timestamp key. The release process (#46) sets them; a script that still holds a placeholder refuses to run. A
-    # release key may be on a security key (key type sk-ssh-ed25519, PROTOCOL.u2f); the line then has no touch-required,
-    # because the released ssh-keygen, up to OpenSSH 10.6p2, refuses that option, and the script checks the flag "user
-    # present" itself.
+    # The allowed_signers lines (ssh-keygen(1), ALLOWED SIGNERS) of the release keys and the timestamp key; the release
+    # process (#46) sets them, and a placeholder refuses to run. A release key on a security key has no touch-required:
+    # ssh-keygen up to OpenSSH 10.6p2 refuses that option, so the script checks the flag "user present" itself.
     $releaseMain = 'mirror-release namespaces="mirror-release" PLACEHOLDER-main-release-key'
     $releaseSpare = 'mirror-release namespaces="mirror-release" PLACEHOLDER-spare-release-key'
     $releaseTimestamp = 'mirror-release-timestamp namespaces="mirror-release-timestamp" PLACEHOLDER-timestamp-key'
     $releases = 'https://github.com/tobias-nawa/mirror/releases'
-    # Every download, after its redirects, must end on this scheme: Windows PowerShell 5.1 may follow a redirect from
-    # HTTPS to HTTP.
+    # Every download, after its redirects, must end on this scheme: .NET Framework may follow HTTPS to HTTP.
     $scheme = 'https'
     # The one form of a date in the signed files, so two dates compare as text (docs/concepts/15-updates.md).
     $dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
@@ -63,27 +57,31 @@
         return $p.ExitCode
     }
 
-    # Save-Download downloads Uri to File and stops unless the last response, after redirects, came over $scheme, and
-    # unless the file has at most Limit bytes.
-    function Save-Download([string]$Uri, [string]$File, [long]$Limit) {
+    # Get-Download downloads Uri to File, or returns why it cannot: a failed download, a last response after redirects
+    # not over $scheme or not from the release host or release-assets.githubusercontent.com (docs/concepts/15-updates.md,
+    # The daily check), or more than Limit bytes, counted as they come, also when the server sends no size.
+    function Get-Download([string]$Uri, [string]$File, [long]$Limit) {
+        $req = [Net.WebRequest]::Create($Uri)
+        $req.MaximumAutomaticRedirections = 10
+        try { $resp = $req.GetResponse() } catch { return "cannot download $Uri" }
         try {
-            $resp = Invoke-WebRequest -Uri $Uri -OutFile $File -UseBasicParsing -PassThru
-        } catch {
-            Stop-Install "cannot download $Uri. Nothing was installed."
-        }
-        $final = $null
-        if ($resp.BaseResponse.PSObject.Properties['ResponseUri']) {
-            $final = $resp.BaseResponse.ResponseUri
-        } elseif ($resp.BaseResponse.PSObject.Properties['RequestMessage']) {
-            $final = $resp.BaseResponse.RequestMessage.RequestUri
-        }
-        if (-not $final -or $final.Scheme -ne $scheme) {
-            Stop-Install "the download of $Uri did not end over $scheme. Nothing was installed."
-        }
-        if ((Get-Item -LiteralPath $File).Length -gt $Limit) {
-            Stop-Install "$Uri has more than $Limit bytes. Nothing was installed."
-        }
+            $final = $resp.ResponseUri
+            if ($final.Scheme -cne $scheme) { return "the download of $Uri did not end over $scheme" }
+            if ($final.Authority -ne ([Uri]$releases).Authority -and $final.Host -ne 'release-assets.githubusercontent.com') {
+                return "the download of $Uri ended on the host $(Get-Clean $final.Authority), not on the release host"
+            }
+            $in, $out, $buf, $total = $resp.GetResponseStream(), [IO.File]::Create($File), (New-Object byte[] 65536), [long]0
+            try {
+                while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+                    $total += $n
+                    if ($total -gt $Limit) { $req.Abort(); return "$Uri has more than $Limit bytes" }
+                    $out.Write($buf, 0, $n)
+                }
+            } catch { return "cannot download $Uri" } finally { $out.Dispose() }
+        } finally { $resp.Dispose() }
     }
+
+    function Save-Download { $why = Get-Download @args; if ($why) { Stop-Install "$why. Nothing was installed." } }
 
     # Find-SshKeygen returns the first ssh-keygen that knows -Y: the one of Windows, the one that the Microsoft MSI
     # installs, then those on the PATH. The inbox OpenSSH of older Windows 10 releases has no -Y.
@@ -99,8 +97,7 @@
                 'client of Windows as an administrator: Add-WindowsCapability -Online -Name ' +
                 'OpenSSH.Client~~~~0.0.1.0. Nothing was installed.')
         }
-        $empty = Join-Path $Tmp 'empty'
-        [IO.File]::WriteAllText($empty, '')
+        [IO.File]::WriteAllText(($empty = Join-Path $Tmp 'empty'), '')
         foreach ($candidate in $found) {
             # OpenSSH before 8.1 fails in its option parser; a current one complains about the missing arguments.
             Invoke-Tool $candidate @('-Y', 'verify') $empty $Tmp | Out-Null
@@ -183,12 +180,9 @@
 
     # ConvertTo-Date reads a date of the one form, or returns nothing.
     function ConvertTo-Date([string]$S) {
-        $d = [datetime]::MinValue
-        $styles = [Globalization.DateTimeStyles]'AdjustToUniversal, AssumeUniversal'
+        $d, $styles = [datetime]::MinValue, [Globalization.DateTimeStyles]'AdjustToUniversal, AssumeUniversal'
         if ($S -cmatch '\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z' -and
-            [datetime]::TryParseExact($S, $dateFormat, $invariant, $styles, [ref]$d)) {
-            return $d
-        }
+            [datetime]::TryParseExact($S, $dateFormat, $invariant, $styles, [ref]$d)) { return $d }
     }
 
     # Read-Manifest reads a release manifest by every rule of its format (docs/concepts/15-updates.md): each line in
@@ -256,22 +250,64 @@
         return $t
     }
 
-    # Test-Present reports whether a signature that ssh-keygen accepted comes from an Ed25519 key, or from a security
-    # key with the flag "user present" (0x01). It walks the SSHSIG blob (PROTOCOL.sshsig) to the signature, whose
-    # flags byte follows the Ed25519 signature for the key type sk-ssh-ed25519 (PROTOCOL.u2f).
-    function Test-Present([string]$Path) {
-        $b = [Convert]::FromBase64String((@([IO.File]::ReadAllLines($Path) | Where-Object { $_ -notlike '-----*' }) -join ''))
-        $u32 = { param($p) ((([long]$b[$p] * 256 + $b[$p + 1]) * 256 + $b[$p + 2]) * 256 + $b[$p + 3]) }
-        $p = 10
-        for ($f = 0; $f -lt 4; $f++) { $p += 4 + (& $u32 $p) }
-        $end = $p + 4 + (& $u32 $p)
-        $p += 4
-        if ($end -ne $b.Length) { return $false }
-        $type = [Text.Encoding]::ASCII.GetString($b, $p + 4, (& $u32 $p))
-        if ($type -cnotmatch '\Ask-ssh-ed25519@openssh\.com\z') { return $true }
-        $p += 4 + (& $u32 $p)
-        $p += 4 + (& $u32 $p)
-        return ($p + 5 -eq $end -and ($b[$p] -band 1) -eq 1)
+    # Get-SigBreak returns why the SSH signature at Path for the namespace Ns breaks the form that mirror reads, or
+    # nothing: the rules of sig_form in install.sh, with the flag "user present" (0x01) of a security key. ssh-keygen
+    # accepts more, such as spaces in the armor and a reserved field with bytes, so this check comes first.
+    function Get-SigBreak([string]$Path, [string]$Ns) {
+        $raw = [IO.File]::ReadAllBytes($Path)
+        if ($raw.Length -gt 4096) { return 'it has more than 4096 bytes' }
+        # ASCII decoding turns every other byte into "?", which no rule below allows.
+        $text = [Text.Encoding]::ASCII.GetString($raw)
+        if ($text.EndsWith("`n")) { $text = $text.Substring(0, $text.Length - 1) }
+        $rows = $text.Split([char]10)
+        if ($rows.Length -lt 3 -or $rows[0] -cne '-----BEGIN SSH SIGNATURE-----' -or $rows[-1] -cne '-----END SSH SIGNATURE-----') {
+            return 'the begin line, the end line, or the base64 lines are missing, or a line follows the end line'
+        }
+        $middle = $rows[1..($rows.Length - 2)]
+        if (@($middle | Where-Object { $_ -cnotmatch '\A[A-Za-z0-9+/=]{1,76}\z' }).Length) { return 'a line is empty, longer than 76, or not base64' }
+        $body = -join $middle
+        try { $b = [Convert]::FromBase64String($body) } catch { return 'the base64 is not strict' }
+        if ([Convert]::ToBase64String($b) -cne $body) { return 'the base64 is not strict' }
+        $at = @{ P = 0 }
+        # Read-Field reads the SSH string at $at.P that must end by End and returns its start and length.
+        function Read-Field([long]$End) {
+            $p = $at.P
+            if ($p + 4 -gt $End) { throw 'short' }
+            $n = (([long]$b[$p] * 256 + $b[$p + 1]) * 256 + $b[$p + 2]) * 256 + $b[$p + 3]
+            if ($p + 4 + $n -gt $End) { throw 'short' }
+            $at.P = $p + 4 + $n
+            return , @(($p + 4), $n)
+        }
+        function Get-Text($f) { return [Text.Encoding]::ASCII.GetString($b, $f[0], $f[1]) }
+        if ($b.Length -lt 10 -or [Text.Encoding]::ASCII.GetString($b, 0, 10) -cne ('SSHSIG' + [char]0 + [char]0 + [char]0 + [char]1)) {
+            return 'the blob does not start with SSHSIG version 1'
+        }
+        try {
+            $at.P = 10
+            $key = Read-Field $b.Length
+            if ((Get-Text (Read-Field $b.Length)) -cne $Ns) { return "the namespace is not $Ns" }
+            if ((Read-Field $b.Length)[1] -ne 0) { return 'the reserved field is not empty' }
+            if ((Get-Text (Read-Field $b.Length)) -cne 'sha512') { return 'the hash is not sha512' }
+            $sig = Read-Field $b.Length
+            if ($at.P -ne $b.Length) { return 'bytes follow the last field' }
+            $keyEnd = $key[0] + $key[1]
+            $at.P = $key[0]
+            $type = Get-Text (Read-Field $keyEnd)
+            if ((Read-Field $keyEnd)[1] -ne 32) { return 'the public key is not 32 bytes' }
+            $sk = $type -cmatch '\Ask-ssh-ed25519@openssh\.com\z'
+            if ($sk) { $null = Read-Field $keyEnd } elseif ($type -cne 'ssh-ed25519') { return 'the key is not an Ed25519 key' }
+            if ($at.P -ne $keyEnd) { return 'bytes follow the public key' }
+            $sigEnd = $sig[0] + $sig[1]
+            $at.P = $sig[0]
+            if ((Get-Text (Read-Field $sigEnd)) -cne $type) { return 'the signature and its key have different types' }
+            if ((Read-Field $sigEnd)[1] -ne 64) { return 'the signature is not 64 bytes' }
+            if ($sk) {
+                if ($at.P + 5 -gt $sigEnd) { return 'the flags of the security key are missing' }
+                if (($b[$at.P] -band 1) -ne 1) { return 'it was made on a security key without the flag "user present"' }
+                $at.P += 5
+            }
+            if ($at.P -ne $sigEnd) { return 'bytes follow the signature' }
+        } catch { return 'a field of the signature is longer than its place' }
     }
 
     # Invoke-Verify checks the SSH signature Sig of File with the key lines Signers for the namespace Ns.
@@ -292,13 +328,11 @@
         Save-Download "$base/release-manifest.sig" $sig 4096
         $why = Get-TextBreak $manifest 65536
         if ($why) { Stop-Install "the release manifest breaks its format: $why. Nothing was installed." }
+        $why = Get-SigBreak $sig 'mirror-release'
+        if ($why) { Stop-Install "the signature of the release manifest breaks its form: $why. Nothing was installed." }
         if (-not (Invoke-Verify "$releaseMain`n$releaseSpare" 'mirror-release' $sig $manifest)) {
             Stop-Install ('the signature of the release manifest does not match the release keys; this download is ' +
                 'not a release of mirror. Nothing was installed.')
-        }
-        if (-not (Test-Present $sig)) {
-            Stop-Install ('the release manifest was signed on a security key without the flag "user present". ' +
-                'Nothing was installed.')
         }
         try {
             $m = Read-Manifest (Get-Lines $manifest) $goarch
@@ -335,14 +369,13 @@
     function Get-FreshnessBreak($m) {
         $stamp = Join-Path $tmp 'release-timestamp'
         $sig = Join-Path $tmp 'release-timestamp.sig'
-        try {
-            Save-Download "$base/release-timestamp" $stamp 4096
-            Save-Download "$base/release-timestamp.sig" $sig 4096
-        } catch {
-            return 'there is no release timestamp'
-        }
+        $why = Get-Download "$base/release-timestamp" $stamp 4096
+        if (-not $why) { $why = Get-Download "$base/release-timestamp.sig" $sig 4096 }
+        if ($why) { return "there is no release timestamp: $why" }
         $why = Get-TextBreak $stamp 4096
         if ($why) { return "the release timestamp breaks its format: $why" }
+        $why = Get-SigBreak $sig 'mirror-release-timestamp'
+        if ($why) { return "the signature of the release timestamp breaks its form: $why" }
         if (-not (Invoke-Verify $releaseTimestamp 'mirror-release-timestamp' $sig $stamp)) {
             return 'the signature of the release timestamp does not match the timestamp key'
         }
@@ -426,8 +459,6 @@
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('mirror-install.' + [guid]::NewGuid().ToString('N'))
     New-PrivateFolder $tmp
     $rc = 0
-    $prevProgress = $ProgressPreference
-    $ProgressPreference = 'SilentlyContinue'
     try {
         $sshKeygen = Find-SshKeygen $tmp
         $base = if ($version -eq 'latest') { "$releases/latest/download" } else { "$releases/download/$version" }
@@ -435,11 +466,8 @@
         Confirm-Newest $m
         $asset = $m.Binary.Name
         $bin = Join-Path $tmp 'mirror.exe'
+        # Save-Download stops past the size; a shorter file fails the SHA-256.
         Save-Download "$releases/download/$($m.Version)/$asset" $bin $m.Binary.Size
-        $size = (Get-Item -LiteralPath $bin).Length
-        if ($size -ne $m.Binary.Size) {
-            Stop-Install "$asset has $size bytes, but the release manifest says $($m.Binary.Size). Nothing was installed."
-        }
         $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $bin).Hash.ToLowerInvariant()
         if ($actual -ne $m.Binary.Hash) {
             Stop-Install ("the SHA-256 of $asset is $actual, but the release manifest says $($m.Binary.Hash). " +
@@ -463,7 +491,6 @@
         & $bin install @applyArgs
         $rc = $LASTEXITCODE
     } finally {
-        $ProgressPreference = $prevProgress
         Remove-Item -Recurse -Force -LiteralPath $tmp -ErrorAction SilentlyContinue
     }
     if ($rc -ne 0) {

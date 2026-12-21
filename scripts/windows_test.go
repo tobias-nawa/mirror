@@ -83,3 +83,6 @@ func main() {
 		}
 	})
 }
+
+// oldCurl changes nothing on Windows: install.ps1 counts the bytes itself.
+func oldCurl(*testing.T) []string { return nil }

@@ -8,6 +8,7 @@ package scripts
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -104,4 +105,24 @@ func TestNoexecTempFolderNamesTMPDIR(t *testing.T) {
 		len(res.tmp) != 0 {
 		t.Fatalf("install = %d, calls %q, tmp %d:\n%s", res.code, res.calls, len(res.tmp), res.output)
 	}
+}
+
+// oldCurl puts a curl first on the PATH that drops --max-filesize, as curl before 8.4.0 ignores it when the server
+// sends no size, and returns the variable for the script.
+func oldCurl(t *testing.T) []string {
+	t.Helper()
+	real, err := exec.LookPath("curl")
+	if err != nil {
+		t.Skip("curl is missing")
+	}
+	tools := t.TempDir()
+	writeTool(t, tools, "curl", `skip=
+for a; do
+    shift
+    if [ -n "$skip" ]; then skip=; continue; fi
+    if [ "$a" = --max-filesize ]; then skip=1; continue; fi
+    set -- "$@" "$a"
+done
+exec '`+real+`' "$@"`)
+	return []string{"PATH=" + tools + string(os.PathListSeparator) + os.Getenv("PATH")}
 }

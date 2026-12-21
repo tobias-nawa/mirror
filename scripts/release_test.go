@@ -92,13 +92,34 @@ func (k releaseKey) signerLine(ns string) string {
 
 // sign returns the armored SSHSIG signature of message in the namespace ns, with the hash sha512.
 func (k releaseKey) sign(ns string, message []byte) []byte {
+	return k.signWith(ns, message, sigOpts{})
+}
+
+// sigOpts change a signature in ways that ssh-keygen 10.2p1 still accepts and mirror refuses: a hash other than
+// sha512, bytes in the reserved field (which the signed data leaves out, as in sshsig.c), and spaces inserted into
+// the base64 at a position.
+type sigOpts struct {
+	hash             string
+	reserved         []byte
+	spaces, spacesAt int
+}
+
+func (k releaseKey) signWith(ns string, message []byte, o sigOpts) []byte {
+	if o.hash == "" {
+		o.hash = "sha512"
+	}
 	digest := sha512.Sum512(message)
+	sum := digest[:]
+	if o.hash == "sha256" {
+		d := sha256.Sum256(message)
+		sum = d[:]
+	}
 	var signed []byte
 	signed = append(signed, "SSHSIG"...)
 	signed = append(signed, sshString([]byte(ns))...)
 	signed = append(signed, sshString(nil)...)
-	signed = append(signed, sshString([]byte("sha512"))...)
-	signed = append(signed, sshString(digest[:])...)
+	signed = append(signed, sshString([]byte(o.hash))...)
+	signed = append(signed, sshString(sum)...)
 	if k.sk {
 		app, data := sha256.Sum256([]byte(skApp)), sha256.Sum256(signed)
 		signed = binary.BigEndian.AppendUint32(append(app[:], k.flags), 7)
@@ -113,10 +134,13 @@ func (k releaseKey) sign(ns string, message []byte) []byte {
 	blob = binary.BigEndian.AppendUint32(blob, 1)
 	blob = append(blob, sshString(k.blob())...)
 	blob = append(blob, sshString([]byte(ns))...)
-	blob = append(blob, sshString(nil)...)
-	blob = append(blob, sshString([]byte("sha512"))...)
+	blob = append(blob, sshString(o.reserved)...)
+	blob = append(blob, sshString([]byte(o.hash))...)
 	blob = append(blob, sshString(sig)...)
 	enc := base64.StdEncoding.EncodeToString(blob)
+	if o.spaces > 0 {
+		enc = enc[:o.spacesAt] + strings.Repeat(" ", o.spaces) + enc[o.spacesAt:]
+	}
 	var out bytes.Buffer
 	out.WriteString("-----BEGIN SSH SIGNATURE-----\n")
 	for len(enc) > 70 {
@@ -140,30 +164,65 @@ func newKeys(t *testing.T) keys {
 	return keys{main: newReleaseKey(t), spare: newReleaseKey(t), stamp: newReleaseKey(t)}
 }
 
-// release is a fake release server. It serves files by path and records each path asked for.
+// release is a fake release server. It serves files by path and records each path asked for. A path in redirect
+// answers with a redirect to its URL; a path in endless sends data without a size and without an end, up to
+// endlessCap bytes, and sent counts what it wrote.
 type release struct {
-	srv   *httptest.Server
-	mu    sync.Mutex
-	files map[string][]byte
-	asked []string
+	srv      *httptest.Server
+	mu       sync.Mutex
+	files    map[string][]byte
+	redirect map[string]string
+	endless  map[string]bool
+	asked    []string
+	sent     int64
 }
+
+// endlessCap ends an endless answer, so a script that reads on fails a test instead of running forever.
+const endlessCap = 64 << 20
 
 func newRelease(t *testing.T) *release {
 	t.Helper()
-	r := &release{files: map[string][]byte{}}
+	r := &release{files: map[string][]byte{}, redirect: map[string]string{}, endless: map[string]bool{}}
 	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		r.asked = append(r.asked, req.URL.Path)
 		data, ok := r.files[req.URL.Path]
+		to, moved := r.redirect[req.URL.Path]
+		endless := r.endless[req.URL.Path]
 		r.mu.Unlock()
-		if !ok {
+		switch {
+		case moved:
+			http.Redirect(w, req, to, http.StatusFound)
+		case endless:
+			r.stream(w)
+		case ok:
+			_, _ = w.Write(data)
+		default:
 			http.NotFound(w, req)
-			return
 		}
-		_, _ = w.Write(data)
 	}))
 	t.Cleanup(r.srv.Close)
 	return r
+}
+
+// stream writes lines of x in chunks, flushed so the client sees no size, until the client goes away.
+func (r *release) stream(w http.ResponseWriter) {
+	chunk := bytes.Repeat([]byte("xxxxxxxxxxxxxxx\n"), 2048)
+	for total := 0; total < endlessCap; total += len(chunk) {
+		if _, err := w.Write(chunk); err != nil {
+			return
+		}
+		w.(http.Flusher).Flush()
+		r.mu.Lock()
+		r.sent += int64(len(chunk))
+		r.mu.Unlock()
+	}
+}
+
+func (r *release) bytesSent() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sent
 }
 
 func (r *release) put(path string, data []byte) {
