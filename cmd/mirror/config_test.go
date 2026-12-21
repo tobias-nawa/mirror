@@ -245,7 +245,7 @@ func TestConfigCheckReportsEveryFinding(t *testing.T) {
 // file, which is the block of docs/use/config-reference.md that config init writes, and marks each as a default.
 func TestStartWithoutAFileUsesTheDefaultFile(t *testing.T) {
 	t.Chdir(t.TempDir())
-	s, err := checkedSettings("")
+	s, _, err := checkedSettings("")
 	if err != nil {
 		t.Fatal(err)
 	}
