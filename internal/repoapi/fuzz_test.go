@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -27,6 +28,9 @@ func FuzzServe(f *testing.F) {
 		{"/go/a%2Fb/x", ""},
 		{"/go/main/a%2Fb/@v/list?n=5&x=%41", "Bearer x"},
 		{"/go%2Fmain/x/y", ""},
+		// A bare token, as cargo sends it, built here so that no literal looks like a key.
+		{"/go/main/x", "mirror_pull_" + strings.Repeat("0a", 8) + "_" + strings.Repeat("1b", 32)},
+		{"/go/main/x", "mirror_api_" + strings.Repeat("0a", 8) + "_x"},
 	}
 	for _, s := range seeds {
 		f.Add(s[0], s[1])
