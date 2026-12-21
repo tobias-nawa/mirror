@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/fileperm"
+	"github.com/tobias-nawa/mirror/internal/releasefiles"
 )
 
 // serveOnce starts and stops mirror with the config at path, on ports the system picks, with the upstream clients
@@ -149,7 +150,8 @@ func TestServeNotReadyWithoutFeed(t *testing.T) {
 	var stderr syncBuffer
 	go func() {
 		code <- serve(ctx, path, &stderr, startOptions{anyPort: true, feedClient: offline{}, noLocal: true,
-			started: func(n *node) { started <- n }})
+			started:      func(n *node) { started <- n },
+			updateSource: releasefiles.Online{Client: offline{}, Base: releasefiles.BaseURL}})
 	}()
 	var n *node
 	select {

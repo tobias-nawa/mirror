@@ -53,16 +53,25 @@ func realSystem(c Command) (target, error) {
 	if err != nil {
 		return target{}, err
 	}
+	exe, err := runningProgram()
+	if err != nil {
+		return target{}, err
+	}
+	h := NewOSHost(c.NewKey, runEnv())
+	h.NewBlobKey = c.NewBlobKey
+	return target{goos: runtime.GOOS, paths: paths, host: h, exe: exe, privileged: privileged()}, nil
+}
+
+// runningProgram is the path of the running program, links resolved.
+func runningProgram() (string, error) {
 	exe, err := os.Executable()
 	if err == nil {
 		exe, err = filepath.EvalSymlinks(exe)
 	}
 	if err != nil {
-		return target{}, fmt.Errorf("cannot find the running program: %w", err)
+		return "", fmt.Errorf("cannot find the running program: %w", err)
 	}
-	h := NewOSHost(c.NewKey, runEnv())
-	h.NewBlobKey = c.NewBlobKey
-	return target{goos: runtime.GOOS, paths: paths, host: h, exe: exe, privileged: privileged()}, nil
+	return exe, nil
 }
 
 // runEnv is the environment of the programs the installer runs: a fixed search path and the C locale, so their

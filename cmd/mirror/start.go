@@ -26,6 +26,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/server"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/store"
+	"github.com/tobias-nawa/mirror/internal/updatecheck"
 )
 
 // node is a started mirror: what it opened, in the order of the start, and the servers of its ports.
@@ -55,10 +56,13 @@ type node struct {
 	doers   map[string]service.Doer
 	feed    *feed.Feed
 	updater *feedRunner
-	sweeps  *sweeper
-	ca      *certs.CA
-	certs   *certs.Server
-	api     *service.API
+	// update is the daily check for a new release of mirror, updateRun its background job.
+	update    *updatecheck.Checker
+	updateRun *jobRunner
+	sweeps    *sweeper
+	ca        *certs.CA
+	certs     *certs.Server
+	api       *service.API
 	// local is the local socket of the commands; started is the time of the start.
 	local   *server.Local
 	started time.Time
@@ -202,6 +206,9 @@ func (n *node) open(opts startOptions) error {
 	if err := n.openCore(opts); err != nil {
 		return err
 	}
+	if err := n.openUpdateCheck(opts); err != nil {
+		return err
+	}
 	if err := n.firstStart(); err != nil {
 		return err
 	}
@@ -215,6 +222,7 @@ func (n *node) open(opts startOptions) error {
 	}
 	n.startFeed()
 	n.startSweeps()
+	n.startUpdateCheck()
 	return nil
 }
 
@@ -402,6 +410,9 @@ func (n *node) shutdown(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 	if err := n.waitFeed(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	if err := n.stopUpdateCheck(ctx); err != nil {
 		errs = append(errs, err)
 	}
 	if err := n.stopSweeps(ctx); err != nil {

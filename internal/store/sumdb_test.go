@@ -6,7 +6,9 @@ package store
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestSumDBLatest(t *testing.T) {
@@ -112,5 +114,60 @@ func TestSumDBClosed(t *testing.T) {
 	}
 	if err := s.PutSumDBCache(ctx, "x", []byte("d")); err == nil {
 		t.Error("PutSumDBCache on a closed store succeeded")
+	}
+}
+
+// TestUpdateCheck checks the one row of the daily update check: missing before the first write, then replaced by
+// each write, with zero times as NULL, and refused values.
+func TestUpdateCheck(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	if _, err := s.UpdateCheck(ctx); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("before the first check: %v", err)
+	}
+	at := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	first := UpdateCheck{Sequence: 17, CheckedAt: at, Outcome: "failed", Reason: "fetch: 502"}
+	if err := s.PutUpdateCheck(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.UpdateCheck(ctx)
+	if err != nil || got.Sequence != 17 || got.Outcome != "failed" || !got.GoodAt.IsZero() || len(got.Revoked) != 0 ||
+		!got.CheckedAt.Equal(at) {
+		t.Fatalf("first: %+v %v", got, err)
+	}
+	second := UpdateCheck{Sequence: 20, Revoked: []string{"SHA256:x"}, CheckedAt: at, Outcome: "available",
+		GoodAt: at, Version: "v0.4.2", Published: at.Add(-time.Hour), Offered: at.Add(time.Hour)}
+	if err := s.PutUpdateCheck(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.UpdateCheck(ctx); err != nil || got.Version != "v0.4.2" || len(got.Revoked) != 1 ||
+		!got.Offered.Equal(at.Add(time.Hour)) {
+		t.Fatalf("second: %+v %v", got, err)
+	}
+}
+
+// TestUpdateCheckRefuses checks the values that the row refuses, and a stored list that does not read.
+func TestUpdateCheckRefuses(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	at := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	if err := s.PutUpdateCheck(ctx, UpdateCheck{CheckedAt: at, Outcome: "newest"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.writable.Exec("UPDATE update_check SET revoked = '{}'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateCheck(ctx); err == nil {
+		t.Error("revoked keys that are no list passed")
+	}
+	for name, u := range map[string]UpdateCheck{
+		"sequence":  {Sequence: 1 << 63, CheckedAt: at, Outcome: "newest"},
+		"time":      {CheckedAt: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), Outcome: "newest"},
+		"outcome":   {CheckedAt: at, Outcome: "installed"},
+		"long text": {CheckedAt: at, Outcome: "failed", Reason: strings.Repeat("a", 1001)},
+	} {
+		if err := s.PutUpdateCheck(ctx, u); err == nil {
+			t.Errorf("%s: stored", name)
+		}
 	}
 }

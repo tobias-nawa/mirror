@@ -82,6 +82,17 @@ var kinds = map[string]kind{
 	"local-socket-unavailable": {Warning, NodeScope, false, "access", false, false,
 		"The local socket stopped until the next start; the ports keep serving. Restart mirror to use the " +
 			"commands."},
+	"update-check-failed": {Warning, NodeScope, false, "update", false, false,
+		"The daily check could not fetch the release manifest of mirror. mirror update check has the reason; " +
+			"check that this node reaches github.com."},
+	"release-refused": {Warning, NodeScope, false, "update", false, false,
+		"The release manifest of mirror failed a check and nothing was taken from it. mirror update check names " +
+			"the check; report it if it stays."},
+	"release-freshness-unknown": {Warning, NodeScope, false, "update", false, false,
+		"The release timestamp of mirror is missing, expired, or names another manifest, so the newest release " +
+			"is unknown. mirror update check has the reason."},
+	"update-available": {Info, NodeScope, false, "update", false, false,
+		"A newer signed release of mirror is out and its cooldown passed. Install it with mirror update."},
 	// The node logs default-opened itself, with the key of the setting, which comes from the config file.
 	"default-opened": {Info, ClusterScope, false, "access", false, true,
 		"A setting that opens a strict default is in force."},

@@ -16,7 +16,9 @@ import (
 	"github.com/tobias-nawa/mirror/internal/feed"
 	"github.com/tobias-nawa/mirror/internal/hostapi"
 	"github.com/tobias-nawa/mirror/internal/installer"
+	"github.com/tobias-nawa/mirror/internal/releasefiles"
 	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/updatecheck"
 )
 
 // shutdownTimeout bounds how long a stop waits for the requests in progress before it closes their connections. It
@@ -46,6 +48,11 @@ type startOptions struct {
 	localCalls map[string]hostapi.Call
 	// started is called once every port listens.
 	started func(*node)
+	// updatedDir replaces the data folder of the installation, where the start reads the file updated.
+	updatedDir string
+	// updateSource and updateCheck replace the release page and the release keys of the daily update check.
+	updateSource releasefiles.Source
+	updateCheck  updatecheck.CheckFunc
 }
 
 // runServe runs `mirror serve`.

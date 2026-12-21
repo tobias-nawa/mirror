@@ -63,6 +63,13 @@ func parseMigrationName(name string) (int, bool) {
 	return v, err == nil
 }
 
+// SchemaVersion returns the newest schema version that this program knows: the number of its last migration file.
+// mirror update compares it with the schema of a release (docs/concepts/15-updates.md).
+func SchemaVersion() (int, error) {
+	ms, err := loadMigrations(migrationFiles, "migrations")
+	return len(ms), err
+}
+
 // loadMigrations reads every file of dir in fsys. The numbers must run from 1 without a gap, and every file must
 // have the form of parseMigrationName.
 func loadMigrations(fsys fs.FS, dir string) ([]migration, error) {

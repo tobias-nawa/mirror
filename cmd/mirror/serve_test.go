@@ -25,6 +25,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/policy"
+	"github.com/tobias-nawa/mirror/internal/releasefiles"
 	"github.com/tobias-nawa/mirror/internal/service"
 )
 
@@ -162,7 +163,8 @@ func startServe(t *testing.T, path string, up *fakeRegistry, edit ...func(*start
 	started := make(chan *node, 1)
 	opts := startOptions{feed: notListed{}, upstreams: map[string]service.Doer{"npmjs": up.doer()}, anyPort: true,
 		noLocal: true,
-		started: func(n *node) { started <- n }, feedClient: offline{}}
+		started: func(n *node) { started <- n }, feedClient: offline{},
+		updateSource: releasefiles.Online{Client: offline{}, Base: releasefiles.BaseURL}}
 	for _, e := range edit {
 		e(&opts)
 	}

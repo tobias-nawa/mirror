@@ -54,6 +54,7 @@ const (
 	TokenCreate          Kind = "token.create"
 	TokenRevoke          Kind = "token.revoke"
 	TokenRotate          Kind = "token.rotate"
+	UpdateInstall        Kind = "update.install"
 	UserChange           Kind = "user.change"
 	UserCreate           Kind = "user.create"
 	UserDisable          Kind = "user.disable"
@@ -71,7 +72,7 @@ var kinds = []Kind{
 	NamespaceRemove, PackageBlock,
 	PackageFirstDownload, PackageServe, PolicyAllow, PolicyAllowRemove, PolicyDeny, PolicyDenyRemove,
 	PublishTimeChange, QuarantineDelete, QuarantineDownload, SessionEnd, SettingChange, TokenCreate, TokenRevoke,
-	TokenRotate, UserChange, UserCreate, UserDisable, UserEnable, UserLanguage, UserPassword,
+	TokenRotate, UpdateInstall, UserChange, UserCreate, UserDisable, UserEnable, UserLanguage, UserPassword,
 }
 
 // Kinds returns every kind, in order.

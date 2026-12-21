@@ -8,7 +8,9 @@ A security-first mirror for software dependencies. Self-hosted, written in Go, M
 **Status: planning.** `mirror serve` starts the repository port, reads the malware feed of the OSV export, and blocks
 every version until the first read is complete. `mirror token create --kind pull --name <name>` prints the pull token
 a client needs. `mirror config reload` applies a changed config file without a restart. `mirror install` shows the steps that set
-mirror up as a service, and makes them with `--apply`. There is no release yet. Do not use it.
+mirror up as a service, and makes them with `--apply`. `mirror update` installs a newer signed release the same way
+and goes back when it does not start; `mirror update check` shows what the daily check of the running mirror found.
+There is no release yet. Do not use it.
 
 ## What it will do
 

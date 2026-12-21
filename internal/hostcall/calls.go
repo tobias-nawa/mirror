@@ -29,3 +29,34 @@ type Status struct {
 	Version string    `json:"version"`
 	Started time.Time `json:"started"`
 }
+
+// CallUpdateCheck is the call of `mirror update check`: the result of the last daily check for a new release of
+// mirror, or with Now a check at once (docs/concepts/15-updates.md, The daily check). It writes no audit log entry.
+const CallUpdateCheck = "update.check"
+
+// UpdateCheckArgs are the arguments of CallUpdateCheck.
+type UpdateCheckArgs struct {
+	// Now asks for a check at once, before the answer.
+	Now bool `json:"now,omitempty"`
+}
+
+// UpdateCheck is the one item of CallUpdateCheck. The times are zero when they do not apply.
+type UpdateCheck struct {
+	// Enabled is update.check; Running is the version of the node.
+	Enabled bool   `json:"enabled"`
+	Running string `json:"running"`
+	// CheckedAt is the last check, zero before the first; Next is the next one, zero while the check is off.
+	CheckedAt time.Time `json:"checked_at"`
+	Next      time.Time `json:"next"`
+	// Outcome is newest, available, cooldown, failed, or refused; empty before the first check. Reason says why a
+	// check failed or refused the manifest; Freshness why the newest release is unknown.
+	Outcome   string `json:"outcome"`
+	Reason    string `json:"reason"`
+	Freshness string `json:"freshness"`
+	// Newest, Published, and Offered are the last release the node accepted, its release date, and the end of its
+	// cooldown; GoodAt is when the node accepted it.
+	Newest    string    `json:"newest"`
+	Published time.Time `json:"published"`
+	Offered   time.Time `json:"offered"`
+	GoodAt    time.Time `json:"good_at"`
+}

@@ -19,11 +19,12 @@ import (
 )
 
 // runStatus runs `mirror status`: the state of this node from the running mirror (docs/concepts/11-host-operation.md,
-// Status). It exits with 5 when mirror is not running.
+// Status). It exits with 5 when mirror is not running, and with --ready with 4 when it runs but does not serve.
 func runStatus(args []string, stdout, stderr io.Writer) int {
 	flags := newFlagSet("mirror status", stderr)
 	file := flags.String("config", "", "the config file `path`; default: $"+configEnv)
 	asJSON := flags.Bool("json", false, "print one JSON object")
+	ready := flags.Bool("ready", false, "exit with 4 unless mirror serves")
 	if code := parseFlags(flags, args, stderr); code >= 0 {
 		return code
 	}
@@ -33,7 +34,17 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	return status(ctx, c, *asJSON, stdout, stderr)
+	return readyExit(status(ctx, c, *asJSON, stdout, stderr), *ready, stderr)
+}
+
+// readyExit turns the exit code 0 of a mirror that runs but does not serve into 4 when ready is set: mirror update
+// waits for a new version that serves, not one that only answers.
+func readyExit(st statusResult, ready bool, stderr io.Writer) int {
+	if !ready || st.exit != exitOK || st.serving {
+		return st.exit
+	}
+	fmt.Fprintln(stderr, "mirror: mirror runs but does not serve yet")
+	return hostcall.ExitAttention
 }
 
 // hostClient returns the client of the local socket that the config file names. On failure it prints why and
@@ -55,7 +66,13 @@ func clientFor(s *config.Settings) *hostcall.Client {
 		Version: versionText()}
 }
 
-func status(ctx context.Context, c *hostcall.Client, asJSON bool, stdout, stderr io.Writer) int {
+// statusResult is the exit code of mirror status and whether the node serves.
+type statusResult struct {
+	exit    int
+	serving bool
+}
+
+func status(ctx context.Context, c *hostcall.Client, asJSON bool, stdout, stderr io.Writer) statusResult {
 	var st hostcall.Status
 	items := 0
 	exit, err := c.Call(ctx, hostcall.CallStatus, nil, false, func(raw json.RawMessage) error {
@@ -73,19 +90,19 @@ func status(ctx context.Context, c *hostcall.Client, asJSON bool, stdout, stderr
 		} else {
 			fmt.Fprintf(stdout, "%-12s%s\n", "not running", nr.Path)
 		}
-		return hostcall.ExitNotRunning
+		return statusResult{exit: hostcall.ExitNotRunning}
 	case err != nil:
 		fmt.Fprintln(stderr, "mirror:", err)
-		return hostcall.Exit(err)
+		return statusResult{exit: hostcall.Exit(err)}
 	case items != 1:
 		fmt.Fprintln(stderr, "mirror: mirror sent no status")
-		return exitFail
+		return statusResult{exit: exitFail}
 	}
 	if asJSON {
 		if err := json.NewEncoder(stdout).Encode(st); err != nil {
-			return exitFail
+			return statusResult{exit: exitFail}
 		}
-		return exit
+		return statusResult{exit: exit, serving: st.Serving}
 	}
 	serving := "no"
 	if st.Serving {
@@ -99,7 +116,7 @@ func status(ctx context.Context, c *hostcall.Client, asJSON bool, stdout, stderr
 	} {
 		fmt.Fprintf(stdout, "%-12s%s\n", row[0], printable(row[1]))
 	}
-	return exit
+	return statusResult{exit: exit, serving: st.Serving}
 }
 
 // uptime returns a duration in the largest whole unit: days, hours, or minutes.
@@ -128,4 +145,83 @@ func printable(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// runUpdateCheck runs `mirror update check`: the result of the last daily check for a new release, from the running
+// mirror; --now checks at once (docs/concepts/11-host-operation.md, The command list). It exits with 4 when the
+// result needs a person and with 5 when mirror is not running.
+func runUpdateCheck(args []string, stdout, stderr io.Writer) int {
+	flags := newFlagSet("mirror update check", stderr)
+	file := flags.String("config", "", "the config file `path`; default: $"+configEnv)
+	now := flags.Bool("now", false, "check at once")
+	asJSON := flags.Bool("json", false, "print one JSON object")
+	if code := parseFlags(flags, args, stderr); code >= 0 {
+		return code
+	}
+	c, code := hostClient(configPath(*file), stderr)
+	if c == nil {
+		return code
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return updateCheck(ctx, c, *now, *asJSON, stdout, stderr)
+}
+
+func updateCheck(ctx context.Context, c *hostcall.Client, now, asJSON bool, stdout, stderr io.Writer) int {
+	var u hostcall.UpdateCheck
+	items := 0
+	exit, err := c.Call(ctx, hostcall.CallUpdateCheck, hostcall.UpdateCheckArgs{Now: now}, false,
+		func(raw json.RawMessage) error {
+			if items++; items > 1 {
+				return errors.New("mirror sent more than one result")
+			}
+			return hostcall.Strict(raw, &u)
+		})
+	switch {
+	case err != nil:
+		fmt.Fprintln(stderr, "mirror:", err)
+		return hostcall.Exit(err)
+	case items != 1:
+		fmt.Fprintln(stderr, "mirror: mirror sent no result")
+		return exitFail
+	}
+	if asJSON {
+		if err := json.NewEncoder(stdout).Encode(u); err != nil {
+			return exitFail
+		}
+		return exit
+	}
+	for _, row := range updateRows(u) {
+		fmt.Fprintf(stdout, "%-12s%s\n", row[0], printable(row[1]))
+	}
+	return exit
+}
+
+// updateRows are the lines of `mirror update check`, in the order of the updates page of the terminal UI.
+func updateRows(u hostcall.UpdateCheck) [][2]string {
+	day := func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") }
+	rows := [][2]string{{"running", u.Running}}
+	switch {
+	case !u.Enabled:
+		return append(rows, [2]string{"newest", "unknown"}, [2]string{"check", "off (update.check = false)"})
+	case u.Newest == "":
+		rows = append(rows, [2]string{"newest", "unknown"})
+	default:
+		rows = append(rows, [2]string{"newest", u.Newest + ", released " + day(u.Published)})
+		if u.Outcome == "cooldown" || u.Outcome == "available" {
+			rows = append(rows, [2]string{"offered", "from " + day(u.Offered)})
+		}
+	}
+	last := "none yet"
+	if !u.CheckedAt.IsZero() {
+		last = day(u.CheckedAt) + ", " + u.Outcome
+	}
+	rows = append(rows, [2]string{"last check", last})
+	if u.Reason != "" {
+		rows = append(rows, [2]string{"reason", u.Reason})
+	}
+	if u.Freshness != "" {
+		rows = append(rows, [2]string{"freshness", "newest release unknown: " + u.Freshness})
+	}
+	return append(rows, [2]string{"next check", day(u.Next)})
 }

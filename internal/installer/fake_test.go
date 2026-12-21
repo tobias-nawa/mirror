@@ -139,6 +139,15 @@ func (f *fakeHost) Remove(p string) error {
 	return f.record("remove "+p, "Remove")
 }
 
+func (f *fakeHost) Move(s Step) error {
+	if s.Kind == Swap {
+		f.files[s.Aside] = f.files[s.Path]
+	}
+	f.files[s.Path] = f.files[s.Src]
+	delete(f.files, s.Src)
+	return f.record("move "+s.Src+" "+s.Path, "Move")
+}
+
 func (f *fakeHost) RemoveAll(p string) error {
 	for k := range f.files {
 		if k == p || strings.HasPrefix(k, p+"/") || strings.HasPrefix(k, p+`\`) {
