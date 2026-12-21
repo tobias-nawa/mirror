@@ -397,9 +397,11 @@ Agreed settings.
 
 `max_listed_packages` bounds the packages of the package lists that a node keeps in memory for one distribution
 type, over all its mirrors. A package costs about 300 bytes, so the default holds about 180 MB; set it from the
-memory of the node. A package list of Fedora 44 updates has about 30,000 packages. When a new list does not fit,
-mirror first drops lists that were not used for 5 minutes. When that is not enough, the packages of that repository
-are refused with `size-limit`, the alert `index-full` is raised, and mirror does not read the list again for 5
+memory of the node. A package list of Fedora 44 updates has about 30,000 packages. Each mirror that holds lists
+has a fair share: the limit divided by the number of those mirrors. When a new list does not fit, mirror drops lists
+that were not used for 5 minutes, and for a mirror within its share also the lists of the mirror furthest over its
+share; a mirror over its share drops only its own unused lists. When that is not enough, the packages of that
+repository are refused with `size-limit`, the alert `index-full` is raised, and mirror does not read the list again for 5
 minutes ([decision 0082](../decisions/0082-rpm-repositories.md)).
 
 A name in a private namespace is never looked up at an upstream, in any mirror of that type. The one exception is the

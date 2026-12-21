@@ -54,8 +54,11 @@ instruction after the XML declaration is refused.
 
 mirror reads each package list once per checksum, at most 1 at once per mirror with 4 more waiting; a read that no
 request waits for any more is canceled. The parsed lists stay in memory up to `types.rpm.max_listed_packages`
-(600,000 by default), and a new list evicts lists unused for 5 minutes, the least recently used first. A list that
-does not fit is refused with `size-limit` and raises the alert `index-full`; mirror does not read it again for 5
+(600,000 by default). Each mirror that holds lists has a fair share of the limit: the limit divided by the number of
+those mirrors. A new list of a mirror that stays within its share evicts lists unused for 5 minutes, the least
+recently used first, and then the least recently used lists of the mirror furthest over its share, even lists in
+use. A mirror over its share evicts only its own lists unused for 5 minutes. So one client that keeps every
+repository of one mirror in use cannot refuse the lists of another mirror. A list that does not fit is refused with `size-limit` and raises the alert `index-full`; mirror does not read it again for 5
 minutes. The same code in `internal/ecosystem/distro` serves the other distribution types. mirror also keeps the
 last 4 lists of each repository, so a client that read `repomd.xml` just before the upstream changed it still gets
 its packages. What mirror remembers about the folders and lists of a repository is kept per mirror and upstream
