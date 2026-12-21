@@ -31,7 +31,7 @@ func TestBlockedWithoutDecision(t *testing.T) {
 	if got := r.blockNewest(context.Background(), nil); got.Code != codePolicyUnavailable {
 		t.Errorf("no blocks: %s", got.Code)
 	}
-	if r.refetch(errors.New("permission denied"), subject{}) {
+	if r.refetch(context.Background(), errors.New("permission denied"), subject{}) {
 		t.Error("a blob that cannot be opened for another reason is fetched again")
 	}
 }

@@ -12,6 +12,8 @@ type Kind string
 // The kinds of entries.
 const (
 	AlertAcknowledge     Kind = "alert.acknowledge"
+	AlertClear           Kind = "alert.clear"
+	AlertRaise           Kind = "alert.raise"
 	CacheEvict           Kind = "cache.evict"
 	CachePin             Kind = "cache.pin"
 	CacheUnpin           Kind = "cache.unpin"
@@ -58,7 +60,8 @@ const (
 )
 
 var kinds = []Kind{
-	AlertAcknowledge, CacheEvict, CachePin, CacheUnpin, ClusterPortClose, ClusterPortOpen, ConfigReload, ConfigStart,
+	AlertAcknowledge, AlertClear, AlertRaise, CacheEvict, CachePin, CacheUnpin, ClusterPortClose, ClusterPortOpen,
+	ConfigReload, ConfigStart,
 	ExemptionApprove, ExemptionAsk, ExemptionGrant, ExemptionReject, ExemptionRevoke, ExemptionShorten,
 	ExemptionWithdraw, FeedUpdate,
 	Login, LoginFail, Logout, MalwareMark, MalwareRelease, MirrorAdd, MirrorChange, MirrorRemove, PackageBlock,
