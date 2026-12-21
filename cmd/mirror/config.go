@@ -9,7 +9,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
+	"slices"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -180,15 +184,21 @@ func configCheck(args []string, stdout, stderr io.Writer) int {
 	if s == nil {
 		return exitFail
 	}
+	// The checks of the files and of the policies read different settings, so both run and the command reports the
+	// findings of both at once, in the order of the lines.
+	var findings config.ErrorList
 	if err := s.CheckFiles(!*skipSecrets); err != nil {
-		fmt.Fprintln(stderr, err)
-		return exitFail
+		var list config.ErrorList
+		if !errors.As(err, &list) {
+			fmt.Fprintln(stderr, err)
+			return exitFail
+		}
+		findings = append(findings, list...)
 	}
-	// The policy of each mirror merges as at the start, so a name that the rules of its package type refuse is a
-	// finding here too. The entries of the database are checked at the start and at a reload: check opens no
-	// database.
-	if err := service.CheckPolicies(s); err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", path, err)
+	findings = append(findings, policyFindings(s)...)
+	if len(findings) > 0 {
+		findings.Sort()
+		fmt.Fprintln(stderr, findings)
 		return exitFail
 	}
 	for _, w := range s.Warnings(time.Now()) {
@@ -196,6 +206,51 @@ func configCheck(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "ok: %s, version %d, %d mirrors\n", path, s.Version, len(s.Mirrors))
 	return exitOK
+}
+
+// policyFindings merges the policy of each mirror as the start does, so a name that the rules of its package type
+// refuse is a finding here too. Each mirror is checked on its own, so that every finding names its mirror and points
+// to the entry with the name, or to the line of the mirror. The entries of the database are checked at the start and
+// at a reload: check opens no database.
+func policyFindings(s *config.Settings) config.ErrorList {
+	var out config.ErrorList
+	for _, name := range slices.Sorted(maps.Keys(s.Mirrors)) {
+		one := *s
+		one.Mirrors = map[string]*config.Mirror{name: s.Mirrors[name]}
+		err := service.CheckPolicies(&one)
+		if err == nil {
+			continue
+		}
+		prefix := "mirror " + name + ": "
+		for _, line := range strings.Split(err.Error(), "\n") {
+			if !strings.HasPrefix(line, prefix) {
+				line = prefix + line
+			}
+			value, version := quotedValue(line)
+			out = append(out, s.EntryFinding(name, value, version, line))
+		}
+	}
+	return out
+}
+
+// quotedValue returns the first package name or version that a policy finding quotes, as `name "x"` or
+// `version "1.0"`, and whether it is a version. It returns "" when the line quotes neither.
+func quotedValue(line string) (string, bool) {
+	best, version := -1, false
+	for _, label := range []string{`name "`, `version "`} {
+		if i := strings.Index(line, label); i >= 0 && (best < 0 || i < best) {
+			best, version = i+len(label)-1, label == `version "`
+		}
+	}
+	if best < 0 {
+		return "", false
+	}
+	q, err := strconv.QuotedPrefix(line[best:])
+	if err != nil {
+		return "", false
+	}
+	v, _ := strconv.Unquote(q)
+	return v, version
 }
 
 func configShow(args []string, stdout, stderr io.Writer) int {

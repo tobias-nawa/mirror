@@ -33,12 +33,12 @@ func loadDoc(name string, doc *Document) (*Settings, error) {
 	root := l.table(doc.Root(), "")
 	root.keys(rootKeys...)
 	if !l.version(root) {
-		return nil, l.errs
+		return nil, l.errs.errOrNil()
 	}
 	l.startSettings(root)
 	l.agreedSettings(root)
 	if l.stopped || len(l.errs) > 0 {
-		return nil, l.errs
+		return nil, l.errs.errOrNil()
 	}
 	l.rules()
 	if err := l.errs.errOrNil(); err != nil {

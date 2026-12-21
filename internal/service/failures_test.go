@@ -9,10 +9,14 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/archive"
@@ -159,5 +163,189 @@ func TestEntriesOnABrokenDatabase(t *testing.T) {
 	}
 	if _, err := x.api.GetEntry(ctx, x.read, DenyList, "1"); codeOf(err) != ProblemInternal {
 		t.Errorf("get: %v", err)
+	}
+}
+
+// faultCtx, as in the tests of internal/store and internal/auth, is a context that ends at the n-th check of Done
+// on the goroutine that created it. A sweep over n makes each database step of an operation fail once, which no
+// real database does on demand; an operation that reads twice then fails at its second read too. Other goroutines
+// see a context that never ends: their timing would make the failing step random.
+type faultCtx struct {
+	context.Context
+	g      uint64
+	n      int64
+	calls  atomic.Int64
+	open   chan struct{}
+	closed chan struct{}
+}
+
+func newFaultCtx(parent context.Context, n int) *faultCtx {
+	c := &faultCtx{Context: parent, g: goroutineID(), n: int64(n), open: make(chan struct{}),
+		closed: make(chan struct{})}
+	close(c.closed)
+	return c
+}
+
+func (c *faultCtx) Done() <-chan struct{} {
+	if goroutineID() != c.g {
+		return c.open
+	}
+	if c.calls.Add(1) > c.n {
+		return c.closed
+	}
+	return c.open
+}
+
+func (c *faultCtx) Err() error {
+	if c.calls.Load() > c.n {
+		return context.Canceled
+	}
+	return nil
+}
+
+// goroutineID returns the id of the calling goroutine from the first line of its stack, "goroutine 7 [running]:".
+func goroutineID() uint64 {
+	buf := make([]byte, 64)
+	buf = buf[:runtime.Stack(buf, false)]
+	buf, _ = bytes.CutPrefix(buf, []byte("goroutine "))
+	if i := bytes.IndexByte(buf, ' '); i > 0 {
+		buf = buf[:i]
+	}
+	id, _ := strconv.ParseUint(string(buf), 10, 64)
+	return id
+}
+
+// sweepAPI runs op with a context that ends at the n-th check, for n = 0, 1, and on, until op succeeds. Every run
+// that fails must fail closed with the problem internal: a database read or write that breaks halfway is never an
+// answer with part of the data, and never a refusal that blames the caller.
+func sweepAPI(t *testing.T, name string, op func(context.Context) error) {
+	t.Helper()
+	for n := range 500 {
+		err := op(newFaultCtx(addrCtx("192.0.2.1"), n))
+		if err == nil {
+			if n == 0 {
+				t.Errorf("%s: succeeded with a context that ended at once", name)
+			}
+			return
+		}
+		if codeOf(err) != ProblemInternal {
+			t.Fatalf("%s: run %d failed with %v, want the problem %s", name, n, err, ProblemInternal)
+		}
+	}
+	t.Fatalf("%s: never succeeded", name)
+}
+
+func TestAccountReadsFailClosed(t *testing.T) {
+	x := newAccountsTest(t)
+	user := strconv.FormatInt(x.admin.ID, 10)
+	for name, op := range map[string]func(context.Context) error{
+		"ListUsers": func(ctx context.Context) error {
+			_, err := x.api.ListUsers(ctx, x.who, query(t, "", UserListParams))
+			return err
+		},
+		"GetUser": func(ctx context.Context) error { _, err := x.api.GetUser(ctx, x.who, user); return err },
+		"ListTokens": func(ctx context.Context) error {
+			_, err := x.api.ListTokens(ctx, x.who, query(t, "", TokenListParams))
+			return err
+		},
+		"GetToken": func(ctx context.Context) error { _, err := x.api.GetToken(ctx, x.who, x.personal); return err },
+		"ListAudit": func(ctx context.Context) error {
+			_, err := x.api.ListAudit(ctx, x.who, query(t, "", AuditListParams))
+			return err
+		},
+		"AuditEntry": func(ctx context.Context) error {
+			// The fifth entry is the personal token, which alice created: its actor is read by name.
+			_, err := x.api.AuditEntry(ctx, x.who, "node-1", "5")
+			return err
+		},
+	} {
+		sweepAPI(t, name, op)
+	}
+}
+
+// TestEntryChangesFailClosed: a change of a deny entry that fails at any step of its transaction changes nothing
+// and writes no audit log entry.
+func TestEntryChangesFailClosed(t *testing.T) {
+	x := newEntriesTest(t)
+	ctx := context.Background()
+	before := x.lastKind(t).ID
+	req := EntryRequest{Mirror: "npm-main", Package: "axios", Version: "1.14.1", Reason: "r"}
+	var created EntryView
+	sweepAPI(t, "CreateEntry", func(fctx context.Context) error {
+		if rows, err := x.st.PolicyEntries(ctx, DenyList, "", "npm-main"); err != nil || len(rows) != 0 {
+			t.Fatalf("a failed create left %d entries, %v", len(rows), err)
+		}
+		if id := x.lastKind(t).ID; id != before {
+			t.Fatalf("a failed create wrote the audit log entry %d", id)
+		}
+		var err error
+		created, err = x.api.CreateEntry(fctx, x.block, DenyList, entryBody(req))
+		return err
+	})
+	after := x.lastKind(t).ID
+	sweepAPI(t, "DeleteEntry", func(fctx context.Context) error {
+		if _, err := x.api.GetEntry(ctx, x.block, DenyList, created.ID); err != nil {
+			t.Fatalf("a failed removal removed the entry: %v", err)
+		}
+		if id := x.lastKind(t).ID; id != after {
+			t.Fatalf("a failed removal wrote the audit log entry %d", id)
+		}
+		return x.api.DeleteEntry(fctx, x.block, DenyList, created.ID, []string{created.ETag})
+	})
+	if k := x.lastKind(t).Kind; k != "policy.deny-remove" {
+		t.Errorf("the last audit log entry is %s", k)
+	}
+}
+
+// serveCtx hands a GET of path below the mirror "main" to the core with ctx and returns the outcome, the refusal
+// code, and the body of a serve.
+func (e *env) serveCtx(ctx context.Context, path string) (ecosystem.Outcome, string, string) {
+	e.t.Helper()
+	ans := e.core.Serve(ctx, ecosystem.Pull{Mirror: "main", Method: http.MethodGet, Path: path,
+		Adapter: e.adapter, Token: ecosystem.NewToken(goodToken)})
+	if ans.Body == nil {
+		return ans.Outcome, ans.Code, ""
+	}
+	defer func() { _ = ans.Body.Close() }()
+	b, err := io.ReadAll(ans.Body)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return ans.Outcome, ans.Code, string(b)
+}
+
+// TestServeFailsClosed: a file request whose database steps fail at any point, on the first download and from the
+// cache, is refused with a code that names the failure, never served and never blamed on the package.
+func TestServeFailsClosed(t *testing.T) {
+	e := newEnv(t, "pypi", nil)
+	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "verified"}}})
+	// A blob store whose read ends with the context answers blob-damaged: the open failed, so nothing is served.
+	allowed := map[string]bool{codePolicyUnavailable: true, codeAuditUnavailable: true,
+		ecosystem.CodeUpstreamUnavailable: true, codeStorageFull: true, codeBlobDamaged: true}
+	for _, round := range []struct{ name, path, body string }{
+		{"first download", "file/demo@1.0/a.tar.gz", "verified"},
+		{"from the cache", "file/demo@1.0/a.tar.gz", "verified"},
+		{"version list", "meta/demo", "1.0\n  " + repoURL + "/pypi/main/file/demo@1.0/a.tar.gz\n"},
+	} {
+		for n := 0; ; n++ {
+			if n == 500 {
+				t.Fatalf("%s: never served", round.name)
+			}
+			out, code, body := e.serveCtx(newFaultCtx(addrCtx("127.0.0.1"), n), round.path)
+			if out == ecosystem.OutcomeServe {
+				if n == 0 || body != round.body {
+					t.Errorf("%s: run %d served %q", round.name, n, body)
+				}
+				break
+			}
+			if out != ecosystem.OutcomeRefuse || !allowed[code] {
+				t.Fatalf("%s: run %d answered %v %q", round.name, n, out, code)
+			}
+		}
+	}
+	for _, k := range e.kinds() {
+		if strings.HasPrefix(k, "package.block") {
+			t.Errorf("a failed step blocked the package: %q", e.kinds())
+		}
 	}
 }
