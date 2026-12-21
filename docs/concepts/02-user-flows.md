@@ -280,8 +280,8 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 - Screens: none.
 - Commands: `mirror config init`, `mirror config check`, `mirror config show`, `mirror config reload`,
   `mirror user add`, `mirror token create`, `mirror serve`, `mirror update`, `mirror audit export`,
-  `mirror session list`, `mirror session end`. `docs/concepts/07-configuration.md` has
-  every command, flag, and key.
+  `mirror session list`, `mirror session end`, `mirror alert list`, `mirror alert ack`,
+  `mirror cache show`, `mirror blocked list`. `docs/concepts/07-configuration.md` has every command, flag, and key.
 
 1. `mirror config init --output <path>` writes a commented config file with the built-in defaults. Every later
    command finds the file through `--config <path>` or the environment variable `MIRROR_CONFIG`.
@@ -290,7 +290,8 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
    variable. The file is a strict subset of TOML ([decision 0020](../decisions/0020-config-file-format.md)); its
    syntax is not repeated here.
 3. Set the names under which clients reach mirror (`tls.names`) and an address for every port that other machines
-   reach (`<port>.addresses`). The port numbers 6477, 5477, and 4477 can be changed (`<port>.port`). TLS needs no
+   reach (`<port>.addresses`). The CA that the first start creates may sign only for these names and the names below
+   them ([decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md)). The port numbers 6477, 5477, and 4477 can be changed (`<port>.port`). TLS needs no
    setting: every port uses a certificate from the CA of mirror. The other modes are set per port (`<port>.tls`): a
    certificate and key of the operator, a reverse proxy in front of mirror that ends TLS, or plain HTTP. In plain
    HTTP mode tokens, passwords, and session cookies cross the network in clear text, and mirror logs a warning at
@@ -365,5 +366,5 @@ reader or a developer may do.
 
 ## Open decisions
 
-One point is open: name constraints that limit the CA certificate to the names of this mirror. Issue
-[#101](https://github.com/tobias-nawa/mirror/issues/101) decides it after a test with the real clients.
+No point is open. The names the CA may sign for are decided in
+[decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md).

@@ -21,9 +21,16 @@ import (
 
 var defaultNames = []string{"localhost", "127.0.0.1", "::1"}
 
+// newTestServer creates a CA that may sign for names and a server certificate for them.
 func newTestServer(t *testing.T, names []string) (*CA, *Server, *fakeClock) {
 	t.Helper()
-	ca, _, clock := newTestCA(t)
+	return newTestServerUnder(t, names, names)
+}
+
+// newTestServerUnder creates a CA that may sign for caNames and a server certificate for names.
+func newTestServerUnder(t *testing.T, caNames, names []string) (*CA, *Server, *fakeClock) {
+	t.Helper()
+	ca, _, clock := newTestCAFor(t, caNames)
 	srv, err := ca.NewServer(names)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -42,8 +49,11 @@ func current(t *testing.T, srv *Server) *x509.Certificate {
 
 // verify checks leaf against a pool with only the CA, for one name, at the time of the clock.
 func verify(ca *CA, leaf *x509.Certificate, name string, now time.Time) error {
+	intermediates := x509.NewCertPool()
+	intermediates.AddCert(ca.issuer)
 	_, err := leaf.Verify(x509.VerifyOptions{
-		Roots: poolOf(ca), DNSName: name, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		Roots: poolOf(ca), Intermediates: intermediates, DNSName: name, CurrentTime: now,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	})
 	return err
 }
@@ -121,15 +131,16 @@ func TestRenewalEndsWithTheCA(t *testing.T) {
 	}
 	clock.add(3 * 24 * time.Hour)
 	_, err := srv.GetCertificate(nil)
-	wantErr(t, err, "the CA certificate expired")
-	wantErr(t, srv.SetNames([]string{"localhost"}), "the CA certificate expired")
+	wantErr(t, err, "the CA expired on")
+	wantErr(t, srv.SetNames([]string{"localhost"}), "the CA expired on")
 	if !slices.Equal(srv.Names(), defaultNames) {
 		t.Error("a failed SetNames changed the names")
 	}
 }
 
 func TestSetNames(t *testing.T) {
-	ca, srv, clock := newTestServer(t, defaultNames)
+	ca, srv, clock := newTestServerUnder(t, append(slices.Clone(defaultNames), "mirror.example", "192.0.2.10"),
+		defaultNames)
 	old := current(t, srv)
 	if err := srv.SetNames([]string{"mirror.example", "192.0.2.10"}); err != nil {
 		t.Fatal(err)
@@ -157,7 +168,7 @@ func TestNewServerRefusesBadNames(t *testing.T) {
 }
 
 func TestConcurrentGetCertificate(t *testing.T) {
-	ca, srv, clock := newTestServer(t, defaultNames)
+	ca, srv, clock := newTestServerUnder(t, append(slices.Clone(defaultNames), "example"), defaultNames)
 	var wg sync.WaitGroup
 	errs := make(chan error, 64)
 	for range 16 {
@@ -246,7 +257,7 @@ func handshake(srv *Server, cfg *tls.Config) error {
 }
 
 func TestTLSHandshake(t *testing.T) {
-	ca, srv, clock := newTestServer(t, defaultNames)
+	ca, srv, clock := newTestServerUnder(t, append(slices.Clone(defaultNames), "mirror.example"), defaultNames)
 	cases := []struct {
 		name       string
 		serverName string
@@ -329,7 +340,7 @@ func TestRenewalWithMonotonicClock(t *testing.T) {
 		defer mu.Unlock()
 		return base.Add(offset)
 	}
-	ca, err := LoadOrCreate(filepath.Join(t.TempDir(), "ca"), Options{Now: now})
+	ca, err := LoadOrCreate(filepath.Join(t.TempDir(), "ca"), defaultNames, Options{Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}

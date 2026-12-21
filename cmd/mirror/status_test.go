@@ -179,3 +179,23 @@ func TestLocalAdapter(t *testing.T) {
 		t.Errorf("busy answer %q", c.String())
 	}
 }
+
+func TestStatusOfABrokenAnswer(t *testing.T) {
+	answer := func(items int) hostapi.Call {
+		return hostapi.Call{Run: func(_ context.Context, _ hostapi.Request, out *hostapi.Out) (int, *hostcall.Error) {
+			for range items {
+				if err := out.Item(hostcall.Status{Node: "n"}); err != nil {
+					return 0, &hostcall.Error{Code: hostcall.CodeInternal, Message: "write"}
+				}
+			}
+			return hostcall.ExitOK, nil
+		}}
+	}
+	for items, want := range map[int]string{0: "mirror sent no status", 2: "mirror sent more than one status"} {
+		_, path := tokenMirror(t, map[string]hostapi.Call{hostcall.CallStatus: answer(items)})
+		code, _, errOut := cli("status", "--config", path)
+		if code == exitOK || !strings.Contains(errOut, want) {
+			t.Errorf("%d items: status = %d, %q", items, code, errOut)
+		}
+	}
+}

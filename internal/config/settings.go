@@ -212,6 +212,12 @@ type Mirror struct {
 	Cache                   Cache    `key:"cache"`
 	// Packages holds packages."<name>".policy of each package.
 	Packages map[string]*Policy `key:"packages" sub:"policy"`
+	// Database is set for a mirror that the admin API added: the database holds it, and the file sets none of its
+	// keys. No key of the file sets it.
+	Database bool
+	// UpstreamCAPEM are the certificates of upstream_ca_pem, which only the admin API sets and the database holds:
+	// no API field is ever read as a path on the host (docs/concepts/08-api.md). No key of the file sets it.
+	UpstreamCAPEM string
 }
 
 // Size is a number of bytes.
