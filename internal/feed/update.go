@@ -51,7 +51,8 @@ func (f *Feed) updateType(ctx context.Context, typ string) error {
 		return f.opts.Audit.Updated(ctx, a, res)
 	})
 	if auditErr != nil {
-		err = errors.Join(err, fmt.Errorf("feed: the audit log entry of the update of %s: %w", res.Ecosystem, auditErr))
+		err = errors.Join(err, fmt.Errorf("feed: %w: %s: %w", errNotStored, res.Ecosystem, auditErr))
+		f.unstoredAlerts(res)
 	}
 	if err != nil {
 		return err

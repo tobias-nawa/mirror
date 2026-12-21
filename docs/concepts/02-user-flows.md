@@ -271,7 +271,7 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 | mirror has never seen the package | the block form takes package type, name, and version typed by hand; the deny entry applies to the first request |
 | Several mirrors of the package type serve the package | a deny entry on the package type covers all of them; one on a mirror covers that mirror |
 | The deny list has entries from the config file | they are read only in the admin web UI; the admin web UI adds entries of its own, and all of them apply |
-| The admin web UI is off | the operator writes the deny entry into the config file, runs `mirror config check` and `mirror config reload`; the audit log is read through the admin API. Commands for the case that the admin API is off as well are issue [#100](https://github.com/tobias-nawa/mirror/issues/100) |
+| The admin web UI is off | the operator writes the deny entry into the config file, runs `mirror config check` and `mirror config reload`; the audit log is read through the admin API, or with `mirror audit export --package <name> --version <version>` on the host when the admin API is off as well |
 
 ## 6. Headless operation
 
@@ -279,7 +279,8 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 - Precondition: mirror is installed, and the operator has a shell on the host and may open the local socket.
 - Screens: none.
 - Commands: `mirror config init`, `mirror config check`, `mirror config show`, `mirror config reload`,
-  `mirror user add`, `mirror token create`, `mirror serve`, `mirror update`. `docs/concepts/07-configuration.md` has
+  `mirror user add`, `mirror token create`, `mirror serve`, `mirror update`, `mirror audit export`,
+  `mirror session list`, `mirror session end`. `docs/concepts/07-configuration.md` has
   every command, flag, and key.
 
 1. `mirror config init --output <path>` writes a commented config file with the built-in defaults. Every later

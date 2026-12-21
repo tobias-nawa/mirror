@@ -41,7 +41,7 @@ func TestNames(t *testing.T) {
 	if got, err := s.UserNames(ctx, nil); err != nil || len(got) != 0 {
 		t.Errorf("no ids: %v, %v", got, err)
 	}
-	if _, err := s.TokenNames(ctx, make([]string, maxNameIDs+1)); err == nil || !strings.Contains(err.Error(), "at most") {
+	if _, err := s.TokenNames(ctx, make([]string, MaxNameIDs+1)); err == nil || !strings.Contains(err.Error(), "at most") {
 		t.Errorf("too many ids: %v", err)
 	}
 }

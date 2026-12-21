@@ -32,8 +32,7 @@ func (f *Feed) build(typ, id string, data []byte, listed time.Time) (built, erro
 		}
 		// The log names no id and no error text: both come from the export. The feed.update audit log entry lists
 		// the ids.
-		f.opts.Logger.Warn("alert: a record of the malware feed does not parse; mirror blocks every version of the "+
-			"packages it names", "alert", "feed-record-unreadable", "ecosystem", dir)
+		f.alertLine(msgUnreadable, "alert", "feed-record-unreadable", "ecosystem", dir)
 		return built{rec: rec, unreadable: true}, nil
 	}
 	if r.ID != id {

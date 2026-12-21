@@ -104,6 +104,7 @@ func Defaults() *Settings {
 		// The npm archive of the OSV export had 225 MB on 2026-12-19; the limit leaves room for its growth.
 		Feed:   Feed{MaxAge: 24 * time.Hour, MaxArchiveSize: 1 << 30, MaxChangedRecords: 5000},
 		Update: Update{Check: true},
+		Alerts: Alerts{KeepEnded: 90 * day},
 		origin: map[string]Pos{},
 	}
 	for _, t := range packageTypes {

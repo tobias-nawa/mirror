@@ -4,10 +4,14 @@
 package exemptions
 
 import (
+	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
+	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/service"
 )
@@ -43,7 +47,7 @@ func TestApprove(t *testing.T) {
 // TestOwnApproval: the requester approves only while policy.approve_own_request is on; that approval raises the
 // alert own-approval and is marked as an own approval in the audit log.
 func TestOwnApproval(t *testing.T) {
-	f := newFixture(t)
+	f := newPlainFixture(t)
 	r := f.ask(f.alice, "a", "1.0.0")
 	before := f.auditCount()
 	_, err := f.approve(f.alice, r, f.now.Add(time.Hour))
@@ -215,5 +219,54 @@ func TestListRequests(t *testing.T) {
 	}
 	if v, err := f.ops.GetRequest(f.ctx, f.alice, a.ID); err != nil || v != a {
 		t.Errorf("get: %v %+v", err, v)
+	}
+}
+
+// TestOwnApprovalAlert checks decision 0051 for the stored alert own-approval: an own approval and a grant without
+// a request each raise it, linked to their entry, and the approver cannot acknowledge it; another admin can.
+func TestOwnApprovalAlert(t *testing.T) {
+	f := newFixture(t)
+	f.allowOwn(true)
+	if _, err := f.approve(f.alice, f.ask(f.alice, "a", "1.0.0"), f.now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	raise := f.lastAudit()
+	if _, err := f.ops.Grant(f.ctx, f.carol, body(grant("b", "1.0.0", f.now.Add(time.Hour)))); err != nil {
+		t.Fatal(err)
+	}
+	active, _, err := f.alerts.Active(f.ctx, 10)
+	if err != nil || len(active) != 2 {
+		t.Fatalf("active %+v, %v", active, err)
+	}
+	byPackage := map[string]alerts.View{}
+	for _, v := range active {
+		byPackage[v.Subject.Package] = v
+	}
+	// The entry alert.raise follows the entry of the approval in the same transaction.
+	if a := byPackage["a"]; a.Kind != alertOwnApproval || raise.Kind != "alert.raise" || a.EntrySeq != raise.Seq-1 ||
+		a.Subject.Mirror != "npm-main" {
+		t.Errorf("the alert of the approval %+v, last entry %s %d", a, raise.Kind, raise.Seq)
+	}
+	f.checkAck(byPackage["a"].ID, "alice", auth.SecurityAdmin, "carol", auth.Admin)
+	f.checkAck(byPackage["b"].ID, "carol", auth.Admin, "alice", auth.SecurityAdmin)
+}
+
+// checkAck checks that the approver cannot acknowledge the alert id and the other person can.
+func (f *fixture) checkAck(id, approver string, approverRole auth.Role, other string, otherRole auth.Role) {
+	f.t.Helper()
+	addr := netip.MustParseAddr("192.0.2.9")
+	for _, c := range []struct {
+		name string
+		role auth.Role
+		want error
+	}{{approver, approverRole, alerts.ErrOwnAction}, {other, otherRole, nil}} {
+		by, err := alerts.Person(f.ids[c.name], string(c.role), addr)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		out, err := f.alerts.Acknowledge(f.ctx, by, []string{id}, "checked the exemption")
+		if err != nil || len(out) != 1 || !errors.Is(out[0].Err, c.want) || (c.want == nil) != (out[0].Err == nil) {
+			f.t.Errorf("%s acknowledges: %+v, %v; want %v", c.name, out, err, c.want)
+		}
 	}
 }

@@ -95,8 +95,7 @@ func (f *Feed) skipTokenLike(res *Result, id string) bool {
 	for _, p := range tokenPrefixes {
 		if strings.Contains(lower, p) {
 			res.Skipped++
-			f.opts.Logger.Warn("alert: the malware feed names a record id in the form of a token of mirror; the "+
-				"record is left out", "alert", "feed-record-skipped", "ecosystem", res.Ecosystem)
+			f.alertLine(msgSkipped, "alert", "feed-record-skipped", "ecosystem", res.Ecosystem)
 			return true
 		}
 	}

@@ -167,7 +167,7 @@ A table of the file holds start settings of the node or agreed settings
 | Kind | Tables |
 |---|---|
 | start setting of the node | `[storage]`, `[database]`, `[repository]`, `[user]`, `[admin]`, `[tls]`, `[log]`, `[metrics]`, `[host]` |
-| agreed setting | `[api]`, `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[malware_releases]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]`, `[update]` |
+| agreed setting | `[api]`, `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[malware_releases]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]`, `[update]`, `[alerts]` |
 
 | Class | Changed where | In force |
 |---|---|---|
@@ -189,7 +189,7 @@ A table of the file holds start settings of the node or agreed settings
 | `log.level`, `log.format` | reload | |
 | `metrics.enabled`, `metrics.port`, `metrics.addresses` | reload | The metrics listener is opened or closed like every other listener. |
 | `host.socket_dir`, `host.group`, `host.service` | restart | The socket is opened once, at start. A command finds the running mirror through the folder in the file. |
-| `[api]`, `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[malware_releases]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]`, `[update]` | live | |
+| `[api]`, `[policy]`, `[types.<type>]`, `[mirrors.<name>]`, `[cache]`, `[[exemptions]]`, `[[malware_releases]]`, `[[pins]]`, `[oidc]`, `[auth]`, `[feed]`, `[update]`, `[alerts]` | live | |
 
 `mirror config reload --check` asks the running mirror whether it can reload the file, and changes nothing.
 
@@ -680,6 +680,17 @@ mirror reports a new version on the admin dashboard, as an alert, and in the log
 installs it with `mirror update` ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)). With
 `check = false` no alert says that the installation is on an old version.
 
+## Alerts
+
+Agreed settings.
+
+| Key | Type | Default | Allowed values | Example |
+|---|---|---|---|---|
+| `alerts.keep_ended` | duration | `"90d"` | `"30d"` or longer; global only | `keep_ended = "180d"` |
+
+An alert that ended, cleared or acknowledged, is deleted after this time; its audit log entries stay. The alerts are
+listed in [alerts and metrics](../concepts/12-alerts-and-metrics.md).
+
 ## Settings that open a strict default
 
 Each of these is off by default ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md),
@@ -981,6 +992,10 @@ version = 1
 # mirror asks once a day whether a new version exists and reports it. It never installs one.
 [update]
 # check = true
+
+# An alert that ended is kept this long, then deleted. Its audit log entries stay.
+[alerts]
+# keep_ended = "90d"
 
 # Login through an identity provider. Needs public_url in [user] and [admin] and one entry in the role map.
 # Roles: "reader", "developer", "security-admin", "admin".

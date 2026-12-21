@@ -48,6 +48,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runStatus(args[1:], stdout, stderr)
 	case "token":
 		return runToken(args[1:], stdout, stderr)
+	case "audit":
+		return runAudit(args[1:], stdout, stderr)
+	case "session":
+		return runSession(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return exitOK
@@ -68,6 +72,8 @@ Commands:
   config    write, check, and show the config file ("mirror config help")
   certs     create a new CA for tls.names ("mirror certs help")
   token     create, list, rotate, and revoke machine tokens of the running mirror ("mirror token help")
+  audit     export the audit log of the running mirror, filtered ("mirror audit help")
+  session   list and end the login sessions of the running mirror ("mirror session help")
   version   print the version, commit, Go version, and platform
   help      print this text
 
