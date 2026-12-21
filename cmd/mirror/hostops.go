@@ -333,21 +333,26 @@ func (o hostOps) ShowCache(ctx context.Context, by hostcall.Caller, args hostcal
 		return nil, cerr
 	}
 	s := o.settings()
-	if _, ok := s.Mirrors[args.Mirror]; args.Mirror != "" && !ok {
-		// The name is not repeated: the caller typed it, and the list of mirrors is in the config file.
-		return nil, invalid("no mirror of the config has this name")
-	}
 	use, err := o.st.CacheUse(ctx)
 	if err != nil {
 		return nil, o.failed(hostcall.CallCacheShow, err)
 	}
-	return cacheItems(s, use, args.Mirror), nil
+	items, ok := cacheItems(s, use, args.Mirror)
+	if !ok {
+		// The name is not repeated: the caller typed it, and the list of mirrors is in the config file.
+		return nil, invalid("no mirror of the config and no blob in the cache has this name")
+	}
+	return items, nil
 }
 
-// cacheItems are the items of ShowCache for one mirror, or for all when mirror is empty.
-func cacheItems(s *config.Settings, use store.CacheUse, mirror string) []hostcall.CacheUse {
+// cacheItems are the items of ShowCache for one mirror, or for all when mirror is empty. A mirror that the config
+// lost still has its item while blobs of it are in the cache, as in the full list; for a name that neither knows it
+// returns false.
+func cacheItems(s *config.Settings, use store.CacheUse, mirror string) ([]hostcall.CacheUse, bool) {
 	if mirror != "" {
-		return []hostcall.CacheUse{mirrorUse(s, mirror, use.Mirrors[mirror])}
+		_, configured := s.Mirrors[mirror]
+		u, used := use.Mirrors[mirror]
+		return []hostcall.CacheUse{mirrorUse(s, mirror, u)}, configured || used
 	}
 	out := []hostcall.CacheUse{{Mode: s.Cache.Mode, Blobs: use.Blobs, Bytes: use.Bytes,
 		MaxSize: sizeOf(s.Cache.MaxSize), MinFreeDisk: percentOf(s.Cache.MinFreeDisk)}}
@@ -361,7 +366,7 @@ func cacheItems(s *config.Settings, use store.CacheUse, mirror string) []hostcal
 	for _, name := range names {
 		out = append(out, mirrorUse(s, name, use.Mirrors[name]))
 	}
-	return out
+	return out, true
 }
 
 // mirrorUse is the item of one mirror. cache.mode and cache.max_size of a mirror fall back to the global level;
@@ -395,15 +400,15 @@ func percentOf(v *config.Percent) int {
 
 // The bounds of `mirror blocked list`. Starting values: 7 days covers a week of builds; 90 days is the longest time
 // that an operator asks about before an export of the audit log is the better tool; 10,000 versions is more than a
-// terminal shows and bounds the memory of the versions seen.
+// terminal shows.
 const (
 	blockedSince    = 7 * 24 * time.Hour
 	blockedMaxSince = 90 * 24 * time.Hour
 	maxBlocked      = 10000
 )
 
-// ListBlocked reads the package.block entries since args.Since, the newest first, and emits the latest of each
-// mirror, package, and version. It reads at most audit.ExportLimit entries, as an export does.
+// ListBlocked emits the latest package.block entry of each mirror, package, and version since args.Since, the newest
+// first. The database groups the entries, so the repeats of a version cost no read here.
 func (o hostOps) ListBlocked(ctx context.Context, by hostcall.Caller, args hostcall.BlockedListArgs,
 	emit func(hostcall.BlockedInfo) error) *hostcall.Error {
 	if _, _, cerr := localAuditActor(by); cerr != nil {
@@ -413,28 +418,28 @@ func (o hostOps) ListBlocked(ctx context.Context, by hostcall.Caller, args hostc
 	if cerr != nil {
 		return cerr
 	}
-	l := blockedList{emit: emit, seen: map[[3]string]bool{}}
-	var c audit.Cursor
-	for {
-		page, err := o.audit.Query(ctx, f, c, store.MaxAuditPage)
-		if err != nil {
-			return o.failed(hostcall.CallBlockedList, err)
-		}
-		if cerr := l.add(page.Entries); cerr != nil {
-			if cerr.Message == "the client left" {
-				o.log.Info("the client left during a call", "category", "local-socket", "call", hostcall.CallBlockedList)
-			}
-			return cerr
-		}
-		if !page.More || len(page.Entries) == 0 {
-			return nil
-		}
-		c = audit.Cursor{Before: page.Entries[len(page.Entries)-1].ID}
+	// One more than the bound tells that the list is longer.
+	list, err := o.audit.Latest(ctx, f, maxBlocked+1)
+	if err != nil {
+		return o.failed(hostcall.CallBlockedList, err)
 	}
+	for i, e := range list {
+		if i == maxBlocked {
+			return invalid(fmt.Sprintf("more than %d versions were blocked in this time; give a later --since, "+
+				"--mirror, or --package", maxBlocked))
+		}
+		if err := emit(hostcall.BlockedInfo{Time: e.Time.UTC(), Mirror: e.Mirror, Package: e.Package,
+			Version: e.Version, Code: e.Code}); err != nil {
+			o.log.Info("the client left during a call", "category", "local-socket", "call", hostcall.CallBlockedList)
+			return &hostcall.Error{Code: hostcall.CodeInternal, Message: "the client left"}
+		}
+	}
+	return nil
 }
 
-// blockedFilter checks the arguments of ListBlocked and turns them into a filter of the audit log. A message never
-// repeats a value: it may be a token pasted by mistake.
+// blockedFilter checks the arguments of ListBlocked and turns them into a filter of the audit log. The server
+// resolves --since against its own clock, so "90d" is always the full 90 days. A message never repeats a value: it
+// may be a token pasted by mistake.
 func blockedFilter(args hostcall.BlockedListArgs, now time.Time) (audit.Filter, *hostcall.Error) {
 	if err := checkArgUpTo("--mirror", args.Mirror, maxMirrorArg); err != nil {
 		return audit.Filter{}, err
@@ -444,42 +449,19 @@ func blockedFilter(args hostcall.BlockedListArgs, now time.Time) (audit.Filter, 
 	}
 	f := audit.Filter{Kind: audit.PackageBlock, Mirror: args.Mirror, Package: args.Package,
 		From: now.Add(-blockedSince)}
-	if args.Since != nil {
-		f.From = args.Since.UTC()
+	if args.Since != "" {
+		from, err := flagTime("--since", args.Since, now)
+		if err != nil {
+			return audit.Filter{}, invalid(err.Error())
+		}
+		f.From = *from
 	}
-	if f.From.Before(now.Add(-blockedMaxSince)) || f.From.After(now) {
+	switch {
+	case f.From.After(now):
+		return audit.Filter{}, invalid("--since is in the future; give a time before now or a duration such as 7d")
+	case f.From.Before(now.Add(-blockedMaxSince)):
 		return audit.Filter{}, invalid("--since is at most 90 days back; mirror audit export --kind package.block " +
 			"reads a longer time")
 	}
 	return f, nil
-}
-
-// blockedList emits the first entry of each version that it sees, and counts the entries and the versions.
-type blockedList struct {
-	emit func(hostcall.BlockedInfo) error
-	seen map[[3]string]bool
-	read int
-}
-
-func (l *blockedList) add(entries []audit.Entry) *hostcall.Error {
-	for _, e := range entries {
-		if l.read++; l.read > audit.ExportLimit {
-			return invalid(fmt.Sprintf("more than %d blocks were recorded in this time; give a later --since",
-				audit.ExportLimit))
-		}
-		k := [3]string{e.Mirror, e.Package, e.Version}
-		if l.seen[k] {
-			continue
-		}
-		if len(l.seen) >= maxBlocked {
-			return invalid(fmt.Sprintf("more than %d versions were blocked in this time; give a later --since, "+
-				"--mirror, or --package", maxBlocked))
-		}
-		l.seen[k] = true
-		if err := l.emit(hostcall.BlockedInfo{Time: e.Time.UTC(), Mirror: e.Mirror, Package: e.Package,
-			Version: e.Version, Code: e.Code}); err != nil {
-			return &hostcall.Error{Code: hostcall.CodeInternal, Message: "the client left"}
-		}
-	}
-	return nil
 }

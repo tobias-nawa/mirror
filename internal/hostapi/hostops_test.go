@@ -131,7 +131,7 @@ func TestHostCalls(t *testing.T) {
 		{"ack refused", hostcall.CallAlertAck, `{"ids":["a"],"note":""}`, refused, false, 0, hostcall.CodeInvalid},
 		{"ack with a number", hostcall.CallAlertAck, `{"ids":7}`, nil, false, 0, hostcall.CodeBadRequest},
 		{"ack too large", hostcall.CallAlertAck, `{"ids":["a"],"note":"n"}`, nil, true, 0, "broken"},
-		{"blocked", hostcall.CallBlockedList, `{"mirror":"npmjs","since":"2026-12-01T00:00:00Z"}`, nil, false, 2, ""},
+		{"blocked", hostcall.CallBlockedList, `{"mirror":"npmjs","since":"90d"}`, nil, false, 2, ""},
 		{"blocked refused", hostcall.CallBlockedList, ``, refused, false, 0, hostcall.CodeInvalid},
 		{"blocked with a number", hostcall.CallBlockedList, `{"package":1}`, nil, false, 0, hostcall.CodeBadRequest},
 		{"blocked too large", hostcall.CallBlockedList, ``, nil, true, 0, "broken"},

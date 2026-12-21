@@ -152,11 +152,12 @@ type CacheUse struct {
 // CallBlockedList is the call of `mirror blocked list`.
 const CallBlockedList = "blocked.list"
 
-// BlockedListArgs are the arguments of CallBlockedList. Since is the first time; nil means 7 days back.
+// BlockedListArgs are the arguments of CallBlockedList. Since is the first time as the operator gave it: RFC 3339,
+// or a duration back from now that the server resolves with its own clock; empty means 7 days back.
 type BlockedListArgs struct {
-	Since   *time.Time `json:"since,omitempty"`
-	Mirror  string     `json:"mirror,omitempty"`
-	Package string     `json:"package,omitempty"`
+	Since   string `json:"since,omitempty"`
+	Mirror  string `json:"mirror,omitempty"`
+	Package string `json:"package,omitempty"`
 }
 
 // BlockedInfo is one item of CallBlockedList: the latest recorded block of one version, from the audit log. It is

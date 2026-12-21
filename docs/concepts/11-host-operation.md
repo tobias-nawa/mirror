@@ -356,7 +356,7 @@ something write an audit log entry.
 
 | Command | Does |
 |---|---|
-| `mirror blocked list [--since <time>] [--mirror <name>] [--package <name>]` | the latest recorded block of each version from the audit log, the newest first, with its reason code (`docs/concepts/04-policy-model.md`) and time. It shows what requests were answered, not a fresh decision: a version blocked by its cooldown then may pass now. `--since` defaults to 7 days and goes back at most 90; at most 10,000 versions |
+| `mirror blocked list [--since <time>] [--mirror <name>] [--package <name>]` | the latest recorded block of each version from the audit log, the newest first, with its reason code (`docs/concepts/04-policy-model.md`) and time. It shows what requests were answered, not a fresh decision: a version blocked by its cooldown then may pass now. `--since` defaults to 7 days and goes back at most 90; the repeats of a version count once; at most 10,000 versions |
 | `mirror cache show [--mirror <name>]` | the use of the cache per mirror against its limits (`docs/concepts/09-storage-and-cache.md`) |
 | `mirror cache evict <mirror> <package> [<version>]` | evicts the blobs of a package or a version; the hash records stay |
 | `mirror alert list`, `mirror alert ack <id>... --note <text>` | the active alerts; acknowledges alerts of events with a note ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md), [alerts](12-alerts-and-metrics.md#how-an-alert-ends)) |

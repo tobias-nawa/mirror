@@ -82,14 +82,7 @@ func alertList(args []string, stdout, stderr io.Writer) int {
 			_, err := fmt.Fprintln(tw, strings.Join(alertRow(a), "\t"))
 			return err
 		})
-		if err != nil {
-			fmt.Fprintln(stderr, "mirror:", printable(err.Error()))
-			return hostcall.Exit(err)
-		}
-		if err := tw.Flush(); err != nil {
-			return exitFail
-		}
-		return exit
+		return endList(tw, stderr, exit, err)
 	})
 }
 
@@ -140,7 +133,8 @@ func alertAck(args []string, stdout, stderr io.Writer) int {
 	if code >= 0 {
 		return code
 	}
-	if len(ids) == 0 || *note == "" {
+	ids = uniqueIDs(ids)
+	if len(ids) == 0 || strings.TrimSpace(*note) == "" {
 		fmt.Fprintln(stderr, "mirror alert ack: give the ids of the alerts, as mirror alert list shows, and --note "+
 			"with what you checked")
 		return exitUsage
@@ -168,6 +162,20 @@ func alertAck(args []string, stdout, stderr io.Writer) int {
 		}
 		return exit
 	})
+}
+
+// uniqueIDs drops the repeats of an id, keeping the first, so an id given twice is not reported as ended by the
+// acknowledgment of its first copy.
+func uniqueIDs(ids []string) []string {
+	seen := map[string]bool{}
+	out := ids[:0]
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // printAcked prints the line of one outcome.
@@ -246,14 +254,7 @@ func cacheShow(args []string, stdout, stderr io.Writer) int {
 				_, err := fmt.Fprintln(tw, strings.Join(cacheRow(u), "\t"))
 				return err
 			})
-		if err != nil {
-			fmt.Fprintln(stderr, "mirror:", printable(err.Error()))
-			return hostcall.Exit(err)
-		}
-		if err := tw.Flush(); err != nil {
-			return exitFail
-		}
-		return exit
+		return endList(tw, stderr, exit, err)
 	})
 }
 
@@ -333,12 +334,12 @@ func listBlocked(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "mirror blocked list: takes no argument; name a package with --package")
 		return exitUsage
 	}
-	from, err := flagTime("--since", *since, time.Now())
-	if err != nil {
+	// The server resolves --since with its own clock; the check here only catches a typo early.
+	if _, err := flagTime("--since", *since, time.Now()); err != nil {
 		fmt.Fprintln(stderr, "mirror blocked list:", err)
 		return exitUsage
 	}
-	a := hostcall.BlockedListArgs{Since: from, Mirror: *mirror, Package: *pkg}
+	a := hostcall.BlockedListArgs{Since: *since, Mirror: *mirror, Package: *pkg}
 	return tokenCall(*file, stderr, func(ctx context.Context, c *hostcall.Client) int {
 		enc := json.NewEncoder(stdout)
 		tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
@@ -360,12 +361,20 @@ func listBlocked(args []string, stdout, stderr io.Writer) int {
 			_, err := fmt.Fprintln(tw, strings.Join(row, "\t"))
 			return err
 		})
-		// The versions read so far are printed before an error, as an export prints its lines.
-		_ = tw.Flush()
-		if err != nil {
-			fmt.Fprintln(stderr, "mirror:", printable(err.Error()))
-			return hostcall.Exit(err)
-		}
-		return exit
+		return endList(tw, stderr, exit, err)
 	})
+}
+
+// endList ends a list in a table: the lines read before an error are printed first, as an export prints its
+// lines, and then the error.
+func endList(tw *tabwriter.Writer, stderr io.Writer, exit int, err error) int {
+	ferr := tw.Flush()
+	if err != nil {
+		fmt.Fprintln(stderr, "mirror:", printable(err.Error()))
+		return hostcall.Exit(err)
+	}
+	if ferr != nil {
+		return exitFail
+	}
+	return exit
 }

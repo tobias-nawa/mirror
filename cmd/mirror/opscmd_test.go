@@ -6,11 +6,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/netip"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+	"text/tabwriter"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/alerts"
@@ -62,7 +65,9 @@ func TestAlertCommands(t *testing.T) {
 			"acknowledged\n" {
 		t.Errorf("ack of a measured alert: %q", out)
 	}
-	if out, _ := h.run(exitOK, "alert", "ack", "--note", "compared the hashes", ids["own-approval"]); out !=
+	h.run(exitUsage, "alert", "ack", ids["own-approval"], "--note", "   ")
+	if out, _ := h.run(exitOK, "alert", "ack", "--note", "compared the hashes", ids["own-approval"],
+		ids["own-approval"]); out !=
 		"acknowledged "+ids["own-approval"]+"\n" {
 		t.Errorf("ack: %q", out)
 	}
@@ -208,16 +213,23 @@ func TestCacheItems(t *testing.T) {
 		Mirrors: map[string]*config.Mirror{"pypi": {Cache: config.Cache{Mode: "keep", MaxSize: &size}}, "npmjs": {}}}
 	use := store.CacheUse{Blobs: 3, Bytes: 1500, Mirrors: map[string]store.MirrorCacheUse{
 		"npmjs": {Blobs: 1, Bytes: 500}, "gone": {Blobs: 2, Bytes: 1000}}}
-	got := cacheItems(s, use, "")
+	got, _ := cacheItems(s, use, "")
 	want := []hostcall.CacheUse{{Mode: "on", Blobs: 3, Bytes: 1500, MaxSize: 2e9, MinFreeDisk: 10},
 		{Mirror: "gone", Mode: "removed", Blobs: 2, Bytes: 1000}, {Mirror: "npmjs", Mode: "on", Blobs: 1, Bytes: 500},
 		{Mirror: "pypi", Mode: "keep", MaxSize: 2e9}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("cacheItems = %+v", got)
 	}
-	if got := cacheItems(&config.Settings{}, use, "npmjs"); len(got) != 1 || got[0].MaxSize != 0 ||
+	if got, ok := cacheItems(&config.Settings{}, use, "npmjs"); !ok || len(got) != 1 || got[0].MaxSize != 0 ||
 		got[0].MinFreeDisk != 0 {
 		t.Errorf("cacheItems of one mirror = %+v", got)
+	}
+	// A mirror that the config lost shows alone as it shows in the full list; a name nobody knows is refused.
+	if got, ok := cacheItems(s, use, "gone"); !ok || got[0] != want[1] {
+		t.Errorf("cacheItems of a removed mirror = %+v, %v", got, ok)
+	}
+	if _, ok := cacheItems(s, use, "never"); ok {
+		t.Error("cacheItems of an unknown mirror passed")
 	}
 	for n, want := range map[int64]string{0: "0B", 999: "999B", 1500: "1.5kB", 2e9: "2.0GB", 3e12: "3.0TB"} {
 		if got := byteText(n); got != want {
@@ -273,8 +285,13 @@ func TestBlockedCommands(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &b); err != nil || b.Package != "old" || b.Code != "cooldown" {
 		t.Errorf("list --json: %q, %v", out, err)
 	}
+	h.run(exitOK, "blocked", "list", "--since", "90d")
 	if _, errOut := h.run(exitFail, "blocked", "list", "--since", "91d"); !strings.Contains(errOut, "90 days") {
 		t.Errorf("list of 91 days: %q", errOut)
+	}
+	if _, errOut := h.run(exitFail, "blocked", "list", "--since", "2999-01-01T00:00:00Z"); !strings.Contains(errOut,
+		"in the future") {
+		t.Errorf("list from the future: %q", errOut)
 	}
 	h.run(exitFail, "blocked", "list", "--mirror", h.secrets[0])
 	h.run(exitUsage, "blocked", "list", "--since", "yesterday")
@@ -314,20 +331,31 @@ func (h *hostTest) checkBlockedOps() {
 	}
 }
 
-// TestBlockedBounds checks the bounds of the list: the versions listed and the entries read.
+// TestBlockedBounds checks the bound of the versions listed: the repeats of a version do not count, and one more
+// version than the bound ends the list with an error after the bound.
 func TestBlockedBounds(t *testing.T) {
+	h := newHostTest(t)
+	blocks := make([]block, 0, maxBlocked+3)
+	for i := range maxBlocked + 1 {
+		blocks = append(blocks, block{"npmjs", "p", strconv.Itoa(i), "cooldown", time.Hour})
+	}
+	h.recordBlocks(append(blocks, blocks[0], blocks[1])...)
 	var got int
-	l := blockedList{emit: func(hostcall.BlockedInfo) error { got++; return nil }, seen: map[[3]string]bool{}}
-	entries := make([]audit.Entry, maxBlocked+1)
-	for i := range entries {
-		entries[i] = audit.Entry{Mirror: "m", Package: "p", Version: strconv.Itoa(i)}
+	err := h.r.n.hostOps().ListBlocked(context.Background(), localCaller, hostcall.BlockedListArgs{},
+		func(hostcall.BlockedInfo) error { got++; return nil })
+	if err == nil || got != maxBlocked || !strings.Contains(err.Message, "more than 10000 versions") {
+		t.Errorf("listed %d, %+v", got, err)
 	}
-	if err := l.add(entries); err == nil || got != maxBlocked {
-		t.Errorf("versions: %d, %+v", got, err)
-	}
-	l = blockedList{emit: func(hostcall.BlockedInfo) error { return nil }, seen: map[[3]string]bool{},
-		read: audit.ExportLimit}
-	if err := l.add(entries[:1]); err == nil || !strings.Contains(err.Message, "blocks were recorded") {
-		t.Errorf("entries: %+v", err)
+}
+
+// TestEndList checks that the lines of a list read before an error are printed, then the error.
+func TestEndList(t *testing.T) {
+	var out, errOut strings.Builder
+	tw := tabwriter.NewWriter(&out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "id\tkind")
+	fmt.Fprintln(tw, "1\tblob-damaged")
+	if code := endList(tw, &errOut, exitOK, errors.New("mirror closed the connection")); code != exitFail ||
+		!strings.Contains(out.String(), "blob-damaged") || !strings.Contains(errOut.String(), "closed") {
+		t.Errorf("endList = %d; stdout %q, stderr %q", code, out.String(), errOut.String())
 	}
 }
