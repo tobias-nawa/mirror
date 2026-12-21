@@ -77,6 +77,10 @@ func (v *Verifier) Verify(idToken, nonce, accessToken Secret) (*User, error) {
 	}
 	alg := algorithms[t.alg]
 	if err := verifySignature(alg, key.pub, t.input, t.signature); err != nil {
+		if !t.hasKID {
+			// Without a kid the token cannot name a new key, so a rotation looks like a wrong signature.
+			return nil, fmt.Errorf("oidc: ID token: %w: %w", err, errOnlyKeyFailed)
+		}
 		return nil, fmt.Errorf("oidc: ID token: %w", err)
 	}
 	claims, err := parseObject(t.payload)
