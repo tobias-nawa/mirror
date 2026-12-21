@@ -104,16 +104,6 @@ func checkConstrained(cert *x509.Certificate, name string) error {
 		name, newCAHint)
 }
 
-func excludesEveryIP(ranges []*net.IPNet) bool {
-	var v4, v6 bool
-	for _, r := range ranges {
-		ones, _ := r.Mask.Size()
-		v4 = v4 || ones == 0 && len(r.IP) == net.IPv4len
-		v6 = v6 || ones == 0 && len(r.IP) == net.IPv6len
-	}
-	return v4 && v6
-}
-
 // checkPermits fails on the first name of names that the intermediate certificate may not sign for; the root
 // carries the same constraints. A name outside cannot be
 // added later: the constraints are part of the CA certificate that every client trusts.

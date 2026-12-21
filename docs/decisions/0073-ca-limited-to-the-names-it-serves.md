@@ -24,20 +24,33 @@ not tested.
 
 A CA whose `tls.names` holds only IP addresses excludes every host name. GnuTLS and Java then also check the common
 name of a server certificate without a host name against that exclusion: they refused a server certificate with the
-common name `mirror` and only IP addresses, which Go, OpenSSL, .NET, and Firefox accepted. With an empty subject every tested
-client accepted it:
+common name `mirror` and only IP addresses, which Go, OpenSSL, .NET, and Firefox accepted. With an empty subject every
+tested client accepted it:
 
-| Client | IP-only CA: empty subject | IP-only CA: common name `mirror` | Certificate for client authentication below the CA |
-|---|---|---|---|
-| Go `crypto/x509` | accepted | accepted | refused |
-| OpenSSL (curl, Python, Node, .NET on Linux) | accepted | accepted | refused |
-| GnuTLS | accepted | refused | refused |
-| Java (JSSE) | accepted | refused | refused |
-| Firefox | accepted | accepted | refused |
+| Client | Server certificate of an IP-only CA, empty subject | The same with the common name `mirror` |
+|---|---|---|
+| Go `crypto/x509` | accepted | accepted |
+| OpenSSL (curl, Python, Node, .NET on Linux) | accepted | accepted |
+| GnuTLS | accepted | refused |
+| Java (JSSE) | accepted | refused |
+| Firefox | accepted | accepted |
 
 Name constraints limit only the names in a certificate. A certificate for S/MIME, code signing, or client
 authentication needs no host name, so a stolen key could sign one that passes every constraint. The extended key
-usage of a CA certificate limits the purposes of the certificates below it; all tested clients apply it.
+usage of a CA certificate limits the purposes of the certificates below it in some verifiers. Certificates that the
+intermediate signed for each purpose, with an allowed name, checked for that purpose against a CA with the purpose
+`serverAuth` alone:
+
+| Verifier | Client authentication | S/MIME | Code signing |
+|---|---|---|---|
+| Go `crypto/x509` (`Verify` with that key usage) | refused | refused | refused |
+| OpenSSL (`openssl verify -purpose`) | refused | refused | accepted |
+| GnuTLS (`certtool --verify-purpose`) | refused | refused | refused |
+| Java (PKIX trust manager `checkClientTrusted`, `CertPathValidator`) | accepted | accepted | accepted |
+
+Java checks the purpose of the end certificate only; PKIX path validation ignores the purpose of a CA certificate.
+Every client refuses a certificate without `serverAuth` as a server certificate, by the purpose of that certificate
+itself.
 
 Alternatives considered:
 
@@ -69,8 +82,12 @@ cannot sign a certificate for another name that any tested client accepts.
 - The root may sign one level of CA below it, the intermediate none (path length 1 and 0, RFC 5280, section
   4.2.1.9). A stolen intermediate key cannot sign a CA of its own that clients accept.
 - The server sends its certificate and the intermediate. Clients trust only the root.
-- The root and the intermediate carry the extended key usage `serverAuth` and no other purpose. Clients refuse a
-  certificate below them for S/MIME, code signing, or client authentication, which needs no name.
+- The root and the intermediate carry the extended key usage `serverAuth` and no other purpose. Go and GnuTLS then
+  refuse a certificate below them for S/MIME, code signing, or client authentication, which needs no name, and
+  OpenSSL for the first two. Java does not, so the CA must not be trusted for client authentication or signatures.
+- The cluster port does not verify node certificates against this CA: the CA may sign only for TLS servers, and Java
+  shows that a verifier may ignore that. A node accepts another node by its pinned node key alone
+  ([cluster mode](../concepts/10-cluster-mode.md#certificates-and-keys)).
 - The constraints cover host names and IP addresses, the names a server certificate of mirror carries. URI, email,
   and otherName constraints stay open: these names serve other purposes than a TLS server, which the extended key
   usage already refuses, and a client that checks a server certificate uses only its host names and IP addresses.

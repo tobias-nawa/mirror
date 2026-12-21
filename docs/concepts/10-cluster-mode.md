@@ -128,7 +128,10 @@ when no standby has caught up, or when the node answered within the last electio
 - Every connection on the cluster port is mutual TLS 1.3. Each node has a node key that it creates at the join and
   that never leaves it. Its public key is pinned in the member entry of the agreed state. A side accepts the other for
   a member id only when the certificate carries the pinned public key of that member, whatever the CA signed. A
-  removal takes the pinned key out at its commit, and every node that applied it refuses the removed node.
+  removal takes the pinned key out at its commit, and every node that applied it refuses the removed node. The cluster
+  port does not verify node certificates against the CA of mirror, which may sign only for TLS servers (extended key
+  usage `serverAuth`, [decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md)): the pinned node key
+  is the check.
 - The server certificate of every node carries `cluster.name` and the agreed names of that node, so a client that
   reaches any node through the load balancer or the failover address sees a valid name. The approval of the join sets
   the names; `mirror cluster names <node> <name>...` on the host, or an admin in the admin web UI, changes them. The
