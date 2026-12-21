@@ -119,11 +119,8 @@ func (t *Temp) Fill(r io.Reader, maxSize int64) (Digest, int64, error) {
 			return Digest{}, n, fmt.Errorf("write temp file: %w", err)
 		}
 	}
-	d, err := DigestFromBytes(h.Sum(nil))
-	if err != nil {
-		_ = t.Discard()
-		return Digest{}, n, err
-	}
+	// A sha256 sum always has 32 bytes.
+	d, _ := DigestFromBytes(h.Sum(nil))
 	t.digest, t.size, t.filled = d, n, true
 	return d, n, nil
 }

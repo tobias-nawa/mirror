@@ -50,9 +50,8 @@ func ParseDigest(s string) (Digest, error) {
 		}
 	}
 	var d Digest
-	if _, err := hex.Decode(d.sum[:], []byte(s)); err != nil {
-		return Digest{}, fmt.Errorf("%w: %w", ErrInvalidDigest, err)
-	}
+	// The loop above admits only hex characters, so Decode cannot fail.
+	_, _ = hex.Decode(d.sum[:], []byte(s))
 	d.ok = true
 	return d, nil
 }
