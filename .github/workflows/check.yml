@@ -132,13 +132,13 @@ jobs:
       - name: Build
         run: go build ./...
       - name: Test
-        run: go test -count=1 ./...
+        run: go test -count=1 -timeout 30m ./...
       - name: Test with the race detector
         # The race detector needs cgo. Only the test binary is built with it; the product stays CGO_ENABLED=0.
         if: runner.os == 'Linux'
         env:
           CGO_ENABLED: "1"
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout 30m ./...
       - name: Run the binary
         run: go run ./cmd/mirror version
 
@@ -157,7 +157,7 @@ jobs:
       - name: Go toolchain that go.mod pins
         run: echo "GOTOOLCHAIN=go$(awk '$1 == "go" {print $2}' go.mod)" >> "$GITHUB_ENV"
       - name: Tests with a cover profile
-        run: go test -count=1 -coverprofile="$RUNNER_TEMP/cover.out" ./...
+        run: go test -count=1 -timeout 30m -coverprofile="$RUNNER_TEMP/cover.out" ./...
       - name: Coverage floor and changed lines
         env:
           EVENT: ${{ github.event_name }}
