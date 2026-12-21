@@ -1,0 +1,54 @@
+{{define "content"}}{{with .Data}}
+<h1>{{t "audit-log.title"}}</h1>
+<form class="inline" method="post" action="/audit-log/verify">
+<input type="hidden" name="since" value="{{.Since}}"><input type="hidden" name="until" value="{{.Until}}">
+<button type="submit">{{t "audit-log.check-chain"}}</button>
+</form>
+<form class="filter" method="get" action="/audit-log">
+<label for="from">{{t "audit-log.from"}}</label> <input id="from" name="from" value="{{.Filter.From}}" placeholder="2026-12-18 00:00" size="16">
+<label for="to">{{t "audit-log.to"}}</label> <input id="to" name="to" value="{{.Filter.To}}" size="16">
+<label for="kind">{{t "audit-log.kind"}}</label> <input id="kind" name="kind" value="{{.Filter.Kind}}" size="16">
+<label for="code">{{t "audit-log.code"}}</label> <input id="code" name="code" value="{{.Filter.Code}}" size="20">
+<br>
+<label for="mirror">{{t "audit-log.mirror"}}</label>
+<select id="mirror" name="mirror">
+<option value="">{{t "audit-log.all"}}</option>
+{{- $mirror := .Filter.Mirror}}
+{{- range .Mirrors}}
+<option value="{{.}}"{{if eq . $mirror}} selected{{end}}>{{.}}</option>
+{{- end}}
+</select>
+<label for="package">{{t "audit-log.package"}}</label> <input id="package" name="package" value="{{.Filter.Package}}" size="14">
+<label for="version">{{t "audit-log.version"}}</label> <input id="version" name="version" value="{{.Filter.Version}}" size="8">
+<label for="user">{{t "audit-log.user"}}</label> <input id="user" name="user" value="{{.Filter.User}}" size="8">
+<label for="token">{{t "audit-log.token"}}</label> <input id="token" name="token" value="{{.Filter.Token}}" size="8">
+<br>
+<label for="address">{{t "audit-log.address"}}</label> <input id="address" name="address" value="{{.Filter.Address}}" size="16">
+<button type="submit">{{t "audit-log.filter"}}</button>
+</form>
+{{template "refused" .Refused}}
+{{- if not .Refused}}
+<table>
+<thead><tr><th>{{t "audit-log.time"}}</th><th>{{t "audit-log.kind"}}</th><th>{{t "audit-log.actor"}}</th>
+{{- if .ShowAddress}}<th>{{t "audit-log.address"}}</th>{{end}}<th>{{t "audit-log.mirror"}}</th><th>{{t "audit-log.package"}}</th><th>{{t "audit-log.version"}}</th><th>{{t "audit-log.code"}}</th></tr></thead>
+<tbody>
+{{- $addr := .ShowAddress}}
+{{- range .Rows}}
+<tr><td><a href="/audit-log/{{.Node}}/{{.Seq}}">{{second .Time}}</a></td><td>{{.Kind}}</td><td>{{template "msg" (msg .Who)}}</td>
+{{- if $addr}}<td>{{.Address}}</td>{{end}}<td>{{.Mirror}}</td><td><bdi>{{.Package}}</bdi></td><td><bdi>{{.Version}}</bdi></td><td>{{.Code}}</td></tr>
+{{- if .Reason}}
+<tr><td></td><td colspan="7">"<bdi>{{.Reason}}</bdi>"</td></tr>
+{{- end}}
+{{- end}}
+</tbody>
+</table>
+{{- if not .Rows}}
+<p class="line">{{t "audit-log.none"}}</p>
+{{- else if not .Older}}
+<p class="line">{{template "msg" (m "audit-log.count" "count" (len .Rows | print))}}</p>
+{{- end}}
+{{- with .Older}}
+<p class="line"><a class="button" href="{{.}}">{{t "audit-log.older"}}</a></p>
+{{- end}}
+{{- end}}
+{{end}}{{end}}

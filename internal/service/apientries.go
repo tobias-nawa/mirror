@@ -206,7 +206,7 @@ func (a *API) CreateEntry(ctx context.Context, who APICaller, list EntryList, bo
 				"the entry of the file counts; change the file and reload it")
 		}
 	}
-	in.row.CreatedBy, in.row.CreatedAt = audit.Token(who.TokenID()).String(), a.now().UTC()
+	in.row.CreatedBy, in.row.CreatedAt = who.AuditActor().String(), a.now().UTC()
 	var out store.PolicyEntry
 	err = a.change(ctx, func(tx *store.Agreed) error {
 		if err := sameEntry(ctx, tx, list, in); err != nil {
@@ -301,7 +301,7 @@ func (a *API) logEntry(ctx context.Context, tx *store.Agreed, who APICaller, kin
 	if who.port == UserAPIPort {
 		port = audit.UserPort
 	}
-	ev := audit.Event{Time: a.now().UTC(), Kind: kind, Actor: audit.Token(who.TokenID()), Port: port,
+	ev := audit.Event{Time: a.now().UTC(), Kind: kind, Actor: who.AuditActor(), Port: port,
 		Address: clientAddress(ctx), Package: e.Package, Version: e.Version, Reason: reason,
 		Notes: []audit.Note{{Name: "entry", Value: strconv.FormatInt(e.ID, 10)}}}
 	if e.Level == store.LevelMirror {

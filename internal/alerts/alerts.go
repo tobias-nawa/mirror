@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -134,9 +135,15 @@ func (a *Alerts) Log(changes ...Change) {
 		case Warning:
 			level = slog.LevelWarn
 		}
-		a.logger.Log(context.Background(), level, "alert "+c.what+": "+kinds[c.Kind].message, "alert", c.Kind,
-			"id", c.ID, "severity", string(c.Severity))
+		a.logger.Log(context.Background(), level, "alert "+c.what+": "+kinds[c.Kind].message, "alert",
+			oneLine(c.Kind), "id", oneLine(c.ID), "severity", string(c.Severity))
 	}
+}
+
+// oneLine removes CR and LF: an acknowledgment names the alert with a value from the request, so it must not start
+// a line of its own in a text log.
+func oneLine(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r", ""), "\n", "")
 }
 
 // write runs fn in one transaction: a change of agreed state for a cluster alert, and of node state for a node
