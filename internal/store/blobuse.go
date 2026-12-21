@@ -113,7 +113,7 @@ type UseOfBlob struct {
 
 // usesOfBlobs reads the uses of present blobs; the condition where narrows them, with its arguments.
 const usesOfBlobs = `SELECT u.mirror, u.sha256, b.size, max(u.last_served_at, u.used_since),
-		EXISTS (SELECT 1 FROM hash_records h JOIN pins p ON p.package = h.package
+		EXISTS (SELECT 1 FROM hash_records h JOIN pins p ON p.type = h.type AND p.package = h.package
 			AND (p.version IS NULL OR p.version = h.version) WHERE h.sha256 = u.sha256 AND p.mirror = u.mirror)
 	FROM blob_uses u JOIN blobs b ON b.sha256 = u.sha256 WHERE b.state = 'present'`
 

@@ -67,8 +67,13 @@ func (c *Core) RunCleanup(ctx context.Context, onErr func(error)) {
 	c.evictor.Loop(ctx, cache.CleanupInterval, onErr)
 }
 
-// Evictor returns the cleanup runs of the node, for an eviction on request.
-func (c *Core) Evictor() *cache.Evictor { return c.evictor }
+// Evictor returns the cleanup runs of the node, for an eviction on request; nil for a nil Core, a node without one.
+func (c *Core) Evictor() *cache.Evictor {
+	if c == nil {
+		return nil
+	}
+	return c.evictor
+}
 
 // storageFull raises storage-full about the limit s names (docs/concepts/12-alerts-and-metrics.md). Without an alert
 // state it logs the alert.

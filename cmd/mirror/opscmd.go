@@ -193,7 +193,7 @@ func printAcked(w io.Writer, a hostcall.AlertAcked) error {
 }
 
 // runCache runs `mirror cache <command>`: the use of the cache of the running mirror against its limits
-// (docs/concepts/11-host-operation.md, The command list). TODO(#248): mirror cache evict, on the eviction core.
+// (docs/concepts/11-host-operation.md, The command list), and the eviction of the files of a package.
 func runCache(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		cacheUsage(stderr)
@@ -202,6 +202,8 @@ func runCache(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "show":
 		return cacheShow(args[1:], stdout, stderr)
+	case "evict":
+		return cacheEvict(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		cacheUsage(stdout)
 		return exitOK
@@ -217,9 +219,44 @@ func cacheUsage(w io.Writer) {
 Commands:
   show [--mirror <name>] [--json]
             the use of the cache of this node against its limits: the whole cache, then each mirror
+  evict <mirror> <package> [<version>]
+            evicts the files of a package, or of one version, that the mirror uses; the hash records stay
 
 Exit code 5: mirror is not running.
 `)
+}
+
+// cacheEvict evicts the files of a package or a version. The next pull fetches them again, checked against the
+// hash records that stay, so it asks no question.
+func cacheEvict(args []string, stdout, stderr io.Writer) int {
+	set, file := hostFlags("mirror cache evict", stderr)
+	names, code := parseMixed(set, args)
+	if code >= 0 {
+		return code
+	}
+	if len(names) < 2 || len(names) > 3 {
+		fmt.Fprintln(stderr, "mirror cache evict: give a mirror, a package, and a version if you like")
+		return exitUsage
+	}
+	a := hostcall.CacheEvictArgs{Mirror: names[0], Package: names[1]}
+	if len(names) == 3 {
+		a.Version = names[2]
+	}
+	return tokenCall(*file, stderr, func(ctx context.Context, c *hostcall.Client) int {
+		_, err := c.Call(ctx, hostcall.CallCacheEvict, a, false, func(raw json.RawMessage) error {
+			var e hostcall.CacheEvicted
+			if err := hostcall.Strict(raw, &e); err != nil {
+				return fmt.Errorf("mirror sent an answer that is not valid: %w", err)
+			}
+			_, err := fmt.Fprintf(stdout, "evicted %d uses, %s\n", e.Uses, byteText(e.Bytes))
+			return err
+		})
+		if err != nil {
+			fmt.Fprintln(stderr, "mirror:", printable(err.Error()))
+			return hostcall.Exit(err)
+		}
+		return exitOK
+	})
 }
 
 // cacheColumns are the columns of `mirror cache show`.

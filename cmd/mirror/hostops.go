@@ -19,6 +19,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/hostapi"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
 	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/service/cache"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -32,6 +33,7 @@ type hostOps struct {
 	alerts   *alerts.Alerts
 	audit    *audit.Log
 	settings func() *config.Settings
+	evictor  *cache.Evictor
 	log      *slog.Logger
 }
 
@@ -39,7 +41,7 @@ var _ hostapi.HostOps = hostOps{}
 
 func (n *node) hostOps() hostOps {
 	return hostOps{api: n.api, accounts: n.accounts, st: n.st, alerts: n.alerts, audit: n.audit, settings: n.settings,
-		log: n.log}
+		evictor: n.core.Evictor(), log: n.log}
 }
 
 // The longest values of the filters of an export, as the audit log stores them (api/openapi.yaml: MirrorName,
@@ -343,6 +345,35 @@ func (o hostOps) ShowCache(ctx context.Context, by hostcall.Caller, args hostcal
 		return nil, invalid("no mirror of the config and no blob in the cache has this name")
 	}
 	return items, nil
+}
+
+// EvictCache evicts the blobs of a package or a version that a mirror uses, as the operator of the host, with a
+// cache.evict entry for each use; the hash records stay.
+func (o hostOps) EvictCache(ctx context.Context, by hostcall.Caller, args hostcall.CacheEvictArgs) (
+	[]hostcall.CacheEvicted, *hostcall.Error) {
+	actor, notes, cerr := localAuditActor(by)
+	switch {
+	case cerr != nil:
+		return nil, cerr
+	case o.evictor == nil:
+		return nil, invalid("this node has no cache")
+	case args.Mirror == "" || args.Package == "" || len(args.Mirror) > maxMirrorArg ||
+		len(args.Package) > maxPackageArg || len(args.Version) > maxVersionArg:
+		return nil, invalid("name a mirror and a package, and a version if you like, as mirror cache show lists")
+	}
+	uses, n, err := o.evictor.EvictPackage(ctx, args.Package, args.Version, cache.Request{Mirror: args.Mirror,
+		Change: func(fn func(*store.Agreed) error) error { return o.st.WriteAgreed(ctx, fn) },
+		Entry: func(tx *store.Agreed, ev audit.Event) error {
+			ev.Actor, ev.Port, ev.Notes = actor, audit.LocalSocket, append(ev.Notes, notes...)
+			_, err := o.audit.Append(ctx, tx.AuditLog(), ev)
+			return err
+		}})
+	if msg := cache.Refusal(err); msg != "" {
+		return nil, invalid(msg)
+	} else if err != nil {
+		return nil, o.failed(hostcall.CallCacheEvict, err)
+	}
+	return []hostcall.CacheEvicted{{Uses: uses, Bytes: n}}, nil
 }
 
 // cacheItems are the items of ShowCache for one mirror, or for all when mirror is empty. A mirror that the config

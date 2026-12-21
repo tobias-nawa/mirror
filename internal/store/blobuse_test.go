@@ -176,8 +176,8 @@ func seedUses(t *testing.T, s *Store) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.writable.ExecContext(ctx, "INSERT INTO pins (mirror, package, version, pinned_by, pinned_at) "+
-		"VALUES ('npm-main', 'left-pad', NULL, 'alice', 1)"); err != nil {
+	if _, err := s.db.writable.ExecContext(ctx, "INSERT INTO pins (mirror, type, package, version, pinned_by, pinned_at) "+
+		"VALUES ('npm-main', 'npm', 'left-pad', NULL, 'alice', 1)"); err != nil {
 		t.Fatal(err)
 	}
 	return sum

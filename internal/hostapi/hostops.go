@@ -30,10 +30,13 @@ type HostOps interface {
 	// ShowCache returns the use of the cache against its limits: the whole cache first, then each mirror.
 	ShowCache(ctx context.Context, by hostcall.Caller, args hostcall.CacheShowArgs) ([]hostcall.CacheUse,
 		*hostcall.Error)
+	// EvictCache evicts the blobs of a package or a version from the cache of a mirror on this node.
+	EvictCache(ctx context.Context, by hostcall.Caller, args hostcall.CacheEvictArgs) ([]hostcall.CacheEvicted,
+		*hostcall.Error)
 }
 
 // HostCalls returns the calls audit.export, session.list, session.end, alert.list, alert.acknowledge, blocked.list,
-// and cache.show on ops.
+// cache.show, and cache.evict on ops.
 func HostCalls(ops HostOps) map[string]Call {
 	return map[string]Call{
 		hostcall.CallAuditExport: {Run: streamCall(ops.ExportAudit)},
@@ -54,6 +57,9 @@ func HostCalls(ops HostOps) map[string]Call {
 		hostcall.CallBlockedList: {Run: streamCall(ops.ListBlocked)},
 		hostcall.CallAlertAck:    {Run: listCall(ops.AckAlerts)},
 		hostcall.CallCacheShow:   {Run: listCall(ops.ShowCache)},
+		// An eviction removes copies that the next pull fetches again; the hash records stay, so it needs no
+		// confirmation.
+		hostcall.CallCacheEvict: {Run: listCall(ops.EvictCache)},
 		// Ending a session logs a person out: it runs only with the confirmation of the operator.
 		hostcall.CallSessionEnd: {Confirm: true, Run: func(ctx context.Context, req Request, out *Out) (int,
 			*hostcall.Error) {

@@ -4,7 +4,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -357,5 +360,80 @@ func TestEndList(t *testing.T) {
 	if code := endList(tw, &errOut, exitOK, errors.New("mirror closed the connection")); code != exitFail ||
 		!strings.Contains(out.String(), "blob-damaged") || !strings.Contains(errOut.String(), "closed") {
 		t.Errorf("endList = %d; stdout %q, stderr %q", code, out.String(), errOut.String())
+	}
+}
+
+// TestCacheEvict: the files of a package that a mirror uses go, with a cache.evict entry of the operator; the hash
+// record stays, and a second call finds nothing.
+func TestCacheEvict(t *testing.T) {
+	h := newHostTest(t)
+	ctx := context.Background()
+	n := h.r.n
+	data := []byte("left-pad 1.0.0")
+	sum := sha256.Sum256(data)
+	want, err := blob.DigestFromBytes(sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _, err := n.blobs.Write(bytes.NewReader(data), blob.WriteOptions{MaxSize: 1 << 20, Expect: want})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := store.HashRecord{HashKey: store.HashKey{Type: "npm", Package: "left-pad", Version: "1.0.0",
+		File: "left-pad-1.0.0.tgz"}, SHA256: sum, Size: int64(len(data)), FirstSeen: time.Now(),
+		Source: store.FromUpstream}
+	err = errors.Join(n.st.WriteAgreed(ctx, func(a *store.Agreed) error { return a.PutHashRecord(ctx, rec) }),
+		n.st.RecordStoredBlob(ctx, store.BlobServe{Mirror: "npmjs", SHA256: d.String(), Size: int64(len(data)),
+			At: time.Now()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := h.run(exitOK, "cache", "evict", "npmjs", "left-pad", "1.0.0"); out != "evicted 1 uses, 14B\n" {
+		t.Errorf("evict: %q", out)
+	}
+	if _, errOut := h.run(exitFail, "cache", "evict", "npmjs", "left-pad"); !strings.Contains(errOut, "no file") {
+		t.Errorf("second evict: %q", errOut)
+	}
+	if _, errOut := h.run(exitFail, "cache", "evict", "gone", "left-pad"); !strings.Contains(errOut, "no mirror") {
+		t.Errorf("evict on an unknown mirror: %q", errOut)
+	}
+	h.run(exitUsage, "cache", "evict", "npmjs", "a", "b", "c")
+	if _, err := n.st.HashRecord(ctx, rec.HashKey); err != nil {
+		t.Errorf("hash record: %v", err)
+	}
+	rows, err := n.st.AuditEntries(ctx, store.AuditFilter{Kind: string(audit.CacheEvict)}, store.AuditPage{Limit: 5})
+	if err != nil || len(rows) != 1 || rows[0].Port != string(audit.LocalSocket) || rows[0].Mirror != "npmjs" {
+		t.Errorf("entries %+v, %v", rows, err)
+	}
+}
+
+// TestEvictCacheRefuses: an unknown caller, a missing package, a node without a cache, and a closed database.
+func TestEvictCacheRefuses(t *testing.T) {
+	h := newHostTest(t)
+	ctx := context.Background()
+	n := h.r.n
+	ops := n.hostOps()
+	for name, args := range map[string]hostcall.CacheEvictArgs{
+		"no package": {Mirror: "npmjs"}, "caller": {Mirror: "npmjs", Package: "x"},
+	} {
+		by := localCaller
+		if name == "caller" {
+			by = hostcall.Caller{}
+		}
+		if _, err := ops.EvictCache(ctx, by, args); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	ops.evictor = nil
+	if _, err := ops.EvictCache(ctx, localCaller, hostcall.CacheEvictArgs{Mirror: "npmjs", Package: "x"}); err == nil {
+		t.Error("a node without a cache: no error")
+	}
+	if err := n.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ops.evictor = n.core.Evictor()
+	if _, err := ops.EvictCache(ctx, localCaller, hostcall.CacheEvictArgs{Mirror: "npmjs", Package: "x"}); err == nil ||
+		err.Code != hostcall.CodeInternal {
+		t.Errorf("a closed database: %+v", err)
 	}
 }

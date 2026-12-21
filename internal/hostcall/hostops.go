@@ -149,6 +149,22 @@ type CacheUse struct {
 	MinFreeDisk int `json:"min_free_disk,omitempty"`
 }
 
+// CallCacheEvict is the call of `mirror cache evict`.
+const CallCacheEvict = "cache.evict"
+
+// CacheEvictArgs are the arguments of CallCacheEvict: the blobs of a package, or of one version, that a mirror uses.
+type CacheEvictArgs struct {
+	Mirror  string `json:"mirror"`
+	Package string `json:"package"`
+	Version string `json:"version,omitempty"`
+}
+
+// CacheEvicted is the one item of CallCacheEvict: the uses that ended and the bytes of their blobs.
+type CacheEvicted struct {
+	Uses  int   `json:"uses"`
+	Bytes int64 `json:"bytes"`
+}
+
 // CallBlockedList is the call of `mirror blocked list`.
 const CallBlockedList = "blocked.list"
 

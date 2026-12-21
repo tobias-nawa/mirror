@@ -23,6 +23,8 @@ var (
 	ErrNoBlob = errors.New("the blob is not in the cache of this node")
 	// ErrPinned means a pin covers a use that the request would end; the error names the mirrors.
 	ErrPinned = errors.New("a pin covers the blob")
+	// ErrNoMirror means the settings in force have no mirror of the name.
+	ErrNoMirror = errors.New("no mirror of the config has this name")
 	// ErrBusy means a blob of the request is being sent; nothing changed, and the request can be sent again. The
 	// function of a Change gets it, so it can turn it into an answer of its own.
 	ErrBusy = errors.New("the blob is being sent")
@@ -169,4 +171,41 @@ func uniqueSums(ends []Eviction) []string {
 		}
 	}
 	return out
+}
+
+// EvictPackage evicts the blobs of the package pkg, or of its version when version is not "", that r.Mirror uses:
+// the files with a hash record of the package type of the mirror (`mirror cache evict`). It returns the uses that
+// ended and the bytes of their blobs.
+func (e *Evictor) EvictPackage(ctx context.Context, pkg, version string, r Request) (int, int64, error) {
+	m := e.o.Settings().Mirrors[r.Mirror]
+	if m == nil {
+		return 0, 0, ErrNoMirror
+	}
+	sums, err := e.o.Store.BlobsOfPackage(ctx, m.Type, pkg, version)
+	if err != nil {
+		return 0, 0, err
+	}
+	r.Sums = sums
+	ends, err := e.Evict(ctx, r)
+	var n int64
+	for _, ev := range ends {
+		n += ev.Size
+	}
+	return len(ends), n, err
+}
+
+// Refusal is the text for a person of an error of Evict or EvictPackage that refuses the request, and "" for any
+// other error. It quotes no value of the request but the names of mirrors with pins, which the config names.
+func Refusal(err error) string {
+	switch {
+	case errors.Is(err, ErrNoMirror):
+		return ErrNoMirror.Error()
+	case errors.Is(err, ErrNoBlob):
+		return "the cache of this node holds no file of it; nothing changed"
+	case errors.Is(err, ErrPinned):
+		return err.Error() + "; remove the pin first"
+	case errors.Is(err, ErrBusy):
+		return "a file of it is being sent, and nothing changed; run the command again"
+	}
+	return ""
 }

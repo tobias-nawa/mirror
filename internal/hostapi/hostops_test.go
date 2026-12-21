@@ -84,6 +84,12 @@ func (f *fakeHost) ShowCache(_ context.Context, by hostcall.Caller, args hostcal
 	return []hostcall.CacheUse{{Mode: f.text()}, {Mirror: "npmjs", Mode: "on"}}, f.err
 }
 
+func (f *fakeHost) EvictCache(_ context.Context, by hostcall.Caller, args hostcall.CacheEvictArgs) (
+	[]hostcall.CacheEvicted, *hostcall.Error) {
+	f.caller, f.user = by, args.Mirror+f.text()
+	return []hostcall.CacheEvicted{{Uses: 1, Bytes: 5}}, f.err
+}
+
 func (f *fakeHost) ListBlocked(_ context.Context, by hostcall.Caller, args hostcall.BlockedListArgs,
 	emit func(hostcall.BlockedInfo) error) *hostcall.Error {
 	f.caller, f.user = by, args.Mirror
@@ -139,6 +145,8 @@ func TestHostCalls(t *testing.T) {
 		{"cache refused", hostcall.CallCacheShow, ``, refused, false, 0, hostcall.CodeInvalid},
 		{"cache with a number", hostcall.CallCacheShow, `{"mirror":1}`, nil, false, 0, hostcall.CodeBadRequest},
 		{"cache too large", hostcall.CallCacheShow, ``, nil, true, 0, "broken"},
+		{"evict", hostcall.CallCacheEvict, `{"mirror":"npmjs","package":"vite"}`, nil, false, 1, ""},
+		{"evict refused", hostcall.CallCacheEvict, ``, refused, false, 0, hostcall.CodeInvalid},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ops := &fakeHost{err: c.err, big: c.big}
