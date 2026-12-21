@@ -58,6 +58,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runCache(args[1:], stdout, stderr)
 	case "blocked":
 		return runBlocked(args[1:], stdout, stderr)
+	case "quarantine":
+		return runQuarantine(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return exitOK
@@ -83,6 +85,8 @@ Commands:
   alert     list and acknowledge the alerts of the running mirror ("mirror alert help")
   cache     show the use of the cache of the running mirror ("mirror cache help")
   blocked   list the blocks that the running mirror recorded ("mirror blocked help")
+  quarantine
+            list and delete the files in quarantine of the running mirror ("mirror quarantine help")
   version   print the version, commit, Go version, and platform
   help      print this text
 

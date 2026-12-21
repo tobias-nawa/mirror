@@ -98,15 +98,67 @@ func (f *fakeHost) ListBlocked(_ context.Context, by hostcall.Caller, args hostc
 	return nil
 }
 
+func (f *fakeHost) ListQuarantine(_ context.Context, by hostcall.Caller, args hostcall.QuarantineListArgs,
+	emit func(hostcall.QuarantineInfo) error) *hostcall.Error {
+	f.caller, f.user = by, args.Mirror
+	if f.err != nil {
+		return f.err
+	}
+	for _, sum := range []string{"a", "b"} {
+		if err := emit(hostcall.QuarantineInfo{SHA256: sum, Package: f.text()}); err != nil {
+			return &hostcall.Error{Code: hostcall.CodeInternal, Message: "the client left"}
+		}
+	}
+	return nil
+}
+
+func (f *fakeHost) GetQuarantine(_ context.Context, by hostcall.Caller, args hostcall.QuarantineFileArgs) (
+	hostcall.QuarantineInfo, *hostcall.Error) {
+	f.caller, f.ref = by, args.SHA256
+	return hostcall.QuarantineInfo{SHA256: args.SHA256, Package: f.text()}, f.err
+}
+
+func (f *fakeHost) DeleteQuarantine(_ context.Context, by hostcall.Caller, args hostcall.QuarantineFileArgs) (
+	hostcall.QuarantineDeleted, *hostcall.Error) {
+	f.caller, f.ref = by, args.SHA256
+	return hostcall.QuarantineDeleted{SHA256: args.SHA256 + f.text()}, f.err
+}
+
+// hostCallCase is one call of TestHostCalls: its arguments, the error of the operation, whether its items are
+// too large to send, and the items and the code of the end frame that it gets.
+type hostCallCase struct {
+	name, call, args string
+	err              *hostcall.Error
+	big              bool
+	items            int
+	code             string
+}
+
+// refused is an error of an operation that refuses the call.
+var refused = &hostcall.Error{Code: hostcall.CodeInvalid, Message: "no user has this name"}
+
+func TestQuarantineHostCalls(t *testing.T) {
+	runHostCalls(t, []hostCallCase{
+		{"quarantine", hostcall.CallQuarantineList, `{"mirror":"npmjs","cause":"malware"}`, nil, false, 2, ""},
+		{"quarantine refused", hostcall.CallQuarantineList, ``, refused, false, 0, hostcall.CodeInvalid},
+		{"quarantine with a number", hostcall.CallQuarantineList, `{"mirror":1}`, nil, false, 0,
+			hostcall.CodeBadRequest},
+		{"quarantine too large", hostcall.CallQuarantineList, ``, nil, true, 0, "broken"},
+		{"quarantine file", hostcall.CallQuarantineGet, `{"sha256":"a"}`, nil, false, 1, ""},
+		{"quarantine file refused", hostcall.CallQuarantineGet, `{"sha256":"a"}`, refused, false, 0,
+			hostcall.CodeInvalid},
+		{"quarantine file with a number", hostcall.CallQuarantineGet, `{"sha256":1}`, nil, false, 0,
+			hostcall.CodeBadRequest},
+		{"delete", hostcall.CallQuarantineDelete, `{"sha256":"a","etag":"\"1\""}`, nil, false, 1, ""},
+		{"delete unconfirmed", hostcall.CallQuarantineDelete, `{"sha256":"a"}`, nil, false, 0,
+			hostcall.CodeBadRequest},
+		{"delete refused", hostcall.CallQuarantineDelete, `{"sha256":"a"}`, refused, false, 0, hostcall.CodeInvalid},
+		{"delete too large", hostcall.CallQuarantineDelete, `{"sha256":"a"}`, nil, true, 0, "broken"},
+	})
+}
+
 func TestHostCalls(t *testing.T) {
-	refused := &hostcall.Error{Code: hostcall.CodeInvalid, Message: "no user has this name"}
-	for _, c := range []struct {
-		name, call, args string
-		err              *hostcall.Error
-		big              bool
-		items            int
-		code             string
-	}{
+	runHostCalls(t, []hostCallCase{
 		{"export", hostcall.CallAuditExport, `{"package":"vite","kind":"pull"}`, nil, false, 2, ""},
 		{"export refused", hostcall.CallAuditExport, `{"user":"x"}`, refused, false, 0, hostcall.CodeInvalid},
 		{"export with an unknown field", hostcall.CallAuditExport, `{"all":true}`, nil, false, 0,
@@ -139,7 +191,22 @@ func TestHostCalls(t *testing.T) {
 		{"cache refused", hostcall.CallCacheShow, ``, refused, false, 0, hostcall.CodeInvalid},
 		{"cache with a number", hostcall.CallCacheShow, `{"mirror":1}`, nil, false, 0, hostcall.CodeBadRequest},
 		{"cache too large", hostcall.CallCacheShow, ``, nil, true, 0, "broken"},
-	} {
+	})
+	ops := &fakeHost{}
+	h := &Handler{Version: version, Calls: HostCalls(ops)}
+	frames, _ := exchange(t, h, request(t, hostcall.Request{Protocol: hostcall.Protocol, Version: version,
+		Call: hostcall.CallAuditExport, Args: json.RawMessage(`{"since":"2026-12-01T00:00:00Z","token":"0a"}`)}), nil)
+	var got hostcall.AuditLine
+	if err := hostcall.Strict(frames[0].Item, &got); err != nil || string(got.Line) != `{"record":"entry"}` ||
+		got.ActorName != "admin" || ops.export.Token != "0a" || ops.export.Since.Year() != 2026 {
+		t.Errorf("item %s, %v; args %+v", frames[0].Item, err, ops.export)
+	}
+}
+
+// runHostCalls sends each call of cases to the calls of a fake host and checks the frames, the caller, and the log.
+func runHostCalls(t *testing.T, cases []hostCallCase) {
+	t.Helper()
+	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			ops := &fakeHost{err: c.err, big: c.big}
 			h := &Handler{Version: version, Calls: HostCalls(ops)}
@@ -165,14 +232,5 @@ func TestHostCalls(t *testing.T) {
 				t.Errorf("log %q", log)
 			}
 		})
-	}
-	ops := &fakeHost{}
-	h := &Handler{Version: version, Calls: HostCalls(ops)}
-	frames, _ := exchange(t, h, request(t, hostcall.Request{Protocol: hostcall.Protocol, Version: version,
-		Call: hostcall.CallAuditExport, Args: json.RawMessage(`{"since":"2026-12-01T00:00:00Z","token":"0a"}`)}), nil)
-	var got hostcall.AuditLine
-	if err := hostcall.Strict(frames[0].Item, &got); err != nil || string(got.Line) != `{"record":"entry"}` ||
-		got.ActorName != "admin" || ops.export.Token != "0a" || ops.export.Since.Year() != 2026 {
-		t.Errorf("item %s, %v; args %+v", frames[0].Item, err, ops.export)
 	}
 }

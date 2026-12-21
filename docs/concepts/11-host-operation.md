@@ -361,7 +361,7 @@ something write an audit log entry.
 | `mirror cache show [--mirror <name>]` | the use of the cache per mirror against its limits (`docs/concepts/09-storage-and-cache.md`) |
 | `mirror cache evict <mirror> <package> [<version>]` | evicts the blobs of a package or a version; the hash records stay |
 | `mirror alert list`, `mirror alert ack <id>... --note <text>` | the active alerts; acknowledges alerts of events with a note ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md), [alerts](12-alerts-and-metrics.md#how-an-alert-ends)) |
-| `mirror quarantine list`, `mirror quarantine delete <id>` | the quarantined files; deletes one, after confirmation |
+| `mirror quarantine list [--mirror <name>] [--package <name>] [--cause malware\|blob-damaged]`, `mirror quarantine delete <sha256> [--yes]` | the files in quarantine, the latest moved first, as `listQuarantinedFiles` of the admin API lists them; deletes one after confirmation, as `deleteQuarantinedFile` does: its quarantine mark and the copy of this node go, the hash record stays, and `quarantine.delete` names the operator. A sha256 has the form of the secret of a token, so no message repeats it before mirror found the file |
 | `mirror session list [--user <name>]`, `mirror session end <ref> [--yes]` | the login sessions by reference, never by value; ends one after confirmation, which logs its person out and writes `session.end` |
 
 A deny entry needs no command: the file and `mirror config reload` put it in force.

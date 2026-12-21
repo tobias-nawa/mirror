@@ -169,3 +169,50 @@ type BlockedInfo struct {
 	Version string    `json:"version"`
 	Code    string    `json:"code"`
 }
+
+// The calls of `mirror quarantine` (docs/concepts/11-host-operation.md, The command list). CallQuarantineGet reads
+// one file before a delete, for the question and for its ETag.
+const (
+	CallQuarantineList   = "quarantine.list"
+	CallQuarantineGet    = "quarantine.get"
+	CallQuarantineDelete = "quarantine.delete"
+)
+
+// QuarantineListArgs are the filters of CallQuarantineList. A zero field does not filter; Cause is malware or
+// blob-damaged.
+type QuarantineListArgs struct {
+	Mirror  string `json:"mirror,omitempty"`
+	Package string `json:"package,omitempty"`
+	Cause   string `json:"cause,omitempty"`
+}
+
+// QuarantineInfo is one item of CallQuarantineList and of CallQuarantineGet: a file in quarantine as the admin API
+// shows it (QuarantinedFile of api/openapi.yaml).
+type QuarantineInfo struct {
+	SHA256           string    `json:"sha256"`
+	Cause            string    `json:"cause"`
+	ExpectedSHA256   string    `json:"expected_sha256,omitempty"`
+	Size             *int64    `json:"size,omitempty"`
+	Type             string    `json:"type,omitempty"`
+	Package          string    `json:"package,omitempty"`
+	Version          string    `json:"version,omitempty"`
+	Report           string    `json:"report,omitempty"`
+	Mirrors          []string  `json:"mirrors,omitempty"`
+	MirrorsTruncated bool      `json:"mirrors_truncated,omitempty"`
+	MovedAt          time.Time `json:"moved_at"`
+	// Present says whether this node holds a copy.
+	Present bool   `json:"present"`
+	ETag    string `json:"etag"`
+}
+
+// QuarantineFileArgs are the arguments of CallQuarantineGet and CallQuarantineDelete. ETag is the one that
+// CallQuarantineGet returned; a delete of a file that changed since is refused.
+type QuarantineFileArgs struct {
+	SHA256 string `json:"sha256"`
+	ETag   string `json:"etag,omitempty"`
+}
+
+// QuarantineDeleted is the one item of CallQuarantineDelete.
+type QuarantineDeleted struct {
+	SHA256 string `json:"sha256"`
+}

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 )
 
@@ -29,10 +30,25 @@ type Credentials struct {
 	Weight int
 }
 
-// APICaller is an API token that passed Authenticate on one port.
+// APICaller is an API token that passed Authenticate on one port, or the operator of the host on the local socket
+// (HostCaller).
 type APICaller struct {
 	actor auth.Actor
 	port  APIPort
+	// local and notes name the operator of the host in the audit log: local:<name>, with the notes uid or sid and
+	// pid of the call.
+	local audit.Actor
+	notes []audit.Note
+}
+
+// HostCaller is the operator of the host on the local socket as the caller of an operation of the API, for the host
+// commands (docs/concepts/11-host-operation.md, "What goes to the audit log"). by is an auth.LocalActor, as and notes
+// are what the audit log names; any other actor gives a caller that every operation refuses.
+func HostCaller(by auth.Actor, as audit.Actor, notes []audit.Note) APICaller {
+	if !by.IsLocal() {
+		return APICaller{}
+	}
+	return APICaller{actor: by, local: as, notes: slices.Clone(notes)}
 }
 
 // TokenID is the id of the token; the audit log names the caller as token:<id>.
@@ -138,7 +154,7 @@ func (a *API) failed(ctx context.Context, msg string) error {
 // Require returns nil when who holds one of scopes, and forbidden that names them otherwise. A personal token
 // never does more than its owner may do now; a scope that this version does not know grants nothing.
 func (a *API) Require(who APICaller, scopes ...string) error {
-	if _, ok := who.actor.Token(); !ok {
+	if _, ok := who.actor.Token(); !ok && !who.actor.IsLocal() {
 		return NewProblem(ProblemForbidden, "the caller was not checked by the API")
 	}
 	for _, s := range scopes {

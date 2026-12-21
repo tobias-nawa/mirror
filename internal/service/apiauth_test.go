@@ -11,6 +11,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/auth"
 )
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
@@ -127,5 +130,26 @@ func TestProblems(t *testing.T) {
 		if got := AsProblem(c.err).Code; got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
 		}
+	}
+}
+
+// TestHostCaller: the operator of the host passes the check of the caller and its entries name local:<name> on the
+// port local, with the notes of the call first; any other actor gives a caller that is refused.
+func TestHostCaller(t *testing.T) {
+	x := newAPITest(t, false, nil)
+	notes := []audit.Note{{Name: "uid", Value: "1000"}, {Name: "pid", Value: "7"}}
+	who := HostCaller(auth.LocalActor("ops"), audit.Local("ops", "1000"), notes)
+	if err := x.api.Require(who, "quarantine.write"); err != nil {
+		t.Errorf("Require: %v", err)
+	}
+	ev := x.api.stamped(addrCtx("192.0.2.1"), who, audit.Event{Kind: audit.QuarantineDelete,
+		Notes: []audit.Note{{Name: "cause", Value: "malware"}}})
+	if ev.Actor.String() != "local:ops" || ev.Port != audit.LocalSocket || ev.Address.IsValid() ||
+		len(ev.Notes) != 3 || ev.Notes[0].Name != "uid" || ev.Notes[2].Name != "cause" {
+		t.Errorf("stamped = %+v", ev)
+	}
+	other := HostCaller(auth.SystemActor(auth.Origin{}), audit.Local("ops", "1000"), notes)
+	if codeOf(x.api.Require(other, "quarantine.read")) != ProblemForbidden {
+		t.Error("a caller of another actor passes")
 	}
 }

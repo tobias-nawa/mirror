@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -205,6 +206,12 @@ func (a *API) AppendAuditEntry(ctx context.Context, tx *store.Agreed, who APICal
 
 // stamped returns ev with the time, the actor, the address, and the port of the call of who.
 func (a *API) stamped(ctx context.Context, who APICaller, ev audit.Event) audit.Event {
+	if who.actor.IsLocal() {
+		// The local socket has no client address; the notes of the call come before the facts of the entry.
+		ev.Time, ev.Actor, ev.Port = a.now().UTC(), who.local, audit.LocalSocket
+		ev.Notes = append(slices.Clone(who.notes), ev.Notes...)
+		return ev
+	}
 	ev.Time, ev.Actor, ev.Address = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx)
 	ev.Port = audit.AdminPort
 	if who.port == UserAPIPort {
@@ -304,12 +311,7 @@ func PageOf[T any](a *API, items []Sorted[T], desc bool, p PageRequest) (Page[T]
 
 // AppendAuditParts appends ev as AppendAudit does, split into several entries when its changes do not fit one.
 func (a *API) AppendAuditParts(ctx context.Context, tx *store.Agreed, who APICaller, ev audit.Event) error {
-	ev.Time, ev.Actor, ev.Address = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx)
-	ev.Port = audit.AdminPort
-	if who.port == UserAPIPort {
-		ev.Port = audit.UserPort
-	}
-	return a.log.AppendParts(ctx, tx.AuditLog(), ev)
+	return a.log.AppendParts(ctx, tx.AuditLog(), a.stamped(ctx, who, ev))
 }
 
 // MaxEntries is the most entries of one list on one scope; tests make it small.
