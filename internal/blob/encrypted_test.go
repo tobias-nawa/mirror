@@ -405,3 +405,27 @@ func TestPathless(t *testing.T) {
 		t.Fatalf("pathless: %v", err)
 	}
 }
+
+func TestEncryptedTempNoCipher(t *testing.T) {
+	s, dir, _ := newKeyStore(t)
+	saved := newGCM
+	newGCM = func(cipher.Block) (cipher.AEAD, error) { return nil, errors.New("FIPS 140-only mode") }
+	t.Cleanup(func() { newGCM = saved })
+	if _, err := s.CreateEncryptedTemp(); !errors.Is(err, errCipher) {
+		t.Fatalf("CreateEncryptedTemp: %v", err)
+	}
+	if names := tmpEntries(t, dir); len(names) != 0 {
+		t.Fatalf("temp files left: %v", names)
+	}
+}
+
+func TestQuarantineFolderInPlace(t *testing.T) {
+	s, dir := newStore(t)
+	d := mustWrite(t, s, []byte("blocked quarantine"))
+	if err := os.MkdirAll(diskPath(dir, AreaQuarantine, d), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Quarantine(context.Background(), d); !errors.Is(err, ErrLayout) {
+		t.Fatalf("Quarantine: %v, want ErrLayout", err)
+	}
+}
