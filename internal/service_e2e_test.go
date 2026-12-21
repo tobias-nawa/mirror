@@ -176,8 +176,9 @@ func (e2eFeed) Lookup(context.Context, string, string, string) (policy.Feed, err
 func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings)) *e2e {
 	t.Helper()
 	e := &e2e{t: t, typ: typ, w: w, up: newFakeUpstream(t)}
-	var h http.Handler
-	e.port = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { h.ServeHTTP(rw, r) }))
+	// The core needs the URL of the port, so the handler comes after the server started.
+	h := &lateHandler{}
+	e.port = httptest.NewServer(h)
 	t.Cleanup(e.port.Close)
 	s := config.Defaults()
 	s.Repository.PublicURL = e.port.URL
@@ -237,7 +238,7 @@ func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings))
 	if err != nil {
 		t.Fatal(err)
 	}
-	h = repoapi.New(core, repoapi.Options{Adapters: []ecosystem.Adapter{w.adapter(e.up)}})
+	h.set(repoapi.New(core, repoapi.Options{Adapters: []ecosystem.Adapter{w.adapter(e.up)}}))
 	e.core, e.accounts, e.log, e.settings = core, accounts, log, s
 	return e
 }
