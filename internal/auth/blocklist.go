@@ -17,12 +17,18 @@ var commonPasswords string
 
 // commonListSHA256 pins the list. A test fails when the file changes and this value does not; a new value
 // needs a new decision record.
-const commonListSHA256 = "d59e1377d672c3a2e851b0fd1e61e67a48ef14f2bdb362772f5e67bd423f1ee2"
+const commonListSHA256 = "d89fb4b85317f06aa3c4eaf2c090e77709be9f594967c684011f71cb9679a0d8"
 
-// isCommonPassword reports whether the whole password, in lower case, is an entry of the list. NIST SP 800-63B-4,
-// section 3.1.1.2, requires the whole password to be compared, never a part of it.
-func isCommonPassword(pw string) bool {
-	return inSortedLines(commonPasswords, strings.ToLower(pw))
+// foldCase is the one case rule of the password checks: Go strings.ToLower, the mapping the list was generated with
+// (decision 0070). Both the user name rule and the list rule compare folded strings.
+func foldCase(s string) string {
+	return strings.ToLower(s)
+}
+
+// onCommonList reports whether a folded password is an entry of the list. NIST SP 800-63B-4, section 3.1.1.2,
+// requires the whole password to be compared, never a part of it.
+func onCommonList(folded string) bool {
+	return inSortedLines(commonPasswords, folded)
 }
 
 // inSortedLines reports whether key is a line of data, which holds lines sorted by byte, each ending in LF. It

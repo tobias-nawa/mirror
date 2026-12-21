@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -44,7 +45,49 @@ func TestCommonPasswordsFormat(t *testing.T) {
 		if line <= prev {
 			t.Fatalf("line %d is not after line %d in byte order", i+1, i)
 		}
+		if personalDataRE.MatchString(line) || cardShaped(line) {
+			t.Fatalf("line %d has the form of an email address or a payment card number", i+1)
+		}
 		prev = line
+	}
+}
+
+// personalDataRE is the email pattern of the filter of decision 0070.
+var personalDataRE = regexp.MustCompile(`@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}`)
+
+// cardShaped reports 13 to 19 digits that pass the Luhn check, the form of a payment card number or an IMEI.
+func cardShaped(s string) bool {
+	if len(s) < 13 || len(s) > 19 || strings.Trim(s, "0123456789") != "" {
+		return false
+	}
+	sum := 0
+	for i := range len(s) {
+		d := int(s[len(s)-1-i] - '0')
+		if i%2 == 1 {
+			if d *= 2; d > 9 {
+				d -= 9
+			}
+		}
+		sum += d
+	}
+	return sum%10 == 0
+}
+
+func TestCardShaped(t *testing.T) {
+	for _, c := range []struct {
+		s    string
+		want bool
+	}{
+		{"4111111111111111", true},
+		{"4111111111111112", false},
+		{"490154203237518", true},
+		{"411111111111", false},
+		{"41111111111111111111", false},
+		{"4111x11111111111", false},
+	} {
+		if got := cardShaped(c.s); got != c.want {
+			t.Errorf("cardShaped(%q) = %v, want %v", c.s, got, c.want)
+		}
 	}
 }
 
@@ -79,10 +122,10 @@ func TestInSortedLines(t *testing.T) {
 // TestEveryEntryIsFound runs the search for each entry of the list, and for each entry with one more character.
 func TestEveryEntryIsFound(t *testing.T) {
 	for _, line := range strings.Split(strings.TrimSuffix(commonPasswords, "\n"), "\n") {
-		if !isCommonPassword(line) {
+		if !onCommonList(foldCase(line)) {
 			t.Fatalf("entry %q is not found", line)
 		}
-		if isCommonPassword(line + "\x7f") {
+		if onCommonList(foldCase(line + "\x7f")) {
 			t.Fatalf("entry %q with one more character is found", line)
 		}
 	}
@@ -95,6 +138,8 @@ func TestCheckPasswordRefusesCommonPasswords(t *testing.T) {
 		"1Q2w3E4r5T6y7U8i",
 		"Manchester United",
 		"I LOVE MY FAMILY",
+		// Go strings.ToLower maps the Kelvin sign U+212A to "k", so this folds to a listed entry.
+		"qwertyuiopasdfghj\u212al",
 	} {
 		err := checkPassword(pw, "alice.wonderland", 15)
 		if !errors.Is(err, ErrPasswordRule) || !strings.Contains(err.Error(), "common and leaked passwords") {
@@ -139,8 +184,8 @@ var (
 	sortedEntries     []string
 )
 
-// FuzzIsCommonPassword compares the search in place with a search over the split list.
-func FuzzIsCommonPassword(f *testing.F) {
+// FuzzOnCommonList compares the search in place with a search over the split list.
+func FuzzOnCommonList(f *testing.F) {
 	f.Add("qwertyuiop12345")
 	f.Add("QWERTYUIOP12345")
 	f.Add(strongPassword)
@@ -155,8 +200,8 @@ func FuzzIsCommonPassword(f *testing.F) {
 		key := strings.ToLower(pw)
 		i := sort.SearchStrings(sortedEntries, key)
 		want := i < len(sortedEntries) && sortedEntries[i] == key
-		if got := isCommonPassword(pw); got != want {
-			t.Fatalf("isCommonPassword(%q) = %v, want %v", pw, got, want)
+		if got := onCommonList(foldCase(pw)); got != want {
+			t.Fatalf("onCommonList(foldCase(%q)) = %v, want %v", pw, got, want)
 		}
 	})
 }
