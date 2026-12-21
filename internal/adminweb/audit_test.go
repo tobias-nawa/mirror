@@ -28,6 +28,13 @@ func (a auditAccount) Caller(context.Context) (user.Caller, bool) { return user.
 
 func (a auditAccount) MirrorNames() []string { return []string{"npm-main"} }
 
+func (a auditAccount) MirrorType(name string) string {
+	if name == "npm-main" {
+		return "npm"
+	}
+	return ""
+}
+
 // auditOps answers the audit log operations from its fields and records the queries it got.
 type auditOps struct {
 	Ops

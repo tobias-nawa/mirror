@@ -14,7 +14,7 @@
 {{- $s := .}}
 {{- range .Entries}}
 <tr><td><bdi>{{.Package}}</bdi></td><td>{{if .Version}}<bdi>{{.Version}}</bdi>{{else}}{{t "mirror-detail.version-every"}}{{end}}</td><td>{{.Mirror}}{{.Type}}</td><td><bdi>{{.Reason}}</bdi></td>
-<td class="actions">{{if eq .Source "file"}}<span class="muted">{{t "mirror-detail.source-file"}}</span>{{else}}<a class="button" href="/mirrors/{{$s.Mirror}}/{{$s.List}}/{{.ID}}/remove">{{t "mirror-detail.remove"}}</a>{{end}}</td></tr>
+<td class="actions">{{if eq .Source "file"}}<span class="muted">{{t "mirror-detail.source-file"}}</span>{{else if .Type}}{{else}}<a class="button" href="/mirrors/{{$s.Mirror}}/{{$s.List}}/{{.ID}}/remove">{{t "mirror-detail.remove"}}</a>{{end}}</td></tr>
 {{- end}}
 </tbody>
 </table>

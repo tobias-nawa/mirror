@@ -70,7 +70,11 @@ func TestWebAdminExemptions(t *testing.T) {
 	list = get(e.admin, "/exemptions?closed=1", admin)
 	want(t, "the exemption", list, http.StatusOK, "In force <bdi>1</bdi>", "left", "web UI",
 		"Closed, last 30 days <bdi>1</bdi>", ">approved<", "by <bdi>alice</bdi>")
-	ex := firstID(t, list.Body.String(), `href="/exemptions/in-force/`)
+	m := regexp.MustCompile(`href="/exemptions/in-force/(\d+)/shorten"`).FindStringSubmatch(list.Body.String())
+	if m == nil {
+		t.Fatalf("the exemption has no Shorten:\n%s", list.Body)
+	}
+	ex := m[1]
 	form := get(e.admin, "/exemptions/in-force/"+ex+"/shorten", admin)
 	want(t, "the shorten form", form, http.StatusOK, "New expiry")
 	tag = hidden(t, form.Body.String(), "/exemptions/in-force/"+ex+"/shorten")
@@ -96,7 +100,7 @@ func TestWebAdminExemptions(t *testing.T) {
 		"cannot read:")
 	want(t, "no request", get(e.admin, "/exemptions/requests/999", admin), http.StatusNotFound, "cannot read:")
 	want(t, "the shorten of no exemption", post(e.admin, "/exemptions/in-force/999/shorten", admin,
-		url.Values{"expires": {sooner}}), http.StatusNotFound, "not changed:")
+		url.Values{"etag": {`"x"`}, "expires": {sooner}}), http.StatusNotFound, "not changed:")
 }
 
 func TestWebAdminExemptionReject(t *testing.T) {
@@ -118,7 +122,7 @@ func TestWebAdminExemptionReject(t *testing.T) {
 	want(t, "the rejected request", get(e.user, "/exemptions", dev), http.StatusOK, ">rejected<",
 		"wait for the &lt;cooldown&gt;")
 	want(t, "the decision of a decided request", get(e.admin, "/exemptions/requests/"+id, admin), http.StatusOK,
-		">rejected<")
+		"</span>rejected by")
 }
 
 func TestWebAdminOwnRequest(t *testing.T) {

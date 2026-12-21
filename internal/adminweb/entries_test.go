@@ -28,12 +28,21 @@ type entriesOps struct {
 	deleted     []string
 }
 
-func (o *entriesOps) ListEntries(_ context.Context, _ admin.Caller, list admin.EntryList, _ admin.Query) (
+// ListEntries answers the entries of the level of the query: the package type or the mirror.
+func (o *entriesOps) ListEntries(_ context.Context, _ admin.Caller, list admin.EntryList, q admin.Query) (
 	admin.EntryPage, error) {
+	all := o.deny
 	if list == admin.AllowList {
-		return admin.EntryPage{Items: o.allow}, o.listErr
+		all = o.allow
 	}
-	return admin.EntryPage{Items: o.deny}, o.listErr
+	typ, _ := q.Text("type", 64, nil)
+	var out []admin.EntryView
+	for _, e := range all {
+		if (e.Type != "") == (typ != "") {
+			out = append(out, e)
+		}
+	}
+	return admin.EntryPage{Items: out}, o.listErr
 }
 
 func (o *entriesOps) GetEntry(context.Context, admin.Caller, admin.EntryList, string) (admin.EntryView, error) {
@@ -60,14 +69,18 @@ func TestEntriesOfMirror(t *testing.T) {
 		{ID: "f1", Mirror: "npm-main", Package: "event-stream", Version: "3.3.6", Reason: "GHSA", Source: "file"},
 		{ID: "12", Mirror: "npm-main", Package: "<b>axios</b>", Version: "1.14.1", Reason: "malicious",
 			Source: "database"},
+		{ID: "14", Type: "npm", Package: "left-pad", Reason: "type level", Source: "database"},
 	}, allow: []admin.EntryView{{ID: "13", Mirror: "npm-main", Package: "typescript", Source: "database"}}}
 	h := auditHandler(t, auditAccount{}, ops)
 	w := auditSend(h, http.MethodGet, "/mirrors/npm-main", nil)
-	auditExpect(t, "the entries", w, http.StatusOK, "Mirrors &gt; npm-main", "Deny entries <bdi>2</bdi>",
+	auditExpect(t, "the entries", w, http.StatusOK, "Mirrors &gt; npm-main", "Deny entries <bdi>3</bdi>",
 		"Allow entries <bdi>1</bdi>", "config file", "&lt;b&gt;axios&lt;/b&gt;", `href="/mirrors/npm-main/deny/12/remove"`,
 		`href="/mirrors/npm-main/allow/new"`, ">every<")
-	if strings.Contains(w.Body.String(), "/deny/f1/remove") {
-		t.Error("an entry of the config file has Remove")
+	if strings.Contains(w.Body.String(), "/deny/f1/remove") || strings.Contains(w.Body.String(), "/deny/14/remove") {
+		t.Error("an entry of the config file or of the package type has Remove")
+	}
+	if !strings.Contains(w.Body.String(), "<td>npm</td>") {
+		t.Errorf("the entry of the package type does not name its level:\n%s", w.Body)
 	}
 	auditExpect(t, "no such mirror", auditSend(h, http.MethodGet, "/mirrors/gone", nil), http.StatusNotFound,
 		"no such mirror")

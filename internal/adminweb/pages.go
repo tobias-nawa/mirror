@@ -19,6 +19,7 @@ import (
 type Account interface {
 	Caller(ctx context.Context) (user.Caller, bool)
 	MirrorNames() []string
+	MirrorType(name string) string
 	ApproveOwnRequest() bool
 	TokenForm(who user.Caller, machine bool) user.TokenForm
 	OwnTokens(ctx context.Context, who user.Caller) ([]user.TokenView, error)

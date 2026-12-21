@@ -6,7 +6,6 @@ package adminweb
 import (
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/service/admin"
@@ -65,7 +64,7 @@ func (p pages) entries(mux *http.ServeMux) {
 // list other than deny and allow, gets the notice of a missing page.
 func (p pages) mirrorOf(w http.ResponseWriter, r *http.Request, withList bool) (string, string, bool) {
 	name, list := r.PathValue("name"), r.PathValue("list")
-	if !slices.Contains(p.acc.MirrorNames(), name) {
+	if p.acc.MirrorType(name) == "" {
 		p.site.Notice(w, r, http.StatusNotFound, web.Message{Key: "mirror-detail.no-such-mirror"}, "/")
 		return "", "", false
 	}
@@ -89,14 +88,18 @@ func (p pages) mirrorEntries(w http.ResponseWriter, r *http.Request) {
 	}
 	out := mirrorEntries{Mirror: name, Deny: entrySection{Mirror: name, List: "deny"},
 		Allow: entrySection{Mirror: name, List: "allow"}}
+	// The entries of the package type come first; they change on security-defaults, so they have no Remove here.
+	typ := p.acc.MirrorType(name)
 	for _, s := range []*entrySection{&out.Deny, &out.Allow} {
-		page, err := p.ops.ListEntries(r.Context(), who, entryLists[s.List],
-			mustQuery(admin.EntryListParams, "mirror", name, "limit", "500"))
-		if err != nil {
-			p.refused(w, r, "common.cannot-read", "/", err)
-			return
+		for _, level := range [][]string{{"type", typ}, {"mirror", name}} {
+			page, err := p.ops.ListEntries(r.Context(), who, entryLists[s.List],
+				mustQuery(admin.EntryListParams, level[0], level[1], "limit", "500"))
+			if err != nil {
+				p.refused(w, r, "common.cannot-read", "/", err)
+				return
+			}
+			s.Entries = append(s.Entries, page.Items...)
 		}
-		s.Entries = page.Items
 	}
 	p.site.Render(w, r, "mirror-entries", 0, out)
 }

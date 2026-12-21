@@ -5,9 +5,9 @@ packages.
 
 Built so far: the deny entries and the allow entries of a mirror on the admin web UI, at `/mirrors/<name>`, with
 `Add` and `Remove` (a confirmation that names the entry, and the ETag of the entry, so a change in between is
-refused). The rows show the entries of this mirror only, not those of its package type. The upstream, the policy,
-the cache, the private namespaces, the exemptions line, `Find`, `Edit`, `Remove` of the mirror, and the page on the
-user web UI are planned design.
+refused). The rows show the entries of the package type first, without `Remove`, then those of this mirror. The
+upstream, the policy, the cache, the private namespaces, the exemptions line, `Find`, `Edit`, `Remove` of the
+mirror, and the page on the user web UI are planned design.
 
 | | |
 |---|---|

@@ -32,6 +32,8 @@ func (f *fakeAccount) Caller(context.Context) (user.Caller, bool) { return user.
 
 func (f *fakeAccount) MirrorNames() []string { return []string{"npm-main", "go-main"} }
 
+func (f *fakeAccount) MirrorType(string) string { return "npm" }
+
 func (f *fakeAccount) ApproveOwnRequest() bool { return f.approveOwn }
 
 func (f *fakeAccount) TokenForm(_ user.Caller, machine bool) user.TokenForm {

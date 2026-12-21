@@ -246,6 +246,9 @@ func TestWebForms(t *testing.T) {
 	if got := admin.MirrorNames(); len(got) != 2 || got[0] != "go-main" || !admin.ApproveOwnRequest() {
 		t.Errorf("mirrors %v, own approval %v", got, admin.ApproveOwnRequest())
 	}
+	if admin.MirrorType("npm-main") != "npm" || admin.MirrorType("gone") != "" || (&Web{}).MirrorType("npm-main") != "" {
+		t.Error("MirrorType")
+	}
 	if (&Web{}).MirrorNames() != nil || (&Web{}).ApproveOwnRequest() {
 		t.Error("a web core without the API has mirrors or own approval")
 	}

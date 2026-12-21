@@ -385,6 +385,18 @@ func (w *Web) MirrorNames() []string {
 	return slices.Sorted(maps.Keys(w.api.Settings().Mirrors))
 }
 
+// MirrorType returns the package type of the mirror name of the settings in force, and "" for a mirror that does
+// not exist.
+func (w *Web) MirrorType(name string) string {
+	if w.api == nil {
+		return ""
+	}
+	if m := w.api.Settings().Mirrors[name]; m != nil {
+		return m.Type
+	}
+	return ""
+}
+
 // ApproveOwnRequest is policy.approve_own_request: while it is on, a person may approve the own request and grant
 // an exemption without a request.
 func (w *Web) ApproveOwnRequest() bool {
