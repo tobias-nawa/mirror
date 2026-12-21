@@ -4,6 +4,9 @@
 package service
 
 import (
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -12,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/ecosystem"
 )
 
 func TestFileHostRefused(t *testing.T) {
@@ -98,4 +102,36 @@ func TestFileHostAllowedURLs(t *testing.T) {
 	if port(&url.URL{Scheme: "http", Host: "a"}) != "80" || port(&url.URL{Scheme: "https", Host: "a"}) != "443" {
 		t.Error("default ports")
 	}
+}
+
+// stated returns the hashes the metadata states for f.
+func stated(f upFile) []ecosystem.Hash {
+	algs := f.hashes
+	if len(algs) == 0 {
+		algs = []string{algSHA512}
+	}
+	var out []ecosystem.Hash
+	for _, alg := range algs {
+		switch alg {
+		case algSHA512:
+			s := sha512.Sum512([]byte(f.content))
+			out = append(out, ecosystem.Hash{Algorithm: alg, Value: hex.EncodeToString(s[:])})
+		case algSHA256:
+			s := sha256.Sum256([]byte(f.content))
+			out = append(out, ecosystem.Hash{Algorithm: alg, Value: hex.EncodeToString(s[:])})
+		case "other":
+			out = append(out, ecosystem.Hash{Algorithm: "md5", Value: "00"})
+		}
+	}
+	return out
+}
+
+// TestFileAccept: the core fetches a file with the Accept header the adapter names for it, as a registry needs for
+// an OCI image index by digest.
+func TestFileAccept(t *testing.T) {
+	e := newEnv(t, "pypi", nil)
+	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{
+		{name: "index", content: "i", accept: "application/vnd.oci.image.index.v1+json"}}})
+	status, body := e.get("file/demo@1.0/index", goodToken)
+	wantStatus(t, status, body, http.StatusOK, "")
 }

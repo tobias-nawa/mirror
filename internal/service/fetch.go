@@ -64,21 +64,27 @@ func (f fetcher) ModTime(ctx context.Context, source string) (time.Time, error) 
 	return t.UTC(), nil
 }
 
-// Head returns the headers of HeadHeaders of a 200 answer to a HEAD request for source. A header with more than one
-// value or a value longer than MaxHeadValue is left out: the upstream is hostile, and the adapter checks the rest.
-func (f fetcher) Head(ctx context.Context, source, accept string) (http.Header, error) {
+// Head returns the headers of a 200 answer to a HEAD request for source that ecosystem.HeadAnswer names.
+func (f fetcher) Head(ctx context.Context, source, accept string) (ecosystem.HeadAnswer, error) {
 	resp, err := f.do(ctx, http.MethodHead, source, accept)
 	if err != nil {
-		return nil, err
+		return ecosystem.HeadAnswer{}, err
 	}
 	_ = resp.Body.Close()
-	out := http.Header{}
-	for _, name := range ecosystem.HeadHeaders {
+	one := func(name string) string {
 		if v := resp.Header.Values(name); len(v) == 1 && len(v[0]) <= ecosystem.MaxHeadValue {
-			out.Set(name, v[0])
+			return v[0]
 		}
+		return ""
 	}
-	return out, nil
+	h := ecosystem.HeadAnswer{ContentType: one("Content-Type"), Digest: one("Docker-Content-Digest"), ETag: one("Etag"),
+		LastModified: one("Last-Modified"), ContentLength: -1}
+	// net/http reads Content-Length into the response and drops a length that does not parse; a HEAD answer keeps
+	// the length of its header.
+	if resp.ContentLength >= 0 {
+		h.ContentLength = resp.ContentLength
+	}
+	return h, nil
 }
 
 func (f fetcher) do(ctx context.Context, method, source, accept string) (*http.Response, error) {

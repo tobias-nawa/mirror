@@ -61,7 +61,7 @@ func (r *request) download(ctx context.Context, vf *versionFacts, ff *fileFacts)
 		r.c.logger.Error("a hash cannot be computed", "mirror", r.m.name, "error", logErr(err))
 		return outcome{fail: &failure{code: codeHashMissing, block: true}}
 	}
-	body, err := r.fetcher().Get(ctx, ff.f.Source, "")
+	body, err := r.fetcher().Get(ctx, ff.f.Source, ff.f.Accept)
 	if err != nil {
 		r.logUpstreamRefusal(err)
 		ans := refuseError(r.req, err, ecosystem.CodeUpstreamUnavailable)

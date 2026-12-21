@@ -106,8 +106,10 @@ type Core struct {
 	// state holds the mirrors and feed.max_age; a reload replaces it as a whole. A request reads it once.
 	state   atomic.Pointer[coreState]
 	flights *flights
-	changes reportedTimes
-	closed  atomic.Bool
+	// manifestReads bounds the manifests read at once for their media type (file.go).
+	manifestReads chan struct{}
+	changes       reportedTimes
+	closed        atomic.Bool
 }
 
 // coreState is the part of the core that the config file decides.
@@ -145,6 +147,7 @@ func New(opts Options) (*Core, error) {
 	}
 	c.state.Store(st)
 	c.flights = newFlights(c.lim)
+	c.manifestReads = make(chan struct{}, maxManifestReads)
 	return c, nil
 }
 
