@@ -65,12 +65,17 @@ func (s *Settings) DatabaseWarnings() ErrorList {
 	return out
 }
 
-// Warnings returns what `mirror config check`, the start, and a reload report without stopping: a port in plain
-// HTTP, an upstream over plain HTTP, pulls without a token on the network, the same for a mirror of the database,
-// and, at the time now, an exemption or a release that expired and a dry run whose end has passed. They are sorted
-// by line.
+// Warnings returns what a reload reports without stopping: FileWarnings, then DatabaseWarnings. Each warning is in
+// one of the two, never in both, so the start logs the first before it reads the database and the second after.
 func (s *Settings) Warnings(now time.Time) ErrorList {
-	out := append(slices.Clone(s.warnings), s.DatabaseWarnings()...)
+	return append(s.FileWarnings(now), s.DatabaseWarnings()...)
+}
+
+// FileWarnings returns what `mirror config check` and the start report for the config file without stopping: a port
+// in plain HTTP, an upstream over plain HTTP, pulls without a token on the network, and, at the time now, an
+// exemption or a release that expired and a dry run whose end has passed. They are sorted by line.
+func (s *Settings) FileWarnings(now time.Time) ErrorList {
+	out := slices.Clone(s.warnings)
 	for _, list := range []struct {
 		name    string
 		entries []Exemption

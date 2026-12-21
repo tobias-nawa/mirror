@@ -349,6 +349,10 @@ func TestDatabaseWarnings(t *testing.T) {
 		"db":   {Type: "npm", Database: true, UpstreamPlainHTTP: true, PullWithoutToken: true},
 		"file": {Type: "npm", UpstreamPlainHTTP: true},
 	}
+	// The start logs FileWarnings, then DatabaseWarnings: each warning once.
+	if file := s.FileWarnings(time.Now()); len(file) != 0 {
+		t.Errorf("the file warnings hold a mirror of the database: %v", file)
+	}
 	got := s.Warnings(time.Now())
 	if len(got) != 2 || got[0].File != "database" || !strings.Contains(got[0].Msg, "mirror db reaches") ||
 		!strings.Contains(got[1].Msg, "mirror db serves pulls without a token") {

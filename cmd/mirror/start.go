@@ -106,7 +106,8 @@ func start(path string, stderr io.Writer, opts startOptions) (*node, error) {
 	} else if n.path, err = filepath.Abs(path); err != nil {
 		return nil, fmt.Errorf("the path of the config file: %w", err)
 	}
-	for _, w := range s.Warnings(time.Now()) {
+	// The mirrors of the database are not read yet; openCore logs their warnings once it has.
+	for _, w := range s.FileWarnings(time.Now()) {
 		n.log.Warn("config file warning", "finding", w.Error())
 	}
 	n.contents = s.Contents()
