@@ -237,7 +237,7 @@ func (o *Ops) CreateNamespace(ctx context.Context, who service.APICaller, body f
 			}
 			var err error
 			out, err = tx.AddNamespace(ctx, store.Namespace{Type: req.Type, Namespace: req.Namespace,
-				CreatedBy: audit.Token(who.TokenID()).String(), CreatedAt: o.api.Now()})
+				CreatedBy: who.AuditActor().String(), CreatedAt: o.api.Now()})
 			if err != nil {
 				return err
 			}

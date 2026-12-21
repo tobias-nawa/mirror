@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
@@ -114,6 +115,7 @@ func TestQuarantineCommandsRefuse(t *testing.T) {
 		{exitUsage, []string{"delete", "--yes", evilSum, "other"}, "give one sha256"},
 		{exitUsage, []string{"delete", "--all", evilSum}, "not defined"},
 		{exitFail, []string{"list", "--cause", "virus"}, "malware or blob-damaged"},
+		{exitFail, []string{"list", "--package", strings.Repeat("p", 301)}, "--package: the value has more than 300"},
 		{exitFail, []string{"list", "--package", "mirror_api_" + strings.Repeat("a", 64)}, "not repeated"},
 		{exitFail, []string{"list", "--mirror", "a\nb"}, "control character"},
 		{exitUsage, []string{"list", "evil"}, "takes no argument"},
@@ -219,4 +221,44 @@ func TestQuarantineRow(t *testing.T) {
 	if strings.Join(row, "|") != evilSum+"|malware|0001-01-01 00:00|1.5kB|evil?[31m|-|yes" {
 		t.Errorf("quarantineRow = %q", row)
 	}
+}
+
+// TestQuarantineDeleteRemovesTheCopy puts the file of demo 1.0.0, which the test pulled, in quarantine with a mark:
+// the list shows the copy of this node, and after the delete the copy is gone and the hash record stays.
+func TestQuarantineDeleteRemovesTheCopy(t *testing.T) {
+	h := newHostTest(t)
+	ctx := context.Background()
+	recs, err := h.r.n.st.PackageHashRecords(ctx, "npm", "demo")
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("hash records %+v, %v", recs, err)
+	}
+	rec, key := recs[0], recs[0].HashKey
+	sum := hex.EncodeToString(rec.SHA256[:])
+	d, err := blob.ParseDigest(sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.r.n.blobs.Quarantine(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	err = h.r.n.st.WriteAgreed(ctx, func(a *store.Agreed) error {
+		_, err := a.PutQuarantineMark(ctx, store.QuarantineMark{SHA256: rec.SHA256, Type: "npm", Package: "demo",
+			Version: "1.0.0", Report: "MAL-2026-2", MarkedAt: time.Now()})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := h.run(exitOK, "quarantine", "list", "--package", "demo"); !strings.Contains(out, sum) ||
+		!strings.HasSuffix(strings.TrimSpace(out), "yes") {
+		t.Errorf("list:\n%s", out)
+	}
+	h.run(exitOK, "quarantine", "delete", "--yes", sum)
+	if here, err := h.r.n.blobs.InQuarantine(d); err != nil || here {
+		t.Errorf("the copy is still in quarantine: %v, %v", here, err)
+	}
+	if _, err := h.r.n.st.HashRecord(ctx, key); err != nil {
+		t.Errorf("the hash record is gone: %v", err)
+	}
+	h.checkNoSecret()
 }

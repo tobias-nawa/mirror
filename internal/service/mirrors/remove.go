@@ -22,7 +22,7 @@ const maxListedIDs = 50
 // mirror.remove, which counts and names the removed rows, then an entry token.revoke for each pull token that the
 // removal revoked because the mirror was its last (docs/concepts/05-roles-and-auth.md).
 func (o *Ops) remove(ctx context.Context, tx *store.Agreed, who service.APICaller, t target) error {
-	by := audit.Token(who.TokenID()).String()
+	by := who.AuditActor().String()
 	r, err := tx.RemoveMirror(ctx, t.name, by, o.api.Now())
 	if err != nil {
 		return err

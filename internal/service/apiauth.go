@@ -51,6 +51,28 @@ func HostCaller(by auth.Actor, as audit.Actor, notes []audit.Note) APICaller {
 	return APICaller{actor: by, local: as, notes: slices.Clone(notes)}
 }
 
+// hostScopes are the scopes of the operations that the operator of the host runs through HostCaller: those of the
+// host commands that exist (docs/concepts/11-host-operation.md, The command list). Every other operation refuses
+// the operator, so a new host command adds its scope here on purpose.
+var hostScopes = []string{"quarantine.read", "quarantine.write"}
+
+// AuditActor names who in the audit log and in the rows that record their author: token:<id>, or local:<name> for
+// the operator of the host.
+func (c APICaller) AuditActor() audit.Actor {
+	if c.actor.IsLocal() {
+		return c.local
+	}
+	return audit.Token(c.TokenID())
+}
+
+// key is who in the limits per caller: the token id, or local:<name> for the operator of the host.
+func (c APICaller) key() string {
+	if c.actor.IsLocal() {
+		return c.local.String()
+	}
+	return c.TokenID()
+}
+
 // TokenID is the id of the token; the audit log names the caller as token:<id>.
 func (c APICaller) TokenID() string {
 	t, _ := c.actor.Token()
@@ -129,7 +151,7 @@ func (a *API) Authenticate(ctx context.Context, cred Credentials) (APICaller, er
 		return APICaller{}, a.failed(ctx, msgPullToken)
 	}
 	who := APICaller{actor: actor, port: cred.Port}
-	if wait := a.rate.take(who.TokenID(), max(cred.Weight, 1), a.now()); wait > 0 {
+	if wait := a.rate.take(who.key(), max(cred.Weight, 1), a.now()); wait > 0 {
 		return APICaller{}, &Problem{Code: ProblemRateLimited, RetryAfter: wait,
 			Detail: "this token made more requests than api.rate_limit allows on this node; wait and send again"}
 	}
@@ -157,6 +179,9 @@ func (a *API) Require(who APICaller, scopes ...string) error {
 	if _, ok := who.actor.Token(); !ok && !who.actor.IsLocal() {
 		return NewProblem(ProblemForbidden, "the caller was not checked by the API")
 	}
+	if who.actor.IsLocal() {
+		return requireHost(who, scopes)
+	}
 	for _, s := range scopes {
 		if auth.Allow(who.actor, auth.Scope(s), "") == nil {
 			return nil
@@ -167,6 +192,17 @@ func (a *API) Require(who APICaller, scopes ...string) error {
 	}
 	return NewProblem(ProblemForbidden, "this operation needs a token with the scope "+
 		strings.Join(scopes, " or ")+"; use a token that has it")
+}
+
+// requireHost is Require for the operator of the host: only a scope of hostScopes counts, and an operation without
+// one refuses the operator.
+func requireHost(who APICaller, scopes []string) error {
+	for _, s := range scopes {
+		if slices.Contains(hostScopes, s) && auth.Allow(who.actor, auth.Scope(s), "") == nil {
+			return nil
+		}
+	}
+	return NewProblem(ProblemForbidden, "this operation does not run for the operator of the host; use the admin API")
 }
 
 func hasSessionCookie(names []string) bool {

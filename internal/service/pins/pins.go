@@ -287,7 +287,7 @@ func (o *Ops) Create(ctx context.Context, who service.APICaller, body func(*Requ
 	}
 	typ := o.api.Settings().Mirrors[req.Mirror].Type
 	row := store.Pin{Mirror: req.Mirror, Type: typ, Package: name, Version: req.Version,
-		PinnedBy: audit.Token(who.TokenID()).String(), PinnedAt: o.api.Now()}
+		PinnedBy: who.AuditActor().String(), PinnedAt: o.api.Now()}
 	var out store.Pin
 	// The lock of the reloads keeps updateSettings and a reload from turning the cache off between the check of the
 	// mode in force and the commit of the pin.

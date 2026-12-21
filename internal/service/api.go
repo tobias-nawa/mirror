@@ -309,7 +309,7 @@ func (a *API) Charge(who APICaller, n int) error {
 	if n <= 0 {
 		return nil
 	}
-	if wait := a.rate.take(who.TokenID(), n, a.now()); wait > 0 {
+	if wait := a.rate.take(who.key(), n, a.now()); wait > 0 {
 		return &Problem{Code: ProblemRateLimited, RetryAfter: wait,
 			Detail: "this call counts as more requests than api.rate_limit allows now; wait, or send fewer versions"}
 	}
@@ -328,11 +328,7 @@ func (p PageRequest) Cursor(key, id string) string { return encodeCursor(p.bindi
 // AppendReadAudit writes the entry of a read that writes one, such as quarantine.download, as who at the time of
 // the call. A failure is audit-unavailable: the read must not happen without its entry.
 func (a *API) AppendReadAudit(ctx context.Context, who APICaller, ev audit.Event) error {
-	ev.Time, ev.Actor, ev.Address = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx)
-	ev.Port = audit.AdminPort
-	if who.port == UserAPIPort {
-		ev.Port = audit.UserPort
-	}
+	ev = a.stamped(ctx, who, ev)
 	err := a.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
 		_, err := a.log.Append(ctx, w, ev)
 		return err

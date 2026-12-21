@@ -201,7 +201,7 @@ func (a *API) ExportAuditFile(ctx context.Context, who APICaller, q Query) (Audi
 	if err != nil {
 		return AuditFile{}, err
 	}
-	key := who.TokenID()
+	key := who.key()
 	if !a.exportNode.enter("") {
 		return AuditFile{}, &Problem{Code: ProblemRateLimited, RetryAfter: 60,
 			Detail: "this node runs 2 exports of the audit log already; wait for one to end"}

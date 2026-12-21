@@ -212,7 +212,7 @@ func (a *API) stamped(ctx context.Context, who APICaller, ev audit.Event) audit.
 		ev.Notes = append(slices.Clone(who.notes), ev.Notes...)
 		return ev
 	}
-	ev.Time, ev.Actor, ev.Address = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx)
+	ev.Time, ev.Actor, ev.Address = a.now().UTC(), who.AuditActor(), clientAddress(ctx)
 	ev.Port = audit.AdminPort
 	if who.port == UserAPIPort {
 		ev.Port = audit.UserPort
@@ -352,7 +352,7 @@ func OpenedSubject(o config.Opened) alerts.Subject {
 func (a *API) AppendOpened(ctx context.Context, tx *store.Agreed, who APICaller, o config.Opened) error {
 	ev := audit.Event{Kind: audit.SettingChange, Mirror: o.Mirror, Package: o.Package, Version: o.Version,
 		Reason: o.Reason, Notes: OpenedNotes(o)}
-	ev.Time, ev.Actor, ev.Address, ev.Port = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx), audit.AdminPort
+	ev = a.stamped(ctx, who, ev)
 	e, err := a.log.Append(ctx, tx.AuditLog(), ev)
 	if err != nil || a.alerts == nil {
 		return err

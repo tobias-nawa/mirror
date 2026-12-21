@@ -223,7 +223,7 @@ func (o *Ops) store(ctx context.Context, tx *store.Agreed, who service.APICaller
 		return err
 	}
 	now := o.api.Now()
-	for _, r := range next.rows(name, audit.Token(who.TokenID()).String(), now) {
+	for _, r := range next.rows(name, who.AuditActor().String(), now) {
 		if err := tx.SetSetting(ctx, r); err != nil {
 			return err
 		}

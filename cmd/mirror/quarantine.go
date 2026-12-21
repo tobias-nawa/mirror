@@ -85,7 +85,8 @@ func quarantineFilter(args hostcall.QuarantineListArgs) *hostcall.Error {
 	if cerr := checkArgUpTo("--mirror", args.Mirror, maxMirrorArg); cerr != nil {
 		return cerr
 	}
-	if cerr := checkArgUpTo("--package", args.Package, maxPackageArg); cerr != nil {
+	// The filter of the API is shorter than a package name of the audit log.
+	if cerr := checkArgUpTo("--package", args.Package, service.MaxNameFilter); cerr != nil {
 		return cerr
 	}
 	switch args.Cause {
