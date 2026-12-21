@@ -281,7 +281,7 @@ everything it may evict, or the write fails for lack of space. A start in this s
 |---|---|
 | What it reads | every file under `blobs/` and `quarantine/`; it compares the sha256 with the name and, for a blob, with the hash record |
 | How often | every file once per `cache.scrub_interval` (7 days), longest unchecked first: a pass reads the files in the order of their names and starts one interval after the start of the last pass. The position is stored every 10 seconds, so after a restart the pass continues from there. |
-| How fast | one file at a time, at most `cache.scrub_rate` (32 MB per second); 50 GB take about 26 minutes |
+| How fast | one file at a time, at most `cache.scrub_rate` (32 MB per second); 50 GB take about 26 minutes. Each file counts 4 KiB on top of its size, so many small files stay within the rate too. A changed rate or interval holds within 10 seconds, also for the pass that runs. |
 | A pass does not finish in the interval | an alert with the measured duration; the pass continues |
 | A file under `blobs/` without a database entry | removed; it is the leftover of a crash in step 7 or 8 of the write path |
 | A database entry without a file | recorded as absent, with an alert |
@@ -292,7 +292,8 @@ The same steps apply when the scrub or step 4 of the read path finds a blob whos
 
 1. Block. The file moves to `quarantine/` under the hash of the bytes found, with the code `blob-damaged`, and the
    database records the blob as absent. It is not served again.
-2. Alert. It names the file, the expected hash, the hash found, and whether the scrub or a serve found it.
+2. Alert. It names the file, the expected hash, the hash found, and whether the scrub or a serve found it. The
+   alert names the file; the hashes are in its audit log entry `blob.damage`.
 3. Fetch again. mirror fetches the file once through the write path, with no client request behind it (rule 11).
 4. Compare with the hash record. A match stores the file, and the alert is marked as repaired. A different hash means
    the upstream now delivers other content: the file is blocked with `hash-mismatch`, and nothing is stored.

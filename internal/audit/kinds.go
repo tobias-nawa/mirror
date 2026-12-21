@@ -14,6 +14,7 @@ const (
 	AlertAcknowledge     Kind = "alert.acknowledge"
 	AlertClear           Kind = "alert.clear"
 	AlertRaise           Kind = "alert.raise"
+	BlobDamage           Kind = "blob.damage"
 	CacheEvict           Kind = "cache.evict"
 	CachePin             Kind = "cache.pin"
 	CacheUnpin           Kind = "cache.unpin"
@@ -61,7 +62,7 @@ const (
 )
 
 var kinds = []Kind{
-	AlertAcknowledge, AlertClear, AlertRaise, CacheEvict, CachePin, CacheUnpin, ClusterPortClose, ClusterPortOpen,
+	AlertAcknowledge, AlertClear, AlertRaise, BlobDamage, CacheEvict, CachePin, CacheUnpin, ClusterPortClose, ClusterPortOpen,
 	ConfigReload, ConfigStart,
 	ExemptionApprove, ExemptionAsk, ExemptionGrant, ExemptionReject, ExemptionRevoke, ExemptionShorten,
 	ExemptionWithdraw, FeedUpdate,

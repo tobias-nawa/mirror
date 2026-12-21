@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/alerts"
+	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
@@ -46,6 +47,22 @@ func TestPassQuarantinesADamagedBlob(t *testing.T) {
 	}
 	if len(active[kindSlow]) != 0 {
 		t.Error("a pass within the interval raised scrub-slow")
+	}
+	checkDamageEntry(t, f, active[kindDamaged][0], bad, got[0].Found)
+}
+
+// checkDamageEntry checks that the alert links the entry blob.damage, and that the entry holds both hashes.
+func checkDamageEntry(t *testing.T, f *fixture, v alerts.View, want, found blob.Digest) {
+	t.Helper()
+	e, err := f.log.Entry(context.Background(), v.EntryNode, v.EntrySeq)
+	if err != nil || e.Kind != audit.BlobDamage || e.Package != "left-pad" || e.Code != kindDamaged {
+		t.Fatalf("the entry of the alert: %+v, %v", e, err)
+	}
+	for _, note := range []string{`"expected_sha256","value":"` + want.String(),
+		`"found_sha256","value":"` + found.String(), `"found_by","value":"scrub"`} {
+		if !strings.Contains(string(e.Details), note) {
+			t.Errorf("the entry has no %s: %s", note, e.Details)
+		}
 	}
 }
 
@@ -291,5 +308,83 @@ func TestPositionIsSavedDuringAPass(t *testing.T) {
 	if err := empty.job.pass(context.Background(), store.ScrubProgress{PassStartedAt: start,
 		Area: "quarantine"}); err == nil {
 		t.Error("a pass whose end cannot be stored succeeded")
+	}
+}
+
+// TestReloadDuringAPass lowers the rate and the interval in the middle of a pass: the rest of the pass reads at the
+// new rate and is judged by the new interval.
+func TestReloadDuringAPass(t *testing.T) {
+	f := newFixture(t)
+	for _, c := range []string{"a", "b", "c"} {
+		f.put(t, strings.Repeat(c, 30<<10), "")
+	}
+	start := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	tick := 0
+	f.job.opts.Now = func() time.Time {
+		tick++
+		return start.Add(time.Duration(tick) * (saveEvery + time.Second))
+	}
+	f.settings(Settings{Interval: 24 * time.Hour, Rate: 1 << 40})
+	// The first file stores the position and reads the settings; from then on 100 KiB per second and an interval
+	// that the pass is past.
+	f.onRecord = nil
+	f.job.opts.Settings = func() Settings {
+		if tick == 0 {
+			return Settings{Interval: 24 * time.Hour, Rate: 1 << 40}
+		}
+		return Settings{Interval: time.Second, Rate: 100 << 10}
+	}
+	began := time.Now()
+	if err := f.job.pass(context.Background(), store.ScrubProgress{PassStartedAt: start, Area: "blobs"}); err != nil {
+		t.Fatal(err)
+	}
+	// Two files of 34 KiB each at 100 KiB per second take more than half a second.
+	if took := time.Since(began); took < 500*time.Millisecond {
+		t.Errorf("the pass took %v after the rate was lowered", took)
+	}
+	if len(f.active(t)[kindSlow]) != 1 {
+		t.Error("the lowered interval raised no scrub-slow")
+	}
+}
+
+// TestLastPassInTheFuture sets the start of the last pass a year ahead, as after the clock was set back: the next
+// pass waits one interval from now, not until that date.
+func TestLastPassInTheFuture(t *testing.T) {
+	f := newFixture(t)
+	var logged strings.Builder
+	f.job.opts.Logger = slog.New(slog.NewTextHandler(&logged, nil))
+	f.settings(Settings{Interval: 20 * time.Millisecond, Rate: 1 << 40})
+	ahead := time.Now().Add(365 * 24 * time.Hour)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if !f.job.waitDue(ctx, ahead) {
+		t.Fatal("waitDue waited for the start of the last pass a year ahead")
+	}
+	if !strings.Contains(logged.String(), "clock was set back") {
+		t.Errorf("log = %q", logged.String())
+	}
+}
+
+// TestDamageWithoutAlertsOrEntry writes the entry without alert state, and raises the alert when the entry cannot be
+// written.
+func TestDamageWithoutAlertsOrEntry(t *testing.T) {
+	f := newFixture(t)
+	var logged strings.Builder
+	f.job.opts.Logger = slog.New(slog.NewTextHandler(&logged, nil))
+	d := f.put(t, "x", "left-pad")
+	other := f.put(t, "y", "")
+	fd := blob.Finding{Area: blob.AreaBlobs, Digest: d, Found: other, Quarantined: true}
+	f.job.opts.Alerts = nil
+	f.job.damaged(context.Background(), fd)
+	page, err := f.log.Query(context.Background(), audit.Filter{Kind: audit.BlobDamage}, audit.Cursor{}, 10)
+	if err != nil || len(page.Entries) != 1 {
+		t.Fatalf("entries blob.damage without alert state: %+v, %v", page, err)
+	}
+	f.job.opts.Alerts = f.al
+	f.job.opts.Now = func() time.Time { return time.Time{} }
+	f.job.damaged(context.Background(), fd)
+	if !strings.Contains(logged.String(), "entry of a damaged file cannot be written") ||
+		len(f.active(t)[kindDamaged]) != 1 {
+		t.Errorf("a failed entry: log %q, alerts %+v", logged.String(), f.active(t))
 	}
 }

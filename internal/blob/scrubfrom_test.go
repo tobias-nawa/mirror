@@ -4,11 +4,14 @@
 package blob
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // scrubFrom runs a pass from p and returns the area and the name or stray of every finding.
@@ -59,5 +62,66 @@ func TestScrubFrom(t *testing.T) {
 	if err := s.Scrub(context.Background(), ScrubOptions{Rate: 1, From: Position{Area: 7},
 		Visit: func(Finding) error { return nil }}); err == nil {
 		t.Error("a position in an unknown area was accepted")
+	}
+}
+
+// TestScrubRateChanges lowers the rate after the first file: the second file is read at the new rate.
+func TestScrubRateChanges(t *testing.T) {
+	s, _ := newStore(t)
+	for _, c := range []byte("ab") {
+		mustWrite(t, s, bytes.Repeat([]byte{c}, 40<<10))
+	}
+	limit := NewRateLimit(1 << 40)
+	var first time.Time
+	err := s.Scrub(context.Background(), ScrubOptions{Limit: limit, Visit: func(Finding) error {
+		if first.IsZero() {
+			first = time.Now()
+			limit.Set(100 << 10)
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 44 KiB at 100 KiB per second take more than 0.4 seconds.
+	if took := time.Since(first); took < 400*time.Millisecond {
+		t.Errorf("the second file took %v after the rate was lowered", took)
+	}
+	limit.Set(0)
+	if limit.v.Load() != 1 {
+		t.Errorf("a rate of 0 is stored as %d, want 1", limit.v.Load())
+	}
+}
+
+// TestScrubChargesEachEntry reads empty files: each costs entryCharge, so 12 of them at 80 KiB per second take
+// more than half a second.
+func TestScrubChargesEachEntry(t *testing.T) {
+	s, dir := newStore(t)
+	for i := range 12 {
+		writeFile(t, filepath.Join(dir, dirBlobs, fmt.Sprintf("stray-%02d", i)), "")
+	}
+	start := time.Now()
+	if err := s.Scrub(context.Background(), ScrubOptions{Rate: 80 << 10, Visit: func(Finding) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took < 500*time.Millisecond {
+		t.Errorf("12 entries at 80 KiB/s took %v", took)
+	}
+}
+
+// TestLimiterCapsCredit lets a limiter fall 10 seconds behind: it still waits for all but one second of a read.
+func TestLimiterCapsCredit(t *testing.T) {
+	l := &limiter{limit: NewRateLimit(1 << 20)}
+	if err := l.wait(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	l.start = l.start.Add(-10 * time.Second)
+	start := time.Now()
+	if err := l.wait(context.Background(), 3<<19); err != nil {
+		t.Fatal(err)
+	}
+	// 1.5 MiB at 1 MiB per second with one second of credit wait half a second.
+	if took := time.Since(start); took < 400*time.Millisecond {
+		t.Errorf("a read after a long pause waited %v", took)
 	}
 }

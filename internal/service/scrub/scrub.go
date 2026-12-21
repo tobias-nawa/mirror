@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/alerts"
+	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
@@ -48,12 +49,16 @@ type Settings struct {
 }
 
 // Options are what New needs. Blobs, Store, and Settings are required.
+//
+// The settings are read before each wait and each pass, and again during a pass every saveEvery, so a reload
+// changes the rate and the interval of the pass that runs.
 type Options struct {
 	Blobs *blob.Store
 	Store *store.Store
-	// Settings returns the settings in force. The job reads them before each wait and each pass, so a reload
-	// changes the next pass.
+	// Settings returns the settings in force.
 	Settings func() Settings
+	// Audit is the audit log of the node, for the entry of a damaged file. Nil writes no entry.
+	Audit *audit.Log
 	// Alerts is the alert state of the node. Nil logs an alert instead.
 	Alerts *alerts.Alerts
 	// Record is called with every finding of a damaged file before its alert, to record it in the database. An
@@ -124,8 +129,14 @@ func (j *Job) next(ctx context.Context) error {
 }
 
 // waitDue waits until one interval after last, the start of the last pass, and reports whether it is due. A node
-// whose scrub never ran starts at once.
+// whose scrub never ran starts at once. A start in the future, after the clock of the host was set back, counts as
+// now: otherwise the scrub would stop until that date.
 func (j *Job) waitDue(ctx context.Context, last time.Time) bool {
+	if now := j.opts.Now(); last.After(now) {
+		j.opts.Logger.Warn("the last pass of the scrub started after the current time; the clock was set back, "+
+			"and the next pass starts one interval from now", "last_started_at", last.Format(time.RFC3339))
+		last = now
+	}
 	for {
 		if last.IsZero() {
 			return ctx.Err() == nil
@@ -162,8 +173,8 @@ func (j *Job) pass(ctx context.Context, p store.ScrubProgress) error {
 	if err != nil {
 		return err
 	}
-	r := &run{j: j, p: p, interval: s.Interval, saved: j.opts.Now()}
-	err = j.opts.Blobs.Scrub(ctx, blob.ScrubOptions{Rate: s.Rate, From: from, Visit: func(f blob.Finding) error {
+	r := &run{j: j, p: p, interval: s.Interval, limit: blob.NewRateLimit(s.Rate), saved: j.opts.Now()}
+	err = j.opts.Blobs.Scrub(ctx, blob.ScrubOptions{Limit: r.limit, From: from, Visit: func(f blob.Finding) error {
 		return r.visit(ctx, f)
 	}})
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,10 +40,25 @@ type Position struct {
 	After Digest
 }
 
+// RateLimit is the read rate of a pass in bytes per second. It may change while the pass runs: the pass reads it
+// before each wait, and a new value starts a new window, so a lowered rate holds from the next read on.
+type RateLimit struct{ v atomic.Int64 }
+
+// NewRateLimit returns a rate limit of bps bytes per second.
+func NewRateLimit(bps int64) *RateLimit {
+	r := &RateLimit{}
+	r.v.Store(bps)
+	return r
+}
+
+// Set changes the rate; a value below 1 is taken as 1.
+func (r *RateLimit) Set(bps int64) { r.v.Store(max(bps, 1)) }
+
 // ScrubOptions are the limits of one scrub pass.
 type ScrubOptions struct {
-	// Rate is the most bytes per second the pass reads, at least 1 (cache.scrub_rate).
-	Rate int64
+	// Rate is the most bytes per second the pass reads, at least 1 (cache.scrub_rate). Limit, when set, replaces it.
+	Rate  int64
+	Limit *RateLimit
 	// From resumes a pass after a restart: the areas before From.Area are skipped, and in From.Area every entry
 	// whose name sorts at or before From.After. A file that was stored behind the position since then is read in the
 	// next pass; it was checked when it was written.
@@ -56,8 +72,11 @@ type ScrubOptions struct {
 // mismatch moves to quarantine, as on a read. The pass stops when ctx ends; the caller resumes with its own record of
 // progress. Order by last check and the pass interval are the caller's (docs/concepts/09-storage-and-cache.md).
 func (s *Store) Scrub(ctx context.Context, opts ScrubOptions) error {
-	if opts.Rate <= 0 {
-		return fmt.Errorf("scrub rate %d: must be at least 1 byte per second", opts.Rate)
+	if opts.Limit == nil {
+		opts.Limit = NewRateLimit(opts.Rate)
+	}
+	if r := opts.Limit.v.Load(); r <= 0 {
+		return fmt.Errorf("scrub rate %d: must be at least 1 byte per second", r)
 	}
 	if opts.Visit == nil {
 		return errors.New("scrub needs a Visit function")
@@ -65,7 +84,7 @@ func (s *Store) Scrub(ctx context.Context, opts ScrubOptions) error {
 	if opts.From.Area != 0 && opts.From.Area != AreaBlobs && opts.From.Area != AreaQuarantine {
 		return fmt.Errorf("scrub position in %s: no such area", opts.From.Area)
 	}
-	lim := &limiter{rate: opts.Rate, start: time.Now()}
+	lim := &limiter{limit: opts.Limit}
 	for _, a := range []Area{AreaBlobs, AreaQuarantine} {
 		if a < opts.From.Area {
 			continue
@@ -104,6 +123,9 @@ func (s *Store) scrubArea(ctx context.Context, a Area, after string, lim *limite
 		if after != "" && sh.Name() < after[:2] {
 			continue
 		}
+		if err := lim.wait(ctx, entryCharge); err != nil {
+			return err
+		}
 		if !sh.IsDir() || !isShardName(sh.Name()) {
 			if err := visit(Finding{Area: a, Stray: sh.Name()}); err != nil {
 				return err
@@ -133,6 +155,9 @@ func (s *Store) scrubShard(ctx context.Context, a Area, shard, after string, lim
 		}
 		if e.Name() <= after {
 			continue
+		}
+		if err := lim.wait(ctx, entryCharge); err != nil {
+			return err
 		}
 		d, err := ParseDigest(e.Name())
 		if err != nil || !e.Type().IsRegular() || d.String()[:2] != shard {
@@ -203,18 +228,34 @@ func isShardName(name string) bool {
 	return true
 }
 
-// limiter keeps the average read rate of a pass at or below rate bytes per second. It sleeps after a read until
-// the bytes read so far match the time passed.
+// entryCharge is what the rate limit counts for each entry on top of its bytes: listing, opening, and checking a
+// file costs about one read of a file system block, and 4 KiB is the common block size of ext4, XFS, APFS, and NTFS.
+// Without it, a pass over many small or empty files would run at no limit at all.
+const entryCharge = 4 << 10
+
+// maxCredit is how far a pass may fall behind its rate and then read faster to catch up. A pass that waited for
+// a slow write of the database, or for its Visit, must not read a burst of the time it lost.
+const maxCredit = time.Second
+
+// limiter keeps the average read rate of a pass at or below its limit. It sleeps after a read until the bytes read
+// so far in its window match the time passed. A change of the limit starts a new window.
 type limiter struct {
+	limit *RateLimit
 	rate  int64
 	start time.Time
 	total int64
 }
 
 func (l *limiter) wait(ctx context.Context, n int) error {
+	now := time.Now()
+	if r := l.limit.v.Load(); r != l.rate {
+		l.rate, l.start, l.total = r, now, 0
+	}
+	if behind := now.Sub(l.due()); behind > maxCredit {
+		l.start = l.start.Add(behind - maxCredit)
+	}
 	l.total += int64(n)
-	due := l.start.Add(time.Duration(float64(l.total) / float64(l.rate) * float64(time.Second)))
-	d := time.Until(due)
+	d := l.due().Sub(now)
 	if d <= 0 {
 		return nil
 	}
@@ -226,4 +267,9 @@ func (l *limiter) wait(ctx context.Context, n int) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+// due is when the bytes counted so far may have been read.
+func (l *limiter) due() time.Time {
+	return l.start.Add(time.Duration(float64(l.total) / float64(l.rate) * float64(time.Second)))
 }

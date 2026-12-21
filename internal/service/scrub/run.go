@@ -5,9 +5,11 @@ package scrub
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/alerts"
+	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
@@ -17,6 +19,7 @@ type run struct {
 	j        *Job
 	p        store.ScrubProgress
 	interval time.Duration
+	limit    *blob.RateLimit
 	// saved is when the position was stored last; slow is set once the pass raised scrub-slow.
 	saved time.Time
 	slow  bool
@@ -39,7 +42,20 @@ func (r *run) visit(ctx context.Context, f blob.Finding) error {
 		return nil
 	}
 	r.saved = now
+	r.reload()
 	return r.j.opts.Store.PutScrubProgress(ctx, r.p)
+}
+
+// reload takes the settings in force for the rest of the pass. Settings that are not above zero are not in force:
+// the config refuses them, so the pass keeps its own.
+func (r *run) reload() {
+	s := r.j.opts.Settings()
+	if s.Interval > 0 {
+		r.interval = s.Interval
+	}
+	if s.Rate > 0 {
+		r.limit.Set(s.Rate)
+	}
 }
 
 // finish records the end of the pass. A pass within the interval ends scrub-slow; a longer one raises it.
@@ -91,8 +107,53 @@ func (j *Job) finding(ctx context.Context, f blob.Finding) error {
 	if f.Err != nil {
 		j.opts.Logger.Error("a damaged file cannot be moved to quarantine", "sha256", f.Digest.String(), "error", f.Err)
 	}
-	j.raise(ctx, alerts.Event{Kind: kindDamaged, Subject: j.subject(ctx, f.Digest)})
+	j.damaged(ctx, f)
 	return nil
+}
+
+// damaged writes the audit log entry blob.damage with both hashes and raises blob-damaged with a link to it, in one
+// transaction (docs/concepts/09-storage-and-cache.md, "On a mismatch", step 2). The subject names the file; the
+// hashes stay in the entry. An entry that cannot be written is logged, and the alert is raised without it.
+func (j *Job) damaged(ctx context.Context, f blob.Finding) {
+	ev := alerts.Event{Kind: kindDamaged, Subject: j.subject(ctx, f.Digest)}
+	if j.opts.Audit == nil {
+		j.raise(ctx, ev)
+		return
+	}
+	var change alerts.Change
+	err := j.opts.Store.WriteAudit(ctx, func(w *store.AuditWriter) error {
+		entry, err := j.opts.Audit.Append(ctx, w, damageEntry(j.opts.Now(), f, ev.Subject))
+		if err != nil || j.opts.Alerts == nil {
+			return err
+		}
+		e := ev
+		e.Entry = &entry
+		change, err = j.opts.Alerts.RaiseIn(ctx, w, e)
+		return err
+	})
+	switch {
+	case err != nil:
+		j.opts.Logger.Error("the audit log entry of a damaged file cannot be written", "error", err)
+		j.raise(ctx, ev)
+	case j.opts.Alerts == nil:
+		j.raise(ctx, ev)
+	default:
+		j.opts.Alerts.Log(change)
+	}
+}
+
+// damageEntry is the entry blob.damage of a finding: the file by its hash record, the expected and the found
+// hash, and that the scrub found it.
+func damageEntry(now time.Time, f blob.Finding, s alerts.Subject) audit.Event {
+	return audit.Event{Time: now, Kind: audit.BlobDamage, Actor: audit.System, Package: s.Package, Version: s.Version,
+		File: s.File, Code: kindDamaged, Notes: []audit.Note{
+			{Name: "type", Value: s.Type},
+			{Name: "expected_sha256", Value: f.Digest.String()},
+			{Name: "found_sha256", Value: f.Found.String()},
+			{Name: "area", Value: f.Area.String()},
+			{Name: "quarantined", Value: strconv.FormatBool(f.Quarantined)},
+			{Name: "found_by", Value: "scrub"},
+		}}
 }
 
 // subject names a damaged file by the first hash record of its name: by package, version, and file, never by its

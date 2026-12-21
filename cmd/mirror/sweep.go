@@ -51,7 +51,7 @@ func (n *node) startSweeps() {
 
 // scrubJob builds the scrub of the storage folder with the settings in force, so a reload changes the next pass.
 func (n *node) scrubJob() (*scrub.Job, error) {
-	return scrub.New(scrub.Options{Blobs: n.blobs, Store: n.st, Alerts: n.alerts, Logger: n.log,
+	return scrub.New(scrub.Options{Blobs: n.blobs, Store: n.st, Alerts: n.alerts, Audit: n.audit, Logger: n.log,
 		Settings: func() scrub.Settings {
 			var s scrub.Settings
 			c := n.settings().Cache

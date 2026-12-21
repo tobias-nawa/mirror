@@ -20,3 +20,11 @@ CREATE TABLE scrub_progress (
     CHECK (after_sha256 IS NULL OR area IS NOT NULL),
     CHECK ((last_started_at IS NULL) = (last_finished_at IS NULL))
 ) STRICT;
+
+-- The scrub writes this kind when it finds a stored file whose content does not match its name: the entry holds
+-- both hashes, which the alert blob-damaged never shows (docs/concepts/09-storage-and-cache.md, "On a mismatch").
+INSERT INTO audit_kinds (kind) VALUES ('blob.damage');
+
+-- The alert of a damaged file names it by its hash record, which the scrub finds by the sha256 of the name. The
+-- name is the same as in the migration of malware releases, which may come first.
+CREATE INDEX IF NOT EXISTS hash_records_by_sha256 ON hash_records (sha256);

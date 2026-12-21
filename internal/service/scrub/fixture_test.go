@@ -26,6 +26,7 @@ type fixture struct {
 	blobs *blob.Store
 	dir   string
 	al    *alerts.Alerts
+	log   *audit.Log
 	set   Settings
 	// recorded holds the findings that Record was called with; onRecord, when set, runs in Record.
 	mu       sync.Mutex
@@ -51,15 +52,14 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.blobs.Close() })
-	log, err := audit.New(context.Background(), st, "node-1")
-	if err != nil {
+	if f.log, err = audit.New(context.Background(), st, "node-1"); err != nil {
 		t.Fatal(err)
 	}
 	quiet := slog.New(slog.DiscardHandler)
-	if f.al, err = alerts.New(alerts.Options{Store: st, Audit: log, Node: "node-1", Logger: quiet}); err != nil {
+	if f.al, err = alerts.New(alerts.Options{Store: st, Audit: f.log, Node: "node-1", Logger: quiet}); err != nil {
 		t.Fatal(err)
 	}
-	f.job, err = New(Options{Blobs: f.blobs, Store: st, Alerts: f.al, Logger: quiet, Record: f.record,
+	f.job, err = New(Options{Blobs: f.blobs, Store: st, Alerts: f.al, Audit: f.log, Logger: quiet, Record: f.record,
 		Settings: func() Settings {
 			f.mu.Lock()
 			defer f.mu.Unlock()
