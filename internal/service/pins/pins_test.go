@@ -34,9 +34,9 @@ upstream = "https://registry.npmjs.org/"
 [mirrors.npm-off.cache]
 mode = "off"
 
-[mirrors.oci-main]
-type = "oci"
-upstream = "https://registry-1.docker.io/"
+[mirrors.rpm-main]
+type = "rpm"
+upstream = "https://dl.fedoraproject.org/pub/fedora/linux/"
 
 [[pins]]
 mirror = "npm-main"
@@ -234,7 +234,7 @@ func TestPinRefused(t *testing.T) {
 		{"no mirror", Request{Package: "a"}, service.ProblemInvalidRequest},
 		{"unknown mirror", Request{Mirror: "nope", Package: "a"}, service.ProblemNotFound},
 		{"mode off", Request{Mirror: "npm-off", Package: "a"}, service.ProblemPinned},
-		{"no adapter", Request{Mirror: "oci-main", Package: "a"}, service.ProblemInvalidRequest},
+		{"no adapter", Request{Mirror: "rpm-main", Package: "a"}, service.ProblemInvalidRequest},
 		{"prefix", Request{Mirror: "npm-main", Package: "a*"}, service.ProblemInvalidRequest},
 		{"bad name", Request{Mirror: "npm-main", Package: "a b"}, service.ProblemInvalidRequest},
 		{"bad version", Request{Mirror: "npm-main", Package: "a", Version: "x y"}, service.ProblemInvalidRequest},
