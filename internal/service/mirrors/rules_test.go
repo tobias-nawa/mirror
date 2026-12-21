@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -41,22 +42,46 @@ func TestEffective(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, left, err := Effective(f.ctx, f.st, file)
-	if err != nil || !reflect.DeepEqual(left, []string{"broken", "number", "short"}) {
-		t.Fatalf("left %v, %v", left, err)
+	res, err := Effective(f.ctx, f.st, file)
+	if err != nil || !reflect.DeepEqual(res.Left, []string{"broken", "number", "short"}) ||
+		!reflect.DeepEqual(res.Taken, []string{"npm-main"}) {
+		t.Fatalf("result %+v, %v", res, err)
 	}
+	s := res.Settings
 	if m := s.Mirrors["good"]; m == nil || !m.Database || s.Mirrors["npm-main"].Upstream != "https://registry.npmjs.org/" ||
 		file.Mirrors["good"] != nil {
 		t.Errorf("mirrors %v", s.Mirrors)
 	}
+	checkDrop(t, f, res.Taken)
 	file.Database.IgnoreSettings = true
-	if s, left, err := Effective(f.ctx, f.st, file); s != file || left != nil || err != nil {
-		t.Errorf("ignored: %v %v", left, err)
+	if res, err := Effective(f.ctx, f.st, file); res.Settings != file || res.Left != nil || err != nil {
+		t.Errorf("ignored: %+v %v", res, err)
 	}
 	file.Database.IgnoreSettings = false
 	_ = f.st.Close()
-	if _, _, err := Effective(context.Background(), f.st, file); err == nil {
+	if _, err := Effective(context.Background(), f.st, file); err == nil {
 		t.Error("a closed store")
+	}
+	if err := Drop(context.Background(), f.st, f.log, start, []string{"npm-main"}); err == nil {
+		t.Error("drop on a closed store")
+	}
+}
+
+// checkDrop removes the rows of the names that the file defines, with an entry mirror.remove of the system that
+// holds the old values. A second drop finds no rows and writes nothing.
+func checkDrop(t *testing.T, f *fixture, taken []string) {
+	t.Helper()
+	before := len(f.audit(audit.MirrorRemove))
+	for range 2 {
+		if err := Drop(f.ctx, f.st, f.log, start, taken); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := f.audit(audit.MirrorRemove)
+	if rows, _ := f.st.SettingsUnder(f.ctx, prefix("npm-main")); len(rows) != 0 || len(e) != before+1 ||
+		e[0].Actor != "system" || e[0].Mirror != "npm-main" || !strings.Contains(string(e[0].Details), "https://a.example/") ||
+		!strings.Contains(string(e[0].Details), "the config file defines the mirror") {
+		t.Fatalf("drop: %d rows, entries %+v", len(rows), e)
 	}
 }
 
@@ -273,6 +298,30 @@ func TestLoadPointsAtTheMember(t *testing.T) {
 	} {
 		if _, err := load(cur, "x", want); pointer(err) != k {
 			t.Errorf("%s: %v at %q", k, err, pointer(err))
+		}
+	}
+}
+
+func TestUpstreamState(t *testing.T) {
+	f := newFixture(t)
+	at := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		fetch *service.UpstreamFetch
+		want  UpstreamState
+	}{
+		{nil, UpstreamState{State: stateNoRequest}},
+		{&service.UpstreamFetch{OK: true, Last: at}, UpstreamState{State: stateOK, LastFetchAt: "2026-12-21T09:00:00Z"}},
+		{&service.UpstreamFetch{Last: at, Since: at.Add(time.Minute)}, UpstreamState{State: stateUnavailable,
+			LastFetchAt: "2026-12-21T09:00:00Z", Since: "2026-12-21T09:01:00Z"}},
+		{&service.UpstreamFetch{Since: at}, UpstreamState{State: stateUnavailable, Since: "2026-12-21T09:00:00Z"}},
+	} {
+		delete(f.fetches, "npm-main")
+		if c.fetch != nil {
+			f.fetches["npm-main"] = *c.fetch
+		}
+		v, err := f.ops.Get(f.ctx, f.reader, "npm-main")
+		if err != nil || v.UpstreamState != c.want {
+			t.Errorf("%+v: %+v %v", c.fetch, v.UpstreamState, err)
 		}
 	}
 }

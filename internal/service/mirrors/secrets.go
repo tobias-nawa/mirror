@@ -27,6 +27,8 @@ var errSecretReference = service.NewProblem(service.ProblemSecretReference, "ups
 // read it. Any other secret is refused too: upstream credentials ship with the encryption of the files of such an
 // upstream (decision 0026), and the config file refuses upstream_auth for the same reason. The value is never
 // repeated.
+//
+// TODO(#240): store a literal secret encrypted in the node once its storage exists.
 func checkSecret(v *string) error {
 	switch {
 	case v == nil:

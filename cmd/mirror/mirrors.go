@@ -10,7 +10,9 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/service"
@@ -20,18 +22,28 @@ import (
 // The mirrors of the database: they join the settings of the file at the start and at each reload, and a change
 // through the admin API puts them in force without a restart (docs/concepts/07-configuration.md).
 
-// withDatabaseMirrors returns file with the mirrors of the database added, and logs each one that is left out.
-func (n *node) withDatabaseMirrors(ctx context.Context, file *config.Settings) (*config.Settings, error) {
-	s, left, err := mirrors.Effective(ctx, n.st, file)
+// withDatabaseMirrors returns file with the mirrors of the database added, and logs each one that is left out. Taken
+// names the mirrors of the database whose names file defines, for dropTaken once the settings are in force.
+func (n *node) withDatabaseMirrors(ctx context.Context, file *config.Settings) (*config.Settings, []string, error) {
+	res, err := mirrors.Effective(ctx, n.st, file)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	for _, name := range left {
+	for _, name := range res.Left {
 		// The name matches MirrorName of api/openapi.yaml, so it holds no line break.
 		n.log.Warn("a mirror of the database does not pass the checks of the config file and is not served; "+
 			"change it through the admin API", "mirror", name)
 	}
-	return s, nil
+	return res.Settings, res.Taken, nil
+}
+
+// dropTaken removes the mirrors of the database whose names the config file now defines, with their audit log
+// entries. The file wins either way: a failure leaves the rows, which the next start or reload removes.
+func (n *node) dropTaken(ctx context.Context, log *audit.Log, taken []string) {
+	if err := mirrors.Drop(ctx, n.st, log, time.Now(), taken); err != nil {
+		n.log.Error("a mirror of the database whose name the config file defines was not removed; the next "+
+			"reload tries again", "error", err)
+	}
 }
 
 // errStopping answers a change of a mirror while mirror starts or stops.
@@ -86,7 +98,7 @@ var errUpstreamUnavailable = service.NewProblem(service.ProblemUpstreamUnavailab
 
 // checkUpstream is the service.CheckUpstream of the node: one test request through a new client with the settings
 // of the mirror, which applies the rules of the SSRF-safe client of decision 0029.
-func (n *node) checkUpstream(ctx context.Context, _ string, m *config.Mirror) error {
+func (n *node) checkUpstream(ctx context.Context, name string, m *config.Mirror) error {
 	var adapter ecosystem.Adapter
 	for _, a := range n.adapters {
 		if a.Type() == m.Type {
@@ -98,7 +110,20 @@ func (n *node) checkUpstream(ctx context.Context, _ string, m *config.Mirror) er
 		return errUpstreamUnavailable
 	}
 	defer c.CloseIdleConnections()
-	return testUpstream(ctx, c, m)
+	return n.testAndRecord(ctx, name, c, m)
+}
+
+// testAndRecord sends the test request of the mirror name through c. A test request that passed is the first fetch
+// of a new mirror. One that failed is not recorded: the change is not stored, and the mirror in force keeps its
+// upstream.
+func (n *node) testAndRecord(ctx context.Context, name string, c service.Doer, m *config.Mirror) error {
+	if err := testUpstream(ctx, c, m); err != nil {
+		return err
+	}
+	if n.health != nil {
+		n.health.record(name, true)
+	}
+	return nil
 }
 
 // testUpstream sends the test request of m through c: a document that every upstream of the package type serves.

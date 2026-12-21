@@ -35,9 +35,11 @@ type node struct {
 	live *config.Live
 	// path is the config file, absolute, or empty for the built-in defaults; stderr and opts are those of the
 	// start, which a reload uses again.
-	path     string
-	stderr   io.Writer
-	opts     startOptions
+	path   string
+	stderr io.Writer
+	opts   startOptions
+	// health records the fetches from each upstream, for the upstream state of the API.
+	health   *upstreamHealth
 	paths    dataPaths
 	nodeID   string
 	st       *store.Store
@@ -95,7 +97,8 @@ func start(path string, stderr io.Writer, opts startOptions) (*node, error) {
 		return nil, err
 	}
 	logs := newLogSwitch(newLogger(stderr, s.Log).Handler())
-	n := &node{live: config.NewLive(s), log: slog.New(logs), logs: logs, stderr: stderr, started: time.Now()}
+	n := &node{live: config.NewLive(s), log: slog.New(logs), logs: logs, stderr: stderr, started: time.Now(),
+		health: newUpstreamHealth(time.Now)}
 	if path == "" {
 		n.log.Info("no config file, using the built-in defaults")
 	} else if n.path, err = filepath.Abs(path); err != nil {
@@ -239,15 +242,16 @@ func (n *node) openData() error {
 func (n *node) openCore(opts startOptions) error {
 	n.opts = opts
 	ctx := context.Background()
-	s, err := n.withDatabaseMirrors(ctx, n.settings())
-	if err != nil {
-		return err
-	}
-	n.live.Store(s)
 	log, err := audit.New(ctx, n.st, n.nodeID)
 	if err != nil {
 		return err
 	}
+	s, taken, err := n.withDatabaseMirrors(ctx, n.settings())
+	if err != nil {
+		return err
+	}
+	n.live.Store(s)
+	n.dropTaken(ctx, log, taken)
 	if err := n.auditOpeners(ctx, log); err != nil {
 		return err
 	}

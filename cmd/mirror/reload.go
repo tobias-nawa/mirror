@@ -51,7 +51,7 @@ func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostca
 	if args.File != file || file == "" {
 		return hostapi.Reloaded{}, invalid(n.otherFile(file, args.File))
 	}
-	next, err := n.fileSettings(ctx, file)
+	next, taken, err := n.fileSettings(ctx, file)
 	if err != nil {
 		return hostapi.Reloaded{}, invalid(err.Error() + "\nNothing changed.")
 	}
@@ -87,14 +87,16 @@ func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostca
 		return hostapi.Reloaded{}, n.unrecorded(err)
 	}
 	r.commit(ctx)
+	n.dropTaken(ctx, n.audit, taken)
 	return res, nil
 }
 
-// fileSettings returns the settings of the config file with the mirrors of the database.
-func (n *node) fileSettings(ctx context.Context, file string) (*config.Settings, error) {
+// fileSettings returns the settings of the config file with the mirrors of the database, and the names of the
+// mirrors of the database that the file now defines.
+func (n *node) fileSettings(ctx context.Context, file string) (*config.Settings, []string, error) {
 	s, err := reloadSettings(file)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return n.withDatabaseMirrors(ctx, s)
 }
@@ -237,10 +239,15 @@ func authSettings(a config.Auth) auth.Settings {
 		PasswordMinLength: a.PasswordMinLength, MaxSessionAge: a.MaxSessionAge, IdleTimeout: a.IdleTimeout}
 }
 
-// upstreams returns the upstream client of every mirror of s, or the clients of the test options.
+// upstreams returns the upstream client of every mirror of s, or the clients of the test options, each with its
+// fetches recorded for the upstream state.
 func (n *node) upstreams(s *config.Settings) (map[string]service.Doer, error) {
-	if n.opts.upstreams != nil {
-		return n.opts.upstreams, nil
+	doers := n.opts.upstreams
+	if doers == nil {
+		var err error
+		if doers, err = upstreamClients(s, n.adapters); err != nil {
+			return nil, err
+		}
 	}
-	return upstreamClients(s, n.adapters)
+	return n.health.wrap(doers), nil
 }

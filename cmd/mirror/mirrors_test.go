@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
 	"github.com/tobias-nawa/mirror/internal/service"
@@ -102,7 +103,7 @@ func TestCheckUpstreamRefusesAPrivateAddress(t *testing.T) {
 // TestApplyMirrors adds a mirror of the database to a running mirror: it is served from the next request, stays
 // after a reload of the config file, and a change that fails puts nothing in force.
 func TestApplyMirrors(t *testing.T) {
-	r, path, _ := reloadMirror(t, "", func(o *startOptions) {
+	r, path, write := reloadMirror(t, "", func(o *startOptions) {
 		o.upstreams["added"] = o.upstreams["npmjs"]
 	})
 	ctx := context.Background()
@@ -116,20 +117,15 @@ func TestApplyMirrors(t *testing.T) {
 		}
 		return &next, nil
 	}
-	refused := errors.New("refused")
-	if err := r.n.applyMirrors(ctx, add, func() error { return refused }); !errors.Is(err, refused) ||
-		r.n.settings().Mirrors["added"] != nil {
-		t.Fatalf("a change that fails: %v", err)
-	}
-	if err := r.n.applyMirrors(ctx, func(*config.Settings) (*config.Settings, error) { return nil, refused },
-		nil); !errors.Is(err, refused) {
-		t.Fatalf("next that fails: %v", err)
-	}
+	checkApplyFails(t, r, add)
 	save := func() error { return r.n.st.WriteAgreed(ctx, storeAdded) }
 	if err := r.n.applyMirrors(ctx, add, save); err != nil {
 		t.Fatal(err)
 	}
 	r.want(r.url("repository", "/npm/added/demo"), "", 200, `"1.0.0"`)
+	if f, sent := r.n.health.get("added"); !sent || !f.OK {
+		t.Errorf("the upstream state after a pull: %+v", f)
+	}
 	// A reload reads the mirrors of the database again.
 	res, cerr := r.n.ReloadConfig(ctx, testCaller, hostcall.ConfigReloadArgs{File: resolvedPath(path)}, false)
 	if cerr != nil || len(res.Head.Stops) != 0 || r.n.settings().Mirrors["added"] == nil {
@@ -142,9 +138,25 @@ func TestApplyMirrors(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.n.withDatabaseMirrors(ctx, r.n.settings()); err != nil ||
+	if _, _, err := r.n.withDatabaseMirrors(ctx, r.n.settings()); err != nil ||
 		!strings.Contains(r.stderr.String(), "does not pass the checks") {
 		t.Errorf("a broken mirror: %v %s", err, r.stderr)
+	}
+	checkFileWins(t, r, path, write)
+}
+
+// checkApplyFails checks that a change that fails at any step puts nothing in force.
+func checkApplyFails(t *testing.T, r *running, add func(*config.Settings) (*config.Settings, error)) {
+	t.Helper()
+	ctx := context.Background()
+	refused := errors.New("refused")
+	if err := r.n.applyMirrors(ctx, add, func() error { return refused }); !errors.Is(err, refused) ||
+		r.n.settings().Mirrors["added"] != nil {
+		t.Fatalf("a change that fails: %v", err)
+	}
+	if err := r.n.applyMirrors(ctx, func(*config.Settings) (*config.Settings, error) { return nil, refused },
+		nil); !errors.Is(err, refused) {
+		t.Fatalf("next that fails: %v", err)
 	}
 	broken := func(cur *config.Settings) (*config.Settings, error) {
 		next := *cur
@@ -157,6 +169,19 @@ func TestApplyMirrors(t *testing.T) {
 	if err := (&node{}).applyMirrors(ctx, add, nil); !errors.Is(err, errStopping) {
 		t.Errorf("a node that is not running: %v", err)
 	}
+	// A drop that fails is logged; the next reload tries again.
+	log, _ := audit.New(ctx, r.n.st, r.n.nodeID)
+	r.n.dropTaken(canceled(), log, []string{"added"})
+	if !strings.Contains(r.stderr.String(), "was not removed") {
+		t.Errorf("a failed drop is not logged: %s", r.stderr)
+	}
+}
+
+// canceled returns a context that has ended.
+func canceled() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
 }
 
 // storeAdded writes the keys of the mirror added, as the admin API stores them.
@@ -170,4 +195,23 @@ func storeAdded(a *store.Agreed) error {
 		}
 	}
 	return nil
+}
+
+// checkFileWins defines the mirror added in the config file and reloads it: the rows of the database leave with an
+// entry mirror.remove of the system, and the mirror of the file is served.
+func checkFileWins(t *testing.T, r *running, path string, write func(string)) {
+	t.Helper()
+	ctx := context.Background()
+	write("\n[mirrors.added]\ntype = \"npm\"\nupstream = \"https://registry.example/\"\n" + pullWithoutToken)
+	if _, cerr := r.n.ReloadConfig(ctx, testCaller, hostcall.ConfigReloadArgs{File: resolvedPath(path)},
+		true); cerr != nil {
+		t.Fatalf("reload: %+v", cerr)
+	}
+	rows, err := r.n.st.SettingsUnder(ctx, "mirrors.added.")
+	removed := auditEntries(t, r, audit.MirrorRemove)
+	if err != nil || len(rows) != 0 || len(removed) != 1 || removed[0].Actor != audit.System.String() ||
+		r.n.settings().Mirrors["added"].Database {
+		t.Fatalf("after the reload: %d rows, %v, entries %+v", len(rows), err, removed)
+	}
+	r.want(r.url("repository", "/npm/added/demo"), "", 200, `"1.0.0"`)
 }

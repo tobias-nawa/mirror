@@ -338,3 +338,23 @@ func (a *API) CheckMirrorUpstream(ctx context.Context, name string, m *config.Mi
 // CACertificatePEM returns the CA certificate of mirror in PEM, or nil when the node has none, such as a node whose
 // ports use the certificate of the operator.
 func (a *API) CACertificatePEM() []byte { return a.caCert }
+
+// UpstreamFetch is what this node knows of the fetches from the upstream of one mirror (UpstreamState of
+// api/openapi.yaml): whether the last one was served, the time of the last one that was, and since when the
+// fetches fail.
+type UpstreamFetch struct {
+	OK    bool
+	Last  time.Time
+	Since time.Time
+}
+
+// UpstreamHealth returns the fetches from the upstream of the mirror name, and false when this node sent none.
+type UpstreamHealth func(name string) (UpstreamFetch, bool)
+
+// UpstreamFetch returns the fetches from the upstream of the mirror name on this node (see UpstreamHealth).
+func (a *API) UpstreamFetch(name string) (UpstreamFetch, bool) {
+	if a.health == nil {
+		return UpstreamFetch{}, false
+	}
+	return a.health(name)
+}

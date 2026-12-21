@@ -45,12 +45,15 @@ type fixture struct {
 	ctx      context.Context
 	st       *store.Store
 	api      *service.API
+	log      *audit.Log
 	ops      *Ops
 	logs     bytes.Buffer
 	settings *config.Settings
 	// upstream is the answer of the test request; checked counts the requests.
 	upstream error
 	checked  int
+	// fetches are the fetches of this node from each upstream.
+	fetches map[string]service.UpstreamFetch
 
 	admin, reader, writer service.APICaller
 }
@@ -59,7 +62,7 @@ var start = time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 
 func newFixture(t testing.TB) *fixture {
 	t.Helper()
-	f := &fixture{t: t}
+	f := &fixture{t: t, fetches: map[string]service.UpstreamFetch{}}
 	f.ctx = service.WithClientAddress(context.Background(), netip.MustParseAddr("192.0.2.1"))
 	dir := t.TempDir()
 	key := filepath.Join(dir, "database.key")
@@ -90,12 +93,16 @@ func newFixture(t testing.TB) *fixture {
 	api, err := service.NewAPI(service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: f.settings,
 		NodeID: "node-1", Now: func() time.Time { return start }, CACertificate: ca.CertificatePEM(),
 		Logger:        slog.New(slog.NewTextHandler(&f.logs, nil)),
-		CheckUpstream: func(context.Context, string, *config.Mirror) error { f.checked++; return f.upstream }})
+		CheckUpstream: func(context.Context, string, *config.Mirror) error { f.checked++; return f.upstream },
+		UpstreamHealth: func(name string) (service.UpstreamFetch, bool) {
+			fetch, sent := f.fetches[name]
+			return fetch, sent
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = api.Close(context.Background()) })
-	f.api, f.ops = api, New(api)
+	f.api, f.ops, f.log = api, New(api), log
 	if _, err := m.CreateUser(f.ctx, operator(), auth.NewUser{Name: "carol", Role: auth.Admin,
 		Password: "correct horse battery staple"}); err != nil {
 		t.Fatal(err)

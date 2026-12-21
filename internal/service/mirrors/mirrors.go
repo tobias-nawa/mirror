@@ -97,7 +97,7 @@ func (o *Ops) List(ctx context.Context, who service.APICaller, q service.Query) 
 		if field == "type" {
 			key = service.SortKey(m.Type, time.Time{})
 		}
-		all = append(all, service.Sorted[View]{Key: key, ID: name, Item: view(s, name, m)})
+		all = append(all, service.Sorted[View]{Key: key, ID: name, Item: o.view(s, name, m)})
 	}
 	return service.PageOf(o.api, all, desc, page)
 }
@@ -111,7 +111,7 @@ func (o *Ops) Get(ctx context.Context, who service.APICaller, name string) (View
 	if err != nil {
 		return View{}, err
 	}
-	return view(s, name, m), nil
+	return o.view(s, name, m), nil
 }
 
 // Config returns every key of one mirror with its ETag (getMirrorConfig).

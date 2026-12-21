@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"slices"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/config"
 )
@@ -40,11 +41,33 @@ type UpstreamState struct {
 	Since       string `json:"since,omitempty"`
 }
 
-// stateNoRequest is the state of an upstream that this node has no record of a fetch from.
-//
-// TODO(#30): the core records the last fetch and the start of an outage of each upstream; until then every
-// upstream shows no-request.
-const stateNoRequest = "no-request"
+// The states of an upstream: the last fetch of this node was served, this node sent none, or it failed.
+const (
+	stateOK          = "ok"
+	stateNoRequest   = "no-request"
+	stateUnavailable = "upstream-unavailable"
+)
+
+// upstreamState is the state of the upstream of the mirror name on this node. last_fetch_at is the last fetch that
+// was served, so it stays while the upstream is down.
+func (o *Ops) upstreamState(name string) UpstreamState {
+	f, sent := o.api.UpstreamFetch(name)
+	out := UpstreamState{State: stateNoRequest}
+	if !sent {
+		return out
+	}
+	out.State = stateOK
+	if !f.OK {
+		out.State, out.Since = stateUnavailable, timeText(f.Since)
+	}
+	if !f.Last.IsZero() {
+		out.LastFetchAt = timeText(f.Last)
+	}
+	return out
+}
+
+// timeText is a time of an answer, in UTC.
+func timeText(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
 // PolicyView is the effective policy of a mirror without levels, reasons, and owners (PolicyView of
 // api/openapi.yaml).
@@ -98,7 +121,7 @@ type ConfigView struct {
 func pathOf(m *config.Mirror, name string) string { return "/" + m.Type + "/" + name + "/" }
 
 // view returns the mirror name of s as a client sees it.
-func view(s *config.Settings, name string, m *config.Mirror) View {
+func (o *Ops) view(s *config.Settings, name string, m *config.Mirror) View {
 	l := levelsOf(s, name, m)
 	p := PolicyView{InstallScripts: config.DefaultInstallScripts}
 	if v, ok := l.cooldown(); ok {
@@ -116,7 +139,7 @@ func view(s *config.Settings, name string, m *config.Mirror) View {
 		p.ExternalSources = v.Value.(string)
 	}
 	return View{Name: name, Type: m.Type, Path: pathOf(m, name), PullWithoutToken: m.PullWithoutToken,
-		UpstreamState: UpstreamState{State: stateNoRequest}, Policy: p}
+		UpstreamState: o.upstreamState(name), Policy: p}
 }
 
 // configView returns every key of the mirror name of s, with its ETag.

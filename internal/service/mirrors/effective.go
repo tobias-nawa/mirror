@@ -10,36 +10,44 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // The mirrors of the database join the mirrors of the config file in one config.Settings, which the core and the API
 // read: a mirror added through the API is served like one of the file (docs/concepts/07-configuration.md, "Which
-// value wins"). A mirror of the file always wins: the database is not read for a name the file defines.
+// value wins").
+
+// Result is the settings of the file with the mirrors of the database (see Effective).
+type Result struct {
+	Settings *config.Settings
+	// Left names the mirrors of the database that no longer pass the checks of the file, such as after the file made
+	// the cooldown of their package type longer: they are not served until an admin fixes them. Taken names the
+	// mirrors of the database whose name the file now defines. Each name matches MirrorName of api/openapi.yaml.
+	Left, Taken []string
+}
 
 // Effective returns file with the mirrors of the database added, for the start and each reload: file is the
 // settings of the config file alone. With database.ignore_settings the file is the whole truth and the database is
-// not read. A mirror of the database that no longer passes the checks of the file, such as after the file made the
-// cooldown of its package type longer, is left out: it is not served until an admin fixes it. Left names it; each
-// name in it matches MirrorName of api/openapi.yaml.
-//
-// TODO(#30): a name that the file starts to define leaves the database with an audit log entry, at the start or
-// the reload (docs/concepts/07-configuration.md); until then the file wins and the rows of the database stay.
-func Effective(ctx context.Context, st *store.Store, file *config.Settings) (next *config.Settings, left []string,
-	err error) {
+// not read. A mirror of the file always wins: the rows of a name in Taken are not read, and Drop removes them once
+// the settings are in force (docs/concepts/07-configuration.md, "A key that the file starts to set leaves the
+// database").
+func Effective(ctx context.Context, st *store.Store, file *config.Settings) (Result, error) {
 	if file.Database.IgnoreSettings {
-		return file, nil, nil
+		return Result{Settings: file}, nil
 	}
 	rows, err := st.SettingsUnder(ctx, "mirrors.")
 	if err != nil {
-		return nil, nil, fmt.Errorf("read the mirrors of the database: %w", err)
+		return Result{}, fmt.Errorf("read the mirrors of the database: %w", err)
 	}
-	next = withMirrors(file)
+	out := Result{Settings: withMirrors(file)}
 	byName := groupRows(rows)
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		if m := file.Mirrors[name]; m != nil && !m.Database {
+			out.Taken = append(out.Taken, name)
 			continue
 		}
 		k, err := fromRows(name, byName[name])
@@ -48,15 +56,42 @@ func Effective(ctx context.Context, st *store.Store, file *config.Settings) (nex
 		}
 		var m *config.Mirror
 		if err == nil {
-			m, err = checked(next, name, k)
+			m, err = checked(out.Settings, name, k)
 		}
 		if err != nil {
-			left = append(left, name)
+			out.Left = append(out.Left, name)
 			continue
 		}
-		next.Mirrors[name] = m
+		out.Settings.Mirrors[name] = m
 	}
-	return next, left, nil
+	return out, nil
+}
+
+// Drop removes the rows of the mirrors names of the database, whose names the config file now defines, each with an
+// audit log entry mirror.remove of the system that holds the old values. log writes the entries at the time now.
+func Drop(ctx context.Context, st *store.Store, log *audit.Log, now time.Time, names []string) error {
+	for _, name := range names {
+		err := st.WriteAgreed(ctx, func(a *store.Agreed) error {
+			rows, err := a.SettingsUnder(ctx, prefix(name))
+			if err != nil {
+				return err
+			}
+			old, err := fromRows(name, rows)
+			if err != nil || len(old) == 0 {
+				return err
+			}
+			if _, err := a.DeleteSettingsUnder(ctx, prefix(name)); err != nil {
+				return err
+			}
+			return log.AppendParts(ctx, a.AuditLog(), audit.Event{Time: now, Kind: audit.MirrorRemove,
+				Actor: audit.System, Mirror: name, Changes: changes(name, old, nil),
+				Notes: []audit.Note{{Name: "cause", Value: "the config file defines the mirror"}}})
+		})
+		if err != nil {
+			return fmt.Errorf("remove the mirror %s of the database: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // groupRows groups the settings under "mirrors." by the name of their mirror. A key without a name after the prefix
