@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
@@ -29,6 +30,7 @@ type hostOps struct {
 	accounts *auth.Manager
 	st       *store.Store
 	alerts   *alerts.Alerts
+	audit    *audit.Log
 	settings func() *config.Settings
 	log      *slog.Logger
 }
@@ -36,7 +38,7 @@ type hostOps struct {
 var _ hostapi.HostOps = hostOps{}
 
 func (n *node) hostOps() hostOps {
-	return hostOps{api: n.api, accounts: n.accounts, st: n.st, alerts: n.alerts, settings: n.settings,
+	return hostOps{api: n.api, accounts: n.accounts, st: n.st, alerts: n.alerts, audit: n.audit, settings: n.settings,
 		log: n.log}
 }
 
@@ -389,4 +391,95 @@ func percentOf(v *config.Percent) int {
 		return 0
 	}
 	return int(*v)
+}
+
+// The bounds of `mirror blocked list`. Starting values: 7 days covers a week of builds; 90 days is the longest time
+// that an operator asks about before an export of the audit log is the better tool; 10,000 versions is more than a
+// terminal shows and bounds the memory of the versions seen.
+const (
+	blockedSince    = 7 * 24 * time.Hour
+	blockedMaxSince = 90 * 24 * time.Hour
+	maxBlocked      = 10000
+)
+
+// ListBlocked reads the package.block entries since args.Since, the newest first, and emits the latest of each
+// mirror, package, and version. It reads at most audit.ExportLimit entries, as an export does.
+func (o hostOps) ListBlocked(ctx context.Context, by hostcall.Caller, args hostcall.BlockedListArgs,
+	emit func(hostcall.BlockedInfo) error) *hostcall.Error {
+	if _, _, cerr := localAuditActor(by); cerr != nil {
+		return cerr
+	}
+	f, cerr := blockedFilter(args, time.Now().UTC())
+	if cerr != nil {
+		return cerr
+	}
+	l := blockedList{emit: emit, seen: map[[3]string]bool{}}
+	var c audit.Cursor
+	for {
+		page, err := o.audit.Query(ctx, f, c, store.MaxAuditPage)
+		if err != nil {
+			return o.failed(hostcall.CallBlockedList, err)
+		}
+		if cerr := l.add(page.Entries); cerr != nil {
+			if cerr.Message == "the client left" {
+				o.log.Info("the client left during a call", "category", "local-socket", "call", hostcall.CallBlockedList)
+			}
+			return cerr
+		}
+		if !page.More || len(page.Entries) == 0 {
+			return nil
+		}
+		c = audit.Cursor{Before: page.Entries[len(page.Entries)-1].ID}
+	}
+}
+
+// blockedFilter checks the arguments of ListBlocked and turns them into a filter of the audit log. A message never
+// repeats a value: it may be a token pasted by mistake.
+func blockedFilter(args hostcall.BlockedListArgs, now time.Time) (audit.Filter, *hostcall.Error) {
+	if err := checkArgUpTo("--mirror", args.Mirror, maxMirrorArg); err != nil {
+		return audit.Filter{}, err
+	}
+	if err := checkArgUpTo("--package", args.Package, maxPackageArg); err != nil {
+		return audit.Filter{}, err
+	}
+	f := audit.Filter{Kind: audit.PackageBlock, Mirror: args.Mirror, Package: args.Package,
+		From: now.Add(-blockedSince)}
+	if args.Since != nil {
+		f.From = args.Since.UTC()
+	}
+	if f.From.Before(now.Add(-blockedMaxSince)) || f.From.After(now) {
+		return audit.Filter{}, invalid("--since is at most 90 days back; mirror audit export --kind package.block " +
+			"reads a longer time")
+	}
+	return f, nil
+}
+
+// blockedList emits the first entry of each version that it sees, and counts the entries and the versions.
+type blockedList struct {
+	emit func(hostcall.BlockedInfo) error
+	seen map[[3]string]bool
+	read int
+}
+
+func (l *blockedList) add(entries []audit.Entry) *hostcall.Error {
+	for _, e := range entries {
+		if l.read++; l.read > audit.ExportLimit {
+			return invalid(fmt.Sprintf("more than %d blocks were recorded in this time; give a later --since",
+				audit.ExportLimit))
+		}
+		k := [3]string{e.Mirror, e.Package, e.Version}
+		if l.seen[k] {
+			continue
+		}
+		if len(l.seen) >= maxBlocked {
+			return invalid(fmt.Sprintf("more than %d versions were blocked in this time; give a later --since, "+
+				"--mirror, or --package", maxBlocked))
+		}
+		l.seen[k] = true
+		if err := l.emit(hostcall.BlockedInfo{Time: e.Time.UTC(), Mirror: e.Mirror, Package: e.Package,
+			Version: e.Version, Code: e.Code}); err != nil {
+			return &hostcall.Error{Code: hostcall.CodeInternal, Message: "the client left"}
+		}
+	}
+	return nil
 }

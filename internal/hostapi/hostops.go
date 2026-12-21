@@ -24,27 +24,19 @@ type HostOps interface {
 	// AckAlerts acknowledges the alerts of args with the operator as the person, and returns one outcome per id.
 	AckAlerts(ctx context.Context, by hostcall.Caller, args hostcall.AlertAckArgs) ([]hostcall.AlertAcked,
 		*hostcall.Error)
+	// ListBlocked hands the latest recorded block of each version to emit, the newest first.
+	ListBlocked(ctx context.Context, by hostcall.Caller, args hostcall.BlockedListArgs,
+		emit func(hostcall.BlockedInfo) error) *hostcall.Error
 	// ShowCache returns the use of the cache against its limits: the whole cache first, then each mirror.
 	ShowCache(ctx context.Context, by hostcall.Caller, args hostcall.CacheShowArgs) ([]hostcall.CacheUse,
 		*hostcall.Error)
 }
 
-// HostCalls returns the calls audit.export, session.list, session.end, alert.list, alert.acknowledge, and cache.show
-// on ops.
+// HostCalls returns the calls audit.export, session.list, session.end, alert.list, alert.acknowledge, blocked.list,
+// and cache.show on ops.
 func HostCalls(ops HostOps) map[string]Call {
 	return map[string]Call{
-		hostcall.CallAuditExport: {Run: func(ctx context.Context, req Request, out *Out) (int, *hostcall.Error) {
-			var args hostcall.AuditExportArgs
-			if err := hostcall.DecodeArgs(req.Args, &args); err != nil {
-				return 0, err
-			}
-			if cerr := ops.ExportAudit(ctx, req.Caller, args, func(l hostcall.AuditLine) error {
-				return out.Item(l)
-			}); cerr != nil {
-				return 0, cerr
-			}
-			return hostcall.ExitOK, nil
-		}},
+		hostcall.CallAuditExport: {Run: streamCall(ops.ExportAudit)},
 		hostcall.CallSessionList: {Run: listCall(ops.ListSessions)},
 		hostcall.CallAlertList: {Run: func(ctx context.Context, req Request, out *Out) (int, *hostcall.Error) {
 			if err := hostcall.DecodeArgs(req.Args, &struct{}{}); err != nil {
@@ -59,8 +51,9 @@ func HostCalls(ops HostOps) map[string]Call {
 		}},
 		// An acknowledgment ends alerts but destroys nothing and stops nothing, so it needs no confirmation; the
 		// note says what the operator checked.
-		hostcall.CallAlertAck:  {Run: listCall(ops.AckAlerts)},
-		hostcall.CallCacheShow: {Run: listCall(ops.ShowCache)},
+		hostcall.CallBlockedList: {Run: streamCall(ops.ListBlocked)},
+		hostcall.CallAlertAck:    {Run: listCall(ops.AckAlerts)},
+		hostcall.CallCacheShow:   {Run: listCall(ops.ShowCache)},
 		// Ending a session logs a person out: it runs only with the confirmation of the operator.
 		hostcall.CallSessionEnd: {Confirm: true, Run: func(ctx context.Context, req Request, out *Out) (int,
 			*hostcall.Error) {
@@ -89,6 +82,22 @@ func listCall[A, T any](op func(context.Context, hostcall.Caller, A) ([]T, *host
 			if err := out.Item(v); err != nil {
 				return 0, internal()
 			}
+		}
+		return hostcall.ExitOK, nil
+	}
+}
+
+// streamCall returns the Run of a call that decodes its arguments as A and sends each item as op emits it, so a long
+// answer needs no memory for all of it.
+func streamCall[A, T any](op func(context.Context, hostcall.Caller, A, func(T) error) *hostcall.Error) func(
+	context.Context, Request, *Out) (int, *hostcall.Error) {
+	return func(ctx context.Context, req Request, out *Out) (int, *hostcall.Error) {
+		var args A
+		if err := hostcall.DecodeArgs(req.Args, &args); err != nil {
+			return 0, err
+		}
+		if cerr := op(ctx, req.Caller, args, func(v T) error { return out.Item(v) }); cerr != nil {
+			return 0, cerr
 		}
 		return hostcall.ExitOK, nil
 	}

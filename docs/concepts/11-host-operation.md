@@ -4,7 +4,7 @@ How the people who run the machine operate mirror on that machine: the commands,
 through which both reach the running mirror.
 
 Planned design: today `mirror serve`, `mirror config` with `reload`, `mirror version`, `mirror status`,
-`mirror token`, `mirror audit export`, `mirror session`, `mirror alert`, `mirror cache show`, and the local socket
+`mirror token`, `mirror audit export`, `mirror session`, `mirror alert`, `mirror cache show`, `mirror blocked list`, and the local socket
 exist; the other commands and the terminal UI do not. The terms are defined in
 `docs/concepts/01-overview.md`. Screens are in `docs/screens/` (see [Screens](#screens)).
 
@@ -356,7 +356,7 @@ something write an audit log entry.
 
 | Command | Does |
 |---|---|
-| `mirror blocked list [--mirror <name>]` | the blocked versions with their reason codes (`docs/concepts/04-policy-model.md`) |
+| `mirror blocked list [--since <time>] [--mirror <name>] [--package <name>]` | the latest recorded block of each version from the audit log, the newest first, with its reason code (`docs/concepts/04-policy-model.md`) and time. It shows what requests were answered, not a fresh decision: a version blocked by its cooldown then may pass now. `--since` defaults to 7 days and goes back at most 90; at most 10,000 versions |
 | `mirror cache show [--mirror <name>]` | the use of the cache per mirror against its limits (`docs/concepts/09-storage-and-cache.md`) |
 | `mirror cache evict <mirror> <package> [<version>]` | evicts the blobs of a package or a version; the hash records stay |
 | `mirror alert list`, `mirror alert ack <id>... --note <text>` | the active alerts; acknowledges alerts of events with a note ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md), [alerts](12-alerts-and-metrics.md#how-an-alert-ends)) |

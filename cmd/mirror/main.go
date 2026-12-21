@@ -54,6 +54,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runAlert(args[1:], stdout, stderr)
 	case "cache":
 		return runCache(args[1:], stdout, stderr)
+	case "blocked":
+		return runBlocked(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return exitOK
@@ -77,6 +79,7 @@ Commands:
   session   list and end the login sessions of the running mirror ("mirror session help")
   alert     list and acknowledge the alerts of the running mirror ("mirror alert help")
   cache     show the use of the cache of the running mirror ("mirror cache help")
+  blocked   list the blocks that the running mirror recorded ("mirror blocked help")
   version   print the version, commit, Go version, and platform
   help      print this text
 

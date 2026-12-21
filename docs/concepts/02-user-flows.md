@@ -281,7 +281,7 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
 - Commands: `mirror config init`, `mirror config check`, `mirror config show`, `mirror config reload`,
   `mirror user add`, `mirror token create`, `mirror serve`, `mirror update`, `mirror audit export`,
   `mirror session list`, `mirror session end`, `mirror alert list`, `mirror alert ack`,
-  `mirror cache show`. `docs/concepts/07-configuration.md` has every command, flag, and key.
+  `mirror cache show`, `mirror blocked list`. `docs/concepts/07-configuration.md` has every command, flag, and key.
 
 1. `mirror config init --output <path>` writes a commented config file with the built-in defaults. Every later
    command finds the file through `--config <path>` or the environment variable `MIRROR_CONFIG`.

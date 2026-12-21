@@ -84,6 +84,20 @@ func (f *fakeHost) ShowCache(_ context.Context, by hostcall.Caller, args hostcal
 	return []hostcall.CacheUse{{Mode: f.text()}, {Mirror: "npmjs", Mode: "on"}}, f.err
 }
 
+func (f *fakeHost) ListBlocked(_ context.Context, by hostcall.Caller, args hostcall.BlockedListArgs,
+	emit func(hostcall.BlockedInfo) error) *hostcall.Error {
+	f.caller, f.user = by, args.Mirror
+	if f.err != nil {
+		return f.err
+	}
+	for _, v := range []string{"1.0.0", "2.0.0"} {
+		if err := emit(hostcall.BlockedInfo{Package: f.text(), Version: v}); err != nil {
+			return &hostcall.Error{Code: hostcall.CodeInternal, Message: "the client left"}
+		}
+	}
+	return nil
+}
+
 func TestHostCalls(t *testing.T) {
 	refused := &hostcall.Error{Code: hostcall.CodeInvalid, Message: "no user has this name"}
 	for _, c := range []struct {
@@ -117,6 +131,10 @@ func TestHostCalls(t *testing.T) {
 		{"ack refused", hostcall.CallAlertAck, `{"ids":["a"],"note":""}`, refused, false, 0, hostcall.CodeInvalid},
 		{"ack with a number", hostcall.CallAlertAck, `{"ids":7}`, nil, false, 0, hostcall.CodeBadRequest},
 		{"ack too large", hostcall.CallAlertAck, `{"ids":["a"],"note":"n"}`, nil, true, 0, "broken"},
+		{"blocked", hostcall.CallBlockedList, `{"mirror":"npmjs","since":"2026-12-01T00:00:00Z"}`, nil, false, 2, ""},
+		{"blocked refused", hostcall.CallBlockedList, ``, refused, false, 0, hostcall.CodeInvalid},
+		{"blocked with a number", hostcall.CallBlockedList, `{"package":1}`, nil, false, 0, hostcall.CodeBadRequest},
+		{"blocked too large", hostcall.CallBlockedList, ``, nil, true, 0, "broken"},
 		{"cache", hostcall.CallCacheShow, `{"mirror":"npmjs"}`, nil, false, 2, ""},
 		{"cache refused", hostcall.CallCacheShow, ``, refused, false, 0, hostcall.CodeInvalid},
 		{"cache with a number", hostcall.CallCacheShow, `{"mirror":1}`, nil, false, 0, hostcall.CodeBadRequest},

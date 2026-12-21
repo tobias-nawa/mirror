@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
@@ -283,4 +284,88 @@ func byteText(n int64) string {
 		}
 	}
 	return strconv.FormatInt(n, 10) + "B"
+}
+
+// runBlocked runs `mirror blocked <command>`: the blocks that the audit log recorded, not a fresh decision
+// (docs/concepts/11-host-operation.md, The command list).
+func runBlocked(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		blockedUsage(stderr)
+		return exitUsage
+	}
+	switch args[0] {
+	case "list":
+		return listBlocked(args[1:], stdout, stderr)
+	case "help", "-h", "--help":
+		blockedUsage(stdout)
+		return exitOK
+	}
+	fmt.Fprintf(stderr, "mirror: unknown command \"blocked %s\"\n\n", echoArg(args[0]))
+	blockedUsage(stderr)
+	return exitUsage
+}
+
+func blockedUsage(w io.Writer) {
+	fmt.Fprint(w, `Usage: mirror blocked <command> [--config <path>]
+
+Commands:
+  list [--since <time>] [--mirror <name>] [--package <name>] [--json]
+            the latest recorded block of each version, the newest first, with its reason code. --since is
+            RFC 3339 or a duration back from now, at most 90d; default 7d. A version blocked then may pass now.
+
+Exit code 5: mirror is not running.
+`)
+}
+
+// blockedColumns are the columns of `mirror blocked list`.
+var blockedColumns = []string{"time", "mirror", "package", "version", "code"}
+
+func listBlocked(args []string, stdout, stderr io.Writer) int {
+	set, file := hostFlags("mirror blocked list", stderr)
+	since := set.String("since", "", "the first `time`: RFC 3339, or a duration back from now such as 7d")
+	mirror := set.String("mirror", "", "only the mirror with this `name`")
+	pkg := set.String("package", "", "only the package with this `name`")
+	asJSON := set.Bool("json", false, "print one JSON object per version")
+	if code := tokenParse(set, args); code >= 0 {
+		return code
+	}
+	if set.NArg() > 0 {
+		fmt.Fprintln(stderr, "mirror blocked list: takes no argument; name a package with --package")
+		return exitUsage
+	}
+	from, err := flagTime("--since", *since, time.Now())
+	if err != nil {
+		fmt.Fprintln(stderr, "mirror blocked list:", err)
+		return exitUsage
+	}
+	a := hostcall.BlockedListArgs{Since: from, Mirror: *mirror, Package: *pkg}
+	return tokenCall(*file, stderr, func(ctx context.Context, c *hostcall.Client) int {
+		enc := json.NewEncoder(stdout)
+		tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+		if !*asJSON {
+			fmt.Fprintln(tw, strings.Join(blockedColumns, "\t"))
+		}
+		exit, err := c.Call(ctx, hostcall.CallBlockedList, a, false, func(raw json.RawMessage) error {
+			var b hostcall.BlockedInfo
+			if err := hostcall.Strict(raw, &b); err != nil {
+				return fmt.Errorf("mirror sent a block that is not valid: %w", err)
+			}
+			if *asJSON {
+				return enc.Encode(b)
+			}
+			row := []string{b.Time.UTC().Format(minuteForm), b.Mirror, b.Package, b.Version, b.Code}
+			for i, v := range row {
+				row[i] = printable(v)
+			}
+			_, err := fmt.Fprintln(tw, strings.Join(row, "\t"))
+			return err
+		})
+		// The versions read so far are printed before an error, as an export prints its lines.
+		_ = tw.Flush()
+		if err != nil {
+			fmt.Fprintln(stderr, "mirror:", printable(err.Error()))
+			return hostcall.Exit(err)
+		}
+		return exit
+	})
 }

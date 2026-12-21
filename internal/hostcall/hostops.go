@@ -148,3 +148,23 @@ type CacheUse struct {
 	// MinFreeDisk is cache.min_free_disk in percent, on the item of the whole cache.
 	MinFreeDisk int `json:"min_free_disk,omitempty"`
 }
+
+// CallBlockedList is the call of `mirror blocked list`.
+const CallBlockedList = "blocked.list"
+
+// BlockedListArgs are the arguments of CallBlockedList. Since is the first time; nil means 7 days back.
+type BlockedListArgs struct {
+	Since   *time.Time `json:"since,omitempty"`
+	Mirror  string     `json:"mirror,omitempty"`
+	Package string     `json:"package,omitempty"`
+}
+
+// BlockedInfo is one item of CallBlockedList: the latest recorded block of one version, from the audit log. It is
+// what a request was answered at Time, not a fresh decision.
+type BlockedInfo struct {
+	Time    time.Time `json:"time"`
+	Mirror  string    `json:"mirror"`
+	Package string    `json:"package"`
+	Version string    `json:"version"`
+	Code    string    `json:"code"`
+}

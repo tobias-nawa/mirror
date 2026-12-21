@@ -6,9 +6,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/netip"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
@@ -223,5 +226,108 @@ func TestCacheItems(t *testing.T) {
 	}
 	if row := cacheRow(hostcall.CacheUse{Mirror: "pypi", Mode: "keep", MaxSize: 2e9}); row[4] != "2GB" {
 		t.Errorf("cacheRow = %q", row)
+	}
+}
+
+// block is a package.block entry that a test records.
+type block struct {
+	mirror, pkg, version, code string
+	ago                        time.Duration
+}
+
+// recordBlocks appends package.block entries, in their order, at their times back from now.
+func (h *hostTest) recordBlocks(blocks ...block) {
+	h.t.Helper()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	err := h.r.n.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
+		for _, b := range blocks {
+			if _, err := h.r.n.audit.Append(ctx, w, audit.Event{Time: now.Add(-b.ago), Kind: audit.PackageBlock,
+				Actor: audit.Token(h.tokenID), Port: audit.Port("repository"),
+				Address: netip.MustParseAddr("192.0.2.7"), Mirror: b.mirror, Package: b.pkg, Version: b.version,
+				Code: b.code}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func TestBlockedCommands(t *testing.T) {
+	h := newHostTest(t)
+	h.recordBlocks(block{"npmjs", "old", "1.0.0", "cooldown", 10 * 24 * time.Hour},
+		block{"npmjs", "demo", "2.0.0", "cooldown", 2 * time.Hour},
+		block{"npmjs", "evil", "1.0.0", "malware", time.Hour},
+		block{"npmjs", "demo", "2.0.0", "feed-unavailable", time.Minute})
+	out, _ := h.run(exitOK, "blocked", "list")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "time ") || !strings.Contains(lines[1], "feed-unavailable") ||
+		!strings.Contains(lines[2], "evil") || strings.Contains(out, "old") {
+		t.Errorf("list:\n%s", out)
+	}
+	out, _ = h.run(exitOK, "blocked", "list", "--since", "30d", "--package", "old", "--json")
+	var b hostcall.BlockedInfo
+	if err := json.Unmarshal([]byte(out), &b); err != nil || b.Package != "old" || b.Code != "cooldown" {
+		t.Errorf("list --json: %q, %v", out, err)
+	}
+	if _, errOut := h.run(exitFail, "blocked", "list", "--since", "91d"); !strings.Contains(errOut, "90 days") {
+		t.Errorf("list of 91 days: %q", errOut)
+	}
+	h.run(exitFail, "blocked", "list", "--mirror", h.secrets[0])
+	h.run(exitUsage, "blocked", "list", "--since", "yesterday")
+	h.run(exitUsage, "blocked", "list", "demo")
+	h.run(exitUsage, "blocked")
+	h.run(exitUsage, "blocked", "show")
+	h.run(exitOK, "blocked", "help")
+	h.checkNoSecret()
+	h.checkBlockedOps()
+}
+
+// checkBlockedOps checks the operation behind `mirror blocked list`: the caller, the filter, a client that left, and
+// a database that fails.
+func (h *hostTest) checkBlockedOps() {
+	ops := h.r.n.hostOps()
+	ctx := context.Background()
+	none := func(hostcall.BlockedInfo) error { return nil }
+	if err := ops.ListBlocked(ctx, hostcall.Caller{}, hostcall.BlockedListArgs{}, none); err == nil ||
+		err.Code != hostcall.CodeCallerUnknown {
+		h.t.Errorf("unknown caller: %+v", err)
+	}
+	if err := ops.ListBlocked(ctx, localCaller, hostcall.BlockedListArgs{Package: strings.Repeat("p", 5000)},
+		none); err == nil || err.Code != hostcall.CodeInvalid {
+		h.t.Errorf("long package: %+v", err)
+	}
+	gone := func(hostcall.BlockedInfo) error { return context.Canceled }
+	if err := ops.ListBlocked(ctx, localCaller, hostcall.BlockedListArgs{}, gone); err == nil ||
+		err.Message != "the client left" {
+		h.t.Errorf("client left: %+v", err)
+	}
+	if err := h.r.n.st.Close(); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := ops.ListBlocked(ctx, localCaller, hostcall.BlockedListArgs{}, none); err == nil ||
+		err.Code != hostcall.CodeInternal {
+		h.t.Errorf("closed database: %+v", err)
+	}
+}
+
+// TestBlockedBounds checks the bounds of the list: the versions listed and the entries read.
+func TestBlockedBounds(t *testing.T) {
+	var got int
+	l := blockedList{emit: func(hostcall.BlockedInfo) error { got++; return nil }, seen: map[[3]string]bool{}}
+	entries := make([]audit.Entry, maxBlocked+1)
+	for i := range entries {
+		entries[i] = audit.Entry{Mirror: "m", Package: "p", Version: strconv.Itoa(i)}
+	}
+	if err := l.add(entries); err == nil || got != maxBlocked {
+		t.Errorf("versions: %d, %+v", got, err)
+	}
+	l = blockedList{emit: func(hostcall.BlockedInfo) error { return nil }, seen: map[[3]string]bool{},
+		read: audit.ExportLimit}
+	if err := l.add(entries[:1]); err == nil || !strings.Contains(err.Message, "blocks were recorded") {
+		t.Errorf("entries: %+v", err)
 	}
 }
