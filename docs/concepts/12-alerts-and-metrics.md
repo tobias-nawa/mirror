@@ -4,7 +4,7 @@ Which conditions raise an alert, where an alert shows, how a monitoring system r
 numbers mirror reports.
 
 Partly built. mirror stores the alerts of the kinds it raises today: `hash-mismatch`, `blob-damaged`,
-`publish-time-changed`, `break-glass-login`, `own-approval`, the feed and checksum database kinds,
+`publish-time-changed`, `break-glass-login`, `last-admin-removed`, `own-approval`, the feed and checksum database kinds,
 `local-socket-unavailable`, and `default-opened`. Each one shows in the status endpoint and in `listAlerts` and
 `getAlert`. A check without an active alert reports `off`, never `ok`, until every kind of the check is raised. The
 acknowledgment exists in the core; the admin web UI and `mirror alert ack` that call it are not built. A kind
@@ -174,6 +174,7 @@ ends with an acknowledgment.
 | `hash-mismatch` | critical | cluster | a file arrives with another hash than the hash record of its name and version (check 4 of the [policy model](04-policy-model.md), the [write path](09-storage-and-cache.md#write-path)) | acknowledged; the version stays blocked | yes |
 | `checksum-database-misbehavior` | critical | node | the Go checksum database signed a tree head that conflicts with the one this node stored, or a record for another module version ([decision 0042](../decisions/0042-go-checksum-database.md)). The node uses no record of it until it restarts, so a Go module version without a record is blocked with `hash-missing`. | acknowledged | yes |
 | `break-glass-login` | critical | cluster | any login attempt as the break-glass admin, failed or not ([roles](05-roles-and-auth.md#break-glass-admin)) | acknowledged | yes |
+| `last-admin-removed` | critical | cluster | an OIDC login took the admin role from the last enabled admin, because the groups at the provider no longer map to admin ([the user of an OIDC login](05-roles-and-auth.md#the-user-of-an-oidc-login)). The alert names no user; its `user.change` entry does | acknowledged | yes |
 | `failover-address-conflict` | critical | node | another host answers for the failover address, or the holder does not answer ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)) | acknowledged, after no other host answered for 10 minutes; never by itself | yes |
 | `audit-copy-broken` | critical | node | this voting node received an audit log entry that does not fit the chain of the node that sent it, and stopped the copy of that node ([decision 0057](../decisions/0057-audit-log-copied-to-the-voting-nodes.md)) | acknowledged | yes |
 | `first-sight-mismatch` | critical | cluster | the leader fetched the upstream metadata of a version that another node saw first, and it states another hash, or a publish time more than 1 hour from the proposed one ([decision 0055](../decisions/0055-node-keys-joins-and-the-ca-key.md)). The file is not served. | acknowledged | yes |
@@ -323,7 +324,7 @@ counts every active alert, also past the 500 of the list. `off` means the check 
 |---|---|
 | `serving` | `no-quorum` |
 | `integrity` | `hash-mismatch`, `download-mismatch`, `download-invalid`, `blob-damaged`, `blob-missing`, `tag-moved`, `publish-time-changed`, `checksum-database-misbehavior`, `checksum-database-unavailable`, `first-sight-mismatch` |
-| `access` | `break-glass-login`, `own-approval`, `malware-release`, `token-expiring`, `default-opened`, `local-socket-unavailable` |
+| `access` | `break-glass-login`, `last-admin-removed`, `own-approval`, `malware-release`, `token-expiring`, `default-opened`, `local-socket-unavailable` |
 | `feed` | `feed-unavailable`, `feed-update-failed`, `feed-record-unreadable`, `feed-record-skipped` |
 | `upstreams` | `upstream-unavailable`, `stale-metadata` |
 | `storage` | `storage-full`, `disk-low`, `scrub-slow` |

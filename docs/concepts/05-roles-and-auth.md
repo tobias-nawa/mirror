@@ -89,7 +89,7 @@ Where least privilege (LP) and separation of duties (SoD) apply:
 | Every deny entry needs `packages.block`, every allow entry `policy.write` | LP | a token adds through one route an entry that it cannot add through another; blocking stays quick, letting a version through stays harder |
 | An admin rotates machine tokens only; the token of a person can be revoked by an admin, never rotated | LP | a rotation shows the new secret to the person who rotates it, so an admin would hold the credential of another person |
 | No user changes their own role or enables their own disabled account | SoD | an account raises its own rights |
-| The last enabled admin cannot be removed, disabled, or given a lower role | | an installation locks itself out |
+| The last enabled admin cannot be removed, disabled, or given a lower role. The one exception is the role that an OIDC login sets from the groups at the provider, see [the user of an OIDC login](#the-user-of-an-oidc-login) | | an installation locks itself out |
 | No role can change or delete an audit log entry | SoD | an admin, who may do everything else, hides what was done |
 | Blocking needs one person and no request | | a block that waits for a second person during an incident |
 
@@ -238,6 +238,7 @@ the port.
 | First login | creates the user with the role of its groups and writes `user.create` with the source `oidc-login` |
 | User name | `preferred_username` when it passes the rules of a local user name and no other user has it; otherwise `oidc-` and the first 12 hex digits of the SHA-256 of the issuer, a zero byte, and the subject |
 | Later login | finds the user by `iss` and `sub`. It never renames the user. When the groups give another role, mirror sets it, ends the other sessions of the user, and writes `user.change` |
+| The last enabled admin loses the role | a later login may set a role below admin for the last enabled admin: the provider is the authority on the groups, and the break-glass admin is the way back. The `user.change` entry then carries the note `last-admin=removed`, and mirror raises the critical alert `last-admin-removed`, whose text names no user ([alerts](12-alerts-and-metrics.md#security-events)) |
 | A local user with the same name | an OIDC identity never attaches to an existing local user by name; only an admin can link the two |
 | A disabled user | the login is refused with `login.fail` |
 | Audit | `login.ok` and `login.fail` with the method `oidc`. An entry never holds a code, a token, or a claim that the provider sent |

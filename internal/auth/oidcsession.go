@@ -115,10 +115,26 @@ func (m *Manager) createOIDCUser(ctx context.Context, from Origin, id OIDCIdenti
 	return u, nil
 }
 
+// NoteLastAdmin marks the user.change entry of an OIDC login that took the admin role from the last enabled admin.
+// The auditor raises an alert for it.
+var NoteLastAdmin = Note{Name: "last-admin", Value: "removed"}
+
 // setOIDCRole gives OIDC user u the role of its groups and ends its sessions, with a user.change entry by mirror
-// itself: a removed right is gone at once (docs/concepts/05-roles-and-auth.md, "Forced end").
+// itself: a removed right is gone at once (docs/concepts/05-roles-and-auth.md, "Forced end"). Unlike a change by a
+// person, it may take the admin role from the last enabled admin: the provider is the authority on the groups, and
+// the break-glass admin is the way back. The entry then carries NoteLastAdmin.
 func (m *Manager) setOIDCRole(ctx context.Context, from Origin, u store.User, role Role) (store.User, error) {
 	err := m.st.WriteAgreed(ctx, func(a *store.Agreed) error {
+		notes := append(userNotes(u.ID, u.Name), Note{Name: "source", Value: "oidc-login"})
+		if u.Role == string(Admin) && role != Admin && !u.Disabled {
+			admins, err := a.EnabledAdmins(ctx)
+			if err != nil {
+				return err
+			}
+			if admins <= 1 {
+				notes = append(notes, NoteLastAdmin)
+			}
+		}
 		if err := a.SetUserRole(ctx, u.ID, string(role)); err != nil {
 			return err
 		}
@@ -127,8 +143,7 @@ func (m *Manager) setOIDCRole(ctx context.Context, from Origin, u store.User, ro
 			return err
 		}
 		return m.record(ctx, a, SystemActor(from), KindUserChange,
-			[]Change{{Key: "role", Old: u.Role, New: string(role)}},
-			append(userNotes(u.ID, u.Name), sessionsNote(n), Note{Name: "source", Value: "oidc-login"})...)
+			[]Change{{Key: "role", Old: u.Role, New: string(role)}}, append(notes, sessionsNote(n))...)
 	})
 	if err != nil {
 		return store.User{}, err

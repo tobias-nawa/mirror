@@ -319,3 +319,37 @@ func cleared(rec *httptest.ResponseRecorder, name string) bool {
 	}
 	return false
 }
+
+// TestOIDCRemovesLastAdmin checks that an OIDC login may take the admin role from the last enabled admin, and that
+// it then raises last-admin-removed with its user.change entry. While another admin exists, it raises nothing.
+func TestOIDCRemovesLastAdmin(t *testing.T) {
+	_, m, al, _ := breakGlassWebs(t)
+	ctx := context.Background()
+	alice, err := m.CreateUser(ctx, operator("root"), auth.NewUser{Name: "alice", Role: auth.Admin,
+		Password: testPassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := auth.Origin{Port: auth.AdminPort, Address: netip.MustParseAddr("192.0.2.1")}
+	login := func(role auth.Role) {
+		t.Helper()
+		id := auth.OIDCIdentity{Issuer: "https://idp.example/", Subject: "s-1", PreferredUsername: "olga", Role: role}
+		if _, _, err := m.LoginOIDC(ctx, from, id, ""); err != nil && !errors.Is(err, auth.ErrNoAdminRole) {
+			t.Fatal(err)
+		}
+	}
+	login(auth.Admin)
+	login(auth.Developer)
+	if n := len(activeOf(t, al)[codeLastAdminRemoved]); n != 0 {
+		t.Fatalf("%d alerts while alice is admin", n)
+	}
+	login(auth.Admin)
+	if err := m.SetDisabled(ctx, operator("root"), alice, true); err != nil {
+		t.Fatal(err)
+	}
+	login(auth.SecurityAdmin)
+	got := activeOf(t, al)[codeLastAdminRemoved]
+	if len(got) != 1 || got[0].EntrySeq == 0 || strings.Contains(fmt.Sprint(got[0]), "olga") {
+		t.Fatalf("last-admin-removed alerts: %+v", got)
+	}
+}
