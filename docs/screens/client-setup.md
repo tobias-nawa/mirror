@@ -167,6 +167,7 @@ The token goes into `~/.netrc` as for Go, with the same two entries.
 ```toml
 [registries.mirror]
 index = "sparse+https://mirror.example.org:6477/cargo/cargo-main/"
+credential-provider = "cargo:token"
 
 [source.crates-io]
 replace-with = "mirror"
@@ -179,9 +180,10 @@ cainfo = "<path of ca.crt>"
 export CARGO_REGISTRIES_MIRROR_TOKEN='<token>'
 ```
 
-cargo sends the token as the whole value of the `Authorization` header. The repository port accepts that bare value
-when it has the mirror token format, as well as `Bearer <token>` and HTTP Basic
-([tokens](../concepts/05-roles-and-auth.md#tokens)).
+cargo sends a token to a registry that requires one only through a credential provider configured for it;
+`cargo:token` reads the variable. cargo sends the token as the whole value of the `Authorization` header. The
+repository port accepts that bare value when it has the mirror token format, as well as `Bearer <token>` and HTTP
+Basic ([tokens](../concepts/05-roles-and-auth.md#tokens)).
 
 ### NuGet
 
@@ -245,15 +247,14 @@ export MAVEN_OPTS='-Djavax.net.ssl.trustStore=<path of mirror-trust.jks>'
 | Go modules | `GOPROXY`; `GONOSUMDB` for private namespaces; `.netrc`, or `_netrc` on Windows, through `GOAUTH`, whose default is `netrc` | HTTP Basic, over HTTPS only | the certificate store of the system; `SSL_CERT_FILE` replaces it | [Go modules reference: private proxies](https://go.dev/ref/mod#private-module-proxy-auth), [crypto/x509](https://pkg.go.dev/crypto/x509#SystemCertPool) |
 | npm | `.npmrc`; `${VAR}` is replaced from the environment; an auth key scoped to the path of the registry | bearer token | `cafile` | [npmrc](https://docs.npmjs.com/cli/v11/configuring-npm/npmrc), [config: cafile](https://docs.npmjs.com/cli/v11/using-npm/config#cafile) |
 | PyPI | `pip.conf` or `pip.ini`; `.netrc`, looked up by the host name of the URL | HTTP Basic | `cert` | [pip configuration](https://pip.pypa.io/en/stable/topics/configuration/), [pip authentication](https://pip.pypa.io/en/stable/topics/authentication/#netrc-support), [pip HTTPS certificates](https://pip.pypa.io/en/stable/topics/https-certificates/) |
-| Cargo | `[registries.<name>]` with a `sparse+` index; `replace-with` may name a registry of `[registries]`; `CARGO_REGISTRIES_<NAME>_TOKEN` through the default provider `cargo:token`; the token is sent because mirror's `config.json` has `auth-required` | the value of the variable, as the whole `Authorization` header | `http.cainfo` | [source replacement](https://doc.rust-lang.org/cargo/reference/source-replacement.html), [config](https://doc.rust-lang.org/cargo/reference/config.html), [registry authentication](https://doc.rust-lang.org/cargo/reference/registry-authentication.html), [registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html), [web API: authorization](https://doc.rust-lang.org/cargo/reference/registry-web-api.html) |
+| Cargo | `[registries.<name>]` with a `sparse+` index; `replace-with` may name a registry of `[registries]`; `CARGO_REGISTRIES_<NAME>_TOKEN` through the provider `cargo:token`, which `credential-provider` must name, because cargo uses no default provider for a registry that requires a token; the token is sent because mirror's `config.json` has `auth-required` | the value of the variable, as the whole `Authorization` header | `http.cainfo` | [source replacement](https://doc.rust-lang.org/cargo/reference/source-replacement.html), [config](https://doc.rust-lang.org/cargo/reference/config.html), [registry authentication](https://doc.rust-lang.org/cargo/reference/registry-authentication.html), [registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html), [web API: authorization](https://doc.rust-lang.org/cargo/reference/registry-web-api.html) |
 | NuGet | `nuget.config`; `ClearTextPassword` with `%VAR%` from the environment, also on Linux and macOS; the credential element is named by the key of the source | HTTP Basic, after the `401` with `WWW-Authenticate: Basic` | the certificate store of the system | [nuget.config reference](https://learn.microsoft.com/en-us/nuget/reference/nuget-config-file), [.NET TLS troubleshooting](https://learn.microsoft.com/en-us/dotnet/core/extensions/sslstream-troubleshooting) |
 | Maven, planned | `settings.xml`; the `server` whose `id` equals the `mirror` id gives the credentials; `${env.VAR}` from the environment | HTTP Basic | a trust store in `javax.net.ssl.trustStore` | [settings reference](https://maven.apache.org/settings.html), [guide to mirror settings](https://maven.apache.org/guides/mini/guide-mirror-settings.html), [repository over SSL](https://maven.apache.org/guides/mini/guide-repository-ssl.html) |
 
 - NuGet keeps `%MIRROR_TOKEN%` as it is when the variable is unset; the request then gets 401.
 - The `cert` of pip, `http.cainfo` of cargo, and `javax.net.ssl.trustStore` of Maven replace the CA list of the
   client. That is enough while the client talks to mirror only.
-- The Cargo and NuGet snippets were checked against the documentation and not yet against the real clients with a
-  token.
+- The NuGet snippet was checked against the documentation and not yet against the real client with a token.
 
 ## Elements
 
