@@ -52,7 +52,9 @@ Commands:
   init [--output <path>]                 write the commented default config file; without --output to stdout
   check [--config <path>] [--skip-secrets]  check the config file, start nothing
   show [--config <path>]                 print every setting in force, with "file" or "default"
-  reload [--config <path>] [--check]     apply a changed file to the running mirror; --check changes nothing
+  reload [--config <path>] [--check] [--yes]
+                                         apply a changed file to the running mirror; --check changes nothing;
+                                         asks first when the reload stops serving something, --yes skips the question
 
 The file is --config or, without it, the environment variable MIRROR_CONFIG.
 `)

@@ -67,8 +67,10 @@ type node struct {
 	// reloadMu lets one reload at a time change the node, and keeps a stop from taking the servers while a reload
 	// changes them. running is set when the start is complete and cleared when the stop takes the servers: a reload
 	// changes the node only while it is set.
-	reloadMu sync.Mutex
+	reloadMu reloadLock
 	servers  []*port
+	// contents are the contents of the files that the settings in force name, to show a renewed certificate.
+	contents map[string]config.Content
 	running  bool
 	// draining holds a channel for each port that a reload closed, closed when its server finished its requests.
 	draining []chan struct{}
@@ -100,8 +102,9 @@ func start(path string, stderr io.Writer, opts startOptions) (*node, error) {
 		return nil, fmt.Errorf("the path of the config file: %w", err)
 	}
 	for _, w := range s.Warnings(time.Now()) {
-		n.log.Warn(w.Error())
+		n.log.Warn("config file warning", "finding", w.Error())
 	}
+	n.contents = s.Contents()
 	if err := n.open(opts); err != nil {
 		return nil, errors.Join(err, n.close())
 	}
@@ -303,13 +306,18 @@ func (n *node) auditOpeners(ctx context.Context, log *audit.Log) error {
 		return err
 	}
 	for _, o := range opened {
-		attrs := []any{"alert", alertDefaultOpened, "setting", o.Key}
-		if o.Mirror != "" {
-			attrs = append(attrs, "mirror", o.Mirror)
-		}
-		n.log.Info("alert: a setting that opens a strict default is in force", attrs...)
+		n.alertOpened(o)
 	}
 	return nil
+}
+
+// alertOpened raises the alert default-opened for o, at the start and at a reload that opens it.
+func (n *node) alertOpened(o config.Opened) {
+	attrs := []any{"alert", alertDefaultOpened, "setting", o.Key}
+	if o.Mirror != "" {
+		attrs = append(attrs, "mirror", o.Mirror)
+	}
+	n.log.Info("alert: a setting that opens a strict default is in force", attrs...)
 }
 
 // alertDefaultOpened is the alert of a setting in force that opens a strict default.
@@ -336,7 +344,10 @@ func openedNotes(o config.Opened) []audit.Note {
 // until it ended.
 func (n *node) shutdown(ctx context.Context) error {
 	n.cancelFeed()
-	n.reloadMu.Lock()
+	// A reload holds the lock for a bounded time; a stop still waits for it only until its own end.
+	if err := n.reloadMu.LockContext(ctx); err != nil {
+		return fmt.Errorf("a reload did not end before the stop: %w", err)
+	}
 	servers := n.servers
 	n.servers, n.running = nil, false
 	n.reloadMu.Unlock()

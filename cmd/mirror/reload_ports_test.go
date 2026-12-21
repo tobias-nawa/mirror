@@ -19,10 +19,10 @@ import (
 	"github.com/tobias-nawa/mirror/internal/auth"
 )
 
-// mustReload runs `mirror config reload` and fails the test unless it ends with exit code 0.
-func mustReload(t *testing.T, path string) {
+// mustReload runs `mirror config reload` with flags and fails the test unless it ends with exit code 0.
+func mustReload(t *testing.T, path string, flags ...string) {
 	t.Helper()
-	if code, out, errOut := cli("config", "reload", "--config", path); code != exitOK {
+	if code, out, errOut := cli(append([]string{"config", "reload", "--config", path}, flags...)...); code != exitOK {
 		t.Fatalf("reload = %d, %q, %q", code, out, errOut)
 	}
 }
@@ -87,11 +87,11 @@ func TestConfigReloadPorts(t *testing.T) {
 	}
 	// The API of the user port off: the routes of the port are built again.
 	write("\n[user]\napi = false\n")
-	mustReload(t, path)
+	mustReload(t, path, "--yes")
 	r.want(me, "", http.StatusNotFound, "")
 	// The user port off, then on again.
 	write("\n[user]\nweb_ui = false\napi = false\n")
-	mustReload(t, path)
+	mustReload(t, path, "--yes")
 	if r.portOpen("user") {
 		t.Fatal("the user port is open after the reload turned it off")
 	}
@@ -103,7 +103,7 @@ func TestConfigReloadPorts(t *testing.T) {
 	for _, extra := range []string{"\n[user]\naddresses = [\"192.0.2.1\"]\n",
 		"\n[repository]\naddresses = [\"127.0.0.1\", \"192.0.2.1\"]\n"} {
 		write(extra)
-		code, out, errOut := cli("config", "reload", "--config", path)
+		code, out, errOut := cli("config", "reload", "--yes", "--config", path)
 		if code != exitFail || out != "" || !strings.Contains(errOut, "the old listeners stay open") {
 			t.Errorf("reload = %d, %q, %q", code, out, errOut)
 		}
@@ -171,7 +171,7 @@ func TestConfigReloadLocalAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	write("\n[auth]\nlocal_accounts = false\n")
-	mustReload(t, path)
+	mustReload(t, path, "--yes")
 	if _, err := r.n.accounts.CheckSession(ctx, from, id.Reveal()); err == nil {
 		t.Error("the session of a local account works after local_accounts went off")
 	}

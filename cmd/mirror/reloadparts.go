@@ -27,7 +27,10 @@ type reload struct {
 	issuer  *certs.Server
 	logs    slog.Handler
 	commits []func()
-	ports   []reloadPort
+	// contents are the contents of the files that next names; opened are the settings that next opens anew.
+	contents map[string]config.Content
+	opened   []config.Opened
+	ports    []reloadPort
 	// pending holds the ports that open prepared, in the order of ports; closing those that the settings turn off.
 	pending []pendingPort
 	closing []*port
@@ -181,8 +184,8 @@ func (r *reload) abort() {
 func (r *reload) commit(ctx context.Context) {
 	n := r.n
 	n.logs.set(r.logs)
-	old := n.settings()
 	n.live.Store(r.next)
+	n.contents = r.contents
 	for _, c := range r.commits {
 		c()
 	}
@@ -210,7 +213,7 @@ func (r *reload) commit(ctx context.Context) {
 		n.closePort(p)
 	}
 	n.closeIdle(r.doers)
-	n.logReload(old, r.next)
+	n.logReload(r.next, r.opened)
 }
 
 // closePort shuts the server of a port down that a reload turned off, and lets its requests finish in the
@@ -259,21 +262,14 @@ func (n *node) closeIdle(next map[string]service.Doer) {
 	n.doers = next
 }
 
-// logReload logs the reload, the warnings of the file, and the alert default-opened for each setting that opens a
-// strict default and was not in force before.
-func (n *node) logReload(old, next *config.Settings) {
+// logReload logs the reload, the warnings of the file, and the alert default-opened for each setting that the
+// reload opens, with the attributes of the start.
+func (n *node) logReload(next *config.Settings, opened []config.Opened) {
 	n.log.Info("config reloaded", "file", n.path)
 	for _, w := range warningTexts(next) {
-		n.log.Warn(w)
+		n.log.Warn("config file warning", "finding", w)
 	}
-	before := map[string]bool{}
-	for _, o := range old.Opened() {
-		before[o.Key] = true
-	}
-	for _, o := range next.Opened() {
-		if !before[o.Key] {
-			n.log.Info("alert: a setting that opens a strict default is in force", "alert", alertDefaultOpened,
-				"setting", o.Key)
-		}
+	for _, o := range opened {
+		n.alertOpened(o)
 	}
 }

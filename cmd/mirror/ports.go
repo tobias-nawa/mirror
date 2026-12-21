@@ -6,27 +6,17 @@ package main
 import (
 	"crypto/tls"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"net/http"
-	"os"
 	"path/filepath"
 
 	"github.com/tobias-nawa/mirror/internal/certs"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
-	"github.com/tobias-nawa/mirror/internal/fileperm"
 	"github.com/tobias-nawa/mirror/internal/repoapi"
 	"github.com/tobias-nawa/mirror/internal/server"
 	"github.com/tobias-nawa/mirror/internal/service"
-)
-
-// Size limits of the TLS files of the operator. A certificate chain in PEM has a few KiB; 1 MiB also holds a long
-// chain. A private key in PEM is under 4 KiB; 64 KiB is the limit of a secret file in the config package.
-const (
-	maxCertFile = 1 << 20
-	maxKeyFile  = 64 << 10
 )
 
 // openCA loads the CA of mirror, or creates it at the first start, and issues the server certificate for
@@ -123,11 +113,11 @@ func portConfig(name string, l config.Listener, health bool, issuer *certs.Serve
 // operatorCertificate loads the certificate chain and the private key of the operator. The key file must be
 // readable by the user mirror runs as only, checked on the open file.
 func operatorCertificate(certFile, keyFile string) (func(*tls.ClientHelloInfo) (*tls.Certificate, error), error) {
-	certPEM, err := readLimited(certFile, maxCertFile, false)
+	certPEM, err := readLimited(certFile, config.MaxCertFile, false)
 	if err != nil {
 		return nil, err
 	}
-	keyPEM, err := readLimited(keyFile, maxKeyFile, true)
+	keyPEM, err := readLimited(keyFile, config.MaxKeyFile, true)
 	if err != nil {
 		return nil, err
 	}
@@ -141,31 +131,11 @@ func operatorCertificate(certFile, keyFile string) (func(*tls.ClientHelloInfo) (
 }
 
 // readLimited reads a regular file of at most limit bytes. With private, only the user mirror runs as may read it.
+// The open does not wait for a writer, so a FIFO in place of the file cannot stop a start or a reload.
 func readLimited(path string, limit int64, private bool) ([]byte, error) {
-	name := filepath.Base(path)
-	f, err := os.Open(path)
+	data, err := config.ReadFile(path, private, limit)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", name, pathless(err))
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	switch {
-	case err != nil:
-		return nil, fmt.Errorf("read %s: %w", name, pathless(err))
-	case !info.Mode().IsRegular():
-		return nil, fmt.Errorf("%s is not a regular file", name)
-	}
-	if private {
-		if err := fileperm.Check(f); err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
-		}
-	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	switch {
-	case err != nil:
-		return nil, fmt.Errorf("read %s: %w", name, pathless(err))
-	case int64(len(data)) > limit:
-		return nil, fmt.Errorf("%s is larger than %d bytes", name, limit)
+		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
 	return data, nil
 }

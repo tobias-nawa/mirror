@@ -152,7 +152,8 @@ func TestConfigReloadFeed(t *testing.T) {
 		o.feed, o.feedClient, o.feedURL = nil, export.doer(), "https://osv.example"
 	})
 	testConfig(t, root, "\n[feed]\nmax_age = \"48h\"\nmax_archive_size = \"2GiB\"\n")
-	res, cerr := r.n.ReloadConfig(context.Background(), testCaller, hostcall.ConfigReloadArgs{File: resolvedPath(path)})
+	res, cerr := r.n.ReloadConfig(context.Background(), testCaller, hostcall.ConfigReloadArgs{File: resolvedPath(path)},
+		false)
 	if cerr != nil || len(res.Changes) != 2 || r.n.settings().Feed.MaxAge != 48*time.Hour {
 		t.Fatalf("reload = %+v, %+v", res, cerr)
 	}

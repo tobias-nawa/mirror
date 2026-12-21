@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,7 @@ func configReload(args []string, stdout, stderr io.Writer) int {
 	flags := newFlags("reload", stderr)
 	file := flags.String("config", "", "the config file `path`; default: $"+configEnv)
 	check := flags.Bool("check", false, "ask whether the running mirror can reload the file, and change nothing")
+	yes := flags.Bool("yes", false, "reload without the question, also when the reload stops serving something")
 	if code := parseFlags(flags, args, stderr); code >= 0 {
 		return code
 	}
@@ -46,7 +48,7 @@ func configReload(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	a := hostcall.ConfigReloadArgs{File: resolvedPath(abs), Check: *check}
-	return reloadCall(ctx, clientFor(s), a, stdout, stderr)
+	return reloadCall(ctx, clientFor(s), a, *yes, stdout, stderr)
 }
 
 // reloadAnswer collects the items of the answer: the head first, then the keys it counts.
@@ -55,6 +57,9 @@ type reloadAnswer struct {
 	items   int
 	changes []hostcall.ConfigChange
 }
+
+// complete reports whether the answer has its head and every key that the head counts.
+func (r *reloadAnswer) complete() bool { return r.items > 0 && len(r.changes) == r.head.Keys }
 
 func (r *reloadAnswer) item(raw json.RawMessage) error {
 	if r.items++; r.items == 1 {
@@ -72,14 +77,60 @@ func (r *reloadAnswer) item(raw json.RawMessage) error {
 }
 
 // reloadCall sends the call config.reload and prints the answer: the keys on stdout, the warnings and the reason of
-// a refusal on stderr.
-func reloadCall(ctx context.Context, c *hostcall.Client, a hostcall.ConfigReloadArgs, stdout, stderr io.Writer) int {
-	var ans reloadAnswer
-	exit, err := c.Call(ctx, hostcall.CallConfigReload, a, false, ans.item)
+// a refusal on stderr. A reload asks the running mirror first what it would change; when it would stop serving
+// something, it runs only after y to the question on a terminal, or with yes (docs/concepts/11-host-operation.md,
+// Confirmation), and the call names the lines that the operator confirmed.
+func reloadCall(ctx context.Context, c *hostcall.Client, a hostcall.ConfigReloadArgs, yes bool,
+	stdout, stderr io.Writer) int {
+	if !a.Check {
+		probe := a
+		probe.Check = true
+		ans, _, err := sendReload(ctx, c, probe, false)
+		if err != nil || !ans.complete() {
+			return printReload(stdout, stderr, probe, ans, err)
+		}
+		if len(ans.head.Stops) > 0 && !confirmStops(ans.head.Stops, yes, stderr) {
+			return exitFail
+		}
+		a.Stops = ans.head.Stops
+	}
+	ans, exit, err := sendReload(ctx, c, a, len(a.Stops) > 0)
 	if code := printReload(stdout, stderr, a, ans, err); code != exitOK {
 		return code
 	}
 	return exit
+}
+
+func sendReload(ctx context.Context, c *hostcall.Client, a hostcall.ConfigReloadArgs, confirmed bool) (reloadAnswer,
+	int, error) {
+	var ans reloadAnswer
+	exit, err := c.Call(ctx, hostcall.CallConfigReload, a, confirmed, ans.item)
+	return ans, exit, err
+}
+
+// confirmStops lists what the reload stops serving and reports whether the operator confirmed it: with yes, or with
+// y on a terminal. Without a terminal there is nobody to ask: it refuses and names --yes.
+func confirmStops(stops []string, yes bool, stderr io.Writer) bool {
+	fmt.Fprintln(stderr, "The reload stops serving:")
+	for _, s := range stops {
+		fmt.Fprintln(stderr, "  "+printable(s))
+	}
+	if yes {
+		return true
+	}
+	in, terminal := answerIn()
+	if !terminal {
+		fmt.Fprintln(stderr, "mirror config reload: no terminal to ask; pass --yes to reload without the question. "+
+			"Nothing changed.")
+		return false
+	}
+	fmt.Fprint(stderr, "Reload? [y/N] ")
+	line, _ := bufio.NewReaderSize(io.LimitReader(in, 64), 64).ReadString('\n')
+	if strings.EqualFold(strings.TrimSpace(line), "y") {
+		return true
+	}
+	fmt.Fprintln(stderr, "mirror config reload: canceled; nothing changed. Pass --yes to reload without the question.")
+	return false
 }
 
 // printReload prints the answer to the call a, or the error err of the call.
@@ -87,7 +138,7 @@ func printReload(stdout, stderr io.Writer, a hostcall.ConfigReloadArgs, ans relo
 	for _, w := range ans.head.Warnings {
 		fmt.Fprintln(stderr, printable(w))
 	}
-	complete := ans.items > 0 && len(ans.changes) == ans.head.Keys
+	complete := ans.complete()
 	var cerr *hostcall.Error
 	switch {
 	case errors.As(err, &cerr) && cerr.Code == hostcall.CodeRestartNeeded && complete:
@@ -112,6 +163,12 @@ func printReload(stdout, stderr io.Writer, a hostcall.ConfigReloadArgs, ans relo
 		fmt.Fprintf(stdout, "reloaded %s: %s changed\n", file, keys(n))
 	}
 	printChanges(stdout, ans.changes)
+	if len(ans.head.Stops) > 0 {
+		fmt.Fprintln(stdout, map[bool]string{true: "would stop serving:", false: "stopped serving:"}[a.Check])
+		for _, stop := range ans.head.Stops {
+			fmt.Fprintln(stdout, "  "+printable(stop))
+		}
+	}
 	return exitOK
 }
 

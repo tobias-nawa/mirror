@@ -13,6 +13,9 @@ type ConfigReloadArgs struct {
 	File string `json:"file"`
 	// Check asks whether a reload would work, and changes nothing.
 	Check bool `json:"check"`
+	// Stops are the lines of ConfigReloadHead.Stops that the operator confirmed. A reload that stops serving
+	// something runs only confirmed and only when this list has each line that it stops.
+	Stops []string `json:"stops,omitempty"`
 }
 
 // ConfigReloadHead is the first item of CallConfigReload. One ConfigChange item follows for each key it counts.
@@ -24,6 +27,9 @@ type ConfigReloadHead struct {
 	Keys int `json:"keys"`
 	// Warnings are the warnings of the file, such as a package name outside ASCII.
 	Warnings []string `json:"warnings,omitempty"`
+	// Stops names what the reload stops serving, one line each: a port that closes or moves, a web UI or an API
+	// that turns off, a mirror or a package type that goes, the end of the sessions of local accounts.
+	Stops []string `json:"stops,omitempty"`
 }
 
 // ConfigChange is one key of CallConfigReload with its value in force and its value in the file, as

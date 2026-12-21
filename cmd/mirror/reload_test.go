@@ -20,23 +20,49 @@ import (
 
 // reloadMirror starts a mirror with the local socket on the config file of testConfig with extra, and returns it
 // with the path of the file and a function that writes the file again with other extra keys.
-func reloadMirror(t *testing.T, extra string) (*running, string, func(string)) {
+func reloadMirror(t *testing.T, extra string, edits ...func(*startOptions)) (*running, string, func(string)) {
 	t.Helper()
 	root := t.TempDir()
 	host := fmt.Sprintf("\n[host]\nsocket_dir = %q\n", filepath.ToSlash(socketDir(t)))
 	path := testConfig(t, root, extra+host)
-	r := startServe(t, path, newFakeRegistry(t), func(o *startOptions) { o.noLocal = false })
+	r := startServe(t, path, newFakeRegistry(t), append([]func(*startOptions){func(o *startOptions) {
+		o.noLocal = false
+	}}, edits...)...)
 	return r, path, func(next string) { testConfig(t, root, next+host) }
 }
 
 // reloadLine is a config.reload entry of the audit log with its changes.
 type reloadLine struct {
 	auditLine
+	Mirror  string
 	changes []audit.Change
 }
 
-// reloadEntries returns the config.reload entries of the audit log of r, oldest first.
+// reloadEntries returns the config.reload entries of the audit log of r that list the changes, oldest first.
 func reloadEntries(t *testing.T, r *running) []reloadLine {
+	t.Helper()
+	var out []reloadLine
+	for _, l := range allReloadEntries(t, r) {
+		if l.note("keys") != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// openedEntries returns the config.reload entries of the audit log of r for a setting that a reload opened.
+func openedEntries(t *testing.T, r *running) []reloadLine {
+	t.Helper()
+	var out []reloadLine
+	for _, l := range allReloadEntries(t, r) {
+		if l.note("keys") == "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func allReloadEntries(t *testing.T, r *running) []reloadLine {
 	t.Helper()
 	_, export := tokenEntries(t, r)
 	var out []reloadLine
@@ -54,7 +80,7 @@ func reloadEntries(t *testing.T, r *running) []reloadLine {
 			t.Fatal(err)
 		}
 		if l.Record == "entry" && l.Kind == string(audit.ConfigReload) {
-			l.changes = d.Details.Changes
+			l.changes, l.Mirror = d.Details.Changes, mirrorOf(t, line)
 			out = append(out, l)
 		}
 	}
@@ -192,7 +218,7 @@ func wantRestart(t *testing.T, r *running, path, key string) {
 	t.Helper()
 	for _, check := range []bool{true, false} {
 		res, cerr := r.n.ReloadConfig(context.Background(), testCaller, hostcall.ConfigReloadArgs{
-			File: resolvedPath(path), Check: check})
+			File: resolvedPath(path), Check: check}, false)
 		if cerr == nil || cerr.Code != hostcall.CodeRestartNeeded || len(res.Changes) != 1 ||
 			res.Changes[0].Key != key {
 			t.Errorf("check %t: %+v, %+v", check, res, cerr)
@@ -266,12 +292,13 @@ func TestConfigReloadNotRunning(t *testing.T) {
 func TestReloadCallerUnknown(t *testing.T) {
 	r, path, _ := reloadMirror(t, "")
 	_, cerr := r.n.ReloadConfig(context.Background(), hostcall.Caller{Name: "x"},
-		hostcall.ConfigReloadArgs{File: resolvedPath(path)})
+		hostcall.ConfigReloadArgs{File: resolvedPath(path)}, false)
 	if cerr == nil || cerr.Code != hostcall.CodeCallerUnknown {
 		t.Errorf("a caller without an id = %+v", cerr)
 	}
 	r.stop()
-	_, cerr = r.n.ReloadConfig(context.Background(), testCaller, hostcall.ConfigReloadArgs{File: resolvedPath(path)})
+	_, cerr = r.n.ReloadConfig(context.Background(), testCaller, hostcall.ConfigReloadArgs{File: resolvedPath(path)},
+		false)
 	if cerr == nil || !strings.Contains(cerr.Message, "starting or stopping") {
 		t.Errorf("a reload after the stop = %+v", cerr)
 	}

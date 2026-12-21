@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -25,17 +26,18 @@ var _ hostapi.ConfigOps = (*node)(nil)
 // maxWarnings bounds the warnings in the answer to a reload; the log of the server has all of them.
 const maxWarnings = 100
 
-// authTimeout bounds the end of the sessions of local accounts after a reload turned auth.local_accounts off. A
-// session that is left is refused at its next request and ended by the next sweep.
-const authTimeout = 30 * time.Second
+// authTimeout bounds the end of the sessions of local accounts after a reload turned auth.local_accounts off, which
+// runs under the reload lock that a stop waits for. The setting is in force before it starts: a session that is left
+// is refused at its next request and ended by the next sweep.
+const authTimeout = 5 * time.Second
 
 // ReloadConfig runs `mirror config reload` with the operator of the host as the caller
 // (docs/concepts/07-configuration.md, Reload). It reads and checks the config file of the start, and refuses a file
-// with a finding or with a changed key that needs a restart; then it builds every part of the new settings and
-// opens the new listeners, writes the audit log entry, and only then puts all of it in force. A failure before the
-// entry is written changes nothing.
-func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostcall.ConfigReloadArgs) (
-	hostapi.Reloaded, *hostcall.Error) {
+// with a finding, with a changed key that needs a restart, or that stops serving something without confirmed; then
+// it builds every part of the new settings and opens the new listeners, writes the audit log entries, and only then
+// puts all of it in force. A failure before the entries are written changes nothing.
+func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostcall.ConfigReloadArgs,
+	confirmed bool) (hostapi.Reloaded, *hostcall.Error) {
 	actor, notes, cerr := localAuditActor(by)
 	if cerr != nil {
 		return hostapi.Reloaded{}, cerr
@@ -49,23 +51,16 @@ func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostca
 	if args.File != file || file == "" {
 		return hostapi.Reloaded{}, invalid(n.otherFile(file, args.File))
 	}
-	next, err := checkedSettings(n.path)
-	if err == nil {
-		err = checkMetrics(next)
-	}
+	next, err := reloadSettings(file)
 	if err != nil {
 		return hostapi.Reloaded{}, invalid(err.Error() + "\nNothing changed.")
 	}
-	res := hostapi.Reloaded{Head: hostcall.ConfigReloadHead{File: file, Warnings: warningTexts(next)}}
-	changes := config.Diff(n.settings(), next)
-	var restart []hostcall.ConfigChange
-	for _, c := range changes {
-		if c.Restart {
-			restart = append(restart, hostcall.ConfigChange{Key: c.Key, Old: c.Old, New: c.New})
-		}
-	}
-	if len(restart) > 0 {
-		res.Changes = restart
+	contents := next.Contents()
+	changes := append(config.Diff(n.settings(), next), config.ContentChanges(n.contents, contents)...)
+	res := hostapi.Reloaded{Head: hostcall.ConfigReloadHead{File: file, Warnings: warningTexts(next),
+		Stops: stopsOf(n.settings(), next)}}
+	if restart := restartChanges(changes); len(restart) > 0 {
+		res.Changes, res.Head.Stops = restart, nil
 		return res, &hostcall.Error{Code: hostcall.CodeRestartNeeded, Message: "a key that needs a restart has " +
 			"another value. Nothing changed; restart mirror to apply the file."}
 	}
@@ -79,10 +74,15 @@ func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostca
 	if args.Check {
 		return res, nil
 	}
+	if len(res.Head.Stops) > 0 && (!confirmed || !covers(args.Stops, res.Head.Stops)) {
+		return hostapi.Reloaded{}, invalid("the reload stops serving something, and the call did not confirm " +
+			"it. Answer the question, or pass --yes. Nothing changed.")
+	}
+	r.contents, r.opened = contents, newlyOpened(n.settings(), next)
 	if err := r.open(); err != nil {
 		return hostapi.Reloaded{}, invalid(err.Error() + ". Nothing changed; the old listeners stay open.")
 	}
-	if err := n.recordReload(ctx, actor, notes, file, changes); err != nil {
+	if err := n.recordReload(ctx, reloadRecord{actor, notes, file, changes, r.opened}); err != nil {
 		r.abort()
 		return hostapi.Reloaded{}, n.unrecorded(err)
 	}
@@ -90,18 +90,75 @@ func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostca
 	return res, nil
 }
 
+// reloadSettings opens the config file once by its resolved path, so the file that is checked, put in force, and
+// named in the audit log is one file, and runs every check of the start on it.
+func reloadSettings(file string) (*config.Settings, error) {
+	data, err := config.ReadFile(file, false, config.MaxFileSize)
+	if err != nil {
+		return nil, fmt.Errorf("%s: cannot read the config file: %v", file, err)
+	}
+	s, err := config.Load(file, data)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.CheckFiles(true); err != nil {
+		return nil, err
+	}
+	if err := checkMetrics(s); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// restartChanges returns the changes of keys that need a restart.
+func restartChanges(changes []config.Change) []hostcall.ConfigChange {
+	var out []hostcall.ConfigChange
+	for _, c := range changes {
+		if c.Restart {
+			out = append(out, hostcall.ConfigChange{Key: c.Key, Old: c.Old, New: c.New})
+		}
+	}
+	return out
+}
+
+// reloadRecord is what the audit log keeps of a reload: the operator, the file, the changes, and the settings that
+// it opens.
+type reloadRecord struct {
+	actor   audit.Actor
+	notes   []audit.Note
+	file    string
+	changes []config.Change
+	opened  []config.Opened
+}
+
 // recordReload writes the config.reload entry: the file, the number of keys, and each changed key with its old and
 // new value (docs/concepts/07-configuration.md, Reload). A value is never a secret: the settings hold only
-// references. A reload with many changes gets several entries, written together. An error means nothing was written.
-func (n *node) recordReload(ctx context.Context, actor audit.Actor, notes []audit.Note, file string,
-	changes []config.Change) error {
-	e := audit.Event{Time: time.Now(), Kind: audit.ConfigReload, Actor: actor, Port: audit.LocalSocket,
-		Notes: append(append([]audit.Note(nil), notes...), audit.Note{Name: "file", Value: file},
-			audit.Note{Name: "keys", Value: strconv.Itoa(len(changes))})}
-	for _, c := range changes {
+// references, and a private key or a secret file shows only that its content changed. A reload with many changes
+// gets several entries. For each setting that the reload opens, one more config.reload entry carries what a start
+// writes into config.start: its mirror, package, version, reason, key, value, owner, and end (decision 0029). All
+// entries are written together; an error means nothing was written.
+func (n *node) recordReload(ctx context.Context, rec reloadRecord) error {
+	now := time.Now()
+	e := audit.Event{Time: now, Kind: audit.ConfigReload, Actor: rec.actor, Port: audit.LocalSocket,
+		Notes: append(slices.Clone(rec.notes), audit.Note{Name: "file", Value: rec.file},
+			audit.Note{Name: "keys", Value: strconv.Itoa(len(rec.changes))})}
+	for _, c := range rec.changes {
 		e.Changes = append(e.Changes, audit.Change{Key: c.Key, Old: c.Old, New: c.New})
 	}
-	return n.st.WriteAudit(ctx, func(w *store.AuditWriter) error { return n.audit.AppendParts(ctx, w, e) })
+	return n.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
+		if err := n.audit.AppendParts(ctx, w, e); err != nil {
+			return err
+		}
+		for _, o := range rec.opened {
+			oe := audit.Event{Time: now, Kind: audit.ConfigReload, Actor: rec.actor, Port: audit.LocalSocket,
+				Mirror: o.Mirror, Package: o.Package, Version: o.Version, Reason: o.Reason,
+				Notes: append(slices.Clone(rec.notes), openedNotes(o)...)}
+			if _, err := n.audit.Append(ctx, w, oe); err != nil {
+				return fmt.Errorf("%s: %w", o.Key, err)
+			}
+		}
+		return nil
+	})
 }
 
 // otherFile is the message for a reload with another config file than the one of the start.

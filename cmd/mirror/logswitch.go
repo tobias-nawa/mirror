@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"sync"
 	"sync/atomic"
 )
 
@@ -71,4 +72,36 @@ func (s *swapHandler) set(h http.Handler) { s.h.Store(&h) }
 
 func (s *swapHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	(*s.h.Load()).ServeHTTP(w, r)
+}
+
+// reloadLock lets one reload at a time change the node. Unlike a sync.Mutex, LockContext gives up when its context
+// ends, so a stop is never held past its time by a reload. The zero value is unlocked.
+type reloadLock struct {
+	once sync.Once
+	ch   chan struct{}
+}
+
+func (l *reloadLock) slot() chan struct{} {
+	l.once.Do(func() { l.ch = make(chan struct{}, 1) })
+	return l.ch
+}
+
+func (l *reloadLock) Lock() { l.slot() <- struct{}{} }
+
+func (l *reloadLock) Unlock() { <-l.slot() }
+
+// LockContext takes the lock, or returns the error of ctx when it ends first.
+func (l *reloadLock) LockContext(ctx context.Context) error {
+	// A free lock is taken also when ctx has ended: select picks at random among ready cases.
+	select {
+	case l.slot() <- struct{}{}:
+		return nil
+	default:
+	}
+	select {
+	case l.slot() <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

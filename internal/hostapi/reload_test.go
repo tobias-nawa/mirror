@@ -14,15 +14,16 @@ import (
 
 // fakeReload records the arguments and the caller, and answers with res and err.
 type fakeReload struct {
-	caller hostcall.Caller
-	args   hostcall.ConfigReloadArgs
-	res    Reloaded
-	err    *hostcall.Error
+	caller    hostcall.Caller
+	args      hostcall.ConfigReloadArgs
+	confirmed bool
+	res       Reloaded
+	err       *hostcall.Error
 }
 
-func (f *fakeReload) ReloadConfig(_ context.Context, by hostcall.Caller,
-	args hostcall.ConfigReloadArgs) (Reloaded, *hostcall.Error) {
-	f.caller, f.args = by, args
+func (f *fakeReload) ReloadConfig(_ context.Context, by hostcall.Caller, args hostcall.ConfigReloadArgs,
+	confirmed bool) (Reloaded, *hostcall.Error) {
+	f.caller, f.args, f.confirmed = by, args, confirmed
 	return f.res, f.err
 }
 
@@ -81,6 +82,21 @@ func TestReloadCallTooLarge(t *testing.T) {
 			if f.Frame == hostcall.FrameEnd && f.Error == nil {
 				t.Errorf("%s: the call ended as done", name)
 			}
+		}
+	}
+}
+
+// TestReloadCallConfirmed checks that the confirmation of the request and the confirmed stops reach ops: only ops
+// knows whether the file stops serving something.
+func TestReloadCallConfirmed(t *testing.T) {
+	for _, confirmed := range []bool{false, true} {
+		ops := &fakeReload{}
+		h := &Handler{Version: version, Calls: map[string]Call{hostcall.CallConfigReload: ReloadCall(ops)}}
+		exchange(t, h, request(t, hostcall.Request{Protocol: hostcall.Protocol, Version: version,
+			Call: hostcall.CallConfigReload, Args: json.RawMessage(`{"file":"/m.toml","stops":["the user port closes"]}`),
+			Confirmed: confirmed}), nil)
+		if ops.confirmed != confirmed || len(ops.args.Stops) != 1 {
+			t.Errorf("confirmed %t: ops got %t, %+v", confirmed, ops.confirmed, ops.args)
 		}
 	}
 }

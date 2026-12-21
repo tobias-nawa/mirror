@@ -128,6 +128,21 @@ func TestArchiveTooLargeWhileRead(t *testing.T) {
 	}
 }
 
+// TestArchiveLimitDuringReload checks that a download keeps the limit it started with: a reload that lowers
+// feed.max_archive_size while the archive is on its way counts from the next download.
+func TestArchiveLimitDuringReload(t *testing.T) {
+	e := newEnv(t, "npm")
+	e.bucket.put("npm", "MAL-2025-1", t1, "npm", "chalk", `"versions":["1.0.0"]`)
+	e.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "all.zip") {
+			e.feed.retune(func(t *tuning) { t.maxArchiveSize = 10 })
+		}
+		e.bucket.ServeHTTP(w, r)
+	})
+	e.mustUpdate()
+	wantStatus(t, e.lookup("npm", "chalk", "1.0.0"), Reported, "MAL-2025-1")
+}
+
 func TestArchiveOlderThanList(t *testing.T) {
 	e := newEnv(t, "npm")
 	e.bucket.put("npm", "MAL-2025-1", t2, "npm", "chalk", `"versions":["1.0.0","2.0.0"]`)

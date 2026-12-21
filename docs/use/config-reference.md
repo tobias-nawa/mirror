@@ -680,7 +680,8 @@ Each of these is off by default ([decision 0029](../decisions/0029-settings-that
 [decision 0044](../decisions/0044-dependencies-outside-the-registry.md),
 [decision 0045](../decisions/0045-file-hosts-of-an-upstream.md)). A change to one of them is written to the
 audit log, and every start writes a `config.start` entry for each one in force, with its value, reason, and owner,
-as it does for each `[[malware_releases]]` entry and for a port with `tls = "off"` or `tls = "proxy"`. A start whose entries cannot be written stops. Every one is of the class
+as it does for each `[[malware_releases]]` entry and for a port with `tls = "off"` or `tls = "proxy"`. A reload
+writes a `config.reload` entry of the same form for each one that it opens or changes. A start whose entries cannot be written stops. Every one is of the class
 live.
 
 | Key | Scope | Opens | What follows |

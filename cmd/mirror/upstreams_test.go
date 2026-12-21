@@ -147,13 +147,13 @@ func TestOperatorCertificate(t *testing.T) {
 	}
 	one, two := newCA(), newCA()
 	big := filepath.Join(t.TempDir(), "big.crt")
-	writeAt(t, big, strings.Repeat("x", maxCertFile+1))
+	writeAt(t, big, strings.Repeat("x", config.MaxCertFile+1))
 	tests := []struct {
 		name, cert, key, want string
 	}{
 		{"pair", filepath.Join(one, "ca.crt"), filepath.Join(one, "ca.key"), ""},
 		{"key of another certificate", filepath.Join(one, "ca.crt"), filepath.Join(two, "ca.key"), "private key"},
-		{"missing key", filepath.Join(one, "ca.crt"), filepath.Join(one, "none.key"), "open none.key"},
+		{"missing key", filepath.Join(one, "ca.crt"), filepath.Join(one, "none.key"), "none.key: the file does not exist"},
 		{"certificate too large", big, filepath.Join(one, "ca.key"), "larger than"},
 	}
 	for _, tt := range tests {
