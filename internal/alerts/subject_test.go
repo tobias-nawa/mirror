@@ -14,10 +14,11 @@ import (
 // TestStoredSubject checks the field rules: at most 200 bytes, cut at a character boundary with "...", and a field
 // that fails the text checks of the audit log left out and named in refused.
 func TestStoredSubject(t *testing.T) {
-	long := strings.Repeat("a", 198) + "\u00e9\u00e9"
+	// The cut falls inside the first two-byte character, which then goes too.
+	long := strings.Repeat("a", 196) + strings.Repeat("\u00e9", 3)
 	got := Subject{Mirror: "npm-main", Package: long, Version: "1\n0", Token: "mirror_api_0123456789abcdef",
 		File: strings.Repeat("f", MaxField)}.stored()
-	if len(got.Package) > MaxField || !strings.HasSuffix(got.Package, cutMark) || !utf8.ValidString(got.Package) {
+	if got.Package != strings.Repeat("a", 196)+cutMark || !utf8.ValidString(got.Package) {
 		t.Errorf("cut: %q", got.Package)
 	}
 	if got.File != strings.Repeat("f", MaxField) {

@@ -49,9 +49,31 @@ func TestDefaultOpenedIsStored(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.clearClosed(ctx, s)
+	checkOpenedAlerts(t, n, len(s.Opened()))
+	n.live = config.NewLive(config.Defaults())
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	n.clearClosed(ended, n.settings())
+	if got := activeAlerts(t, n); len(got) != len(s.Opened()) {
+		t.Errorf("a clear that failed cleared %d alerts", len(s.Opened())-len(got))
+	}
+	n.clearClosed(ctx, n.settings())
+	if got := activeAlerts(t, n); len(got) != 0 {
+		t.Errorf("%d alerts after a start without the settings", len(got))
+	}
+	// The sweep reads alerts.keep_ended of the settings in force and keeps the alerts that just ended.
+	if deleted, err := n.alerts.Sweep(ctx); err != nil || deleted != 0 {
+		t.Errorf("sweep: %d, %v", deleted, err)
+	}
+}
+
+// checkOpenedAlerts checks that want alerts default-opened are active, each linked to its entry, and that the
+// alert of a port is a node alert.
+func checkOpenedAlerts(t *testing.T, n *node, want int) {
+	t.Helper()
 	got := activeAlerts(t, n)
-	if len(got) != len(s.Opened()) {
-		t.Fatalf("%d alerts, want one for each of the %d opened settings", len(got), len(s.Opened()))
+	if len(got) != want {
+		t.Fatalf("%d alerts, want one for each of the %d opened settings", len(got), want)
 	}
 	ports := 0
 	for _, v := range got {
@@ -67,11 +89,6 @@ func TestDefaultOpenedIsStored(t *testing.T) {
 	}
 	if ports == 0 {
 		t.Error("no alert names a port")
-	}
-	n.live = config.NewLive(config.Defaults())
-	n.clearClosed(ctx, n.settings())
-	if got := activeAlerts(t, n); len(got) != 0 {
-		t.Errorf("%d alerts after a start without the settings", len(got))
 	}
 }
 

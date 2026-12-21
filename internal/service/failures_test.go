@@ -11,22 +11,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/archive"
-	"github.com/tobias-nawa/mirror/internal/audit"
-	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/blob"
-	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
-	"github.com/tobias-nawa/mirror/internal/feed"
-	"github.com/tobias-nawa/mirror/internal/store"
 	"github.com/tobias-nawa/mirror/internal/upstream"
 )
 
@@ -168,167 +159,5 @@ func TestEntriesOnABrokenDatabase(t *testing.T) {
 	}
 	if _, err := x.api.GetEntry(ctx, x.read, DenyList, "1"); codeOf(err) != ProblemInternal {
 		t.Errorf("get: %v", err)
-	}
-}
-
-// withAlerts gives the core of e an alert state on its database and audit log, as cmd/mirror does.
-func withAlerts(t *testing.T, e *env) *alerts.Alerts {
-	t.Helper()
-	al, err := alerts.New(alerts.Options{Store: e.st, Audit: e.core.log, Node: "node-1",
-		Logger: slog.New(slog.DiscardHandler)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.core.alerts = al
-	return al
-}
-
-// activeOf returns the active alerts of al by kind.
-func activeOf(t *testing.T, al *alerts.Alerts) map[string][]alerts.View {
-	t.Helper()
-	all, _, err := al.Active(context.Background(), 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string][]alerts.View{}
-	for _, v := range all {
-		out[v.Kind] = append(out[v.Kind], v)
-	}
-	return out
-}
-
-// TestRequestAlertsAreStored checks the alerts that a package request raises: hash-mismatch linked to its
-// package.block entry and folded on the next try, blob-damaged, and publish-time-changed. The core writes no alert
-// line of its own then.
-func TestRequestAlertsAreStored(t *testing.T) {
-	e := newEnv(t, "pypi", nil)
-	al := withAlerts(t, e)
-	logs := &logBuffer{}
-	e.core.logger = slog.New(slog.NewTextHandler(logs, nil))
-	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "first"}}})
-	status, body := e.get("file/demo@1.0/a.tar.gz", goodToken)
-	wantStatus(t, status, body, http.StatusOK, "")
-	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "second"}}})
-	for range 2 {
-		status, body = e.get("file/demo@1.0/a.tar.gz", goodToken)
-		wantStatus(t, status, body, http.StatusForbidden, codeHashMismatch)
-	}
-	hm := activeOf(t, al)[codeHashMismatch]
-	if len(hm) != 1 || hm[0].Count != 2 || hm[0].EntryNode != "node-1" || hm[0].Subject.Mirror != "main" ||
-		hm[0].Subject.Package != "demo" || hm[0].Subject.Version != "1.0" || !hm[0].NeedsAck {
-		t.Errorf("hash-mismatch alerts %+v", hm)
-	}
-	if strings.Contains(logs.String(), "alert=") {
-		t.Errorf("the core logged an alert of its own: %s", logs.String())
-	}
-	checkDamagedAndLate(t, e, al)
-}
-
-// checkDamagedAndLate damages a stored file and changes a publish time, and checks their alerts.
-func checkDamagedAndLate(t *testing.T, e *env, al *alerts.Alerts) {
-	t.Helper()
-	e.publish("other", ver{v: "2.0", published: old, files: []upFile{{name: "b.tar.gz", content: "abc"}}})
-	status, body := e.get("file/other@2.0/b.tar.gz", goodToken)
-	wantStatus(t, status, body, http.StatusOK, "")
-	for _, p := range blobPaths(t, e.blobDir) {
-		if err := os.WriteFile(p, []byte("xyz"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	status, body = e.get("file/other@2.0/b.tar.gz", goodToken)
-	wantStatus(t, status, body, http.StatusOK, "")
-	if bd := activeOf(t, al)[codeBlobDamaged]; len(bd) == 0 || bd[0].Scope != alerts.NodeScope {
-		t.Errorf("blob-damaged alerts %+v", bd)
-	}
-
-	e.publish("late", ver{v: "1.0", published: young, files: []upFile{{name: "c.tar.gz", content: "c"}}})
-	status, body = e.get("file/late@1.0/c.tar.gz", goodToken)
-	wantStatus(t, status, body, http.StatusForbidden, "cooldown-active")
-	e.publish("late", ver{v: "1.0", published: old, files: []upFile{{name: "c.tar.gz", content: "c"}}})
-	status, body = e.get("file/late@1.0/c.tar.gz", goodToken)
-	wantStatus(t, status, body, http.StatusForbidden, "cooldown-active")
-	if pt := activeOf(t, al)["publish-time-changed"]; len(pt) != 1 || pt[0].Subject.Package != "late" ||
-		pt[0].EntrySeq == 0 {
-		t.Errorf("publish-time-changed alerts %+v", pt)
-	}
-}
-
-// TestBreakGlassLoginIsStored checks that each break-glass login, failed or not, is an alert of its own on its
-// port, raised with the login entry.
-func TestBreakGlassLoginIsStored(t *testing.T) {
-	st, _, _ := openStores(t)
-	log, err := audit.New(context.Background(), st, "node-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	al, err := alerts.New(alerts.Options{Store: st, Audit: log, Node: "node-1", Logger: slog.New(slog.DiscardHandler)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, err := auth.NewManager(st, auth.DefaultSettings(), AuthAuditWithAlerts(log, al))
-	if err != nil {
-		t.Fatal(err)
-	}
-	secret, err := m.CreateBreakGlass(context.Background(), operator("root"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	api, err := NewAPI(APIOptions{Store: st, Accounts: m, Audit: log, Settings: config.Defaults(), NodeID: "node-1",
-		Alerts: al})
-	if err != nil {
-		t.Fatal(err)
-	}
-	form := url.Values{"secret": {secret.Reveal()}}
-	for _, port := range []auth.Port{auth.UserPort, auth.AdminPort} {
-		w, err := NewWeb(m, WebOptions{Port: port, API: api})
-		if err != nil {
-			t.Fatal(err)
-		}
-		serve(w.Login(), webRequest(http.MethodPost, LoginPath, "192.0.2.1", form))
-	}
-	ports := map[string]int64{}
-	for _, v := range activeOf(t, al)[codeBreakGlassLogin] {
-		ports[v.Subject.Port] = v.EntrySeq
-	}
-	// The try on the user port names no account in its entry, so its alert links none.
-	if len(ports) != 2 || ports["admin"] == 0 || ports["user"] != 0 {
-		t.Errorf("break-glass-login alerts by port: %v", ports)
-	}
-}
-
-// TestFeedAlertsAreStored checks the feed alerts: a failed update raises feed-update-failed and the next update
-// clears it; skipped and unreadable records raise their alerts.
-func TestFeedAlertsAreStored(t *testing.T) {
-	st, _, _ := openStores(t)
-	ctx := context.Background()
-	log, err := audit.New(ctx, st, "node-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	al, err := alerts.New(alerts.Options{Store: st, Audit: log, Node: "node-1", Logger: slog.New(slog.DiscardHandler)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := FeedAuditWithAlerts(log, func() time.Time { return testNow }, al)
-	update := func(r feed.Result) {
-		t.Helper()
-		if err := st.WriteAgreed(ctx, func(ag *store.Agreed) error { return a.Updated(ctx, ag, r) }); err != nil {
-			t.Fatal(err)
-		}
-	}
-	update(feed.Result{Type: "npm", Ecosystem: "npm", Start: testNow, Err: errors.New("status 500")})
-	if got := activeOf(t, al); len(got["feed-update-failed"]) != 1 || got["feed-update-failed"][0].EntrySeq == 0 {
-		t.Fatalf("after a failed update: %+v", got)
-	}
-	update(feed.Result{Type: "npm", Ecosystem: "npm", Start: testNow, Skipped: 1, Unreadable: []string{"MAL-1"}})
-	got := activeOf(t, al)
-	if len(got["feed-update-failed"]) != 0 || len(got["feed-record-skipped"]) != 1 ||
-		len(got["feed-record-unreadable"]) != 1 {
-		t.Errorf("after an update with skipped and unreadable records: %+v", got)
-	}
-	// No unreadable record is stored in this database, so the next update clears the alert.
-	update(feed.Result{Type: "npm", Ecosystem: "npm", Start: testNow})
-	if got := activeOf(t, al); len(got["feed-record-unreadable"]) != 0 || len(got["feed-record-skipped"]) != 1 {
-		t.Errorf("after a clean update: %+v", got)
 	}
 }

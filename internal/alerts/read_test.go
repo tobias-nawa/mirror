@@ -160,3 +160,115 @@ func TestDamagedRow(t *testing.T) {
 		t.Errorf("unknown kind: %+v, %v", v, err)
 	}
 }
+
+// TestEndedContext checks that every operation returns the error of a database call that fails, here because the
+// context ended, and changes nothing.
+func TestEndedContext(t *testing.T) {
+	f := newFixture(t)
+	f.raise(Event{Kind: "blob-damaged", Subject: pkg("m", "p", "1")})
+	id := f.only().ID
+	f.raise(Event{Kind: "default-opened", Subject: Subject{Setting: "user.tls", Port: "user"}})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	op, err := Operator("ops", "1000", []audit.Note{{Name: "uid", Value: "1000"}, {Name: "pid", Value: "1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, call := range map[string]func() error{
+		"Get":          func() error { _, err := f.a.Get(ctx, id); return err },
+		"List":         func() error { _, _, err := f.a.List(ctx, Filter{}, Cursor{}, 10); return err },
+		"Active":       func() error { _, _, err := f.a.Active(ctx, 10); return err },
+		"ClearExcept":  func() error { return f.a.ClearExcept(ctx, "default-opened", nil) },
+		"Acknowledge":  func() error { _, err := f.a.Acknowledge(ctx, op, []string{id}, "checked"); return err },
+		"Sweep":        func() error { _, err := f.a.Sweep(ctx); return err },
+		"Clear":        func() error { return f.a.Clear(ctx, "default-opened", Subject{Setting: "user.tls"}) },
+		"unknown kind": func() error { return f.a.Raise(context.Background(), Event{Kind: "no-such-kind"}) },
+	} {
+		if call() == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	f.a.mu.Lock()
+	f.a.pending = nil
+	f.a.mu.Unlock()
+	err = f.st.WriteAudit(context.Background(), func(w *store.AuditWriter) error {
+		if _, err := f.a.RaiseIn(context.Background(), w, Event{Kind: "no-such-kind"}); err == nil {
+			t.Error("RaiseIn of an unknown kind")
+		}
+		if _, err := f.a.ClearIn(context.Background(), w, "no-such-kind", Subject{}); err == nil {
+			t.Error("ClearIn of an unknown kind")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.active()); n != 2 {
+		t.Errorf("%d active alerts, want the 2 of the start", n)
+	}
+}
+
+// TestClearExceptKeepsNodeAlerts checks that ClearExcept keeps the node alert of a subject in keep and clears the
+// one that is not.
+func TestClearExceptKeepsNodeAlerts(t *testing.T) {
+	f := newFixture(t)
+	keep := Subject{Setting: "user.tls", Port: "user"}
+	f.raise(Event{Kind: "default-opened", Subject: keep})
+	f.raise(Event{Kind: "default-opened", Subject: Subject{Setting: "admin.tls", Port: "admin"}})
+	if err := f.a.ClearExcept(context.Background(), "default-opened", []Subject{keep}); err != nil {
+		t.Fatal(err)
+	}
+	if v := f.only(); v.Subject.Port != "user" || v.Scope != NodeScope {
+		t.Errorf("kept %+v", v)
+	}
+}
+
+// TestRunReportsFailures checks that Run calls failed for a sweep that fails while its context runs.
+func TestRunReportsFailures(t *testing.T) {
+	f := newFixture(t)
+	// The database takes no time past the year 9999, so the deletion of the sweep fails.
+	f.a.now = func() time.Time { return time.Date(10001, 1, 1, 0, 0, 0, 0, time.UTC) }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.a.Run(ctx, time.Hour, func(err error) { cancel() })
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		cancel()
+		t.Fatal("Run did not report the failed sweep")
+	}
+}
+
+// TestRunSweepsEachInterval checks that Run sweeps again after each interval: an alert that ended long ago is gone
+// after the second sweep.
+func TestRunSweepsEachInterval(t *testing.T) {
+	f := newFixture(t)
+	f.raise(Event{Kind: "feed-update-failed", Subject: Subject{Type: "npm"}})
+	if err := f.a.Clear(context.Background(), "feed-update-failed", Subject{Type: "npm"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.a.Run(ctx, time.Millisecond, func(error) {})
+	}()
+	time.Sleep(20 * time.Millisecond)
+	f.advance(DefaultKeepEnded + time.Hour)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if all, _, err := f.a.List(context.Background(), Filter{}, Cursor{}, 10); err == nil && len(all) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Run did not sweep the ended alert")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+}

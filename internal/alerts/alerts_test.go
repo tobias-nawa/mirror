@@ -270,3 +270,47 @@ func TestNewNeedsOptions(t *testing.T) {
 		t.Errorf("defaults: %v", err)
 	}
 }
+
+// TestWriteFailsInTheTransaction checks that a write that the database refuses inside the transaction, here a time
+// past the year 9999, fails the whole raise, fold, clear, or acknowledgment and changes nothing.
+func TestWriteFailsInTheTransaction(t *testing.T) {
+	f := newFixture(t)
+	damaged := pkg("m", "p", "1")
+	f.raise(Event{Kind: "blob-damaged", Subject: damaged})
+	f.raise(Event{Kind: "feed-update-failed", Subject: Subject{Type: "npm"}})
+	f.raise(Event{Kind: "default-opened", Subject: Subject{Setting: "user.tls", Port: "user"}})
+	var id string
+	for _, v := range f.active() {
+		if v.Kind == "blob-damaged" {
+			id = v.ID
+		}
+	}
+	f.a.now = func() time.Time { return time.Date(10001, 1, 1, 0, 0, 0, 0, time.UTC) }
+	ctx := context.Background()
+	for name, call := range map[string]func() error{
+		"insert":      func() error { return f.a.Raise(ctx, Event{Kind: "blob-damaged", Subject: pkg("m", "q", "1")}) },
+		"fold":        func() error { return f.a.Raise(ctx, Event{Kind: "blob-damaged", Subject: damaged}) },
+		"clear":       func() error { return f.a.Clear(ctx, "feed-update-failed", Subject{Type: "npm"}) },
+		"clearExcept": func() error { return f.a.ClearExcept(ctx, "default-opened", nil) },
+		"acknowledge": func() error {
+			_, err := f.a.Acknowledge(ctx, admin(t, 2), []string{id}, "checked")
+			return err
+		},
+	} {
+		if err := call(); err == nil {
+			t.Errorf("%s: written", name)
+		}
+	}
+	f.a.mu.Lock()
+	f.a.pending = nil
+	f.a.mu.Unlock()
+	if n := len(f.active()); n != 3 {
+		t.Errorf("%d active alerts, want the 3 of the start", n)
+	}
+	if v, err := f.a.Get(ctx, id); err != nil || v.Count != 1 {
+		t.Errorf("the damaged alert %+v, %v", v, err)
+	}
+	if (refusal{ErrEnded}).Error() != ErrEnded.Error() {
+		t.Error("a refusal has another text than its error")
+	}
+}
