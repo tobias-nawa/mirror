@@ -106,6 +106,10 @@ Where least privilege (LP) and separation of duties (SoD) apply:
   Disabling a user revokes every token of the user and ends the user's sessions; enabling the user again restores
   none of them, so a token that leaked with the account stays dead.
 - A user whose password an admin set creates and rotates no token until the user has changed that password.
+- The mirrors of a pull token are fixed when it is created. Removing a mirror removes it from every pull token. A
+  pull token limited to that mirror alone is revoked in the same transaction, with a `token.revoke` entry that names
+  the mirror, so it never becomes a token for all mirrors; the database refuses to remove the last mirror of a token
+  that still works.
 - The scopes decide what an API token does, on both APIs. The user API has routes only for `packages.read` and
   `exemptions.request`, so any other scope does nothing there. On the admin API a token does what its scopes say and
   no more: a token with only those two scopes gets only those two things, also on the admin port.

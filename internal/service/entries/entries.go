@@ -233,7 +233,17 @@ func CheckTypes(ctx context.Context, src Source, mirrors map[string]string) erro
 		return nil
 	}
 	slices.Sort(wrong)
-	return fmt.Errorf("the package type of a mirror changed, and entries of the database were added for the old "+
-		"type: %s. Remove them first with deleteDenyEntry or deleteAllowEntry, or keep the type of the mirror",
-		strings.Join(wrong, "; "))
+	return &TypeError{Entries: wrong}
+}
+
+// TypeError is the answer of CheckTypes for entries of another package type than their mirror. Entries names each
+// entry by its list, id, mirror, and types.
+type TypeError struct {
+	Entries []string
+}
+
+func (e *TypeError) Error() string {
+	return "the package type of a mirror changed, and entries of the database were added for the old type: " +
+		strings.Join(e.Entries, "; ") + ". Remove them first with deleteDenyEntry or deleteAllowEntry, or keep " +
+		"the type of the mirror"
 }

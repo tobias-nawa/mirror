@@ -4,8 +4,10 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -306,3 +308,22 @@ func constraintCases() []struct{ name, stmt, want string } {
 // insertUser names the columns of migration 1, so a row of the tests stays valid when a migration adds a column.
 const insertUser = "INSERT INTO users (id, name, role, kind, password_hash, oidc_issuer, oidc_subject, disabled, " +
 	"created_at) VALUES "
+
+// TestCacheUse reads the use of the cache of the fixture: one present blob of 10 bytes, used by npm-main, and a
+// blob that is absent, which counts for nothing.
+func TestCacheUse(t *testing.T) {
+	s := fixtureStore(t)
+	if _, err := s.db.writable.Exec("INSERT INTO blobs VALUES ('" + hexB + "', 99, 'absent', 1)"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.CacheUse(context.Background())
+	want := CacheUse{Blobs: 1, Bytes: 10, Mirrors: map[string]MirrorCacheUse{"npm-main": {Blobs: 1, Bytes: 10}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("CacheUse = %+v, %v", got, err)
+	}
+	for n := range 2 {
+		if _, err := s.CacheUse(newFaultCtx(n)); err == nil {
+			t.Errorf("CacheUse with a context that ends at check %d: no error", n)
+		}
+	}
+}
