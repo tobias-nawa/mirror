@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // Package i18n holds the translated text of the web UIs and the terminal UI (decisions 0028 and 0035). The text
-// comes from XLIFF 2.0 files, one per language, that the caller embeds and passes to Load. English is the source
-// language and the fallback.
+// comes from XLIFF 2.0 files, one per language, in the folder text/ inside the binary; LoadEmbedded reads them, and
+// Load reads the files of any folder, for the tests. English is the source language and the fallback.
 //
 // Texts are plain text. The package does no HTML escaping: html/template escapes the text where the caller puts it
 // into a page, and the terminal UI cleans it before drawing.

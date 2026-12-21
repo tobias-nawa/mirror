@@ -389,7 +389,7 @@ func loginPerson(u store.User, port Port) (Person, error) {
 			u.Name, u.Role)
 	}
 	p := Person{ID: u.ID, Name: u.Name, Role: role, BreakGlass: u.Kind == store.UserBreakGlass,
-		MustChangePassword: u.MustChangePassword}
+		MustChangePassword: u.MustChangePassword, Language: u.Language}
 	switch {
 	case p.BreakGlass && port != AdminPort:
 		return Person{}, fmt.Errorf("%w: the break-glass admin logs in on the admin port only", ErrForbidden)
