@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -18,6 +19,9 @@ import (
 // privateACL gives full control to SYSTEM and Administrators only; the test account reaches the objects as an
 // elevated member of Administrators.
 var privateACL = &ACL{Owner: accountAdmins, Full: []string{accountSystem, accountAdmins}, Inherit: true}
+
+// keySDDL is the descriptor of a key that CreateKey wrote with the list of SYSTEM and Administrators.
+var keySDDL = regexp.MustCompile(`^O:BAD:P(AI)?\(A;;FA;;;SY\)\(A;;FA;;;BA\)$`)
 
 func needElevation(t *testing.T) {
 	t.Helper()
@@ -63,8 +67,16 @@ func TestWindowsHostSteps(t *testing.T) {
 		accountAdmins}}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := sddlOf(t, key); got != "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)" {
+	// The owner is Administrators and the protected list holds exactly the two entries, none inherited (no ID
+	// flag). Windows may add the control flag AI (SE_DACL_AUTO_INHERITED) when SetSecurityInfo writes the list
+	// (https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-control); it inherits nothing
+	// into a protected list, so it changes no right.
+	if got := sddlOf(t, key); !keySDDL.MatchString(got) {
 		t.Errorf("key: %s", got)
+	}
+	if err := h.CheckExisting(Step{Kind: CreateKey, Path: key, ACL: &ACL{Owner: accountAdmins,
+		Full: []string{accountSystem, accountAdmins}}}); err != nil {
+		t.Errorf("CheckExisting of a key the installer made: %v", err)
 	}
 	plain := filepath.Join(dir, "plain", "sub")
 	if err := h.MakeDir(Step{Path: plain}); err != nil {

@@ -86,6 +86,22 @@ A report needs:
 
 This is a one-maintainer project, so these times are the commitment and nothing faster is promised.
 
+## Verifying a release
+
+There is no release yet. Each release will carry `SHA256SUMS` and its SSH signature `SHA256SUMS.sig`, made with the
+release key ([decision 0080](docs/decisions/0080-install-scripts-check-a-signed-sha256sums.md)). The install scripts
+check both before they run anything. To check by hand, put the allowed_signers line of the release key, as it is in
+`scripts/install.sh`, into a file `allowed_signers`, then run:
+
+```sh
+ssh-keygen -Y verify -f allowed_signers -I mirror-release -n mirror-release -s SHA256SUMS.sig < SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+The signature proves that the release key signed this list, not that it is the newest release. Whoever controls a
+download of `latest` can serve an older release with its valid signature. Name the version you want
+(`--version vX.Y.Z` for the install scripts) to rule that out.
+
 ## Supported versions
 
 There is no release, so there is no supported version yet. Once releases exist, only the latest release gets fixes.

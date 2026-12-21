@@ -24,6 +24,29 @@ mirror sits between your machines and the public package registries. Every packa
 - Record who pulled what in an audit log.
 - Offer a web UI for configuration that can be turned off. A config file with safe defaults always works.
 
+## Install
+
+There is no release yet. From the first release on, one command installs mirror. It checks the signature of the
+release and the hash of the binary, shows what `mirror install` will set up, and asks before it changes anything
+([decision 0080](docs/decisions/0080-install-scripts-check-a-signed-sha256sums.md)).
+
+Linux and macOS:
+
+```sh
+curl -fsSL https://github.com/tobias-nawa/mirror/releases/latest/download/install.sh | sh
+```
+
+Windows, in PowerShell:
+
+```powershell
+irm https://github.com/tobias-nawa/mirror/releases/latest/download/install.ps1 | iex
+```
+
+The scripts need the OpenSSH client (`ssh-keygen`, OpenSSH 8.1 or later) to check the signature; if it is missing or
+too old, the script says how to install it. To install a given version, download the script and run
+`sh install.sh --version v0.3.0` or `powershell -File install.ps1 --version v0.3.0`; on Linux, `--user` sets mirror up
+as a service of your own account. How to check a release by hand: [SECURITY.md](SECURITY.md#verifying-a-release).
+
 ## Planned package types
 
 First: Go modules, PyPI, npm. After that: OCI images, Cargo, RPM, APT, Maven, NuGet.
