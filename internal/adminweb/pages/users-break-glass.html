@@ -1,0 +1,15 @@
+{{define "content"}}{{with .Data}}
+<h1><a href="/users">{{t "users-roles.title"}}</a> &gt; {{t "users-roles.break-glass"}}</h1>
+{{- if .Secret}}
+<p class="line"><span class="label">{{t "users-roles.secret"}}</span><code class="secret">{{.Secret}}</code></p>
+<p class="line"><span class="label"></span><span class="muted">{{t "users-roles.secret-shown-once"}}</span></p>
+<p class="line"><span class="label">{{t "users-roles.rotated"}}</span>{{utc .At}} <bdi>{{.By}}</bdi></p>
+<p class="actions"><a class="button primary" href="/users">{{t "tokens.done"}}</a></p>
+{{- else}}
+<p class="line">{{if .Exists}}{{t "users-roles.rotate-confirm"}}{{else}}{{t "users-roles.create-confirm"}}{{end}}</p>
+<form method="post" action="/users/break-glass">
+<p class="actions"><button class="primary" type="submit">{{if .Exists}}{{t "users-roles.rotate"}}{{else}}{{t "users-roles.create"}}{{end}}</button>
+<a href="/users">{{t "common.cancel"}}</a></p>
+</form>
+{{- end}}
+{{end}}{{end}}

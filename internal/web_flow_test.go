@@ -17,6 +17,8 @@ import (
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/i18n"
 	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/service/admin"
+	"github.com/tobias-nawa/mirror/internal/service/user"
 	"github.com/tobias-nawa/mirror/internal/userweb"
 	"github.com/tobias-nawa/mirror/internal/web"
 )
@@ -44,11 +46,15 @@ func newWebEnv(t *testing.T, withUser bool) *webEnv {
 		}
 		return w
 	}
-	uh, err := userweb.Handler(userweb.Options{Sessions: sessions(auth.UserPort), Text: text, Logger: quiet})
+	us := sessions(auth.UserPort)
+	uh, err := userweb.Handler(userweb.Options{Sessions: us, Account: us, Exemptions: user.New(e.api), Text: text,
+		Logger: quiet})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ah, err := adminweb.Handler(adminweb.Options{Sessions: sessions(auth.AdminPort), Text: text, Version: "1.0.0",
+	as := sessions(auth.AdminPort)
+	ah, err := adminweb.Handler(adminweb.Options{Sessions: as, Account: as, Ops: admin.New(e.api), Text: text,
+		Version:    "1.0.0",
 		UserWebURL: "https://mirror.example:5477/", Logger: quiet})
 	if err != nil {
 		t.Fatal(err)

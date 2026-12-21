@@ -41,10 +41,10 @@ func webFiles(t *testing.T, suffix string) map[string]string {
 }
 
 var (
-	// templateKey is a text key in a template: the first argument of the function t.
-	templateKey = regexp.MustCompile(`\{\{-?\s*t\s+"([^"]+)"`)
+	// templateKey is a text key in a template: the first argument of the function t or m.
+	templateKey = regexp.MustCompile(`(?:\{\{-?\s*|\()[tm]\s+"([^"]+)"`)
 	// codeKey is a text key in Go code: a string constant with a prefix of docs/concepts/13-languages.md, "Keys".
-	codeKey = regexp.MustCompile(`"((?:common|unit|status|reason|login|dashboard)\.[a-z0-9._-]+)"`)
+	codeKey = regexp.MustCompile(`"((?:common|unit|status|reason|login|dashboard|tokens|exemptions|users-roles|audit-log|mirror-detail)\.[a-z0-9._-]+)"`)
 )
 
 // TestWebTextKeys checks that every key the web UIs use is in the English source file, and that every key of the

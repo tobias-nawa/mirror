@@ -325,3 +325,9 @@ func TestWriteFailsInTheTransaction(t *testing.T) {
 		t.Error("a refusal has another text than its error")
 	}
 }
+
+func TestLogKeepsOneLine(t *testing.T) {
+	if got := oneLine("a\r\nb\nc"); got != "abc" {
+		t.Errorf("oneLine = %q, want %q", got, "abc")
+	}
+}

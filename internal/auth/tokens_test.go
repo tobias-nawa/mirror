@@ -165,7 +165,9 @@ func TestRevokeToken(t *testing.T) {
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
 	other := PersonActor(f.user(t, "other", Developer))
-	admin := PersonActor(f.user(t, "admin", Admin))
+	adminPerson := f.user(t, "admin", Admin)
+	admin := PersonActor(adminPerson).From(Origin{Port: AdminPort})
+	userPortAdmin := PersonActor(adminPerson).From(Origin{Port: UserPort})
 	own := f.token(t, dev, TokenRequest{Kind: PullToken})
 	byAdmin := f.token(t, dev, TokenRequest{Kind: PullToken, Name: "laptop"})
 	machine := f.token(t, admin, TokenRequest{Kind: PullToken, Machine: true})
@@ -177,6 +179,9 @@ func TestRevokeToken(t *testing.T) {
 	}{
 		{"another user", other, own.ID},
 		{"developer on a machine token", dev, machine.ID},
+		{"admin on the user port on a token of another owner", userPortAdmin, byAdmin.ID},
+		{"admin on the user port on a machine token", userPortAdmin, machine.ID},
+		{"admin without a port on a machine token", PersonActor(adminPerson), machine.ID},
 	} {
 		if err := f.m.RevokeToken(f.ctx, c.by, c.id); !errors.Is(err, ErrForbidden) {
 			t.Errorf("%s: %v, want ErrForbidden", c.name, err)
@@ -207,7 +212,8 @@ func TestRotateRefused(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	dev := PersonActor(f.user(t, "dev", Developer))
-	admin := PersonActor(f.user(t, "admin", Admin))
+	adminPerson := f.user(t, "admin", Admin)
+	admin := PersonActor(adminPerson).From(Origin{Port: AdminPort})
 	personal := f.token(t, dev, TokenRequest{Kind: PullToken})
 	machine := f.token(t, admin, TokenRequest{Kind: APIToken, Machine: true, Scopes: []Scope{StatusRead}})
 	for _, c := range []struct {
@@ -217,6 +223,8 @@ func TestRotateRefused(t *testing.T) {
 		want error
 	}{
 		{"admin rotates a personal token", admin, personal.ID, ErrForbidden},
+		{"admin on the user port rotates a machine token", PersonActor(adminPerson).From(Origin{Port: UserPort}),
+			machine.ID, ErrForbidden},
 		{"developer rotates a machine token", dev, machine.ID, ErrForbidden},
 		{"unknown token", dev, "nope", store.ErrNotFound},
 	} {
@@ -278,7 +286,7 @@ func checkSuccessor(t *testing.T, f *fixture, personal, next IssuedToken, devID 
 func TestRotateMachineToken(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	admin := PersonActor(f.user(t, "admin", Admin))
+	admin := PersonActor(f.user(t, "admin", Admin)).From(Origin{Port: AdminPort})
 	machine := f.token(t, admin, TokenRequest{Kind: APIToken, Machine: true, Scopes: []Scope{StatusRead}})
 	m2, err := f.m.RotateToken(f.ctx, admin, machine.ID)
 	if err != nil {
