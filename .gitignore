@@ -17,3 +17,6 @@ CLAUDE.local.md
 
 # Private words that the gate private looks for (docs/contribute/development.md)
 /.private-words
+
+# The binary that go build writes in the repository root
+/mirror

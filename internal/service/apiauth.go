@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 )
 
@@ -29,16 +30,37 @@ type Credentials struct {
 	Weight int
 }
 
-// APICaller is an API token that passed Authenticate on one port.
+// APICaller is the caller of an operation on one port: an API token that passed Authenticate, or the person of a
+// web UI session that passed the session check (Web.Caller). A web UI, its API, and a command on the host call the
+// same operations (docs/concepts/06-architecture.md, "One change by a user and by an admin").
 type APICaller struct {
 	actor auth.Actor
 	port  APIPort
 }
 
-// TokenID is the id of the token; the audit log names the caller as token:<id>.
+// TokenID is the id of the token, and "" for the person of a session.
 func (c APICaller) TokenID() string {
 	t, _ := c.actor.Token()
 	return t.ID
+}
+
+// AuditActor names the caller in the audit log: token:<id> for a token, user:<id> for the person of a session.
+func (c APICaller) AuditActor() audit.Actor {
+	if p, ok := c.actor.Person(); ok {
+		if _, isToken := c.actor.Token(); !isToken {
+			return audit.User(p.ID)
+		}
+	}
+	return audit.Token(c.TokenID())
+}
+
+// checked reports whether the caller passed the check of a token or of a session.
+func (c APICaller) checked() bool {
+	if _, ok := c.actor.Token(); ok {
+		return true
+	}
+	_, ok := c.actor.Person()
+	return ok
 }
 
 // Messages of the check of the caller. They name no token and nothing the client sent.
@@ -136,9 +158,10 @@ func (a *API) failed(ctx context.Context, msg string) error {
 }
 
 // Require returns nil when who holds one of scopes, and forbidden that names them otherwise. A personal token
-// never does more than its owner may do now; a scope that this version does not know grants nothing.
+// never does more than its owner may do now, and the person of a session does what the role allows; a scope that
+// this version does not know grants nothing.
 func (a *API) Require(who APICaller, scopes ...string) error {
-	if _, ok := who.actor.Token(); !ok {
+	if !who.checked() {
 		return NewProblem(ProblemForbidden, "the caller was not checked by the API")
 	}
 	for _, s := range scopes {

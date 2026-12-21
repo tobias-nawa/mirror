@@ -125,6 +125,30 @@ func TestReadMergePatch(t *testing.T) {
 	}
 }
 
+// TestReadMergePatchRaw: a patch whose member names are key paths passes, after the checks of the type, the size,
+// and the text.
+func TestReadMergePatchRaw(t *testing.T) {
+	const patch = "application/merge-patch+json"
+	body, err := ReadMergePatchRaw(jsonRequest(`{"mirrors.a.policy.cooldown":"7d"}`, patch))
+	if err != nil || string(body) != `{"mirrors.a.policy.cooldown":"7d"}` {
+		t.Errorf("%s, %v", body, err)
+	}
+	for _, c := range []struct {
+		body, contentType, code string
+	}{
+		{`{}`, "application/json", CodeUnsupportedMediaType},
+		{`[]`, patch, CodeInvalidRequest},
+		{"{\"a\":\"\xff\"}", patch, CodeInvalidRequest},
+		{`{"a":"\ud800"}`, patch, CodeInvalidRequest},
+		{`{"a":"` + strings.Repeat("a", MaxBody) + `"}`, patch, CodeRequestTooLarge},
+	} {
+		var be *BodyError
+		if _, err := ReadMergePatchRaw(jsonRequest(c.body, c.contentType)); !errors.As(err, &be) || be.Code != c.code {
+			t.Errorf("%.30q: %v, want %s", c.body, err, c.code)
+		}
+	}
+}
+
 func TestBodyTime(t *testing.T) {
 	for _, c := range []struct {
 		in, want string

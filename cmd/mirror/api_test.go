@@ -188,7 +188,7 @@ func TestApplyMirrors(t *testing.T) {
 	// A mirror whose keys no longer load is left out and logged.
 	if err := r.n.st.WriteAgreed(ctx, func(a *store.Agreed) error {
 		return a.SetSetting(ctx, store.Setting{Key: "mirrors.added.upstream", Value: `"http://registry.example/"`,
-			ChangedBy: "token:t", ChangedAt: time.Now()})
+			ChangedBy: "token:t", ChangedAt: time.Now(), MirrorType: "npm"})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func storeAdded(a *store.Agreed) error {
 	for k, v := range map[string]string{"type": `"npm"`, "upstream": `"https://registry.example/"`,
 		"pull_without_token": "true", "pull_without_token_reason": `"lab"`, "pull_without_token_owner": `"bob"`} {
 		if err := a.SetSetting(ctx, store.Setting{Key: "mirrors.added." + k, Value: v, ChangedBy: "token:t",
-			ChangedAt: time.Now()}); err != nil {
+			ChangedAt: time.Now(), MirrorType: "npm"}); err != nil {
 			return err
 		}
 	}

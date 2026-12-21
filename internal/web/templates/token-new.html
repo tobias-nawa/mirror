@@ -1,0 +1,36 @@
+{{define "content"}}{{with .Data}}
+<h1><a href="/tokens">{{t "tokens.title"}}</a> &gt; {{if .In.Machine}}{{t "tokens.create-machine-title"}}{{else}}{{t "tokens.create-title"}}{{end}}</h1>
+{{template "refused" .Refused}}
+<form class="form" method="post" action="/tokens">
+{{- if .In.Machine}}<input type="hidden" name="machine" value="1">{{end}}
+<p class="field"><label class="label" for="name">{{t "tokens.name"}}</label>
+<input id="name" name="name" value="{{.In.Name}}" required maxlength="64" autocomplete="off"></p>
+<fieldset class="field"><legend class="label">{{t "tokens.kind"}}</legend>
+{{- if .Form.Pull}}
+<label><input type="radio" name="kind" value="pull"{{if eq .In.Kind "pull"}} checked{{end}}> pull</label>
+{{- end}}
+<label><input type="radio" name="kind" value="api"{{if eq .In.Kind "api"}} checked{{end}}> api</label>
+</fieldset>
+{{- if .Form.Pull}}
+<fieldset class="field"><legend class="label">{{t "tokens.mirrors"}}</legend>
+<label><input type="radio" name="mirrors" value="all"{{if not .In.Named}} checked{{end}}> {{t "tokens.all"}}</label>
+<label><input type="radio" name="mirrors" value="named"{{if .In.Named}} checked{{end}}> {{t "tokens.named"}}</label>
+{{- $in := .In}}
+{{- range .Form.Mirrors}}
+<label><input type="checkbox" name="mirror" value="{{.}}"{{if has $in.Mirrors .}} checked{{end}}> {{.}}</label>
+{{- end}}
+</fieldset>
+{{- end}}
+<fieldset class="field"><legend class="label">{{t "tokens.scopes"}}</legend>
+{{- $in := .In}}
+{{- range .Form.Scopes}}
+<label><input type="checkbox" name="scope" value="{{.}}"{{if has $in.Scopes .}} checked{{end}}> {{.}}</label>
+{{- end}}
+</fieldset>
+<p class="field"><label class="label" for="days">{{t "tokens.expires"}}</label>
+<input id="days" name="days" value="{{.In.Days}}" required inputmode="numeric" pattern="[0-9]{1,4}" size="5">
+{{template "msg" (m "tokens.days-max" "days" (days .Form.Max))}}</p>
+<p class="actions"><button class="primary" type="submit">{{t "tokens.create-submit"}}</button>
+<a href="/tokens">{{t "common.cancel"}}</a></p>
+</form>
+{{end}}{{end}}

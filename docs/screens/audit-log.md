@@ -16,6 +16,12 @@ role can change or delete an entry ([roles and permissions](../concepts/05-roles
 Times are UTC with seconds. Client addresses in this document are from the documentation ranges of
 [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737).
 
+Built so far: the filters, the rows with `Older`, one entry, and `Check chain` for the time range of the filter.
+While the check runs, its line asks the node again every second (htmx) and shows the report when it is done; while
+another check runs on the node, `Check chain` opens that one. Kind and code are text fields, not lists. `User` takes
+a user name, which needs `users.read` (admin), or a user id. `Export JSON Lines` is planned design: today the export
+is `mirror audit export` on the host.
+
 ## Normal
 
 Newest first, 100 entries per page.
@@ -139,3 +145,50 @@ Time                 Kind            Actor               Mirror    Package  Vers
 - The export is the copy that survives a lost or changed database
   ([decision 0027](../decisions/0027-audit-log-in-the-database.md)). A break in the chain is the sign of a changed
   database.
+
+## Text keys
+
+| Key | English |
+|---|---|
+| `audit-log.title` | Audit log |
+| `audit-log.check-chain` | Check chain |
+| `audit-log.from` | From |
+| `audit-log.to` | To |
+| `audit-log.kind` | Kind |
+| `audit-log.code` | Code |
+| `audit-log.mirror` | Mirror |
+| `audit-log.package` | Package |
+| `audit-log.version` | Version |
+| `audit-log.user` | User |
+| `audit-log.token` | Token |
+| `audit-log.address` | Address |
+| `audit-log.filter` | Filter |
+| `audit-log.all` | all |
+| `audit-log.time` | Time |
+| `audit-log.actor` | Actor |
+| `audit-log.older` | Older |
+| `audit-log.count` | <count> entries |
+| `audit-log.none` | 0 entries for this filter |
+| `audit-log.filter-refused` | filter: <reason> |
+| `audit-log.time-format` | filter: From and To take a time like 2026-12-18 14:05 in UTC |
+| `audit-log.user-or-token` | filter: one of User and Token |
+| `audit-log.no-user` | filter: no user <name>; a security admin filters by the user id |
+| `audit-log.actor-name` | <name> |
+| `audit-log.actor-token` | token <name> |
+| `audit-log.actor-operator` | operator <name> |
+| `audit-log.actor-system` | system |
+| `audit-log.file` | File |
+| `audit-log.would-block` | Dry run code |
+| `audit-log.reason` | Reason |
+| `audit-log.changes` | Changes |
+| `audit-log.node` | Node |
+| `audit-log.sequence` | sequence <seq> |
+| `audit-log.previous` | Previous |
+| `audit-log.hash` | Hash |
+| `audit-log.id` | Id |
+| `audit-log.chain` | Chain |
+| `audit-log.chain-running` | checking: <count> entries so far |
+| `audit-log.chain-whole` | whole   <count> entries checked   <from> to <to> |
+| `audit-log.chain-broken` | broken at <time>   <node>   sequence <seq>: <problem> |
+| `audit-log.chain-failed` | check failed: <reason> |
+| `audit-log.not-checked` | chain not checked: <reason> |
