@@ -205,7 +205,8 @@ func TestVerifyClaims(t *testing.T) {
 		{"sub not ASCII", func(c map[string]any) { c["sub"] = "user-\u00e9" }, "not printable ASCII"},
 		{"email not a string", func(c map[string]any) { c["email"] = []string{"a"} }, "email is not a string"},
 		{"name with a control character", func(c map[string]any) { c["name"] = "a\nb" }, "name holds a control"},
-		{"groups a string", func(c map[string]any) { c["groups"] = "engineering" }, "groups is not a list"},
+		{"groups a number", func(c map[string]any) { c["groups"] = 5 }, "groups is not a list"},
+		{"groups an empty string", func(c map[string]any) { c["groups"] = "" }, "is empty or holds"},
 		{"groups with a number", func(c map[string]any) { c["groups"] = []any{"a", 1} }, "an entry of groups"},
 		{"groups with an empty entry", func(c map[string]any) { c["groups"] = []string{""} }, "is empty or holds"},
 	}
@@ -246,6 +247,17 @@ func TestVerifyUser(t *testing.T) {
 	u, err = testVerifier(t, cfg).Verify(NewSecret(signed(t, "RS256", "rsa", keysOnce().rsa, c, nil)), testNonce, Secret{})
 	if err != nil || !slices.Equal(u.Groups, []string{"r1"}) {
 		t.Fatalf("claim roles: %+v %v", u, err)
+	}
+}
+
+// TestVerifyGroupsOneString checks that a groups claim of one string is one group.
+func TestVerifyGroupsOneString(t *testing.T) {
+	c := validClaims()
+	c["groups"] = "engineering"
+	u, err := testVerifier(t, testConfig()).Verify(NewSecret(signed(t, "RS256", "rsa", keysOnce().rsa, c, nil)),
+		testNonce, Secret{})
+	if err != nil || !u.HasGroups || !slices.Equal(u.Groups, []string{"engineering"}) {
+		t.Fatalf("groups as one string: %+v %v", u, err)
 	}
 }
 

@@ -157,3 +157,70 @@ func TestLoginFoldsOffTheAdminPort(t *testing.T) {
 		t.Errorf("alerts by port: %v", ports)
 	}
 }
+
+// down holds a write in front of the queue that fails until up is called, as a database that does not answer.
+func (f *fixture) down() (up func()) {
+	var ok bool
+	f.a.pending = append(f.a.pending, pendingWrite{kind: "blob-damaged", run: func(context.Context) (Change, error) {
+		if !ok {
+			return Change{}, errors.New("the database does not answer")
+		}
+		return Change{}, errRefused
+	}})
+	return func() { ok = true }
+}
+
+// TestQueueMergesIdentical checks that tries of a login on the user port while the database is down merge into one
+// raise held in memory with their count and first and last time, so an alert of another kind after them still fits.
+func TestQueueMergesIdentical(t *testing.T) {
+	f := newFixture(t)
+	repo := Event{Kind: "break-glass-login", Subject: Subject{Port: "repository"}}
+	f.raise(repo)
+	up := f.down()
+	first := f.clock().UTC()
+	for range maxPending + 10 {
+		_ = f.a.Raise(context.Background(), Event{Kind: "break-glass-login", Subject: Subject{Port: "user"}})
+		_ = f.a.Raise(context.Background(), repo)
+		f.advance(time.Second)
+	}
+	last := f.clock().Add(-time.Second).UTC()
+	if err := f.a.Raise(context.Background(), Event{Kind: "local-socket-unavailable"}); err == nil ||
+		len(f.a.pending) != 4 || strings.Contains(f.logs.String(), "it is lost") {
+		t.Fatalf("held: %d, %v; log: %s", len(f.a.pending), err, f.logs)
+	}
+	up()
+	if _, err := f.a.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]View{}
+	for _, v := range f.active() {
+		kinds[v.Kind+v.Subject.Port] = v
+	}
+	login, folded := kinds["break-glass-loginuser"], kinds["break-glass-loginrepository"]
+	if len(kinds) != 3 || login.Count != maxPending+10 || !login.RaisedAt.Equal(first) ||
+		!login.LastSeenAt.Equal(last) || folded.Count != maxPending+11 || !folded.LastSeenAt.Equal(last) {
+		t.Errorf("alerts: %+v; log %s", kinds, f.logs)
+	}
+}
+
+// TestQueueMergeKeepsOrder checks what does not merge: a raise before a clear of its kind, an event with another
+// severity or cause or an entry, and a kind that folds nothing. A raise merges past the ones that do not.
+func TestQueueMergeKeepsOrder(t *testing.T) {
+	f := newFixture(t)
+	f.down()
+	ctx := context.Background()
+	user := Subject{Port: "user"}
+	_ = f.a.Raise(ctx, Event{Kind: "break-glass-login", Subject: user})
+	_ = f.a.Clear(ctx, "break-glass-login", user)
+	_ = f.a.Raise(ctx, Event{Kind: "break-glass-login", Subject: user})
+	_ = f.a.Raise(ctx, Event{Kind: "break-glass-login", Subject: user, Severity: Critical})
+	_ = f.a.Raise(ctx, Event{Kind: "break-glass-login", Subject: user, Cause: audit.Local("ops", "1000")})
+	_ = f.a.Raise(ctx, Event{Kind: "break-glass-login", Subject: user,
+		Entry: f.event(audit.LoginFail, audit.System)})
+	_ = f.a.Raise(ctx, Event{Kind: "break-glass-login", Subject: Subject{Port: "admin"}})
+	_ = f.a.Raise(ctx, Event{Kind: "break-glass-login", Subject: Subject{Port: "admin"}})
+	_ = f.a.Raise(ctx, Event{Kind: "break-glass-login", Subject: user})
+	if len(f.a.pending) != 9 || f.a.pending[3].held.n != 2 || f.a.pending[1].held.n != 1 {
+		t.Errorf("held: %d, want 9, the last raise merged into the one after the clear", len(f.a.pending))
+	}
+}

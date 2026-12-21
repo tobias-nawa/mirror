@@ -4,6 +4,10 @@
 # Scratch files, builds, and local toolchains
 work/
 
+# The binary of a plain `go build` in the repository root (builds belong in work/bin/)
+/mirror
+/mirror.exe
+
 # Agent worktrees and local agent state
 .claude/worktrees/
 .claude/settings.local.json
