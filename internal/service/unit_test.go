@@ -413,18 +413,7 @@ func TestFetcherDecoded(t *testing.T) {
 	if err := readDecoded(f, "missing.gz", "gzip", 10); !errors.Is(err, ecosystem.ErrNotFound) {
 		t.Errorf("missing: %v", err)
 	}
-	// The time limit of the decompression is the metadata timeout of the core. The upstream sends a part of the
-	// body and then waits until the request ends, so only the timeout can end the read.
-	stalled := doerFunc(func(req *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Header: http.Header{},
-			Body: io.NopCloser(io.MultiReader(bytes.NewReader(gzipped([]byte("<metadata>"))[:12]), stallReader{req}))}, nil
-	})
-	for _, enc := range []string{"gzip", "plain"} {
-		short := fetcher{base: base, doer: stalled, timeout: 20 * time.Millisecond}
-		if err := readDecoded(short, "list.gz", enc, 100); !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("%s: a read past the metadata timeout: %v", enc, err)
-		}
-	}
+	checkDecodedTimeout(t, base)
 	// A failure of the upstream while the body is read keeps its code.
 	for read, code := range map[error]string{&upstream.TooLargeError{Limit: 1}: ecosystem.CodeSizeLimit,
 		errors.New("reset"): ecosystem.CodeUpstreamUnavailable} {
@@ -435,6 +424,23 @@ func TestFetcherDecoded(t *testing.T) {
 		var ee *ecosystem.Error
 		if err := readDecoded(f, "x", "plain", 10); !errors.As(err, &ee) || ee.Code != code {
 			t.Errorf("read error %v: %v, want code %s", read, err, code)
+		}
+	}
+}
+
+// checkDecodedTimeout checks that the metadata timeout ends a decoded fetch. The upstream sends a part of the body
+// and then waits until the request ends, so only the timeout can end the read.
+func checkDecodedTimeout(t *testing.T, base *url.URL) {
+	t.Helper()
+	stalled := doerFunc(func(req *http.Request) (*http.Response, error) {
+		part := bytes.NewReader(gzipped([]byte("<metadata>"))[:12])
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Header: http.Header{},
+			Body: io.NopCloser(io.MultiReader(part, stallReader{req}))}, nil
+	})
+	for _, enc := range []string{"gzip", "plain"} {
+		short := fetcher{base: base, doer: stalled, timeout: 20 * time.Millisecond}
+		if err := readDecoded(short, "list.gz", enc, 100); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: a read past the metadata timeout: %v", enc, err)
 		}
 	}
 }
