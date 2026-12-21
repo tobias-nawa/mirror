@@ -44,16 +44,9 @@ func (o *Ops) Update(ctx context.Context, who service.APICaller, values []string
 	if err != nil {
 		return View{}, err
 	}
-	if o.api.Settings().Database.IgnoreSettings && !removalsOnly(members) {
-		return View{}, errIgnored
-	}
-	changes := make([]change, 0, len(members))
-	for _, m := range members {
-		c, err := o.check(who, m)
-		if err != nil {
-			return View{}, err
-		}
-		changes = append(changes, c)
+	changes, err := o.checkAll(who, members)
+	if err != nil {
+		return View{}, err
 	}
 	if err := pinned(ctx, o.api.Store().Pins, o.api.Settings(), turnsOff(o.api.Settings(), changes)); err != nil {
 		return View{}, o.readFailed(err)
@@ -92,6 +85,22 @@ func (o *Ops) Update(ctx context.Context, who service.APICaller, values []string
 	return viewOf(o.api.Settings()), nil
 }
 
+// checkAll checks every member of a patch. With database.ignore_settings, only a patch that removes values runs.
+func (o *Ops) checkAll(who service.APICaller, members []Member) ([]change, error) {
+	if o.api.Settings().Database.IgnoreSettings && !removalsOnly(members) {
+		return nil, errIgnored
+	}
+	changes := make([]change, 0, len(members))
+	for _, m := range members {
+		c, err := o.check(who, m)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, c)
+	}
+	return changes, nil
+}
+
 // storedState reads the settings and the private namespaces of the database.
 func (o *Ops) storedState(ctx context.Context) (config.Stored, error) {
 	st := o.api.Store()
@@ -113,20 +122,8 @@ func (o *Ops) check(who service.APICaller, m Member) (change, error) {
 	if m.Value == nil && o.api.Settings().Database.IgnoreSettings {
 		return o.removal(who, k)
 	}
-	switch {
-	case k.Kind == config.KindNode:
-		return change{}, service.NewProblem(service.ProblemStartSetting, k.Path+" is a start setting of the "+
-			"node and exists only in its config file; change the file and restart or reload")
-	case k.Type == config.TypeEntries:
-		return change{}, service.Invalid(ptr, "a list that is merged by entry changes through its own route, "+
-			"such as createPrivateNamespace or createPin")
-	case k.Type == config.TypePath:
-		return change{}, service.Invalid(ptr, "a path is set only in the config file")
-	case k.Type == config.TypeSecret:
-		return change{}, secretRefused(ptr, m.Value)
-	case scopeOf(k) == "":
-		return change{}, service.NewProblem(service.ProblemForbidden, k.Path+" needs a scope that no token "+
-			"holds; change it in the admin web UI or in the config file")
+	if err := refusedKey(k, ptr, m.Value); err != nil {
+		return change{}, err
 	}
 	if err := o.api.Require(who, scopeOf(k)); err != nil {
 		return change{}, err
@@ -147,6 +144,27 @@ func (o *Ops) check(who service.APICaller, m Member) (change, error) {
 		return change{}, service.Invalid(ptr, err.Error())
 	}
 	return change{key: k, text: text}, nil
+}
+
+// refusedKey refuses a key that updateSettings cannot change: a start setting, a list merged by entry, a path, a
+// secret, and a key of a table that no token has the scope of.
+func refusedKey(k config.Key, ptr string, v any) error {
+	switch {
+	case k.Kind == config.KindNode:
+		return service.NewProblem(service.ProblemStartSetting, k.Path+" is a start setting of the node and exists "+
+			"only in its config file; change the file and restart or reload")
+	case k.Type == config.TypeEntries:
+		return service.Invalid(ptr, "a list that is merged by entry changes through its own route, such as "+
+			"createPrivateNamespace or createPin")
+	case k.Type == config.TypePath:
+		return service.Invalid(ptr, "a path is set only in the config file")
+	case k.Type == config.TypeSecret:
+		return secretRefused(ptr, v)
+	case scopeOf(k) == "":
+		return service.NewProblem(service.ProblemForbidden, k.Path+" needs a scope that no token holds; change "+
+			"it in the admin web UI or in the config file")
+	}
+	return nil
 }
 
 // removal checks a member that removes a setting of the database while database.ignore_settings is on: the way
@@ -244,6 +262,12 @@ func checkReasons(old, next *config.Settings, members []Member) error {
 		return service.Invalid(pointerOf(k), "the change relaxes a strict setting, so it needs "+reason+
 			" with a text in the same request")
 	}
+	return checkOpened(old, next, texts)
+}
+
+// checkOpened refuses a key that opens a strict default anew without its own reason and owner, each a text in the
+// request.
+func checkOpened(old, next *config.Settings, texts map[string]bool) error {
 	before := map[string]string{}
 	for _, o := range old.Opened() {
 		before[o.Key] = o.Value
@@ -367,12 +391,10 @@ func (o *Ops) write(ctx context.Context, who service.APICaller, old, next *confi
 		if err := o.api.AppendAuditParts(ctx, tx, who, ev); err != nil {
 			return err
 		}
-		// Each setting that the change opens anew gets the entry that a reload writes for it
-		// (docs/concepts/07-configuration.md); the node raises the alert default-opened once the change is in force.
+		// Each setting that the change opens anew gets the entry and the alert that a reload writes for it
+		// (docs/concepts/07-configuration.md).
 		for _, op := range config.NewlyOpened(old, next) {
-			e := audit.Event{Kind: audit.SettingChange, Mirror: op.Mirror, Package: op.Package, Version: op.Version,
-				Reason: op.Reason, Notes: service.OpenedNotes(op)}
-			if err := o.api.AppendAudit(ctx, tx, who, e); err != nil {
+			if err := o.api.AppendOpened(ctx, tx, who, op); err != nil {
 				return err
 			}
 		}

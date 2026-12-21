@@ -4563,6 +4563,8 @@ components:
       x-mirror-extensible: true
       enum:
         - "alert.acknowledge"
+        - "alert.clear"
+        - "alert.raise"
         - "cache.evict"
         - "cache.pin"
         - "cache.unpin"

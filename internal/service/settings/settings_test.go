@@ -88,6 +88,14 @@ func TestUpdate(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Value != `"12h"` {
 		t.Errorf("stored %+v, %v", rows, err)
 	}
+}
+
+// TestUpdateRemoves: null removes a setting of the database, and the default is in force again.
+func TestUpdateRemoves(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.patch(f.policy, `{"feed.max_age":"12h"}`); err != nil {
+		t.Fatal(err)
+	}
 	// Back to the default of 24 hours is a longer age, so it needs a reason (decision 0076).
 	if _, err := f.patch(f.policy, `{"feed.max_age":null,"update.check":null,"policy.reason":"the default"}`); err != nil {
 		t.Fatal(err)
@@ -345,11 +353,20 @@ func TestUpdateOpensDefault(t *testing.T) {
 		`"mirrors.pypi-main.pull_without_token_reason":"ci runners","mirrors.pypi-main.pull_without_token_owner":"alice"}`); err != nil {
 		t.Fatal(err)
 	}
-	e := f.lastAudit()
+	// The newest entry is the raise of the alert; the one before it is the entry of the opened setting.
+	rows, err := f.st.AuditEntries(f.ctx, store.AuditFilter{}, store.AuditPage{Limit: 2})
+	if err != nil || len(rows) != 2 || rows[0].Kind != "alert.raise" {
+		t.Fatalf("entries %+v, %v", rows, err)
+	}
+	e := rows[1]
 	d := string(e.Details)
 	if e.Kind != "setting.change" || e.Mirror != "pypi-main" || e.Reason != "ci runners" ||
 		!strings.Contains(d, `"mirrors.pypi-main.pull_without_token"`) || !strings.Contains(d, `"alice"`) {
 		t.Errorf("entry %s %s %q %s", e.Kind, e.Mirror, e.Reason, d)
+	}
+	active, _, err := f.alerts.Active(f.ctx, 10)
+	if err != nil || len(active) != 1 || active[0].Kind != service.AlertDefaultOpened || active[0].EntrySeq != e.Seq {
+		t.Errorf("active alerts %+v, %v", active, err)
 	}
 }
 

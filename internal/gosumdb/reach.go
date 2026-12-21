@@ -81,13 +81,18 @@ func (d *DB) observe(ctx context.Context, o *ops, ok bool) {
 	}
 	if !ok && o.unreachable.Load() && !o.notFound.Load() && !o.misbehavior.Load() {
 		if d.reach.failed(d.now()) {
-			d.logger.Warn("alert: the Go checksum database could not be reached for 5 minutes; a Go module version "+
-				"without a stored record is blocked with hash-missing. Check that this node can reach it",
-				"alert", AlertUnavailable)
+			d.raise(AlertUnavailable, true, func() {
+				d.logger.Warn("alert: the Go checksum database could not be reached for 5 minutes; a Go module "+
+					"version without a stored record is blocked with hash-missing. Check that this node can reach it",
+					"alert", AlertUnavailable)
+			})
 		}
 		return
 	}
 	if d.reach.reached(d.now()) {
-		d.logger.Warn("alert cleared: the Go checksum database was reached for 5 minutes", "alert", AlertUnavailable)
+		d.raise(AlertUnavailable, false, func() {
+			d.logger.Warn("alert cleared: the Go checksum database was reached for 5 minutes",
+				"alert", AlertUnavailable)
+		})
 	}
 }

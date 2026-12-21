@@ -263,7 +263,7 @@ func (n *node) closeIdle(next map[string]service.Doer) {
 }
 
 // logReload logs the reload, the warnings of the file, and the alert default-opened for each setting that the
-// reload opens, with the attributes of the start.
+// reload opens, with the attributes of the start. It clears the alert of each setting that next no longer opens.
 func (n *node) logReload(next *config.Settings, opened []config.Opened) {
 	n.log.Info("config reloaded", "file", n.path)
 	for _, w := range warningTexts(next) {
@@ -272,4 +272,5 @@ func (n *node) logReload(next *config.Settings, opened []config.Opened) {
 	for _, o := range opened {
 		n.alertOpened(o)
 	}
+	n.clearClosed(context.Background(), next)
 }

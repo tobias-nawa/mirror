@@ -32,6 +32,7 @@ type fakeCore struct {
 	verification       admin.AuditVerification
 	verifyReq          admin.AuditVerifyRequest
 	entries            entryFake
+	alerts             admin.AlertPage
 	ex                 exFake
 	set                setFake
 }

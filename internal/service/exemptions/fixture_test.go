@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
@@ -64,11 +65,25 @@ type fixture struct {
 	settings  *config.Settings
 	ids       map[string]int64
 	m         *auth.Manager
+	// alerts is the alert state of the node; nil in a fixture of newPlainFixture.
+	alerts *alerts.Alerts
 
 	bob, alice, carol, ci, cli, reader service.APICaller
 }
 
+// newFixture returns a fixture with an alert state, as cmd/mirror builds the node.
 func newFixture(t testing.TB) *fixture {
+	t.Helper()
+	return buildFixture(t, true)
+}
+
+// newPlainFixture returns a fixture without an alert state, in which an alert is only a log line.
+func newPlainFixture(t testing.TB) *fixture {
+	t.Helper()
+	return buildFixture(t, false)
+}
+
+func buildFixture(t testing.TB, withAlerts bool) *fixture {
 	t.Helper()
 	f := &fixture{t: t, now: start, decisions: map[string]policy.Decision{}, ids: map[string]int64{}}
 	f.ctx = service.WithClientAddress(context.Background(), netip.MustParseAddr("192.0.2.1"))
@@ -93,9 +108,16 @@ func newFixture(t testing.TB) *fixture {
 	}
 	f.settings = config.Defaults()
 	f.settings.Mirrors = map[string]*config.Mirror{"npm-main": {Type: "npm"}, "pypi-main": {Type: "pypi"}}
+	logger := slog.New(slog.NewTextHandler(&f.logs, nil))
+	if withAlerts {
+		if f.alerts, err = alerts.New(alerts.Options{Store: st, Audit: log, Node: "node-1", Logger: logger,
+			Now: func() time.Time { return f.now }}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	api, err := service.NewAPI(service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: f.settings,
-		Decider: fakeDecider{f}, NodeID: "node-1", Now: func() time.Time { return f.now },
-		Logger: slog.New(slog.NewTextHandler(&f.logs, nil))})
+		Decider: fakeDecider{f}, NodeID: "node-1", Now: func() time.Time { return f.now }, Logger: logger,
+		Alerts: f.alerts})
 	if err != nil {
 		t.Fatal(err)
 	}

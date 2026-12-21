@@ -186,6 +186,17 @@ func TestFork(t *testing.T) {
 	if n := strings.Count(s.logs.String(), "alert="+AlertMisbehavior); n != 1 {
 		t.Errorf("%d alerts, want 1: %s", n, s.logs.String())
 	}
+	// With Options.Alert the alert goes to the hook once, and this package writes no line of it.
+	hooked := s.reader(t, st, fork)
+	var calls []string
+	hooked.alert = func(kind string, raised bool) { calls = append(calls, kind) }
+	for range 2 {
+		_, _ = hooked.Lookup(t.Context(), mod, "v2.0.0")
+	}
+	if len(calls) != 1 || calls[0] != AlertMisbehavior ||
+		strings.Count(s.logs.String(), "alert="+AlertMisbehavior) != 1 {
+		t.Errorf("hook calls %q; log:\n%s", calls, s.logs.String())
+	}
 	if n := fork.requests.Load(); n == 0 {
 		t.Error("the forked database was not asked")
 	}

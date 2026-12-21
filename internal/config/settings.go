@@ -37,6 +37,7 @@ type Settings struct {
 	Auth            Auth                     `key:"auth"`
 	Feed            Feed                     `key:"feed"`
 	Update          Update                   `key:"update"`
+	Alerts          Alerts                   `key:"alerts"`
 
 	file   string
 	origin map[string]Pos  // every key the file sets, with the position of its value
@@ -291,6 +292,12 @@ type Feed struct {
 // Update is the table [update].
 type Update struct {
 	Check bool `key:"check"`
+}
+
+// Alerts is the table [alerts].
+type Alerts struct {
+	// KeepEnded is how long an alert is kept after it ended; its audit log entries stay.
+	KeepEnded time.Duration `key:"keep_ended"`
 }
 
 // FromFile reports whether the file sets the key, named by its path such as "policy.cooldown" or

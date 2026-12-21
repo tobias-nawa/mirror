@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
@@ -98,6 +99,7 @@ type fixture struct {
 	api                      *service.API
 	ops                      *Ops
 	ap                       *applier
+	alerts                   *alerts.Alerts
 	all, policy, cache, read service.APICaller
 	mirrors                  service.APICaller
 }
@@ -134,7 +136,13 @@ func newFixtureWith(t *testing.T, text string, ap *applier) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: s, NodeID: "node-1",
+	al, err := alerts.New(alerts.Options{Store: st, Audit: log, Node: "node-1",
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.alerts = al
+	opts := service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: s, NodeID: "node-1", Alerts: al,
 		MaxEntries: 2, Now: func() time.Time { return now }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	if ap != nil {
 		opts.Applier = ap

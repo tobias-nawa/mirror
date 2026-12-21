@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/policy"
@@ -185,14 +186,23 @@ func (a *API) Decide(ctx context.Context, mirror, pkg, raw, version string) (pol
 
 // AppendAudit appends ev in the transaction of a change, as who on the port of the call, at the time of the call.
 func (a *API) AppendAudit(ctx context.Context, tx *store.Agreed, who APICaller, ev audit.Event) error {
+	_, err := a.AppendAuditEntry(ctx, tx, who, ev)
+	return err
+}
+
+// AppendAuditEntry is AppendAudit that returns the entry, for an alert that links it.
+func (a *API) AppendAuditEntry(ctx context.Context, tx *store.Agreed, who APICaller, ev audit.Event) (audit.Entry,
+	error) {
 	ev.Time, ev.Actor, ev.Address = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx)
 	ev.Port = audit.AdminPort
 	if who.port == UserAPIPort {
 		ev.Port = audit.UserPort
 	}
-	_, err := a.log.Append(ctx, tx.AuditLog(), ev)
-	return err
+	return a.log.Append(ctx, tx.AuditLog(), ev)
 }
+
+// Alerts returns the alert state of the node, nil without one.
+func (a *API) Alerts() *alerts.Alerts { return a.alerts }
 
 // Person returns the user behind the token of who: the owner of a personal token, or the user who created a machine
 // token. A machine token created on the command line belongs to no user; it gets forbidden.
@@ -411,4 +421,34 @@ func OpenedNotes(o config.Opened) []audit.Note {
 		notes = append(notes, audit.Note{Name: "expires", Value: o.Expires.UTC().Format(time.RFC3339)})
 	}
 	return notes
+}
+
+// AlertDefaultOpened is the alert of a setting in force that opens a strict default
+// (docs/concepts/12-alerts-and-metrics.md).
+const AlertDefaultOpened = "default-opened"
+
+// OpenedSubject is the subject of the alert default-opened of o: the key, and the mirror, the package, and the
+// version that it opens, or the port of a key tls.
+func OpenedSubject(o config.Opened) alerts.Subject {
+	s := alerts.Subject{Setting: o.Key, Mirror: o.Mirror, Package: o.Package, Version: o.Version}
+	if port, ok := strings.CutSuffix(o.Key, ".tls"); ok && o.Mirror == "" {
+		s.Port = port
+	}
+	return s
+}
+
+// AppendOpened writes, in the transaction tx, the setting.change entry of a setting that a change of who opens
+// anew, with the notes that a reload writes for it, and raises the alert default-opened on that entry. The node logs
+// the alert once the change is in force.
+func (a *API) AppendOpened(ctx context.Context, tx *store.Agreed, who APICaller, o config.Opened) error {
+	ev := audit.Event{Kind: audit.SettingChange, Mirror: o.Mirror, Package: o.Package, Version: o.Version,
+		Reason: o.Reason, Notes: OpenedNotes(o)}
+	ev.Time, ev.Actor, ev.Address, ev.Port = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx), audit.AdminPort
+	e, err := a.log.Append(ctx, tx.AuditLog(), ev)
+	if err != nil || a.alerts == nil {
+		return err
+	}
+	_, err = a.alerts.RaiseIn(ctx, tx.AuditLog(), alerts.Event{Kind: AlertDefaultOpened, Subject: OpenedSubject(o),
+		Entry: &e})
+	return err
 }

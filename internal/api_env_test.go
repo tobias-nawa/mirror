@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/adminapi"
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/apihttp"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
@@ -193,6 +194,7 @@ type apiEnv struct {
 	st       *store.Store
 	accounts *auth.Manager
 	api      *service.API
+	alerts   *alerts.Alerts
 	userRT   []apihttp.Route
 	adminRT  []apihttp.Route
 	user     http.Handler
@@ -242,10 +244,14 @@ func newAPIEnv(t *testing.T, withUser bool) *apiEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	al, err := alerts.New(alerts.Options{Store: st, Audit: log, Node: "node-1",
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
 	applier := &testApplier{}
 	api, err := service.NewAPI(service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: contractSettings(),
-		Decider: inCooldown{}, Applier: applier, Ready: func() bool { return true }, NodeID: "node-1",
-		Version:       "1.0.0",
+		Decider: inCooldown{}, Applier: applier, Ready: func() bool { return true }, NodeID: "node-1", Version: "1.0.0", Alerts: al,
 		CACertificate: []byte("-----BEGIN CERTIFICATE-----\nMA==\n-----END CERTIFICATE-----\n"),
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
@@ -253,7 +259,7 @@ func newAPIEnv(t *testing.T, withUser bool) *apiEnv {
 	}
 	applier.api = api
 	t.Cleanup(func() { _ = api.Close(context.Background()) })
-	e := &apiEnv{st: st, accounts: m, api: api}
+	e := &apiEnv{st: st, accounts: m, api: api, alerts: al}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	e.userRT = userapi.Routes(user.New(api), userapi.Options{Port: user.UserPort, Logger: quiet})
 	e.adminRT = adminapi.Routes(admin.New(api), adminapi.Options{Logger: quiet})
@@ -391,6 +397,9 @@ func (e *apiEnv) target(t *testing.T, pattern string) string {
 	}
 	if strings.HasPrefix(pattern, "/api/v1/audit/verifications/") {
 		return strings.Replace(pattern, "{id}", e.verificationID(t), 1)
+	}
+	if pattern == "/api/v1/alerts/{id}" {
+		return "/api/v1/alerts/" + e.alertID(t)
 	}
 	if base, ok := strings.CutSuffix(pattern, "/{id}"); ok && strings.HasSuffix(base, "-entries") {
 		return base + "/" + e.entryID(t, base)
