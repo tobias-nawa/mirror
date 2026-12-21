@@ -186,7 +186,7 @@ func storedBlob(t *testing.T, e *env, content string) (*blob.File, store.HashRec
 // that cannot be read, and a record of other bytes.
 func TestCheckAndSendFailures(t *testing.T) {
 	e := newEnv(t, "go", nil)
-	r := &request{c: e.core, m: e.core.mirrors["main"], a: e.adapter, now: testNow}
+	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter, now: testNow}
 	vf := &versionFacts{v: ecosystem.Version{Package: "example.com/m", Version: "v1.0.0"}}
 	ff := &fileFacts{f: ecosystem.File{Path: "example.com/m/@v/v1.0.0.zip",
 		Hashes: []ecosystem.Hash{{Algorithm: algH1, Value: "x"}}}}

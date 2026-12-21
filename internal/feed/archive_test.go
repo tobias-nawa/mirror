@@ -50,7 +50,7 @@ func TestArchiveRefused(t *testing.T) {
 		want  string
 	}{
 		{"status", func(e *env) { e.bucket.answer("/npm/all.zip", http.StatusNotFound, "") }, "status 404"},
-		{"announced too large", func(e *env) { e.feed.opts.MaxArchiveSize = 10 }, "max_archive_size"},
+		{"announced too large", func(e *env) { e.feed.retune(func(t *tuning) { t.maxArchiveSize = 10 }) }, "max_archive_size"},
 		{"not a zip", func(e *env) { e.bucket.answer("/npm/all.zip", http.StatusOK, "not a zip") }, "not a zip"},
 		{"too many entries", func(e *env) { e.setMaxEntries(e.t, 1) }, "the limit is 1"},
 		{"claims a huge count", func(e *env) {
@@ -113,7 +113,7 @@ func (e *env) setMaxEntries(t *testing.T, n int) {
 func TestArchiveTooLargeWhileRead(t *testing.T) {
 	e := newEnv(t, "npm")
 	e.bucket.put("npm", "MAL-2025-1", t1, "npm", "chalk", `"versions":["1.0.0"]`)
-	e.feed.opts.MaxArchiveSize = 100
+	e.feed.retune(func(t *tuning) { t.maxArchiveSize = 100 })
 	// A chunked answer announces no length.
 	e.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "all.zip") {
@@ -145,7 +145,7 @@ func TestArchiveOlderThanList(t *testing.T) {
 
 func TestManyChangesTakeTheArchive(t *testing.T) {
 	e := newEnv(t, "npm")
-	e.feed.opts.MaxChanged = 2
+	e.feed.retune(func(t *tuning) { t.maxChanged = 2 })
 	loadNPM(e)
 	e.mustUpdate()
 	e.advance(time.Hour)

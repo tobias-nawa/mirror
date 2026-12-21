@@ -16,7 +16,7 @@ import (
 // and at most MaxChanged. A MAL record is rarely removed from the export: a record that no longer holds is
 // withdrawn, and stays.
 func (f *Feed) removeBound(stored int) int {
-	return min(f.opts.MaxChanged, (stored+99)/100)
+	return min(f.tuned().maxChanged, (stored+99)/100)
 }
 
 // removeGone sets res.Removed to the stored records of ids, which the list no longer names, whose file the export

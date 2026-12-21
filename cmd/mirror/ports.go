@@ -42,32 +42,39 @@ func (n *node) openCA() error {
 		n.log.Info("created the certificate authority of this mirror", "dir", n.paths.caDir)
 	}
 	n.log.Info("CA certificate", "path", ca.CertPath(), "sha256_fingerprint", ca.Fingerprint())
-	n.certs, err = ca.NewServer(n.settings.TLS.Names)
+	n.certs, err = ca.NewServer(n.settings().TLS.Names)
 	return err
+}
+
+// portSpec is one of the three ports as the settings describe it.
+type portSpec struct {
+	name    string
+	l       config.Listener
+	on      bool
+	health  bool
+	handler http.Handler
+}
+
+// portSpecs returns the repository port, the user port, and the admin port of s. The bare health routes are on the
+// repository port and the user port; the admin port has the detailed health behind a login (decision 0040,
+// docs/concepts/06-architecture.md).
+func (n *node) portSpecs(s *config.Settings) []portSpec {
+	return []portSpec{
+		{"repository", s.Repository.Listener, true, true, n.repository},
+		{"user", s.User.Listener, s.User.Opened(), true, n.user},
+		{"admin", s.Admin.Listener, s.Admin.Opened(), false, n.admin},
+	}
 }
 
 // openPorts starts the repository port, the user port, and the admin port, as far as each is turned on. A port
 // that cannot be opened stops the start.
 func (n *node) openPorts(anyPort bool) error {
-	s := n.settings
-	for _, p := range []struct {
-		name    string
-		l       config.Listener
-		on      bool
-		health  bool
-		handler http.Handler
-	}{
-		// The bare health routes are on the repository port and the user port; the admin port has the detailed
-		// health behind a login (decision 0040, docs/concepts/06-architecture.md).
-		{"repository", s.Repository.Listener, true, true, n.repository},
-		{"user", s.User.Listener, s.User.Opened(), true, n.user},
-		{"admin", s.Admin.Listener, s.Admin.Opened(), false, n.admin},
-	} {
+	for _, p := range n.portSpecs(n.settings()) {
 		if !p.on {
 			n.log.Info("port is off: web_ui and api are false", "port", p.name)
 			continue
 		}
-		cfg, err := n.portConfig(p.name, p.l, p.health)
+		cfg, err := portConfig(p.name, p.l, p.health, n.certs)
 		if err != nil {
 			return err
 		}
@@ -87,15 +94,16 @@ func (n *node) openPorts(anyPort bool) error {
 	return nil
 }
 
-// portConfig maps the settings of one port to the config of its server.
-func (n *node) portConfig(name string, l config.Listener, health bool) (server.Config, error) {
+// portConfig maps the settings of one port to the config of its server. A port in the mode mirror-ca gets its
+// certificate from issuer; a port in the mode certificate reads the files of the operator now.
+func portConfig(name string, l config.Listener, health bool, issuer *certs.Server) (server.Config, error) {
 	if l.Port < 1 || l.Port > math.MaxUint16 {
 		return server.Config{}, fmt.Errorf("%s.port %d is not a port number", name, l.Port)
 	}
 	c := server.Config{Name: name, Addresses: l.Addresses, Port: uint16(l.Port), Health: health}
 	switch l.TLS {
 	case config.TLSMirrorCA:
-		c.TLS, c.GetCertificate = server.TLSMirrorCA, n.certs.GetCertificate
+		c.TLS, c.GetCertificate = server.TLSMirrorCA, issuer.GetCertificate
 	case config.TLSCertificate:
 		get, err := operatorCertificate(l.TLSCertFile, l.TLSKeyFile)
 		if err != nil {

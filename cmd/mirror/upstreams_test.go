@@ -123,7 +123,7 @@ func TestPortConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := l
 			tt.edit(&c)
-			got, err := n.portConfig("repository", c, true)
+			got, err := portConfig("repository", c, true, n.certs)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("error %v, want %q", err, tt.wantErr)

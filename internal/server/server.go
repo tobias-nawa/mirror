@@ -129,36 +129,11 @@ func (s *Server) SetServing(on bool) error {
 // error. Requests on connections the server has accepted finish with the old settings; a connection that the system
 // queued on a closed listener but the server has not accepted yet is reset.
 func (s *Server) Reload(cfg Config) error {
-	c, err := cfg.prepared()
+	p, err := s.Prepare(cfg)
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return ErrClosed
-	}
-	s.warnPlain(c)
-	if !s.started || s.live == nil {
-		s.cfg = c
-		return nil
-	}
-	g, socks, err := s.open(c)
-	if err != nil {
-		return fmt.Errorf("reload: %w", err)
-	}
-	kept := make(map[*socket]bool, len(socks))
-	for _, sock := range socks {
-		kept[sock] = true
-	}
-	for _, sock := range s.sockets {
-		if !kept[sock] {
-			sock.stop()
-		}
-	}
-	s.retire(s.live)
-	s.cfg, s.live, s.sockets = c, g, socks
-	return nil
+	return p.Commit()
 }
 
 // Shutdown closes the listeners and idle connections, waits until the open requests finish or ctx ends, and then
@@ -213,11 +188,21 @@ func (s *Server) ready() bool {
 // open binds a socket for every address of cfg, reusing an open socket on the same address and port, and starts a
 // generation on them. On a failure it closes only the sockets it bound. The caller holds s.mu.
 func (s *Server) open(cfg Config) (*generation, []*socket, error) {
+	socks, fresh, err := s.bind(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.serveOn(cfg, socks, fresh), socks, nil
+}
+
+// bind returns a socket for every address of cfg: an open socket on the same address and port, or a new one, which
+// is also in fresh and takes no connection yet. On a failure it closes only the sockets it bound. The caller holds
+// s.mu.
+func (s *Server) bind(cfg Config) (socks, fresh []*socket, err error) {
 	reuse := make(map[netip.AddrPort]*socket, len(s.sockets))
 	for _, sock := range s.sockets {
 		reuse[sock.addr] = sock
 	}
-	var socks, fresh []*socket
 	for _, a := range cfg.Addresses {
 		if old, ok := reuse[netip.AddrPortFrom(a, cfg.Port)]; ok && cfg.Port != 0 {
 			socks = append(socks, old)
@@ -225,20 +210,30 @@ func (s *Server) open(cfg Config) (*generation, []*socket, error) {
 		}
 		sock, err := bind(s.listen, a, cfg.Port)
 		if err != nil {
-			for _, f := range fresh {
-				_ = f.ln.Close() // run has not started on it
-			}
+			closeSockets(fresh)
 			return nil, nil, fmt.Errorf("port %s: %w", cfg.Name, err)
 		}
 		fresh = append(fresh, sock)
 		socks = append(socks, sock)
 	}
+	return socks, fresh, nil
+}
+
+// closeSockets closes sockets that bind opened and that take no connection yet.
+func closeSockets(fresh []*socket) {
+	for _, f := range fresh {
+		_ = f.ln.Close() // run has not started on it
+	}
+}
+
+// serveOn starts taking connections on the fresh sockets and a generation of cfg on socks. The caller holds s.mu.
+func (s *Server) serveOn(cfg Config, socks, fresh []*socket) *generation {
 	for _, sock := range fresh {
 		s.acceptors.Go(func() { sock.run(s.log) })
 	}
 	g := newGeneration(s, cfg, socks)
 	g.start()
-	return g, socks, nil
+	return g
 }
 
 // retire closes the listeners and idle connections of a generation now. Its open connections finish in the

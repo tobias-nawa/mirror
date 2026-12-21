@@ -47,9 +47,14 @@ func hostClient(path string, stderr io.Writer) (*hostcall.Client, int) {
 			return nil, exitFail
 		}
 	}
+	return clientFor(s), exitOK
+}
+
+// clientFor returns the client of the local socket that the settings s name.
+func clientFor(s *config.Settings) *hostcall.Client {
 	dir, configured := s.Host.Folder()
 	return &hostcall.Client{Dir: dir, Configured: configured, Group: s.Host.Group, Service: s.Host.Service,
-		Version: versionText()}, exitOK
+		Version: versionText()}
 }
 
 func status(ctx context.Context, c *hostcall.Client, asJSON bool, stdout, stderr io.Writer) int {

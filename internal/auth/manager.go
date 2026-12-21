@@ -49,6 +49,10 @@ func DefaultSettings() Settings {
 	}
 }
 
+// Check applies the ranges of the config reference, as NewManager and Reload do. A reload calls it before it puts
+// anything in force, so settings that Reload would refuse change nothing.
+func (s Settings) Check() error { return s.check() }
+
 // check applies the ranges of the config reference. The config package checks them too; this check keeps a
 // caller that builds Settings by hand from opening a default.
 func (s Settings) check() error {

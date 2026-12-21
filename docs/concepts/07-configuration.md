@@ -3,7 +3,8 @@
 How mirror gets its settings from a config file, the database, and the admin web UI, and how to run it without a
 web UI.
 
-Planned design: the binary only prints its version today. The file is a strict subset of TOML
+Planned design, in part built: `mirror config init`, `check`, `show`, and `reload` exist; the settings in the
+database and the admin web UI do not. The file is a strict subset of TOML
 ([The format of the file](#the-format-of-the-file)). Every key is in the
 [config reference](../use/config-reference.md).
 
@@ -170,13 +171,13 @@ SHA-256 fingerprint: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 
 ## Reload
 
-`mirror config reload` applies a changed file to the running mirror. Only four keys need a restart; the
+`mirror config reload` applies a changed file to the running mirror. Only seven keys need a restart; the
 [reference](../use/config-reference.md#how-a-change-takes-effect) says for every key how a change takes effect.
 
 | Step | What happens |
 |---|---|
-| 1 | The command runs every check of the start on the file. With a finding it stops here. |
-| 2 | The command asks the running mirror through the local socket ([decision 0034](../decisions/0034-local-socket-for-commands.md)). The running mirror reads the file, runs the same checks, and reads the `file:` secrets and the TLS files again. |
+| 1 | The command runs the checks of the start that read only the file. With a finding it stops here. |
+| 2 | The command asks the running mirror through the local socket ([decision 0034](../decisions/0034-local-socket-for-commands.md)). The running mirror reads the file and runs every check of the start with the rights of the service: the key file, the TLS files, and the secrets. |
 | 3 | It opens every new listener, then puts all changes in force together, then closes the listeners that are gone. Agreed settings take the same path as a change from the admin API. A request that is being answered finishes with the old settings. |
 | 4 | It writes one audit log entry with the keys that changed, their old and new values without secrets, and the operating system user of the caller where the system reports it. |
 

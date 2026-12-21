@@ -2,7 +2,8 @@
 
 Every setting of the mirror config file: key, type, default, allowed values, and one example.
 
-Planned: the binary only prints its version today. The file is a strict subset of TOML
+Planned, in part built: the keys of this page are read by `mirror serve` and `mirror config reload`; the settings
+in the database are planned. The file is a strict subset of TOML
 ([the format of the file](../concepts/07-configuration.md#the-format-of-the-file)). How the file, the database, and
 the admin web UI work together, and what happens on an error, is in
 [configuration](../concepts/07-configuration.md).

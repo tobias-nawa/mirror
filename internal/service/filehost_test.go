@@ -69,7 +69,7 @@ func TestFileHostAllowedURLs(t *testing.T) {
 	e := newEnv(t, "pypi", func(s *config.Settings) {
 		s.Mirrors["main"].UpstreamFileHosts = []string{"files.example.com"}
 	})
-	r := &request{c: e.core, m: e.core.mirrors["main"], a: e.adapter}
+	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter}
 	up, err := url.Parse(e.up.URL)
 	if err != nil {
 		t.Fatal(err)

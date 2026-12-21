@@ -87,20 +87,26 @@ type Options struct {
 
 // Core answers the package requests of the repository port. It is safe for concurrent use.
 type Core struct {
-	st      *store.Store
-	blobs   *blob.Store
-	log     *audit.Log
-	auth    Authenticator
-	feed    Feed
-	now     func() time.Time
-	logger  *slog.Logger
-	lim     Limits
-	mirrors map[string]*mirror
+	st     *store.Store
+	blobs  *blob.Store
+	log    *audit.Log
+	auth   Authenticator
+	feed   Feed
+	now    func() time.Time
+	logger *slog.Logger
+	lim    Limits
+	// state holds the mirrors and feed.max_age; a reload replaces it as a whole. A request reads it once.
+	state   atomic.Pointer[coreState]
 	flights *flights
 	changes reportedTimes
+	closed  atomic.Bool
+}
+
+// coreState is the part of the core that the config file decides.
+type coreState struct {
+	mirrors map[string]*mirror
 	// feedMaxAge is feed.max_age, for Ready.
 	feedMaxAge time.Duration
-	closed     atomic.Bool
 }
 
 // New checks the options and builds the policy of every mirror. A mirror whose policy does not merge, whose
@@ -115,7 +121,7 @@ func New(opts Options) (*Core, error) {
 		return nil, errors.New("service: a token check is required")
 	}
 	c := &Core{st: opts.Store, blobs: opts.Blobs, log: opts.Audit, auth: opts.Auth, feed: opts.Feed,
-		now: opts.Now, logger: opts.Logger, lim: withDefaults(opts.Limits), feedMaxAge: opts.Settings.Feed.MaxAge}
+		now: opts.Now, logger: opts.Logger, lim: withDefaults(opts.Limits)}
 	if c.feed == nil {
 		c.feed = noFeed{}
 	}
@@ -125,11 +131,11 @@ func New(opts Options) (*Core, error) {
 	if c.logger == nil {
 		c.logger = slog.Default()
 	}
-	mirrors, err := buildMirrors(opts.Settings, opts.Upstreams)
+	st, err := newCoreState(opts.Settings, opts.Upstreams)
 	if err != nil {
 		return nil, err
 	}
-	c.mirrors = mirrors
+	c.state.Store(st)
 	c.flights = newFlights(c.lim)
 	return c, nil
 }
@@ -169,7 +175,7 @@ type request struct {
 // Serve answers one package request. It has the signature of repoapi.Core, and cmd/mirror passes the Core to
 // repoapi.New; this package does not import repoapi (docs/concepts/06-architecture.md, "Layer rules").
 func (c *Core) Serve(ctx context.Context, req ecosystem.Pull) ecosystem.Answer {
-	m := c.mirrors[req.Mirror]
+	m := c.state.Load().mirrors[req.Mirror]
 	who, ans, ok := c.identify(ctx, req, m)
 	if !ok {
 		return ans

@@ -60,7 +60,6 @@ type API struct {
 	st       *store.Store
 	accounts Accounts
 	log      *audit.Log
-	settings *config.Settings
 	ready    func() bool
 	node     string
 	version  string
@@ -87,10 +86,10 @@ func NewAPI(opts APIOptions) (*API, error) {
 		return nil, errors.New("service: the API needs the node id")
 	}
 	rate := opts.Settings.API.RateLimit
-	if rate < 1 || rate > 1000 {
-		return nil, errors.New("service: api.rate_limit must be from 1 to 1000")
+	if err := checkRate(rate); err != nil {
+		return nil, err
 	}
-	a := &API{st: opts.Store, accounts: opts.Accounts, log: opts.Audit, settings: opts.Settings,
+	a := &API{st: opts.Store, accounts: opts.Accounts, log: opts.Audit,
 		ready: opts.Ready, node: opts.NodeID, version: opts.Version, caCert: opts.CACertificate, now: opts.Now,
 		logger: opts.Logger}
 	if a.now == nil {

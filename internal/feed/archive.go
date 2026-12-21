@@ -72,21 +72,21 @@ func (f *Feed) download(ctx context.Context, dir string) (*os.File, int64, error
 	switch {
 	case resp.StatusCode != http.StatusOK:
 		return nil, 0, fmt.Errorf("feed: the archive of %s: the export answered with status %d", dir, resp.StatusCode)
-	case resp.ContentLength > f.opts.MaxArchiveSize:
+	case resp.ContentLength > f.tuned().maxArchiveSize:
 		return nil, 0, fmt.Errorf("feed: the archive of %s has %d bytes, more than feed.max_archive_size (%d)", dir,
-			resp.ContentLength, f.opts.MaxArchiveSize)
+			resp.ContentLength, f.tuned().maxArchiveSize)
 	}
 	file, err := fileperm.Create(filepath.Join(f.opts.TempDir, archivePrefix+rand.Text()+".zip"))
 	if err != nil {
 		return nil, 0, fmt.Errorf("feed: create the temp file of the archive of %s: %w", dir, err)
 	}
-	n, err := io.Copy(file, &capReader{r: resp.Body, left: f.opts.MaxArchiveSize})
+	n, err := io.Copy(file, &capReader{r: resp.Body, left: f.tuned().maxArchiveSize})
 	if err != nil {
 		_ = file.Close()
 		_ = os.Remove(file.Name())
 		if errors.Is(err, errTooLarge) {
 			return nil, 0, fmt.Errorf("feed: the archive of %s is larger than feed.max_archive_size (%d)", dir,
-				f.opts.MaxArchiveSize)
+				f.tuned().maxArchiveSize)
 		}
 		return nil, 0, fmt.Errorf("feed: the archive of %s: %w", dir, err)
 	}

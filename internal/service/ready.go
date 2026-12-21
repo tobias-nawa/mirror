@@ -40,7 +40,7 @@ func (c *Core) Ready() bool {
 		return false
 	}
 	age := c.now().Sub(read)
-	return age >= 0 && age <= c.feedMaxAge
+	return age >= 0 && age <= c.state.Load().feedMaxAge
 }
 
 // Close stops new downloads and waits for the running ones until ctx ends; then it cancels them. Call it after the

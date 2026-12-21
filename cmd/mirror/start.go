@@ -19,6 +19,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/certs"
 	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/feed"
 	"github.com/tobias-nawa/mirror/internal/server"
 	"github.com/tobias-nawa/mirror/internal/service"
@@ -27,29 +28,54 @@ import (
 
 // node is a started mirror: what it opened, in the order of the start, and the servers of its ports.
 type node struct {
-	log      *slog.Logger
-	settings *config.Settings
+	log *slog.Logger
+	// logs is the handler of log; a reload changes its level and format.
+	logs logSwitch
+	// live holds the settings in force: read them with settings, once per request. A reload replaces them.
+	live *config.Live
+	// path is the config file, absolute, or empty for the built-in defaults; stderr and opts are those of the
+	// start, which a reload uses again.
+	path     string
+	stderr   io.Writer
+	opts     startOptions
 	paths    dataPaths
 	nodeID   string
 	st       *store.Store
 	blobs    *blob.Store
 	accounts *auth.Manager
 	core     *service.Core
-	feed     *feed.Feed
-	updater  *feedRunner
-	sweeps   *sweeper
-	ca       *certs.CA
-	certs    *certs.Server
-	api      *service.API
+	audit    *audit.Log
+	adapters []ecosystem.Adapter
+	// doers are the upstream clients of the mirrors in force.
+	doers   map[string]service.Doer
+	feed    *feed.Feed
+	updater *feedRunner
+	sweeps  *sweeper
+	ca      *certs.CA
+	certs   *certs.Server
+	api     *service.API
 	// local is the local socket of the commands; started is the time of the start.
 	local   *server.Local
 	started time.Time
-	// repository, user, and admin are the handlers of the three ports.
+	// repository, user, and admin are the handlers of the three ports; userAPI and adminAPI are the APIs that the
+	// handlers of the user port and the admin port route to when api is on.
 	repository http.Handler
-	user       http.Handler
-	admin      http.Handler
-	servers    []*port
+	user       *swapHandler
+	admin      *swapHandler
+	userAPI    http.Handler
+	adminAPI   http.Handler
+	// reloadMu lets one reload at a time change the node, and keeps a stop from taking the servers while a reload
+	// changes them. running is set when the start is complete and cleared when the stop takes the servers: a reload
+	// changes the node only while it is set.
+	reloadMu sync.Mutex
+	servers  []*port
+	running  bool
+	// draining holds a channel for each port that a reload closed, closed when its server finished its requests.
+	draining []chan struct{}
 }
+
+// settings returns the settings in force. A caller reads them once per request and never changes them.
+func (n *node) settings() *config.Settings { return n.live.Load() }
 
 // port is the server of one port with its name.
 type port struct {
@@ -66,9 +92,12 @@ func start(path string, stderr io.Writer, opts startOptions) (*node, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &node{settings: s, log: newLogger(stderr, s.Log), started: time.Now()}
+	logs := newLogSwitch(newLogger(stderr, s.Log).Handler())
+	n := &node{live: config.NewLive(s), log: slog.New(logs), logs: logs, stderr: stderr, started: time.Now()}
 	if path == "" {
 		n.log.Info("no config file, using the built-in defaults")
+	} else if n.path, err = filepath.Abs(path); err != nil {
+		return nil, fmt.Errorf("the path of the config file: %w", err)
 	}
 	for _, w := range s.Warnings(time.Now()) {
 		n.log.Warn(w.Error())
@@ -76,28 +105,53 @@ func start(path string, stderr io.Writer, opts startOptions) (*node, error) {
 	if err := n.open(opts); err != nil {
 		return nil, errors.Join(err, n.close())
 	}
+	n.reloadMu.Lock()
+	n.running = true
+	n.reloadMu.Unlock()
 	return n, nil
 }
 
 // loadSettings reads and checks the config file, or returns the built-in defaults without one. Every finding is
 // printed to stderr, one line each, with the line and the reason.
 func loadSettings(path string, stderr io.Writer) (*config.Settings, error) {
-	s := config.Defaults()
-	if path != "" {
-		if s = loadFile(path, stderr); s == nil {
-			return nil, errReported
-		}
-	}
-	if err := s.CheckFiles(true); err != nil {
+	s, err := checkedSettings(path)
+	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return nil, errReported
 	}
-	if s.Metrics.Enabled {
-		// A port that is turned on and cannot be opened stops the start (docs/concepts/02-user-flows.md).
-		return nil, errors.New("metrics.enabled is true, and this version has no metrics port yet. Remove the key " +
-			"or set enabled = false")
+	if err := checkMetrics(s); err != nil {
+		return nil, err
 	}
 	return s, nil
+}
+
+// checkedSettings reads and checks the config file as the start does, or returns the built-in defaults without one.
+// The error holds every finding, one per line, with the line and the reason.
+func checkedSettings(path string) (*config.Settings, error) {
+	s := config.Defaults()
+	if path != "" {
+		data, err := readFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("%s: cannot read the config file: %v", path, err)
+		}
+		if s, err = config.Load(path, data); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.CheckFiles(true); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// checkMetrics refuses metrics.enabled: a port that is turned on and cannot be opened stops the start
+// (docs/concepts/02-user-flows.md), and a reload changes nothing.
+func checkMetrics(s *config.Settings) error {
+	if s.Metrics.Enabled {
+		return errors.New("metrics.enabled is true, and this version has no metrics port yet. Remove the key " +
+			"or set enabled = false")
+	}
+	return nil
 }
 
 // newLogger returns the log of log.level and log.format on stderr (docs/use/config-reference.md, Logging).
@@ -114,7 +168,7 @@ func newLogger(w io.Writer, l config.Log) *slog.Logger {
 
 // open opens everything in the order of the start. What it opened stays in n, so close can undo it.
 func (n *node) open(opts startOptions) error {
-	paths, err := resolvePaths(n.settings)
+	paths, err := resolvePaths(n.settings())
 	if err != nil {
 		return err
 	}
@@ -163,7 +217,7 @@ func (n *node) openData() error {
 		return err
 	}
 	n.st, err = store.Open(p.database, p.keyFile, store.Options{Version: version,
-		ManualMigration: !n.settings.Database.MigrateAtStart})
+		ManualMigration: !n.settings().Database.MigrateAtStart})
 	if err != nil {
 		return err
 	}
@@ -178,8 +232,9 @@ func (n *node) openData() error {
 	return nil
 }
 
-// openCore builds the audit log, the accounts, the upstream clients, and the core.
+// openCore builds the audit log, the accounts, the upstream clients, and the core. It keeps opts for the reloads.
 func (n *node) openCore(opts startOptions) error {
+	n.opts = opts
 	ctx := context.Background()
 	log, err := audit.New(ctx, n.st, n.nodeID)
 	if err != nil {
@@ -188,11 +243,8 @@ func (n *node) openCore(opts startOptions) error {
 	if err := n.auditOpeners(ctx, log); err != nil {
 		return err
 	}
-	a := n.settings.Auth
-	n.accounts, err = auth.NewManager(n.st, auth.Settings{LocalAccounts: a.LocalAccounts, TokenExpiry: a.TokenExpiry,
-		TokenMaxExpiry: a.TokenMaxExpiry, TokenRotationOverlap: a.TokenRotationOverlap,
-		PasswordMinLength: a.PasswordMinLength, MaxSessionAge: a.MaxSessionAge, IdleTimeout: a.IdleTimeout},
-		service.AuthAudit(log))
+	n.audit = log
+	n.accounts, err = auth.NewManager(n.st, authSettings(n.settings().Auth), service.AuthAudit(log))
 	if err != nil {
 		return err
 	}
@@ -200,16 +252,14 @@ func (n *node) openCore(opts startOptions) error {
 	if err != nil {
 		return err
 	}
-	ads, err := newAdapters(sums)
+	if n.adapters, err = newAdapters(sums); err != nil {
+		return err
+	}
+	doers, err := n.upstreams(n.settings())
 	if err != nil {
 		return err
 	}
-	doers := opts.upstreams
-	if doers == nil {
-		if doers, err = upstreamClients(n.settings, ads); err != nil {
-			return err
-		}
-	}
+	n.doers = doers
 	coreFeed := opts.feed
 	if coreFeed == nil {
 		if n.feed, err = n.openFeed(log, opts); err != nil {
@@ -217,12 +267,12 @@ func (n *node) openCore(opts startOptions) error {
 		}
 		coreFeed = service.FeedOf(n.feed)
 	}
-	n.core, err = service.New(service.Options{Settings: n.settings, Store: n.st, Blobs: n.blobs, Audit: log,
+	n.core, err = service.New(service.Options{Settings: n.settings(), Store: n.st, Blobs: n.blobs, Audit: log,
 		Auth: service.NewTokens(n.accounts), Feed: coreFeed, Upstreams: doers, Logger: n.log})
 	if err != nil {
 		return err
 	}
-	n.repository = repositoryHandler(n.core, ads, n.log)
+	n.repository = repositoryHandler(n.core, n.adapters, n.log)
 	return n.openAPI(log)
 }
 
@@ -234,7 +284,7 @@ func (n *node) openCore(opts startOptions) error {
 // a port with tls = "off" or "proxy" included, then raises the alert default-opened, which is info and logs at info
 // (docs/concepts/12-alerts-and-metrics.md).
 func (n *node) auditOpeners(ctx context.Context, log *audit.Log) error {
-	opened := n.settings.Opened()
+	opened := n.settings().Opened()
 	if len(opened) == 0 {
 		return nil
 	}
@@ -286,9 +336,13 @@ func openedNotes(o config.Opened) []audit.Note {
 // until it ended.
 func (n *node) shutdown(ctx context.Context) error {
 	n.cancelFeed()
-	errs := make([]error, len(n.servers))
+	n.reloadMu.Lock()
+	servers := n.servers
+	n.servers, n.running = nil, false
+	n.reloadMu.Unlock()
+	errs := make([]error, len(servers))
 	var wg sync.WaitGroup
-	for i, p := range n.servers {
+	for i, p := range servers {
 		wg.Go(func() {
 			if err := p.srv.Shutdown(ctx); err != nil {
 				errs[i] = fmt.Errorf("port %s: %w", p.name, err)
@@ -296,7 +350,9 @@ func (n *node) shutdown(ctx context.Context) error {
 		})
 	}
 	wg.Wait()
-	n.servers = nil
+	if err := n.waitDraining(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	// The calls in progress on the local socket may use the core, so the socket closes before it.
 	if err := n.closeLocal(ctx); err != nil {
 		errs = append(errs, err)
@@ -333,7 +389,10 @@ func (n *node) closeLocal(ctx context.Context) error {
 // close closes what a start opened, in the reverse order: the ports of a start that failed, the database, and the
 // storage folder.
 func (n *node) close() error {
-	if len(n.servers) > 0 {
+	n.reloadMu.Lock()
+	serving := len(n.servers) > 0
+	n.reloadMu.Unlock()
+	if serving {
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		return n.shutdown(ctx)

@@ -62,7 +62,7 @@ func TestAnonymousPullNamesAddress(t *testing.T) {
 		t.Errorf("entry = %+v, want the client address", x)
 	}
 	// Without the address the core cannot name the caller, so it refuses.
-	_, ans, ok := e.core.identify(context.Background(), ecosystem.Pull{Mirror: "main"}, e.core.mirrors["main"])
+	_, ans, ok := e.core.identify(context.Background(), ecosystem.Pull{Mirror: "main"}, e.core.state.Load().mirrors["main"])
 	if ok || ans.Outcome != ecosystem.OutcomeUnauthenticated {
 		t.Errorf("identify without an address = %+v, %v", ans, ok)
 	}
