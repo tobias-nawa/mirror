@@ -98,7 +98,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0073](0073-ca-limited-to-the-names-it-serves.md) | The CA of mirror may sign only for the names it was created for | accepted |
 | [0074](0074-htmx-2-0-11-vendored.md) | The web UIs ship htmx 2.0.11 as one vendored file, pinned by SHA-256 | accepted |
 | [0075](0075-api-mirrors-are-settings-checked-as-the-file.md) | A mirror added through the admin API is stored as settings and checked as a mirror of the config file | accepted |
-| [0082](0082-one-signed-manifest-and-an-online-timestamp.md) | One release manifest signed offline, and a timestamp signed online | accepted |
+| [0083](0083-one-signed-manifest-and-an-online-timestamp.md) | One release manifest signed offline, and a timestamp signed online | accepted |
 
 ## Open decisions
 

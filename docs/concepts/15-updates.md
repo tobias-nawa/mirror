@@ -4,7 +4,7 @@ How an installed mirror learns of a new version and how a person moves it there 
 mirror check a release the same way. Nothing on this page is built yet; it is planned with issue #105. It relies on
 the signed releases of issue #46, the migrations of [decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md),
 the installer of issue #273, the install scripts of issue #266, and
-[decision 0082](../decisions/0082-one-signed-manifest-and-an-online-timestamp.md).
+[decision 0083](../decisions/0083-one-signed-manifest-and-an-online-timestamp.md).
 
 ```sh
 mirror update check            # what the running mirror found at its last daily check

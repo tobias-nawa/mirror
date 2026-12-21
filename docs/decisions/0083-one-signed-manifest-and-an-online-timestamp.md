@@ -1,4 +1,4 @@
-# 0082: One release manifest signed offline, and a timestamp signed online
+# 0083: One release manifest signed offline, and a timestamp signed online
 
 ## Context
 
