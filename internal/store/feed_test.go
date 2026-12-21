@@ -6,6 +6,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -223,4 +224,59 @@ func TestFeedCandidates(t *testing.T) {
 		t.Errorf("FeedCandidates of pypi = %+v, %v", got, err)
 	}
 	sweep(t, "FeedCandidates", func(ctx context.Context) error { _, err := s.FeedCandidates(ctx, "npm"); return err })
+}
+
+// TestQuarantinedPage: the database filters, sorts, and pages the files in quarantine, and reads the mirrors of
+// the page in batches.
+func TestQuarantinedPage(t *testing.T) {
+	s := quarantineStore(t)
+	defer func(n int) { mirrorBatch = n }(mirrorBatch)
+	mirrorBatch = 1
+	for name, c := range map[string]struct {
+		q    QuarantineQuery
+		want string
+	}{
+		"by time":      {QuarantineQuery{Limit: 9}, "a:[npm-main npm-other] c:[npm-main]"},
+		"down":         {QuarantineQuery{Desc: true, Limit: 9}, "c:[npm-main] a:[npm-main npm-other]"},
+		"of a mirror":  {QuarantineQuery{Mirror: "npm-other", Limit: 9}, "a:[npm-main npm-other]"},
+		"of a package": {QuarantineQuery{Package: "left-pad", Limit: 9}, "a:[npm-main npm-other]"},
+		"of a cause":   {QuarantineQuery{Cause: CauseBlobDamaged, Limit: 9}, "c:[npm-main]"},
+		"after":        {QuarantineQuery{AfterKey: 7, AfterID: sumA, Limit: 9}, "c:[npm-main]"},
+		"one":          {QuarantineQuery{Limit: 1}, "a:[npm-main npm-other]"},
+	} {
+		got, err := s.QuarantinedPage(context.Background(), c.q)
+		var files []string
+		for _, f := range got {
+			files = append(files, f.SHA256[:1]+":"+fmt.Sprint(f.Mirrors))
+		}
+		if err != nil || strings.Join(files, " ") != c.want {
+			t.Errorf("%s: %v, %v; want %s", name, files, err, c.want)
+		}
+	}
+}
+
+func TestQuarantineMirrorsCapped(t *testing.T) {
+	s := cacheStore(t)
+	ctx := context.Background()
+	var values []string
+	for i := range maxQuarantineMirrors + 1 {
+		values = append(values, fmt.Sprintf("('m%03d', '%s', 1, 0)", i, sumD))
+	}
+	exec(t, s, "INSERT INTO blob_uses VALUES "+strings.Join(values, ", "))
+	if err := s.PutQuarantineFile(ctx, QuarantineFile{SHA256: sumD, Cause: CauseMalware,
+		MovedAt: time.UnixMicro(1)}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := s.QuarantinedFile(ctx, sumD)
+	if err != nil || len(f.Mirrors) != maxQuarantineMirrors || !f.More {
+		t.Errorf("QuarantinedFile: %d mirrors, more %v, %v", len(f.Mirrors), f.More, err)
+	}
+	if err := s.PutQuarantineFile(ctx, QuarantineFile{SHA256: sumA, Cause: CauseMalware,
+		MovedAt: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}); err == nil {
+		t.Error("a move in the year 10000 was stored")
+	}
+	if err := s.PutQuarantineFile(ctx, QuarantineFile{SHA256: "x", Cause: CauseMalware,
+		MovedAt: time.UnixMicro(1)}); err == nil {
+		t.Error("a file with a bad name was stored")
+	}
 }

@@ -67,6 +67,9 @@ type Grant struct {
 	Owner   string
 	Reason  string
 	Expires time.Time
+	// Reports are the ids of the feed records that a release of the database answered when it was made; nil for
+	// an exemption and for a release of the config file, which answers whatever the feed reports.
+	Reports []string
 }
 
 // Global holds the settings of the global level.

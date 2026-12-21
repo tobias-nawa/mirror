@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 )
 
@@ -207,5 +208,55 @@ func TestStatusLimitOfAPerson(t *testing.T) {
 	}
 	if codeOf(err) != ProblemRateLimited || !strings.Contains(err.Error(), "token or login") {
 		t.Errorf("the 13th status: %v", err)
+	}
+}
+
+// TestHostCaller: the operator of the host passes the check of the caller and its entries name local:<name> on the
+// port local, with the notes of the call first; any other actor gives a caller that is refused.
+func TestHostCaller(t *testing.T) {
+	x := newAPITest(t, false, nil)
+	notes := []audit.Note{{Name: "uid", Value: "1000"}, {Name: "pid", Value: "7"}}
+	who := HostCaller(auth.LocalActor("ops"), audit.Local("ops", "1000"), notes)
+	if err := x.api.Require(who, "quarantine.write"); err != nil {
+		t.Errorf("Require: %v", err)
+	}
+	ev := x.api.stamped(addrCtx("192.0.2.1"), who, audit.Event{Kind: audit.QuarantineDelete,
+		Notes: []audit.Note{{Name: "cause", Value: "malware"}}})
+	if ev.Actor.String() != "local:ops" || ev.Port != audit.LocalSocket || ev.Address.IsValid() ||
+		len(ev.Notes) != 3 || ev.Notes[0].Name != "uid" || ev.Notes[2].Name != "cause" {
+		t.Errorf("stamped = %+v", ev)
+	}
+	for _, scopes := range [][]string{nil, {"users.read"}, {"users.read", "audit.read"}} {
+		if codeOf(x.api.Require(who, scopes...)) != ProblemForbidden {
+			t.Errorf("the operator of the host passes %v", scopes)
+		}
+	}
+	if x.api.Require(who, "users.read", "quarantine.read") != nil || who.AuditActor().String() != "local:ops" ||
+		who.key() != "local:ops" {
+		t.Error("a host scope among others, the actor, or the key")
+	}
+	if _, err := x.api.Me(context.Background(), who); codeOf(err) != ProblemForbidden {
+		t.Errorf("Me: %v", err)
+	}
+	checkHostReadAudit(t, x, who)
+	other := HostCaller(auth.SystemActor(auth.Origin{}), audit.Local("ops", "1000"), notes)
+	if codeOf(x.api.Require(other, "quarantine.read")) != ProblemForbidden {
+		t.Error("a caller of another actor passes")
+	}
+}
+
+// checkHostReadAudit checks that the entry of a read of the operator of the host names local:<name> on the port
+// local, with its notes.
+func checkHostReadAudit(t *testing.T, x *apiTest, who APICaller) {
+	t.Helper()
+	ctx := context.Background()
+	if err := x.api.AppendReadAudit(ctx, who, audit.Event{Kind: audit.QuarantineDownload,
+		Notes: []audit.Note{{Name: "sha256", Value: strings.Repeat("e", 64)}}}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := x.api.log.Query(ctx, audit.Filter{Kind: audit.QuarantineDownload}, audit.Cursor{}, 0)
+	if err != nil || len(page.Entries) != 1 || page.Entries[0].Actor != "local:ops" || page.Entries[0].Port != "local" ||
+		!strings.Contains(string(page.Entries[0].Details), `"uid"`) {
+		t.Errorf("entries %+v, %v", page.Entries, err)
 	}
 }

@@ -8,12 +8,17 @@ Built: the steps every route shares (authentication, scopes, problem details, li
 cursor, and the request body, jobs, `ETag` and `If-Match`) and the operations `getMe`, `getCaCertificate`,
 `getStatus`, `listUsers`, `getUser`, `listTokens`, `getToken`, `listAuditEntries`, `getAuditEntry`,
 `verifyAuditChain`, `getAuditVerification`, and the deny and allow entries (`listDenyEntries`, `createDenyEntry`,
-`getDenyEntry`, `deleteDenyEntry`, and the same four of the allow entries), the mirrors (`listMirrors`, `getMirror`,
-`createMirror`, `getMirrorConfig`, `updateMirror`, `deleteMirror`, `getClientSetup`), the pins (`listPins`,
-`getPin`, `createPin`, `deletePin`), the private namespaces (`listPrivateNamespaces`, `getPrivateNamespace`,
-`createPrivateNamespace`, `deletePrivateNamespace`), and the settings (`listSettings`, `updateSettings`). A change of
-the settings or of the private namespaces takes effect through the steps of a reload. The contract tests 1 to 7, 11,
-13, and 14 run against the routes that exist and list the operations of the schema that are not built yet. Every other
+`getDenyEntry`, `deleteDenyEntry`, and the same four of the allow entries), the exemptions and the requests for
+them, the mirrors (`listMirrors`, `getMirror`, `createMirror`, `getMirrorConfig`, `updateMirror`, `deleteMirror`,
+`getClientSetup`), the pins (`listPins`, `getPin`, `createPin`, `deletePin`), the private namespaces
+(`listPrivateNamespaces`, `getPrivateNamespace`, `createPrivateNamespace`, `deletePrivateNamespace`), the settings
+(`listSettings`, `updateSettings`), the reads of packages and versions (`listPackages`, `getPackage`,
+`listVersions`, `getVersion`, `checkVersions`), storage and quarantine (`getStorage`, `listBlobs`, `listBlobUses`,
+`listQuarantinedFiles`, `getQuarantinedFile`, `getQuarantinedFileContent`, `deleteQuarantinedFile`), the releases
+of reported versions (`listMalwareReleases`, `getMalwareRelease`, `createMalwareRelease`, `deleteMalwareRelease`),
+and `exportAuditEntries`. A change of the settings or of the private namespaces takes effect through the steps of a
+reload. The contract tests 1 to 7, 11, 13, and 14 run against the routes that exist and list the operations of the
+schema that are not built yet. Every other
 operation is planned. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
 `docs/concepts/05-roles-and-auth.md`, reason codes in `docs/concepts/04-policy-model.md`, and config keys in
 `docs/use/config-reference.md`.
@@ -132,7 +137,7 @@ The package endpoints follow the protocol of each package type and are not part 
 | Times | RFC 3339 in UTC with `Z` ([RFC 3339](https://www.rfc-editor.org/rfc/rfc3339#section-5.6)) |
 | Answer | `application/json`, except the CA certificate (`application/pem-certificate-chain`, [RFC 8555](https://www.rfc-editor.org/rfc/rfc8555#section-9.1)), a quarantined file (`application/octet-stream`), and the export of the audit log (`application/jsonl`, one JSON object per line) |
 | Headers on every answer | `Cache-Control: no-store`, because answers name users, tokens, and addresses; `X-Content-Type-Options: nosniff` |
-| Download of a quarantined file | `Content-Disposition: attachment` with the sha256 as the file name; no name from the upstream reaches a header |
+| Download of a quarantined file | `Content-Disposition: attachment` with the sha256 as the file name; no name from the upstream reaches a header; `Content-Security-Policy: sandbox`, so a browser that opens the file anyway runs no script of it |
 | Secrets | a field that holds a secret, such as `upstream_secret`, takes the literal secret, and no answer returns it. A value that starts with `file:` or `env:` gets `secret-reference-refused`: a caller of the API must not make mirror read a file or a variable of the host |
 | Paths on the host | no API field is ever read as a path on the host. A key of the type path, such as `mirrors.<name>.upstream_ca_file`, is set only in the config file and gets `invalid-request` in a request. The API takes the CA of an upstream as PEM content, `upstream_ca_pem`: 1 to 10 certificates, at most 64 KiB, stored in the database; any other PEM block, such as a private key, is refused |
 | Arrays | every array of the schema has `maxItems`. A list that can grow without a bound is a paged route of its own, such as `listBlobUses`; an answer that cuts a list says so in a `*_truncated` field |
@@ -205,7 +210,7 @@ Every error is a problem details object, `application/problem+json`
 | `request-too-large` | 413 | the body is over the limit |
 | `unsupported-media-type` | 415 | the body is not JSON, or a `PATCH` is not a merge patch |
 | `precondition-required` | 428 | a change without `If-Match` |
-| `rate-limited` | 429 | over a rate limit, or too many exports at once; with `Retry-After` |
+| `rate-limited` | 429 | over a rate limit, or too many exports or downloads of quarantined files at once; with `Retry-After` |
 | `internal` | 500 | a bug; the log has the details, the answer has none |
 | `upstream-check-failed` | 502 | the test request of a new mirror got an answer that is not the protocol of its package type |
 | `upstream-unavailable` | 502 | the test request timed out or failed at TLS; code of `docs/concepts/04-policy-model.md` |
@@ -443,9 +448,10 @@ The four new kinds come with the migration that adds them to the table `audit_ki
 | Request body | 1 MiB; more gets 413 | `MaxBodyBytes` in `internal/server`, which every port has |
 | Request headers | 64 KiB | `MaxHeaderBytes` in `internal/server` |
 | Time to read the headers, the whole request | 10 seconds, 60 seconds | `internal/server` |
-| Time for one API call | 30 seconds, then 503 `unavailable`; the export of the audit log has the 30 minutes of the write timeout of `internal/server` | fixed |
+| Time for one API call | 30 seconds, then 503 `unavailable`; the export of the audit log and the download of a quarantined file have the 30 minutes of the write timeout of `internal/server` | fixed |
 | Versions in one `checkVersions` call | 500; the call counts as one request per 100 versions, rounded up | fixed |
 | Jobs | one chain check per node, for at most one hour; 2 exports per node and 1 per token | fixed ([jobs](#jobs)) |
+| Downloads of quarantined files | 2 at once per node; another gets 429 `rate-limited` with `Retry-After` | fixed |
 | Page size | 1 to 500, 100 by default; the store reads at most 1000 audit entries at once | fixed; `internal/store` |
 | Deny or allow entries of the database | 10000 per list on one package type, and 10000 per list on one mirror; one more gets 409 `too-many-entries` | `MaxEntriesPerScope` in `internal/store` |
 | Export of the audit log | 1,000,000 entries; more get 400 and nothing is written | `ExportLimit` in `internal/audit` |

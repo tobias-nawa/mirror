@@ -302,7 +302,7 @@ func (o *Ops) store(ctx context.Context, tx *store.Agreed, who service.APICaller
 	string, error) {
 	if c.text != "" {
 		return "", tx.SetSetting(ctx, store.Setting{Key: c.key.Path, Value: c.text, Reason: reason,
-			ChangedBy: audit.Token(who.TokenID()).String(), ChangedAt: o.api.Now(), MirrorType: typ})
+			ChangedBy: who.AuditActor().String(), ChangedAt: o.api.Now(), MirrorType: typ})
 	}
 	rows, err := tx.Settings(ctx)
 	if err != nil {

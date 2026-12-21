@@ -13,6 +13,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/service/exemptions"
 	"github.com/tobias-nawa/mirror/internal/service/mirrors"
+	"github.com/tobias-nawa/mirror/internal/service/packages"
 )
 
 // The types of the core that the user API uses.
@@ -73,10 +74,13 @@ type Ops struct {
 	api *service.API
 	ex  *exemptions.Ops
 	mi  *mirrors.Ops
+	pk  *packages.Ops
 }
 
 // New returns the user operations of api.
-func New(api *service.API) *Ops { return &Ops{api: api, ex: exemptions.New(api), mi: mirrors.New(api)} }
+func New(api *service.API) *Ops {
+	return &Ops{api: api, ex: exemptions.New(api), mi: mirrors.New(api), pk: packages.New(api)}
+}
 
 // Public runs the checks of a route without a token.
 func (o *Ops) Public(ctx context.Context, cred Credentials) error { return o.api.Public(ctx, cred) }

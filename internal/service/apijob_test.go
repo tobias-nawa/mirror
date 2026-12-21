@@ -7,11 +7,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tobias-nawa/mirror/internal/auth"
 )
 
 type jobClock struct{ t time.Time }
@@ -180,5 +183,82 @@ func TestJobProgressAndEnds(t *testing.T) {
 	}
 	if got, _ := j.get(stopped.ID); got.State != JobFailed || got.Reason != JobStopped {
 		t.Errorf("at the stop: %+v", got)
+	}
+}
+
+// TestExportAuditFile: an export needs audit.read and valid filters, writes the lines, and runs at most twice per node
+// and once per token.
+func TestExportAuditFile(t *testing.T) {
+	x := newAPITest(t, true, nil)
+	ctx := addrCtx("192.0.2.1")
+	caller := func(name string, scopes ...auth.Scope) APICaller {
+		t.Helper()
+		who, err := x.api.Authenticate(ctx, bearer(AdminAPIPort, issue(t, x.m, auth.TokenRequest{
+			Kind: auth.APIToken, Name: name, Port: auth.AdminPort, Scopes: scopes})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return who
+	}
+	a, b, c := caller("a", auth.AuditRead), caller("b", auth.AuditRead), caller("c", auth.AuditRead)
+	q := func(raw string) Query {
+		q, err := ParseQuery(raw, ExportParams...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return q
+	}
+	if _, err := x.api.ExportAuditFile(ctx, caller("s", auth.StatusRead), q("")); codeOf(err) != ProblemForbidden {
+		t.Errorf("scope: %v", err)
+	}
+	if _, err := x.api.ExportAuditFile(ctx, a, q("kind=made.up")); codeOf(err) != ProblemInvalidRequest {
+		t.Errorf("a bad filter: %v", err)
+	}
+	first, err := x.api.ExportAuditFile(ctx, a, q(""))
+	if err != nil || first.Name != "mirror-audit-node-1-20261218T140500Z.jsonl" {
+		t.Fatalf("first: %+v, %v", first, err)
+	}
+	if _, err := x.api.ExportAuditFile(ctx, a, q("")); codeOf(err) != ProblemRateLimited {
+		t.Errorf("a second export of one token: %v", err)
+	}
+	second, err := x.api.ExportAuditFile(ctx, b, q(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.api.ExportAuditFile(ctx, c, q("")); codeOf(err) != ProblemRateLimited {
+		t.Errorf("a third export on the node: %v", err)
+	}
+	var out bytes.Buffer
+	if err := first.Write(&out); err != nil || !strings.Contains(out.String(), `"record":"head"`) {
+		t.Errorf("Write: %v, %s", err, out.String())
+	}
+	if err := second.Write(io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	checkExportFails(t, x, a, c, q(""))
+}
+
+// checkExportFails checks that an export of a closed database and an export with an ended context fail.
+func checkExportFails(t *testing.T, x *apiTest, a, c APICaller, q Query) {
+	t.Helper()
+	ctx := addrCtx("192.0.2.1")
+	third, err := x.api.ExportAuditFile(ctx, c, q)
+	if err != nil {
+		t.Fatalf("after the others ended: %v", err)
+	}
+	if err := x.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := third.Write(io.Discard); err == nil {
+		t.Error("an export of a closed database")
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	late, err := x.api.ExportAuditFile(canceled, a, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := late.Write(io.Discard); err == nil {
+		t.Error("an export with an ended context")
 	}
 }

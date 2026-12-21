@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -86,10 +87,27 @@ func (c *Core) seenAt(ctx context.Context, typ, version string, names ...string)
 	if err != nil {
 		return time.Time{}, err
 	}
+	published, seen := publishedIn(rows, r.ExactKey, want)
+	if !seen {
+		// A version the upstream listed at a pull, with no time and no file stored, such as one blocked with
+		// publish-time-missing.
+		if seen, err = c.st.VersionSighted(ctx, typ, want, names...); err != nil {
+			return time.Time{}, err
+		}
+	}
+	if !seen {
+		return time.Time{}, ErrNotSeen
+	}
+	return published, nil
+}
+
+// publishedIn returns the publish time of the version with the exact key want among rows, and whether rows hold it:
+// the time of the whole version first, otherwise the latest time of a file.
+func publishedIn(rows []store.SeenVersion, exactKey policy.VersionKey, want string) (time.Time, bool) {
 	seen := false
 	var whole, latest time.Time
 	for _, v := range rows {
-		if k, err := r.ExactKey(v.Version); err != nil || k != want {
+		if k, err := exactKey(v.Version); err != nil || k != want {
 			continue
 		}
 		seen = true
@@ -99,20 +117,10 @@ func (c *Core) seenAt(ctx context.Context, typ, version string, names ...string)
 			latest = v.Published
 		}
 	}
-	if !seen {
-		// A version the upstream listed at a pull, with no time and no file stored, such as one blocked with
-		// publish-time-missing.
-		if seen, err = c.st.VersionSighted(ctx, typ, want, names...); err != nil {
-			return time.Time{}, err
-		}
+	if !whole.IsZero() {
+		return whole, seen
 	}
-	switch {
-	case !seen:
-		return time.Time{}, ErrNotSeen
-	case !whole.IsZero():
-		return whole, nil
-	}
-	return latest, nil
+	return latest, seen
 }
 
 // TokenUsers returns the users who created or rotated the token id or any token of its rotation chain. A request
@@ -198,6 +206,12 @@ func (a *API) AppendAuditEntry(ctx context.Context, tx *store.Agreed, who APICal
 
 // stamped returns ev with the time, the actor, the address, and the port of the call of who.
 func (a *API) stamped(ctx context.Context, who APICaller, ev audit.Event) audit.Event {
+	if who.actor.IsLocal() {
+		// The local socket has no client address; the notes of the call come before the facts of the entry.
+		ev.Time, ev.Actor, ev.Port = a.now().UTC(), who.local, audit.LocalSocket
+		ev.Notes = append(slices.Clone(who.notes), ev.Notes...)
+		return ev
+	}
 	ev.Time, ev.Actor, ev.Address = a.now().UTC(), who.AuditActor(), clientAddress(ctx)
 	ev.Port = audit.AdminPort
 	if who.port == UserAPIPort {
@@ -300,12 +314,7 @@ func PageOf[T any](a *API, items []Sorted[T], desc bool, p PageRequest) (Page[T]
 
 // AppendAuditParts appends ev as AppendAudit does, split into several entries when its changes do not fit one.
 func (a *API) AppendAuditParts(ctx context.Context, tx *store.Agreed, who APICaller, ev audit.Event) error {
-	ev.Time, ev.Actor, ev.Address = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx)
-	ev.Port = audit.AdminPort
-	if who.port == UserAPIPort {
-		ev.Port = audit.UserPort
-	}
-	return a.log.AppendParts(ctx, tx.AuditLog(), ev)
+	return a.log.AppendParts(ctx, tx.AuditLog(), a.stamped(ctx, who, ev))
 }
 
 // MaxEntries is the most entries of one list on one scope; tests make it small.
@@ -346,7 +355,7 @@ func OpenedSubject(o config.Opened) alerts.Subject {
 func (a *API) AppendOpened(ctx context.Context, tx *store.Agreed, who APICaller, o config.Opened) error {
 	ev := audit.Event{Kind: audit.SettingChange, Mirror: o.Mirror, Package: o.Package, Version: o.Version,
 		Reason: o.Reason, Notes: OpenedNotes(o)}
-	ev.Time, ev.Actor, ev.Address, ev.Port = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx), audit.AdminPort
+	ev = a.stamped(ctx, who, ev)
 	e, err := a.log.Append(ctx, tx.AuditLog(), ev)
 	if err != nil || a.alerts == nil {
 		return err

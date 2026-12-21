@@ -57,14 +57,20 @@ func (l feedLink) Lookup(ctx context.Context, typ, pkg, version string) (policy.
 	if err != nil {
 		return policy.Feed{}, err
 	}
-	out := policy.Feed{ReadAt: a.ReadAt}
+	return feedStatus(a), nil
+}
+
+// feedStatus is the answer of the feed as check 3 reads it, with the ids of the records that list the version, so
+// that a release counts only for the reports it answered.
+func feedStatus(a feed.Answer) policy.Feed {
+	out := policy.Feed{ReadAt: a.ReadAt, Reports: slices.Clone(a.Reports)}
 	switch a.Status {
 	case feed.Reported, feed.NotEvaluated:
 		out.Status = policy.FeedListed
 	case feed.NotReported:
 		out.Status = policy.FeedNotListed
 	}
-	return out, nil
+	return out
 }
 
 // LastRead returns the time of the last complete read of the feed data of every package type.
@@ -267,4 +273,31 @@ func printable(s string, limit int) string {
 		return r
 	}, s)
 	return s[:min(len(s), limit)]
+}
+
+// FeedReports returns what the feed says about the version of pkg on the mirror, with the ids of its reports. A
+// feed that cannot name ids answers the status alone.
+func (c *Core) FeedReports(ctx context.Context, mirror, pkg, version string) (policy.Feed, []string, error) {
+	m := c.state.Load().mirrors[mirror]
+	if m == nil {
+		return policy.Feed{}, nil, ErrNoMirror
+	}
+	if r, ok := c.feed.(feedReporter); ok {
+		return r.reports(ctx, m.typ, pkg, version)
+	}
+	f, err := c.feed.Lookup(ctx, m.typ, pkg, version)
+	return f, nil, err
+}
+
+// feedReporter is a Feed that names the records of a version; feedLink is one.
+type feedReporter interface {
+	reports(ctx context.Context, typ, pkg, version string) (policy.Feed, []string, error)
+}
+
+func (l feedLink) reports(ctx context.Context, typ, pkg, version string) (policy.Feed, []string, error) {
+	a, err := l.f.Lookup(ctx, typ, pkg, version)
+	if err != nil {
+		return policy.Feed{}, nil, err
+	}
+	return feedStatus(a), a.Reports, nil
 }

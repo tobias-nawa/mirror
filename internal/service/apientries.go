@@ -297,19 +297,14 @@ func (a *API) DeleteEntry(ctx context.Context, who APICaller, list EntryList, ra
 // logEntry appends the audit log entry of a change of e by who, in the transaction of the change.
 func (a *API) logEntry(ctx context.Context, tx *store.Agreed, who APICaller, kind audit.Kind, e store.PolicyEntry,
 	reason string) error {
-	port := audit.AdminPort
-	if who.port == UserAPIPort {
-		port = audit.UserPort
-	}
-	ev := audit.Event{Time: a.now().UTC(), Kind: kind, Actor: who.AuditActor(), Port: port,
-		Address: clientAddress(ctx), Package: e.Package, Version: e.Version, Reason: reason,
+	ev := audit.Event{Kind: kind, Package: e.Package, Version: e.Version, Reason: reason,
 		Notes: []audit.Note{{Name: "entry", Value: strconv.FormatInt(e.ID, 10)}}}
 	if e.Level == store.LevelMirror {
 		ev.Mirror = e.Scope
 	} else {
 		ev.Notes = append(ev.Notes, audit.Note{Name: "type", Value: e.Scope})
 	}
-	_, err := a.log.Append(ctx, tx.AuditLog(), ev)
+	_, err := a.log.Append(ctx, tx.AuditLog(), a.stamped(ctx, who, ev))
 	return err
 }
 

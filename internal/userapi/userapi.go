@@ -27,6 +27,12 @@ type Core interface {
 		error)
 	GetMyRequest(ctx context.Context, who user.Caller, id string) (user.RequestView, error)
 	WithdrawMyRequest(ctx context.Context, who user.Caller, id string, ifMatch []string) (user.RequestView, error)
+	ListPackages(ctx context.Context, who user.Caller, mirror string, q user.Query) (user.PackagePage, error)
+	GetPackage(ctx context.Context, who user.Caller, mirror string, q user.Query) (user.PackageView, error)
+	ListVersions(ctx context.Context, who user.Caller, mirror string, q user.Query) (user.VersionPage, error)
+	GetVersion(ctx context.Context, who user.Caller, mirror string, q user.Query) (user.VersionDetail, error)
+	CheckVersions(ctx context.Context, who user.Caller, mirror string, body func(*[]user.VersionRef) error) (
+		[]user.VersionCheck, error)
 	ListMirrors(ctx context.Context, who user.Caller, q user.Query) (user.MirrorPage, error)
 	GetMirror(ctx context.Context, who user.Caller, name string) (user.MirrorView, error)
 	ClientSetup(ctx context.Context, who user.Caller, name string) (user.ClientSetup, error)
@@ -61,6 +67,11 @@ func Routes(core Core, opts Options) []apihttp.Route {
 		a.route(http.MethodGet, myRequests+"/{id}", "getMyExemptionRequest", nil, a.getMyRequest),
 		a.route(http.MethodPost, myRequests+"/{id}/withdraw", "withdrawMyExemptionRequest", nil,
 			a.withdrawMyRequest),
+		a.route(http.MethodGet, mirrorPath+"/packages", "listPackages", user.PackageListParams, a.listPackages),
+		a.route(http.MethodGet, mirrorPath+"/package", "getPackage", user.PackageParams, a.getPackage),
+		a.route(http.MethodGet, mirrorPath+"/versions", "listVersions", user.VersionListParams, a.listVersions),
+		a.route(http.MethodGet, mirrorPath+"/version", "getVersion", user.VersionParams, a.getVersion),
+		a.route(http.MethodPost, mirrorPath+"/version-checks", "checkVersions", nil, a.checkVersions),
 	}
 	return append(routes, a.mirrorRoutes()...)
 }

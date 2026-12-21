@@ -218,6 +218,28 @@ func lineKeys(s *Settings) []string {
 	return keys
 }
 
+// TestMalwareReleaseMaxLifetime: the longest lifetime of a release through the API is 7 days by default, 1 hour to
+// 90 days, and set for the whole installation only (decision 0077).
+func TestMalwareReleaseMaxLifetime(t *testing.T) {
+	if got := *Defaults().Policy.MalwareReleaseMaxLifetime; got != 7*day {
+		t.Errorf("default %v", got)
+	}
+	for in, want := range map[string]time.Duration{"1h": time.Hour, "2d": 2 * day, "90d": 90 * day} {
+		s := mustLoad(t, "[policy]\nmalware_release_max_lifetime = \""+in+"\"")
+		if *s.Policy.MalwareReleaseMaxLifetime != want {
+			t.Errorf("%s: %v", in, *s.Policy.MalwareReleaseMaxLifetime)
+		}
+	}
+	runLoadCases(t, []loadCase{
+		{"too short", "[policy]\nmalware_release_max_lifetime = \"59m\"", "policy.malware_release_max_lifetime"},
+		{"too long", "[policy]\nmalware_release_max_lifetime = \"91d\"", "policy.malware_release_max_lifetime"},
+		{"on a mirror", npmMirror + "[mirrors.m.policy]\nmalware_release_max_lifetime = \"1d\"",
+			"policy.malware_release_max_lifetime is not allowed at this level."},
+		{"on a package type", "[types.npm.policy]\nmalware_release_max_lifetime = \"1d\"",
+			"policy.malware_release_max_lifetime is not allowed at this level."},
+	})
+}
+
 // TestExemptionMaxLifetime: the longest lifetime of an exemption is 30 days by default, 1 hour to 365 days, and set
 // for the whole installation only (decision 0071).
 func TestExemptionMaxLifetime(t *testing.T) {

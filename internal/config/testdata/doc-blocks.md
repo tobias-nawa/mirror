@@ -257,6 +257,8 @@ version = 1
 # approve_own_request = false
 # The longest time from the approval of an exemption to its expiry, 1h to 365d.
 # exemption_max_lifetime = "30d"
+# The longest time from the creation of a release through the API to its expiry, 1h to 90d.
+# malware_release_max_lifetime = "7d"
 
 # Names that are internal. mirror never asks an upstream for them, except on the one mirror that names them in
 # serve_private_namespaces.

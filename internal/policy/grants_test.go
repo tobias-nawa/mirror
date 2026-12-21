@@ -90,3 +90,108 @@ func TestNormalizeGrant(t *testing.T) {
 		t.Error("a nil policy took exemptions")
 	}
 }
+
+// TestWithReleases: a release of the database lets a version that the feed lists through until its end, only while
+// policy.allow_malware_release is on, and leaves the exemptions as they were.
+func TestWithReleases(t *testing.T) {
+	l, in := baseCase()
+	l.Global.AllowMalwareRelease = true
+	in.Feed.Status, in.Version = FeedListed, published("next", "16.5.2", "2026-12-01T00:00:00Z")
+	p, err := Merge(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Feed.Reports = []string{"MAL-1"}
+	g := Grant{Package: "next", Version: "16.5.2", Owner: "security", Reason: "false positive",
+		Expires: in.Now.Add(time.Hour), Reports: []string{"MAL-1"}}
+	released, err := p.WithReleases([]Grant{g})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Global.AllowMalwareRelease = false
+	off, err := Merge(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off, err = off.WithReleases([]Grant{g}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		p    *Policy
+		at   time.Time
+		want Code
+	}{
+		{"without", p, in.Now, CodeMalware},
+		{"with", released, in.Now, CodeMalwareRelease},
+		{"at its end", released, g.Expires, CodeMalware},
+		{"not allowed", off, in.Now, CodeMalware},
+	} {
+		x := in
+		x.Policy, x.Now = c.p, c.at
+		if d := Decide(x); d.Code != c.want {
+			t.Errorf("%s: %+v, want %s", c.name, d, c.want)
+		}
+	}
+	if len(p.releases) != 0 || len(released.exemptions) != 0 {
+		t.Error("WithReleases changed the policy it copied or added an exemption")
+	}
+	if _, err := p.WithReleases([]Grant{{Package: "x"}}); err == nil {
+		t.Error("a bad release was added")
+	}
+}
+
+// TestReleaseAnswersItsReports: a release of the database lifts the malware block only while every report of the
+// feed is one that it answered; a new report, or a listing without ids, ends its effect. A release of the config
+// file has no reports and answers any. A release of the database without reports is refused.
+func TestReleaseAnswersItsReports(t *testing.T) {
+	l, in := baseCase()
+	l.Global.AllowMalwareRelease = true
+	in.Feed.Status, in.Version = FeedListed, published("next", "16.5.2", "2026-12-01T00:00:00Z")
+	g := Grant{Package: "next", Version: "16.5.2", Owner: "security", Reason: "false positive",
+		Expires: in.Now.Add(time.Hour)}
+	file := l
+	file.Mirror.MalwareReleases = []Grant{g}
+	fromFile, err := Merge(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Merge(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Reports = []string{"MAL-1", "MAL-2"}
+	db, err := p.WithReleases([]Grant{g})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		p       *Policy
+		reports []string
+		want    Code
+	}{
+		{"the reports it answered", db, []string{"MAL-2", "MAL-1"}, CodeMalwareRelease},
+		{"one of them", db, []string{"MAL-1"}, CodeMalwareRelease},
+		{"a new report", db, []string{"MAL-1", "MAL-3"}, CodeMalware},
+		{"no ids", db, nil, CodeMalware},
+		{"no release", p, []string{"MAL-1"}, CodeMalware},
+		{"the config file, a new report", fromFile, []string{"MAL-3"}, CodeMalwareRelease},
+		{"the config file, no ids", fromFile, nil, CodeMalwareRelease},
+	} {
+		x := in
+		x.Policy, x.Feed.Reports = c.p, c.reports
+		// A release that a new report ended raises an alert; a version without a release blocks without one.
+		voided := c.want == CodeMalware && c.p == db
+		if d := Decide(x); d.Code != c.want || d.Alert != voided {
+			t.Errorf("%s: %+v, want %s, alert %v", c.name, d, c.want, voided)
+		}
+	}
+	g.Reports = []string{}
+	if _, err := p.WithReleases([]Grant{g}); err == nil {
+		t.Error("a release of the database without reports was added")
+	}
+	if _, err := p.WithExemptions([]Grant{g}); err != nil {
+		t.Errorf("an exemption needs no reports: %v", err)
+	}
+}

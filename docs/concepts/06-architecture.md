@@ -38,6 +38,9 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `service` | the core: the package request; the steps every operation runs (who is calling, permission, input check, one command with its audit log entry); the background jobs (feed update, cache cleanup, check of stored files); applying a reloaded config. It alone calls `auth`. Only it, `alerts`, and the apply function write the audit log. | render HTML or JSON, name a concrete adapter, change agreed state without a command |
 | `service/user` | the user operations: see mirrors, packages, versions, and decisions with their reasons; the client setup; one's own tokens, password, and sessions; ask for an exemption | change policy, mirrors, users, login settings, or the tokens of another user |
 | `service/exemptions` | the operations on exemptions and the requests for them, for `service/user` and `service/admin`: ask, withdraw, approve, reject, grant, shorten, revoke, and the lists. They run in the frame of `service`: its check of the caller, its change with the audit log entry in one transaction, and its problems | approve a request of the caller while `policy.approve_own_request` is off; write an exemption of the config file |
+| `service/packages` | the reads of packages and versions for `service/user`: the lists, one package, one version with its decision, files, and feed result, and the check of many versions | change anything; read an upstream: it answers from the database |
+| `service/storage` | the reads of storage and quarantine for `service/admin`, the download of a file in quarantine, and its deletion | send a file in quarantine without its audit log entry or without the check of its hash; build a path from a request |
+| `service/malware` | the releases of reported versions for `service/admin`: list, read, create, and remove | create a release while `policy.allow_malware_release` is off or the feed does not list the version; change a release |
 | `service/pins` | the operations on pins for `service/admin`: list, add, and remove, in the frame of `service` | pin on a mirror whose `cache.mode` is `off`; write a pin of the config file |
 | `service/settings` | the operations on the settings and the private namespaces for `service/admin`, in the frame of `service`; a change takes effect through the reload path of the node | change a key that the config file sets, a start setting, a path, or a secret; put settings in force that a rule of the config reference refuses |
 | `service/mirrors` | the operations on mirrors for `service/user` and `service/admin`: list, read, add, change, and remove a mirror, its keys, and the client setup; a removal takes what belongs to the mirror alone. A mirror added through the API is stored in the settings of the database and checked by the rules of the config file; it runs in the frame of `service` | change a mirror of the config file; take a path on the host or a secret reference from a request |
@@ -123,11 +126,14 @@ row. Every row names only rows above it, so the table has no cycle.
 | `service/entries` | `config`, `store`, `version`, `policy` | |
 | `service` | `config`, `store`, `blob`, `upstream`, `archive`, `version`, `policy`, `ecosystem`, `audit`, `alerts`, `command`, `cluster`, `feed`, `auth`, `metrics`, `service/entries` | |
 | `service/exemptions` | `config`, `store`, `audit`, `alerts`, `policy`, `service`, `service/entries` | the same, for a decision on an exemption |
+| `service/packages` | `config`, `store`, `policy`, `service`, `service/entries`, `service/exemptions` | the same, for a read of the packages |
+| `service/storage` | `config`, `store`, `blob`, `audit`, `service` | the same, for a read of the storage or the quarantine |
+| `service/malware` | `config`, `store`, `audit`, `alerts`, `policy`, `service`, `service/entries` | the same, for a release of a reported version |
 | `service/pins` | `config`, `store`, `audit`, `service`, `service/entries` | a pin that keeps the blob of a mirror that stores nothing |
 | `service/settings` | `config`, `store`, `audit`, `service` | a setting of the database in force without the checks of the config file |
 | `service/mirrors` | `config`, `store`, `audit`, `service` | the same, for a change of a mirror |
-| `service/user` | `store`, `service`, `service/exemptions`, `service/mirrors` | a user operation that skips the permission check or the audit log entry of the core |
-| `service/admin` | `store`, `service`, `service/exemptions`, `service/mirrors`, `service/pins`, `service/settings` | the same, for an admin operation |
+| `service/user` | `store`, `service`, `service/exemptions`, `service/packages`, `service/mirrors` | a user operation that skips the permission check or the audit log entry of the core |
+| `service/admin` | `store`, `service`, `service/exemptions`, `service/storage`, `service/malware`, `service/mirrors`, `service/pins`, `service/settings` | the same, for an admin operation |
 | `userapi` | `service/user`, `apihttp` | an admin operation linked into the user port: a stolen admin password changes nothing there |
 | `userweb` | `web`, `i18n`, `service/user` | the same |
 | `adminapi` | `service/admin`, `apihttp` | a handler that changes something without the permission check and the audit log entry |

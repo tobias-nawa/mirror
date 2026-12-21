@@ -59,7 +59,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 var commands = map[string]func(args []string, stdout, stderr io.Writer) int{
 	"config": runConfig, "certs": runCerts, "serve": runServe, "status": runStatus, "token": runToken,
 	"audit": runAudit, "session": runSession, "install": installCommand.Install, "uninstall": installCommand.Uninstall,
-	"alert": runAlert, "cache": runCache, "blocked": runBlocked,
+	"alert": runAlert, "cache": runCache, "blocked": runBlocked, "quarantine": runQuarantine,
 }
 
 // installCommand runs mirror install and mirror uninstall with the default config file and the code that writes
@@ -86,6 +86,8 @@ Commands:
   alert     list and acknowledge the alerts of the running mirror ("mirror alert help")
   cache     show the use of the cache of the running mirror ("mirror cache help")
   blocked   list the blocks that the running mirror recorded ("mirror blocked help")
+  quarantine
+            list and delete the files in quarantine of the running mirror ("mirror quarantine help")
   version   print the version, commit, Go version, and platform
   help      print this text
 

@@ -31,12 +31,13 @@ func init() {
 	}
 }
 
-// allScopes are the scopes of a machine token and exemptions.approve, which only a personal token holds: the scopes
-// of a personal token of alice that reaches every operation.
-func allScopes() []auth.Scope { return append(machineScopes(), auth.ExemptionsApprove) }
+// allScopes are the scopes of a machine token, exemptions.approve, and packages.release, which only a personal token
+// holds: the scopes of a personal token of alice that reaches every operation.
+func allScopes() []auth.Scope {
+	return append(machineScopes(), auth.ExemptionsApprove, auth.PackagesRelease)
+}
 
-// contractSettings are the defaults with the mirror npm-main, and with policy.approve_own_request on: the tokens of
-// the tests are all alice's, so every approval is her own.
+// contractSettings are the settings of contractFile.
 func contractSettings() *config.Settings {
 	s, err := config.Load("mirror.toml", []byte(contractFile))
 	if err != nil {

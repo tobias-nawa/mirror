@@ -50,6 +50,19 @@ type Core interface {
 	ShortenExemption(ctx context.Context, who admin.Caller, id string, ifMatch []string,
 		body func(*time.Time) error) (admin.ExemptionView, error)
 	RevokeExemption(ctx context.Context, who admin.Caller, id string, ifMatch []string) error
+	Storage(ctx context.Context, who admin.Caller) (admin.StorageView, error)
+	ListBlobs(ctx context.Context, who admin.Caller, q admin.Query) (admin.BlobPage, error)
+	ListBlobUses(ctx context.Context, who admin.Caller, sha256 string, q admin.Query) (admin.BlobUsePage, error)
+	ListQuarantined(ctx context.Context, who admin.Caller, q admin.Query) (admin.QuarantinedPage, error)
+	GetQuarantined(ctx context.Context, who admin.Caller, sha256 string) (admin.QuarantinedView, error)
+	DeleteQuarantined(ctx context.Context, who admin.Caller, sha256 string, ifMatch []string) error
+	QuarantinedContent(ctx context.Context, who admin.Caller, sha256 string) (admin.Download, error)
+	ListReleases(ctx context.Context, who admin.Caller, q admin.Query) (admin.ReleasePage, error)
+	GetRelease(ctx context.Context, who admin.Caller, id string) (admin.ReleaseView, error)
+	CreateRelease(ctx context.Context, who admin.Caller, body func(*admin.ReleaseRequest) error) (
+		admin.ReleaseView, error)
+	DeleteRelease(ctx context.Context, who admin.Caller, id string, ifMatch []string) error
+	ExportAudit(ctx context.Context, who admin.Caller, q admin.Query) (admin.AuditExport, error)
 	ListPins(ctx context.Context, who admin.Caller, q admin.Query) (admin.PinPage, error)
 	GetPin(ctx context.Context, who admin.Caller, id string) (admin.PinView, error)
 	CreatePin(ctx context.Context, who admin.Caller, body func(*admin.PinRequest) error) (admin.PinView, error)
@@ -106,7 +119,8 @@ func Routes(core Core, opts Options) []apihttp.Route {
 	routes = append(routes, a.entryRoutes(admin.AllowList, "/api/v1/allow-entries", "Allow")...)
 	routes = append(routes, a.settingsRoutes()...)
 	routes = append(routes, a.mirrorRoutes()...)
-	return append(routes, a.exemptionRoutes()...)
+	routes = append(routes, a.exemptionRoutes()...)
+	return append(routes, a.storageRoutes()...)
 }
 
 // call is one request after the checks of its route.
@@ -126,7 +140,12 @@ func (a *api) route(method, pattern, op string, params []string, fn operation) a
 
 // handler runs the steps of a route: the check of the caller, the query, and the operation within its time limit.
 func (a *api) handler(op string, params []string, fn operation) http.Handler {
-	spec := apihttp.Call{Operation: op, Timeout: admin.CallTimeout, Problem: problemOf, Log: a.log}
+	return a.handlerWithin(op, params, admin.CallTimeout, fn)
+}
+
+// handlerWithin is handler with the time limit of the call.
+func (a *api) handlerWithin(op string, params []string, limit time.Duration, fn operation) http.Handler {
+	spec := apihttp.Call{Operation: op, Timeout: limit, Problem: problemOf, Log: a.log}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		apihttp.Serve(w, r, spec, func(ctx context.Context) (apihttp.Answer, error) {
 			cred := admin.Credentials{Port: admin.AdminPort, Authorization: r.Header.Values("Authorization"),
