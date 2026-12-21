@@ -134,8 +134,8 @@ when no standby has caught up, or when the node answered within the last electio
   the names; `mirror cluster names <node> <name>...` on the host, or an admin in the admin web UI, changes them. The
   leader never signs another name. A `tls.names` in the file of a member that differs from its agreed names raises
   `config-differs`.
-- The CA certificate may sign only for the `tls.names` of the first node at its first start and the names below them
-  ([decision 0072](../decisions/0072-ca-limited-to-the-names-it-serves.md)). The operator lists `cluster.name` there
+- The CA may sign only for the `tls.names` of the first node at its first start and the names below them
+  ([decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md)). The operator lists `cluster.name` there
   and names the nodes below it. The leader refuses to agree a name outside these constraints, at a join and with
   `mirror cluster names`.
 - A port with the operator's certificate (`<port>.tls = "certificate"`) needs `cluster.name` in it;
@@ -150,9 +150,11 @@ when no standby has caught up, or when the node answered within the last electio
   only in memory, so the node asks again at every start and before each renewal (`internal/certs`: 30 days, renewed
   after two thirds). The leader signs only for a member, only agreed names, and writes every certificate it signs to
   the audit log.
-- `mirror cluster rotate-ca [<name>...]` creates a new CA key and CA certificate on the leader and hands the key to
-  the nodes that hold one. The new CA may sign for `cluster.name`, the agreed names of every node, and the names given
-  to the command, so a name outside the old constraints is agreed after `--finish`. `mirror config ca` then shows both CA certificates, and the operator gives clients the new one.
+- `mirror cluster rotate-ca [<name>...]` creates a new CA on the leader: the CA certificate, the intermediate
+  certificate, and the CA key, which is the key of the intermediate. It hands the key and the intermediate to the
+  nodes that hold a key. The new CA may sign for `cluster.name`, the agreed names of every node, and the names given
+  to the command, so a name outside the old constraints is agreed after `--finish`. `mirror config ca` then shows
+  both CA certificates, and the operator gives clients the new one.
   `mirror cluster rotate-ca --finish` makes every node use server certificates from the new CA, ends the trust of the
   nodes in the old CA, and deletes the old key on every node. The removal of a node that held the CA key, and a
   recovery, raise `ca-rotation-needed` until the rotation is finished.

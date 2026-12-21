@@ -19,20 +19,30 @@ const (
 	pemKey  = "PRIVATE KEY"
 )
 
-// parseCA parses both CA files and checks that they form a CA that is valid at now.
-func parseCA(certPEM, keyPEM []byte, now time.Time) (*x509.Certificate, *ecdsa.PrivateKey, error) {
-	cert, err := parseCert(certPEM)
-	if err != nil {
-		return nil, nil, err
+// parseCA parses the three CA files and checks that they form a CA that is valid at now: a root certificate that
+// signs itself, an intermediate certificate that the root signs, and the key of the intermediate.
+func parseCA(rootPEM, issuerPEM, keyPEM []byte, now time.Time) (root, issuer *x509.Certificate, key *ecdsa.PrivateKey,
+	err error) {
+	if root, err = parseCert(rootPEM, certFileName); err != nil {
+		return nil, nil, nil, err
 	}
-	key, err := parseKey(keyPEM)
-	if err != nil {
-		return nil, nil, err
+	if issuer, err = parseCert(issuerPEM, issuerFileName); err != nil {
+		return nil, nil, nil, err
 	}
-	if err := checkCA(cert, key, now); err != nil {
-		return nil, nil, err
+	if key, err = parseKey(keyPEM); err != nil {
+		return nil, nil, nil, err
 	}
-	return cert, key, nil
+	if err := checkCA(root, root, certFileName, now); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := checkCA(issuer, root, issuerFileName, now); err != nil {
+		return nil, nil, nil, err
+	}
+	if pub, ok := issuer.PublicKey.(*ecdsa.PublicKey); !ok || !pub.Equal(&key.PublicKey) {
+		return nil, nil, nil, fmt.Errorf("certs: %s and %s do not belong together; restore the CA files from a backup",
+			issuerFileName, keyFileName)
+	}
+	return root, issuer, key, nil
 }
 
 // decodeOne returns the content of the one PEM block in data. Anything else in the file is an error, so a file that
@@ -56,14 +66,14 @@ func decodeOne(data []byte, wantType, name string) ([]byte, error) {
 	return block.Bytes, nil
 }
 
-func parseCert(data []byte) (*x509.Certificate, error) {
-	der, err := decodeOne(data, pemCert, certFileName)
+func parseCert(data []byte, name string) (*x509.Certificate, error) {
+	der, err := decodeOne(data, pemCert, name)
 	if err != nil {
 		return nil, err
 	}
 	cert, err := x509.ParseCertificate(der)
 	if err != nil {
-		return nil, fmt.Errorf("certs: %s: %w; restore the file from a backup", certFileName, err)
+		return nil, fmt.Errorf("certs: %s: %w; restore the file from a backup", name, err)
 	}
 	return cert, nil
 }
@@ -86,31 +96,30 @@ func parseKey(data []byte) (*ecdsa.PrivateKey, error) {
 	return key, nil
 }
 
-// checkCA checks that cert is a self-signed CA certificate for key that is valid at now and limits the names it
-// may sign for.
-func checkCA(cert *x509.Certificate, key *ecdsa.PrivateKey, now time.Time) error {
+// checkCA checks that cert, read from the file name, is a CA certificate that parent signs, that is valid at now,
+// and that limits the names it may sign for.
+func checkCA(cert, parent *x509.Certificate, name string, now time.Time) error {
 	if !cert.BasicConstraintsValid || !cert.IsCA || cert.KeyUsage&x509.KeyUsageCertSign == 0 {
 		return fmt.Errorf("certs: %s: not a CA certificate that may sign certificates; "+
-			"restore the file from a backup", certFileName)
+			"restore the file from a backup", name)
 	}
-	pub, ok := cert.PublicKey.(*ecdsa.PublicKey)
-	if !ok || !pub.Equal(&key.PublicKey) {
-		return fmt.Errorf("certs: %s and %s do not belong together; restore the pair from a backup",
-			certFileName, keyFileName)
+	if err := cert.CheckSignatureFrom(parent); err != nil {
+		signer := certFileName
+		if cert == parent {
+			signer = "its own key"
+		}
+		return fmt.Errorf("certs: %s: not signed by %s: %w; restore the CA files from a backup", name, signer, err)
 	}
-	if err := cert.CheckSignatureFrom(cert); err != nil {
-		return fmt.Errorf("certs: %s: not signed by its own key: %w; restore the file from a backup", certFileName, err)
-	}
-	if err := checkConstrained(cert); err != nil {
+	if err := checkConstrained(cert, name); err != nil {
 		return err
 	}
 	if now.Before(cert.NotBefore) {
 		return fmt.Errorf("certs: %s: valid only from %s; check the clock of this host",
-			certFileName, cert.NotBefore.UTC().Format(time.RFC3339))
+			name, cert.NotBefore.UTC().Format(time.RFC3339))
 	}
 	if now.After(cert.NotAfter) {
-		return fmt.Errorf("certs: %s: the CA certificate expired on %s; move ca.crt and ca.key away to create "+
-			"a new CA, and give every client the new ca.crt", certFileName, cert.NotAfter.UTC().Format(time.RFC3339))
+		return fmt.Errorf("certs: %s: the CA expired on %s; run \"mirror certs new-ca\" to create a new CA, and "+
+			"give every client the new ca.crt", name, cert.NotAfter.UTC().Format(time.RFC3339))
 	}
 	return nil
 }

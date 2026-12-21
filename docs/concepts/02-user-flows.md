@@ -290,7 +290,7 @@ Example: on 2026-03-31 `axios` 1.14.1 and 0.30.4 were published to npm with the 
    syntax is not repeated here.
 3. Set the names under which clients reach mirror (`tls.names`) and an address for every port that other machines
    reach (`<port>.addresses`). The CA that the first start creates may sign only for these names and the names below
-   them ([decision 0072](../decisions/0072-ca-limited-to-the-names-it-serves.md)). The port numbers 6477, 5477, and 4477 can be changed (`<port>.port`). TLS needs no
+   them ([decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md)). The port numbers 6477, 5477, and 4477 can be changed (`<port>.port`). TLS needs no
    setting: every port uses a certificate from the CA of mirror. The other modes are set per port (`<port>.tls`): a
    certificate and key of the operator, a reverse proxy in front of mirror that ends TLS, or plain HTTP. In plain
    HTTP mode tokens, passwords, and session cookies cross the network in clear text, and mirror logs a warning at
@@ -366,4 +366,4 @@ reader or a developer may do.
 ## Open decisions
 
 No point is open. The names the CA may sign for are decided in
-[decision 0072](../decisions/0072-ca-limited-to-the-names-it-serves.md).
+[decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md).

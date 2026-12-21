@@ -103,13 +103,14 @@ func (i *issued) due(now time.Time) bool {
 // would compare by the monotonic clock and serve an expired certificate after a suspend.
 func (c *CA) wallNow() time.Time { return c.now().Round(0) }
 
-// issue signs a new server certificate with a new key. It never outlives the CA certificate.
+// issue signs a new server certificate with a new key, from the intermediate. It never outlives the CA, and the
+// chain it serves holds the intermediate, which clients do not have.
 func (c *CA) issue(names nameSet) (*issued, error) {
 	now := c.wallNow()
-	if !now.Before(c.cert.NotAfter) {
-		return nil, fmt.Errorf("certs: cannot issue a server certificate: the CA certificate expired on %s; "+
-			"move ca.crt and ca.key away, restart mirror to create a new CA, and give every client the new ca.crt",
-			c.cert.NotAfter.UTC().Format(time.RFC3339))
+	if !now.Before(c.NotAfter()) {
+		return nil, fmt.Errorf("certs: cannot issue a server certificate: the CA expired on %s; "+
+			"run \"mirror certs new-ca\" to create a new CA, and give every client the new ca.crt",
+			c.NotAfter().UTC().Format(time.RFC3339))
 	}
 	if err := c.checkPermits(names); err != nil {
 		return nil, err
@@ -123,8 +124,8 @@ func (c *CA) issue(names nameSet) (*issued, error) {
 	if err != nil {
 		return nil, err
 	}
-	notBefore := maxTime(now.Add(-backdate), c.cert.NotBefore)
-	notAfter := minTime(now.Add(serverValidity), c.cert.NotAfter)
+	notBefore := maxTime(now.Add(-backdate), maxTime(c.cert.NotBefore, c.issuer.NotBefore))
+	notAfter := minTime(now.Add(serverValidity), c.NotAfter())
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
 		// Clients check the names in DNSNames and IPAddresses; a fixed short common name stays within the 64
@@ -139,7 +140,7 @@ func (c *CA) issue(names nameSet) (*issued, error) {
 		DNSNames:    names.dns,
 		IPAddresses: names.ips,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, c.cert, &key.PublicKey, c.key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, c.issuer, &key.PublicKey, c.key)
 	if err != nil {
 		return nil, fmt.Errorf("certs: sign the server certificate: %w", err)
 	}
@@ -153,17 +154,19 @@ func (c *CA) issue(names nameSet) (*issued, error) {
 		return nil, err
 	}
 	return &issued{
-		cert:    &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf},
+		cert:    &tls.Certificate{Certificate: [][]byte{der, c.issuer.Raw}, PrivateKey: key, Leaf: leaf},
 		names:   names,
 		renewAt: now.Add(notAfter.Sub(now) * 2 / 3),
 	}, nil
 }
 
 func (c *CA) verify(leaf *x509.Certificate, now time.Time) error {
-	roots := x509.NewCertPool()
+	roots, intermediates := x509.NewCertPool(), x509.NewCertPool()
 	roots.AddCert(c.cert)
+	intermediates.AddCert(c.issuer)
 	_, err := leaf.Verify(x509.VerifyOptions{
-		Roots: roots, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		Roots: roots, Intermediates: intermediates, CurrentTime: now,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	})
 	if err != nil {
 		return fmt.Errorf("certs: the new server certificate does not verify against the CA: %w", err)

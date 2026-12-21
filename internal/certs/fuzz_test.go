@@ -11,31 +11,33 @@ import (
 )
 
 // FuzzParseCA feeds damaged CA files to the parser. It must return an error and never panic, and whatever it
-// accepts must be a key that belongs to its certificate.
+// accepts must be a key that belongs to the intermediate, and an intermediate that the root signed.
 func FuzzParseCA(f *testing.F) {
 	dir := filepath.Join(f.TempDir(), "ca")
 	if _, err := LoadOrCreate(dir, defaultNames, Options{Now: newClock().now}); err != nil {
 		f.Fatal(err)
 	}
-	certPEM, err := os.ReadFile(filepath.Join(dir, certFileName))
-	if err != nil {
-		f.Fatal(err)
+	var files [3][]byte
+	for i, name := range []string{certFileName, issuerFileName, keyFileName} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			f.Fatal(err)
+		}
+		files[i] = data
 	}
-	keyPEM, err := os.ReadFile(filepath.Join(dir, keyFileName))
-	if err != nil {
-		f.Fatal(err)
-	}
-	f.Add(certPEM, keyPEM)
-	f.Add(keyPEM, certPEM)
-	f.Add(certPEM[:len(certPEM)/2], keyPEM)
-	f.Add([]byte("-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"), []byte{})
-	f.Fuzz(func(t *testing.T, certData, keyData []byte) {
-		cert, key, err := parseCA(certData, keyData, start)
+	root, issuer, key := files[0], files[1], files[2]
+	f.Add(root, issuer, key)
+	f.Add(key, root, issuer)
+	f.Add(root, root, key)
+	f.Add(root[:len(root)/2], issuer, key)
+	f.Add([]byte("-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"), issuer, []byte{})
+	f.Fuzz(func(t *testing.T, rootData, issuerData, keyData []byte) {
+		root, issuer, key, err := parseCA(rootData, issuerData, keyData, start)
 		if err != nil {
 			return
 		}
-		if !key.PublicKey.Equal(cert.PublicKey) {
-			t.Fatal("accepted a key that does not belong to the certificate")
+		if !key.PublicKey.Equal(issuer.PublicKey) || issuer.CheckSignatureFrom(root) != nil {
+			t.Fatal("accepted a key that does not belong to the intermediate, or an intermediate the root did not sign")
 		}
 	})
 }

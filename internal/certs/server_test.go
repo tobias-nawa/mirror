@@ -49,8 +49,11 @@ func current(t *testing.T, srv *Server) *x509.Certificate {
 
 // verify checks leaf against a pool with only the CA, for one name, at the time of the clock.
 func verify(ca *CA, leaf *x509.Certificate, name string, now time.Time) error {
+	intermediates := x509.NewCertPool()
+	intermediates.AddCert(ca.issuer)
 	_, err := leaf.Verify(x509.VerifyOptions{
-		Roots: poolOf(ca), DNSName: name, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		Roots: poolOf(ca), Intermediates: intermediates, DNSName: name, CurrentTime: now,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	})
 	return err
 }
@@ -128,8 +131,8 @@ func TestRenewalEndsWithTheCA(t *testing.T) {
 	}
 	clock.add(3 * 24 * time.Hour)
 	_, err := srv.GetCertificate(nil)
-	wantErr(t, err, "the CA certificate expired")
-	wantErr(t, srv.SetNames([]string{"localhost"}), "the CA certificate expired")
+	wantErr(t, err, "the CA expired on")
+	wantErr(t, srv.SetNames([]string{"localhost"}), "the CA expired on")
 	if !slices.Equal(srv.Names(), defaultNames) {
 		t.Error("a failed SetNames changed the names")
 	}

@@ -8,26 +8,27 @@ package certs
 
 import (
 	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
-// File names in the CA folder (docs/use/config-reference.md, tls.ca_dir).
+// File names in the CA folder (docs/use/config-reference.md, tls.ca_dir). ca.crt is the root certificate that
+// clients trust. ca-issuer.crt is the intermediate certificate that signs the server certificates, and ca.key is its
+// key. The key of the root certificate is never stored (decision 0073).
 const (
-	certFileName = "ca.crt"
-	keyFileName  = "ca.key"
+	certFileName   = "ca.crt"
+	issuerFileName = "ca-issuer.crt"
+	keyFileName    = "ca.key"
 )
 
 const (
@@ -40,7 +41,7 @@ const (
 	backdate = time.Hour
 )
 
-// ErrNotFound is returned by Load when the CA folder holds neither the CA certificate nor the CA key.
+// ErrNotFound is returned by Load when the CA folder holds none of the CA files.
 var ErrNotFound = errors.New("certs: no CA in this folder")
 
 // Options changes how a CA is loaded and how it issues certificates. The zero value is ready to use.
@@ -56,20 +57,22 @@ func (o Options) clock() func() time.Time {
 	return o.Now
 }
 
-// CA is the certificate authority of mirror, loaded from its folder. It is safe for concurrent use.
+// CA is the certificate authority of mirror, loaded from its folder: the root certificate that clients trust, and
+// the intermediate certificate with its key that signs. It is safe for concurrent use.
 type CA struct {
-	key      *ecdsa.PrivateKey
-	cert     *x509.Certificate
+	key      *ecdsa.PrivateKey // the key of issuer
+	cert     *x509.Certificate // the root certificate, ca.crt
+	issuer   *x509.Certificate // the intermediate certificate, ca-issuer.crt
 	certPEM  []byte
 	certPath string
 	created  bool
 	now      func() time.Time
 }
 
-// LoadOrCreate loads the CA from dir. When dir holds neither ca.crt nor ca.key, it creates dir with mode 0700 if
-// needed, then a new CA key and a CA certificate that may sign only for names, and loads them. names follow the
-// rules of NewServer and are checked also when the CA exists. Every other state of the folder is an error. It holds
-// a lock on dir throughout, so starts at the same time all get the same CA, and it never replaces a CA file.
+// LoadOrCreate loads the CA from dir. When dir holds none of the CA files, it creates dir with mode 0700 if needed,
+// then a new CA that may sign only for names, and loads it. names follow the rules of NewServer and are checked also
+// when the CA exists. Every other state of the folder is an error. It holds a lock on dir throughout, so starts at
+// the same time all get the same CA, and it never replaces a CA file.
 func LoadOrCreate(dir string, names []string, opts Options) (*CA, error) {
 	set, err := parseNames(names)
 	if err != nil {
@@ -87,11 +90,16 @@ func LoadOrCreate(dir string, names []string, opts Options) (*CA, error) {
 	if !errors.Is(err, ErrNotFound) {
 		return ca, err
 	}
-	if err := create(dir, set, opts.clock()().Round(0)); err != nil {
+	return createAndLoad(dir, set, opts)
+}
+
+// createAndLoad creates a CA in dir, which holds none of the CA files, and loads it. Loading what was written checks
+// the files on disk.
+func createAndLoad(dir string, names nameSet, opts Options) (*CA, error) {
+	if err := create(dir, names, opts.clock()().Round(0)); err != nil {
 		return nil, err
 	}
-	// Loading what was written checks the files on disk.
-	ca, err = Load(dir, opts)
+	ca, err := Load(dir, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -99,98 +107,59 @@ func LoadOrCreate(dir string, names []string, opts Options) (*CA, error) {
 	return ca, nil
 }
 
-// Load loads the CA from dir. It returns an error that wraps ErrNotFound when dir is missing or holds neither
-// ca.crt nor ca.key. It fails when one file is there without the other, when the key is not private to the user
-// mirror runs as, when the key does not belong to the certificate, when the CA certificate is not valid now, and
-// when it does not limit the names it may sign for.
-// Load takes no lock: during a first start it may see the key without the certificate, and fails.
+// Load loads the CA from dir. It returns an error that wraps ErrNotFound when dir is missing or holds none of the CA
+// files. It fails when a file is missing, when the key is not private to the user mirror runs as, when the key does
+// not belong to the intermediate certificate, when the root does not sign the intermediate, when a certificate is
+// not valid now, and when either certificate does not limit the names it may sign for.
+// Load takes no lock: during a first start it may see a part of the files, and fails.
 func Load(dir string, opts Options) (*CA, error) {
 	now := opts.clock()
 	if err := checkDirAt(dir); err != nil {
 		return nil, err
 	}
-	certPath := filepath.Join(dir, certFileName)
-	keyPath := filepath.Join(dir, keyFileName)
-	if err := checkPair(certPath, keyPath); err != nil {
+	if err := checkFiles(dir); err != nil {
 		return nil, err
 	}
-	certPEM, err := readFile(certPath, certFileName, false)
+	var data [3][]byte
+	for i, name := range []string{certFileName, issuerFileName, keyFileName} {
+		b, err := readFile(filepath.Join(dir, name), name, name == keyFileName)
+		if err != nil {
+			return nil, err
+		}
+		data[i] = b
+	}
+	root, issuer, key, err := parseCA(data[0], data[1], data[2], now().Round(0))
 	if err != nil {
 		return nil, err
 	}
-	keyPEM, err := readFile(keyPath, keyFileName, true)
-	if err != nil {
-		return nil, err
-	}
-	cert, key, err := parseCA(certPEM, keyPEM, now().Round(0))
-	if err != nil {
-		return nil, err
-	}
-	return &CA{key: key, cert: cert, certPEM: certPEM, certPath: certPath, now: now}, nil
+	return &CA{key: key, cert: root, issuer: issuer, certPEM: data[0], certPath: filepath.Join(dir, certFileName),
+		now: now}, nil
 }
 
-// checkPair fails when only one of the two files exists: a new CA must not replace half of an old one.
-func checkPair(certPath, keyPath string) error {
-	certExists, err := exists(certPath, certFileName)
-	if err != nil {
-		return err
-	}
-	keyExists, err := exists(keyPath, keyFileName)
-	if err != nil {
-		return err
+// checkFiles fails when some of the CA files exist and others do not: a new CA must not replace a part of an old
+// one.
+func checkFiles(dir string) error {
+	var have, missing []string
+	for _, name := range []string{certFileName, issuerFileName, keyFileName} {
+		ok, err := exists(filepath.Join(dir, name), name)
+		if err != nil {
+			return err
+		}
+		if ok {
+			have = append(have, name)
+		} else {
+			missing = append(missing, name)
+		}
 	}
 	switch {
-	case !certExists && !keyExists:
+	case len(have) == 0:
 		return ErrNotFound
-	case !keyExists:
-		return errors.New("certs: ca.crt exists without ca.key, so mirror cannot sign with this CA; " +
-			"restore ca.key from a backup")
-	case !certExists:
-		return errors.New("certs: ca.key exists without ca.crt; restore ca.crt from a backup, " +
-			"or move ca.key away to create a new CA that every client must trust again")
+	case len(missing) == 0:
+		return nil
 	}
-	return nil
-}
-
-// create writes a new CA key and a self-signed CA certificate for names to dir.
-func create(dir string, names nameSet, now time.Time) error {
-	// ECDSA with P-256: the TLS stacks of every planned package client and of the browsers accept it, and it is the
-	// curve that TLS 1.3 requires implementations to support (RFC 8446, section 9.1).
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return fmt.Errorf("certs: create the CA key: %w", err)
-	}
-	serial, err := newSerial()
-	if err != nil {
-		return err
-	}
-	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		// The serial in the name tells the CAs of two mirrors apart in a trust store.
-		Subject:               pkix.Name{CommonName: "mirror CA " + fmt.Sprintf("%032x", serial)[:8]},
-		NotBefore:             now.Add(-backdate),
-		NotAfter:              now.AddDate(caYears, 0, 0),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		// The CA signs only server certificates, never another CA.
-		MaxPathLenZero: true,
-		KeyUsage:       x509.KeyUsageCertSign,
-	}
-	constrain(tmpl, names)
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		return fmt.Errorf("certs: create the CA certificate: %w", err)
-	}
-	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		return fmt.Errorf("certs: encode the CA key: %w", err)
-	}
-	// The key goes first: a start that stops between the two writes leaves a key without a certificate, which no
-	// client can have been given yet.
-	if err := writeNew(dir, keyFileName, pem.EncodeToMemory(&pem.Block{Type: pemKey, Bytes: keyDER}), 0o600); err != nil {
-		return err
-	}
-	return writeNew(dir, certFileName, pem.EncodeToMemory(&pem.Block{Type: pemCert, Bytes: der}), 0o644)
+	return fmt.Errorf("certs: the CA folder holds %s without %s; restore the missing files from a backup, or run "+
+		"\"mirror certs new-ca\" to create a new CA that every client must trust again",
+		strings.Join(have, " and "), strings.Join(missing, " and "))
 }
 
 // newSerial returns a positive serial number with 128 random bits; RFC 5280, section 4.1.2.2, allows up to 20 octets
@@ -223,8 +192,9 @@ func (c *CA) Fingerprint() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// NotAfter returns the end of the validity of the CA certificate.
-func (c *CA) NotAfter() time.Time { return c.cert.NotAfter }
+// NotAfter returns the end of the validity of the CA: of the root certificate or of the intermediate, whichever
+// ends first.
+func (c *CA) NotAfter() time.Time { return minTime(c.cert.NotAfter, c.issuer.NotAfter) }
 
 // String returns the fingerprint of the CA and never the key.
 func (c *CA) String() string {

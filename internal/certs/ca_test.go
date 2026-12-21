@@ -44,30 +44,45 @@ func TestFirstStart(t *testing.T) {
 		t.Errorf("Fingerprint() = %q, want %q", ca.Fingerprint(), want)
 	}
 	cert := ca.cert
-	checks := []struct {
-		name string
-		ok   bool
-	}{
-		{"is a CA", cert.IsCA && cert.BasicConstraintsValid},
-		{"signs no other CA", cert.MaxPathLen == 0 && cert.MaxPathLenZero},
-		{"only signs certificates", cert.KeyUsage == x509.KeyUsageCertSign},
-		// TestConstraintsOfANewCA checks the constraints themselves.
-		{"limited to its names", checkConstrained(cert) == nil},
-		{"ECDSA P-256", cert.PublicKeyAlgorithm == x509.ECDSA && ca.key.Curve == elliptic.P256()},
-		{"valid for 10 years", cert.NotAfter.Equal(start.AddDate(10, 0, 0).Truncate(time.Second))},
-		{"backdated one hour", cert.NotBefore.Equal(start.Add(-time.Hour))},
-		{"serial has at most 128 bits", cert.SerialNumber.Sign() > 0 && cert.SerialNumber.BitLen() <= 128},
-		{"NotAfter is the CA certificate's", ca.NotAfter().Equal(cert.NotAfter)},
+	checkCACert(t, certFileName, cert, 1)
+	checkCACert(t, issuerFileName, ca.issuer, 0)
+	if !ca.NotAfter().Equal(cert.NotAfter) || ca.key.Curve != elliptic.P256() {
+		t.Error("the CA ends before its certificates, or its key is not P-256")
 	}
-	for _, c := range checks {
-		if !c.ok {
-			t.Errorf("CA certificate: %s: no", c.name)
-		}
+	if err := ca.issuer.CheckSignatureFrom(cert); err != nil {
+		t.Errorf("the root does not sign the intermediate: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, issuerFileName)); err != nil {
+		t.Error(err)
 	}
 	// A second CA gets another serial and so another name in a trust store.
 	other, _, _ := newTestCA(t)
 	if other.cert.Subject.CommonName == cert.Subject.CommonName || other.Fingerprint() == ca.Fingerprint() {
 		t.Error("two CAs share a name or a fingerprint")
+	}
+}
+
+// checkCACert checks a certificate of a new CA, with the longest path of CA certificates it may sign below it.
+func checkCACert(t *testing.T, name string, cert *x509.Certificate, pathLen int) {
+	t.Helper()
+	checks := []struct {
+		name string
+		ok   bool
+	}{
+		{"is a CA", cert.IsCA && cert.BasicConstraintsValid},
+		{"path length", cert.MaxPathLen == pathLen && (pathLen != 0 || cert.MaxPathLenZero)},
+		{"only signs certificates", cert.KeyUsage == x509.KeyUsageCertSign},
+		// TestConstraintsOfANewCA checks the constraints themselves.
+		{"limited to its names", checkConstrained(cert, name) == nil},
+		{"ECDSA P-256", cert.PublicKeyAlgorithm == x509.ECDSA},
+		{"valid for 10 years", cert.NotAfter.Equal(start.AddDate(10, 0, 0).Truncate(time.Second))},
+		{"backdated one hour", cert.NotBefore.Equal(start.Add(-time.Hour))},
+		{"serial has at most 128 bits", cert.SerialNumber.Sign() > 0 && cert.SerialNumber.BitLen() <= 128},
+	}
+	for _, c := range checks {
+		if !c.ok {
+			t.Errorf("%s: %s: no", name, c.name)
+		}
 	}
 }
 
@@ -156,18 +171,11 @@ func TestLoadFailures(t *testing.T) {
 	}
 	_, edKey, _ := ed25519.GenerateKey(rand.Reader)
 	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
-	type env struct {
-		ca                *CA
-		certPath, keyPath string
-		clock             *fakeClock
-	}
-	cases := []struct {
-		name  string
-		setup func(t *testing.T, e env)
-		want  string
-	}{
-		{"certificate without key", func(t *testing.T, e env) { remove(t, e.keyPath) }, "ca.crt exists without ca.key"},
-		{"key without certificate", func(t *testing.T, e env) { remove(t, e.certPath) }, "ca.key exists without ca.crt"},
+	runLoadFailures(t, []loadFailure{
+		{"certificates without key", func(t *testing.T, e env) { remove(t, e.keyPath) },
+			"holds ca.crt and ca-issuer.crt without ca.key"},
+		{"key without certificates", func(t *testing.T, e env) { remove(t, e.certPath); remove(t, e.issuerPath) },
+			"holds ca.key without ca.crt and ca-issuer.crt"},
 		{"key of another CA", func(t *testing.T, e env) { write(t, e.keyPath, otherKey) }, "do not belong together"},
 		{"damaged certificate", func(t *testing.T, e env) { write(t, e.certPath, []byte("damaged")) }, "ca.crt: no PEM block"},
 		{"damaged key", func(t *testing.T, e env) { write(t, e.keyPath, nil) }, "ca.key: no PEM block"},
@@ -208,11 +216,44 @@ func TestLoadFailures(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "ca.crt: not a regular file"},
-	}
+	})
+}
+
+func TestLoadFailuresOfTheIntermediate(t *testing.T) {
+	other, _, _ := newTestCA(t)
+	runLoadFailures(t, []loadFailure{
+		{"no intermediate", func(t *testing.T, e env) { remove(t, e.issuerPath) }, "without ca-issuer.crt"},
+		{"intermediate of another CA", func(t *testing.T, e env) { write(t, e.issuerPath, issuerPEMOf(other)) },
+			"ca-issuer.crt: not signed by ca.crt"},
+		{"damaged intermediate", func(t *testing.T, e env) { write(t, e.issuerPath, []byte("x")) },
+			"ca-issuer.crt: no PEM block"},
+		{"root in place of the intermediate", func(t *testing.T, e env) { write(t, e.issuerPath, e.ca.CertificatePEM()) },
+			"ca-issuer.crt and ca.key do not belong together"},
+	})
+}
+
+// env is a CA folder that a case of a failed load damages.
+type env struct {
+	ca                            *CA
+	certPath, issuerPath, keyPath string
+	clock                         *fakeClock
+}
+
+type loadFailure struct {
+	name  string
+	setup func(t *testing.T, e env)
+	want  string
+}
+
+// runLoadFailures damages a new CA folder for each case and checks that a start fails with the message of the case
+// and changes nothing in the folder.
+func runLoadFailures(t *testing.T, cases []loadFailure) {
+	t.Helper()
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			ca, dir, clock := newTestCA(t)
-			e := env{ca: ca, certPath: filepath.Join(dir, certFileName), keyPath: filepath.Join(dir, keyFileName), clock: clock}
+			e := env{ca: ca, certPath: filepath.Join(dir, certFileName), issuerPath: filepath.Join(dir, issuerFileName),
+				keyPath: filepath.Join(dir, keyFileName), clock: clock}
 			c.setup(t, e)
 			before := snapshot(t, dir)
 			_, err := LoadOrCreate(dir, defaultNames, Options{Now: clock.now})

@@ -11,13 +11,14 @@ import (
 	"crypto/x509/pkix"
 	"math/big"
 	"net"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 )
 
-// forge signs a server certificate for dns and ips with the key of ca, as a thief of the key would, bypassing every
-// check of issue.
+// forge signs a server certificate for dns and ips with the key of ca, the key of the intermediate, as a thief of the
+// key would, bypassing every check of issue.
 func forge(t *testing.T, ca *CA, dns []string, ips ...string) *x509.Certificate {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -33,7 +34,7 @@ func forge(t *testing.T, ca *CA, dns []string, ips ...string) *x509.Certificate 
 	for _, s := range ips {
 		tmpl.IPAddresses = append(tmpl.IPAddresses, net.ParseIP(s))
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.issuer, &key.PublicKey, ca.key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,29 +183,56 @@ func TestLoadOrCreateChecksNames(t *testing.T) {
 	wantErr(t, err, `"mirror.example" is outside`)
 }
 
+// writeChain replaces the CA in dir with one whose root and intermediate are built from the templates, with new keys.
+func writeChain(t *testing.T, dir string, root, issuer *x509.Certificate) {
+	t.Helper()
+	rootKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	issuerKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	signCert(t, filepath.Join(dir, certFileName), root, nil, rootKey, rootKey)
+	rootCert := readCert(t, filepath.Join(dir, certFileName))
+	signCert(t, filepath.Join(dir, issuerFileName), issuer, rootCert, issuerKey, rootKey)
+	writePEM(t, filepath.Join(dir, keyFileName), pemKey, pkcs8(t, issuerKey))
+}
+
+func readCert(t *testing.T, path string) *x509.Certificate {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := parseCert(data, filepath.Base(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}
+
 func TestLoadRefusesCAWithoutConstraints(t *testing.T) {
 	full := func(tmpl *x509.Certificate) {
 		tmpl.PermittedDNSDomainsCritical = true
 		tmpl.PermittedDNSDomains = []string{"localhost"}
 		tmpl.PermittedIPRanges = []*net.IPNet{{IP: net.IPv4(127, 0, 0, 1).To4(), Mask: net.CIDRMask(32, 32)}}
 	}
+	none := func(*x509.Certificate) {}
 	cases := []struct {
-		name   string
-		change func(tmpl *x509.Certificate)
-		want   string
+		name         string
+		root, issuer func(tmpl *x509.Certificate)
+		want         string
 	}{
-		{"no constraints", func(*x509.Certificate) {}, "does not limit"},
-		{"not critical", func(tmpl *x509.Certificate) { full(tmpl); tmpl.PermittedDNSDomainsCritical = false },
+		{"root without constraints", none, full, "ca.crt: the certificate does not limit"},
+		{"intermediate without constraints", full, none, "ca-issuer.crt: the certificate does not limit"},
+		{"not critical", full, func(tmpl *x509.Certificate) { full(tmpl); tmpl.PermittedDNSDomainsCritical = false },
+			"ca-issuer.crt: the certificate does not limit"},
+		{"host names only", func(tmpl *x509.Certificate) { full(tmpl); tmpl.PermittedIPRanges = nil }, full,
 			"does not limit"},
-		{"host names only", func(tmpl *x509.Certificate) { full(tmpl); tmpl.PermittedIPRanges = nil }, "does not limit"},
-		{"IP addresses only", func(tmpl *x509.Certificate) { full(tmpl); tmpl.PermittedDNSDomains = nil },
+		{"IP addresses only", full, func(tmpl *x509.Certificate) { full(tmpl); tmpl.PermittedDNSDomains = nil },
 			"does not limit"},
 		{"IPv4 excluded, IPv6 open", func(tmpl *x509.Certificate) {
 			full(tmpl)
 			tmpl.PermittedIPRanges, tmpl.ExcludedIPRanges = nil, everyIP[:1]
-		}, "does not limit"},
-		{"both limited", full, ""},
-		{"every IP and every host name excluded", func(tmpl *x509.Certificate) {
+		}, full, "does not limit"},
+		{"both limited", full, full, ""},
+		{"every IP and every host name excluded", full, func(tmpl *x509.Certificate) {
 			full(tmpl)
 			tmpl.PermittedIPRanges, tmpl.ExcludedIPRanges = nil, everyIP
 			tmpl.PermittedDNSDomains, tmpl.ExcludedDNSDomains = nil, []string{""}
@@ -212,11 +240,15 @@ func TestLoadRefusesCAWithoutConstraints(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			ca, dir, clock := newTestCA(t)
-			tmpl := &x509.Certificate{IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-			c.change(tmpl)
-			signCert(t, filepath.Join(dir, certFileName), tmpl, nil, ca.key, ca.key)
-			_, err := Load(dir, Options{Now: clock.now})
+			_, dir, _ := newTestCA(t)
+			ca := func() *x509.Certificate {
+				return &x509.Certificate{IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+			}
+			root, issuer := ca(), ca()
+			c.root(root)
+			c.issuer(issuer)
+			writeChain(t, dir, root, issuer)
+			_, err := Load(dir, Options{Now: newClock().now})
 			if c.want == "" {
 				if err != nil {
 					t.Fatal(err)
@@ -230,20 +262,20 @@ func TestLoadRefusesCAWithoutConstraints(t *testing.T) {
 
 func TestConstraintListOfACAThatSignsNoName(t *testing.T) {
 	ca, _, _ := newTestCA(t)
-	cert := *ca.cert
+	cert := *ca.issuer
 	cert.PermittedDNSDomains, cert.PermittedIPRanges = nil, nil
-	if got := (&CA{cert: &cert}).constraintList(); got != "no name" {
+	if got := (&CA{issuer: &cert}).constraintList(); got != "no name" {
 		t.Errorf("constraintList() = %q", got)
 	}
 }
 
 func TestIssueVerifiesTheNewCertificate(t *testing.T) {
-	// A CA certificate that allows only client certificates signs server certificates that no client accepts;
+	// An intermediate that allows only client certificates signs server certificates that no client accepts;
 	// issue must stop them, whatever the check of the names said.
 	ca, _, clock := newTestCA(t)
-	cert := *ca.cert
-	cert.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
-	broken := &CA{key: ca.key, cert: &cert, now: clock.now}
+	issuer := *ca.issuer
+	issuer.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+	broken := &CA{key: ca.key, cert: ca.cert, issuer: &issuer, now: clock.now}
 	set, err := parseNames(defaultNames)
 	if err != nil {
 		t.Fatal(err)

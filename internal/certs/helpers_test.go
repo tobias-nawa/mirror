@@ -5,6 +5,7 @@ package certs
 
 import (
 	"crypto/x509"
+	"encoding/pem"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -62,6 +63,11 @@ func wantErr(t *testing.T, err error, want string) {
 	if !strings.Contains(err.Error(), want) {
 		t.Fatalf("got error %q, want one with %q", err, want)
 	}
+}
+
+// issuerPEMOf returns the intermediate certificate of ca in PEM, as in ca-issuer.crt.
+func issuerPEMOf(ca *CA) []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: pemCert, Bytes: ca.issuer.Raw})
 }
 
 // pool returns a certificate pool with only the CA certificate.

@@ -157,7 +157,7 @@ The CA of mirror, used by every port in the mode `"mirror-ca"`
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
 | `tls.names` | list of strings | `["localhost", "127.0.0.1", "::1"]` | the host names and IP addresses under which clients reach mirror; they go into the server certificate. The CA that the first start creates may sign only for these names and the names below them. | `names = ["mirror.example.com", "192.0.2.10"]` |
-| `tls.ca_dir` | path | `"mirror-data/ca"` | a folder outside the storage folder that only the service user can read; it holds `ca.crt` and `ca.key` | `ca_dir = "/etc/mirror/ca"` |
+| `tls.ca_dir` | path | `"mirror-data/ca"` | a folder outside the storage folder that only the service user can read; it holds `ca.crt`, `ca-issuer.crt`, and `ca.key` | `ca_dir = "/etc/mirror/ca"` |
 
 ## How a change takes effect
 
@@ -183,7 +183,7 @@ A table of the file holds start settings of the node or agreed settings
 | `database.migrate_at_start` | reload | The key is read at the start only. A reload accepts the new value, and it counts from the next start. |
 | `<port>.addresses`, `<port>.port` | reload | mirror opens the new listener with every check of the start before it closes the old one. No check is dropped, and requests in progress finish. |
 | `<port>.tls`, `<port>.tls_cert_file`, `<port>.tls_key_file`, `<port>.trusted_proxies` | reload | A renewed certificate must not need a restart. New connections get the new settings. |
-| `tls.names` | reload | mirror issues a new server certificate from the same CA. Clients keep the CA certificate. A name outside the names the CA may sign for is refused ([decision 0072](../decisions/0072-ca-limited-to-the-names-it-serves.md)). |
+| `tls.names` | reload | mirror issues a new server certificate from the same CA. Clients keep the CA certificate. A name outside the names the CA may sign for is refused; it needs a new CA from `mirror certs new-ca` ([decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md)). |
 | `tls.ca_dir` | restart | The CA is loaded once, at start. Another CA cuts off every client that trusts the old one, so it is never replaced under a running mirror. |
 | `public_url`, `web_ui`, `api` | reload | The routes of a port are built again and replaced as a whole. |
 | `log.level`, `log.format` | reload | |
