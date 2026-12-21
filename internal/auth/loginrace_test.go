@@ -4,6 +4,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -112,5 +113,60 @@ func TestChangePasswordFailures(t *testing.T) {
 	wantEntry(t, f.rec.records, KindUserSignInChange, userNote(p).Value, Note{"password", "disabled"})
 	if u, err := f.st.User(f.ctx, p.ID); err != nil || !u.PasswordDisabled {
 		t.Errorf("after 100 wrong current passwords: %+v, %v", u, err)
+	}
+}
+
+// TestFailureEntriesOutliveHangUp checks that the entry of a failed login and the disable at the 100th failure are
+// written when the client has hung up and its context has ended.
+func TestFailureEntriesOutliveHangUp(t *testing.T) {
+	f := newFixture(t)
+	dev := f.user(t, "dev", Developer)
+	u, err := f.st.User(f.ctx, dev.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, cancel := context.WithCancel(f.ctx)
+	cancel()
+	try := loginTry{from: Origin{Port: UserPort, Address: testAddr}, user: u, known: true, key: accountKey(u.ID),
+		by: clientActor(Origin{Port: UserPort, Address: testAddr}), wrong: "wrong"}
+	f.rec.start(0)
+	if err := f.m.failed(gone, try); errors.Is(err, ErrUnavailable) || len(f.rec.records) != 1 {
+		t.Fatalf("a failure after a hang-up: %v, %d entries", err, len(f.rec.records))
+	}
+	for range disableAtFails - 2 {
+		f.m.waits.fail(try.key, f.clock.now())
+	}
+	if err := f.m.failed(gone, try); errors.Is(err, ErrUnavailable) {
+		t.Fatalf("the 100th failure after a hang-up: %v", err)
+	}
+	if u, err := f.st.User(f.ctx, dev.ID); err != nil || !u.PasswordDisabled {
+		t.Errorf("the 100th failure after a hang-up did not disable: %+v, %v", u, err)
+	}
+	f.rec.start(0)
+	if err := f.m.recordFail(gone, try, "wait"); err != nil || len(f.rec.records) != 1 {
+		t.Errorf("a refusal after a hang-up: %v", err)
+	}
+	if err := f.m.recordWaitEnded(gone, waitsEnded{key: try.key, refused: 2}); err != nil {
+		t.Errorf("the end of a wait after a hang-up: %v", err)
+	}
+}
+
+// TestSessionLimitKeepsNew checks that the cap of sessions never ends the session that the login creates, also when
+// the clock stepped back and the others look newer.
+func TestSessionLimitKeepsNew(t *testing.T) {
+	f := newFixture(t)
+	dev := f.user(t, "dev", Developer)
+	f.clock.advance(time.Hour)
+	for range maxUserSessions {
+		f.clock.advance(time.Second)
+		f.session(t, UserPort, "dev", strongPassword)
+	}
+	f.clock.advance(-2 * time.Hour)
+	_, fresh := f.session(t, UserPort, "dev", strongPassword)
+	if _, err := f.check(UserPort, fresh); err != nil {
+		t.Errorf("the new session: %v", err)
+	}
+	if n := len(f.sessionsOf(t, dev.ID)); n != maxUserSessions {
+		t.Errorf("%d sessions", n)
 	}
 }

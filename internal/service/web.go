@@ -117,7 +117,7 @@ type cookiePart struct {
 
 // cookieParts splits the Cookie header lines into their parts. It splits them itself: http.Request.Cookies stops
 // after a fixed number of parts and skips a part it cannot parse, so a second cookie of a name could hide behind
-// them. A part without "=" or with an empty name cannot be read.
+// them. A part without "=" or with an empty name has no name, and ok is false.
 func cookieParts(lines []string) []cookiePart {
 	var out []cookiePart
 	for _, line := range lines {
@@ -134,16 +134,14 @@ func cookieParts(lines []string) []cookiePart {
 	return out
 }
 
-// cookieValue returns the value of the cookie name in the Cookie header lines when they hold it exactly once and
-// every part can be read; otherwise the lines name no session.
+// cookieValue returns the value of the cookie name in the Cookie header lines when they hold it exactly once;
+// otherwise the lines name no session. A part without "=" or with an empty name is a cookie without a name
+// (RFC 6265bis, section 5.6), which a browser may send for another site of the host; it is skipped.
 func cookieValue(lines []string, name string) (string, bool) {
 	var value string
 	n := 0
 	for _, p := range cookieParts(lines) {
-		if !p.ok {
-			return "", false
-		}
-		if p.name == name {
+		if p.ok && p.name == name {
 			value, n = p.value, n+1
 		}
 	}
@@ -154,7 +152,7 @@ func cookieValue(lines []string, name string) (string, bool) {
 }
 
 // mayHoldSession reports whether the Cookie header lines carry a session cookie of mirror under any of its names,
-// or a part that cannot be read and so might be one.
+// or a part without a name, which a client might take for one.
 func mayHoldSession(lines []string) bool {
 	for _, p := range cookieParts(lines) {
 		if !p.ok || hasSessionCookie([]string{p.name}) {

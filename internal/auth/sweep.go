@@ -43,8 +43,11 @@ func (m *Manager) SweepSessions(ctx context.Context) (int64, error) {
 			return n, err
 		}
 	}
-	for _, e := range m.waits.ended(now) {
+	ended := m.waits.ended(now)
+	for i, e := range ended {
 		if err := m.recordWaitEnded(ctx, e); err != nil {
+			// The counts not yet written go back, so the next sweep or try writes them.
+			m.waits.putBack(ended[i:])
 			return n, err
 		}
 	}

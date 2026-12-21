@@ -333,8 +333,10 @@ func TestCookieValue(t *testing.T) {
 		{[]string{"a=1"}, "", false},
 		{[]string{name + "=abc; " + name + "=def"}, "", false},
 		{[]string{name + "=abc", name + "=abc"}, "", false},
-		{[]string{name + "=abc; junk"}, "", false},
-		{[]string{name + "=abc; =x"}, "", false},
+		{[]string{name + "=abc; junk"}, "abc", true},
+		{[]string{"junk; " + name + "=abc; =x"}, "abc", true},
+		{[]string{name + "=abc; junk; " + name + "=def"}, "", false},
+		{[]string{name}, "", false},
 		{[]string{strings.Repeat("a=1;", 4000) + name + "=abc"}, "abc", true},
 		{[]string{strings.Repeat("a=1;", 4000) + name + "=abc; " + name + "=def"}, "", false},
 	} {

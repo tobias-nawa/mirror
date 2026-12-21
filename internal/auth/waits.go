@@ -26,8 +26,9 @@ const (
 // unknownBuckets is the size of the fixed table of the streaks of names that are no account, which anyone can make
 // up. A name goes to the bucket of its keyed hash, so names that share a bucket share a streak: that only makes the
 // waits stricter, and the table never drops a streak, which would let a sprayer tell a name that is no account from
-// one whose streak stays. 4096 buckets keep a typo of a person apart from a spray in practice, in 4096 small structs.
-const unknownBuckets = 4096
+// one whose streak stays. 65536 buckets keep a typo of a person apart from a spray in practice, in about 3 MiB; a
+// spray has to put far more names into a wait before every bucket waits.
+const unknownBuckets = 1 << 16
 
 // WaitError is the answer to a login that failed after the 5th failure in a row, or that came during the wait: the
 // count of failures and the time until the next try. A wrong user name gets the same answer as a wrong password.
@@ -202,7 +203,30 @@ func (w *loginWaits) fail(k waitKey, now time.Time) (int, time.Duration) {
 }
 
 // succeed ends the try of k with the right password, which ends the streak.
-func (w *loginWaits) succeed(k waitKey) { w.reset(k) }
+// The count of tries refused while the try ran stays, so their entry is written as after a wait.
+func (w *loginWaits) succeed(k waitKey) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if k.user == 0 {
+		w.unknown[k.bucket].busy = false
+		return
+	}
+	s := w.accounts[k.user]
+	if s == nil || s.refused == 0 {
+		delete(w.accounts, k.user)
+		return
+	}
+	*s = streak{refused: s.refused}
+}
+
+// putBack adds the counts of waits whose entry could not be written back to their streaks, for the next try.
+func (w *loginWaits) putBack(es []waitsEnded) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, e := range es {
+		w.streak(e.key).refused += e.refused
+	}
+}
 
 // abort ends the try of k without a result, when the check could not run; the count stays.
 func (w *loginWaits) abort(k waitKey) {

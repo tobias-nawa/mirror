@@ -174,6 +174,7 @@ func (m *Manager) beginTry(ctx context.Context, t loginTry) error {
 	if ended != nil {
 		if err := m.recordWaitEnded(ctx, *ended); err != nil {
 			m.waits.abort(t.key)
+			m.waits.putBack([]waitsEnded{*ended})
 			return err
 		}
 	}
@@ -181,8 +182,10 @@ func (m *Manager) beginTry(ctx context.Context, t loginTry) error {
 }
 
 // recordWaitEnded writes the entry of a wait that ended with tries refused during it: one entry by mirror itself
-// with their count, in place of one entry for each.
+// with their count, in place of one entry for each. Like every entry of a failure, it is written also when the
+// client hangs up.
 func (m *Manager) recordWaitEnded(ctx context.Context, e waitsEnded) error {
+	ctx = context.WithoutCancel(ctx)
 	notes := append(keyNotes(e.key), Note{Name: "result", Value: "refused-during-wait"},
 		Note{Name: "refused", Value: strconv.Itoa(e.refused)})
 	if err := m.recordAlone(ctx, SystemActor(Origin{}), KindLoginFail, notes...); err != nil {
@@ -216,7 +219,11 @@ func (m *Manager) checkTry(ctx context.Context, t loginTry, password string) (bo
 
 // failed counts the failure of try t, writes its entry, and disables the password of the account at the 100th
 // failure in a row. It returns the answer for the client.
+//
+// The entry and the disable are written also when the client hangs up: a client that drops the connection after
+// each guess must not get guesses without an entry or past the 100th.
 func (m *Manager) failed(ctx context.Context, t loginTry) error {
+	ctx = context.WithoutCancel(ctx)
 	fails, wait := m.waits.fail(t.key, m.now())
 	var answer error = ErrUnauthenticated
 	if wait > 0 {
@@ -247,9 +254,9 @@ func (m *Manager) failed(ctx context.Context, t loginTry) error {
 	return answer
 }
 
-// recordFail writes the login.fail entry of try t, which was refused with result.
+// recordFail writes the login.fail entry of try t, which was refused with result, also when the client hangs up.
 func (m *Manager) recordFail(ctx context.Context, t loginTry, result string) error {
-	if err := m.recordAlone(ctx, t.by, KindLoginFail, t.notes(result)...); err != nil {
+	if err := m.recordAlone(context.WithoutCancel(ctx), t.by, KindLoginFail, t.notes(result)...); err != nil {
 		return unwritten(err)
 	}
 	return nil
@@ -311,7 +318,7 @@ func (m *Manager) startSession(ctx context.Context, t loginTry, n newSession) (S
 		if err := m.endSessionIn(ctx, a, by, old, "replaced"); err != nil {
 			return err
 		}
-		return m.endOverLimit(ctx, a, by, n.person.ID)
+		return m.endOverLimit(ctx, a, by, s)
 	})
 	if err != nil {
 		return SessionID{}, err
@@ -351,13 +358,22 @@ func (m *Manager) endSessionIn(ctx context.Context, a *store.Agreed, by Actor, s
 	return m.record(ctx, a, by, KindSessionEnd, nil, append(sessionNotes(*s), Note{Name: "reason", Value: reason})...)
 }
 
-// endOverLimit ends the oldest sessions of user id beyond maxUserSessions, each with a session.end entry by by.
-func (m *Manager) endOverLimit(ctx context.Context, a *store.Agreed, by Actor, id int64) error {
-	all, err := a.SessionsOf(ctx, id)
-	if err != nil || len(all) <= maxUserSessions {
+// endOverLimit ends the oldest sessions of the user of the new session beyond maxUserSessions, each with a
+// session.end entry by by. The new session always stays, also when a clock that stepped back makes it look older.
+func (m *Manager) endOverLimit(ctx context.Context, a *store.Agreed, by Actor, fresh store.Session) error {
+	all, err := a.SessionsOf(ctx, fresh.UserID)
+	if err != nil {
 		return err
 	}
-	for _, s := range all[maxUserSessions:] {
+	kept := 1
+	for _, s := range all {
+		if s.IDSHA256 == fresh.IDSHA256 {
+			continue
+		}
+		if kept < maxUserSessions {
+			kept++
+			continue
+		}
 		if err := m.endSessionIn(ctx, a, by, &s, "limit"); err != nil {
 			return err
 		}

@@ -169,6 +169,9 @@ func TestConcurrentTry(t *testing.T) {
 func TestUnknownBuckets(t *testing.T) {
 	w, other := newTestWaits(t), newTestWaits(t)
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if len(w.unknown) != 1<<16 {
+		t.Errorf("%d buckets, want 65536", len(w.unknown))
+	}
 	if w.nameKey("Dev") != w.nameKey("dEV") || w.nameKey("dev").user != 0 {
 		t.Error("a name has two keys")
 	}
@@ -325,4 +328,64 @@ func TestLoginRefusals(t *testing.T) {
 			t.Errorf("login on the %q port: %v", p, err)
 		}
 	}
+}
+
+// TestSucceedKeepsRefused checks that a try refused while another try ran is counted after that try succeeds, so its
+// entry is written as after a wait.
+func TestSucceedKeepsRefused(t *testing.T) {
+	w := newTestWaits(t)
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	k := accountKey(3)
+	w.begin(k, now)
+	if refused, _ := w.begin(k, now); refused == nil {
+		t.Fatal("a second try at once was not refused")
+	}
+	w.succeed(k)
+	if got := w.ended(now); len(got) != 1 || got[0].refused != 1 {
+		t.Errorf("ended = %+v", got)
+	}
+	if s := w.accounts[3]; s == nil || s.fails != 0 || s.busy {
+		t.Errorf("streak after a success: %+v", s)
+	}
+	w.begin(k, now)
+	w.succeed(k)
+	if _, ok := w.accounts[3]; ok {
+		t.Error("a success without refused tries kept the streak")
+	}
+}
+
+// TestWaitEndPutBack checks that the count of a wait whose entry could not be written is kept for the next sweep.
+func TestWaitEndPutBack(t *testing.T) {
+	f := newFixture(t)
+	dev := f.user(t, "dev", Developer)
+	for range freeTries {
+		_, _ = f.login(UserPort, "dev", wrongPassword)
+	}
+	for range 3 {
+		_, _ = f.login(UserPort, "dev", strongPassword)
+	}
+	f.clock.advance(time.Minute)
+	f.rec.start(1)
+	if _, err := f.m.SweepSessions(f.ctx); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("a sweep whose entry fails: %v", err)
+	}
+	f.rec.start(0)
+	if _, err := f.m.SweepSessions(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	wantEntry(t, f.rec.records, KindLoginFail, "system", userNote(dev), Note{"refused", "3"})
+	_, _ = f.login(UserPort, "dev", wrongPassword)
+	for range 2 {
+		_, _ = f.login(UserPort, "dev", strongPassword)
+	}
+	f.clock.advance(time.Hour)
+	f.rec.start(1)
+	if _, err := f.login(UserPort, "dev", strongPassword); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("a try whose entry of the ended wait fails: %v", err)
+	}
+	f.rec.start(0)
+	if _, err := f.login(UserPort, "dev", strongPassword); err != nil {
+		t.Fatal(err)
+	}
+	wantEntry(t, f.rec.records, KindLoginFail, "system", userNote(dev), Note{"refused", "2"})
 }
