@@ -27,7 +27,7 @@ const ociClientTimeout = 2 * time.Minute
 
 // ociDropped are the variables of the parent that never reach the client, beside every name that starts with
 // CONTAINERS_: settings of the user, credentials, and proxies. XDG_RUNTIME_DIR stays, because rootless podman
-// finds the user namespace it already made through it.
+// finds the user namespace it already made through it; --tmpdir keeps its other state under the test folder.
 var ociDropped = []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "TMPDIR",
 	"REGISTRY_AUTH_FILE", "DOCKER_CONFIG", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE",
 	"SSL_CERT_DIR"}
@@ -141,9 +141,9 @@ func (c *ociClient) run(args ...string) (string, bool) {
 // stored, or the output of a failed pull.
 func (c *ociClient) podmanPull(ref string) (string, bool) {
 	c.t.Helper()
-	// Image storage of the client only; events would go to the journal of the user.
+	// Image storage and state of the client only; events would go to the journal of the user.
 	global := []string{"--root", filepath.Join(c.root, "storage"), "--runroot", filepath.Join(c.root, "run"),
-		"--storage-driver", "vfs", "--events-backend", "none"}
+		"--tmpdir", c.dir("libpod"), "--storage-driver", "vfs", "--events-backend", "none"}
 	out, ok := c.run(append(global, "pull", "--quiet", "--cert-dir", c.certs, "--authfile", c.auth, ref)...)
 	if !ok {
 		return out, false
