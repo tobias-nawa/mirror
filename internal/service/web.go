@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
@@ -354,6 +357,87 @@ func SessionViewer(ctx context.Context) (Viewer, bool) {
 		return Viewer{}, false
 	}
 	return Viewer{Name: p.Name, Role: string(p.Role), Language: p.Language}, true
+}
+
+// Caller returns the person of the session of ctx as the caller of the operations of this port: the user port calls
+// the user operations, the admin port both. The person does what the role allows now; the session check read the
+// role at this request.
+func (w *Web) Caller(ctx context.Context) (APICaller, bool) {
+	a, ok := SessionActor(ctx)
+	if !ok || w.api == nil {
+		return APICaller{}, false
+	}
+	if _, ok := a.Person(); !ok {
+		return APICaller{}, false
+	}
+	port := UserAPIPort
+	if w.port == auth.AdminPort {
+		port = AdminAPIPort
+	}
+	return APICaller{actor: a, port: port}, true
+}
+
+// MirrorNames returns the names of the mirrors of the settings in force, sorted, for the lists of a form.
+func (w *Web) MirrorNames() []string {
+	if w.api == nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(w.api.Settings().Mirrors))
+}
+
+// AckOutcome is the result of the acknowledgment of one alert: Refused is empty when it was acknowledged, and
+// otherwise one of not-found, ended, measured, own-action, or refused.
+type AckOutcome struct {
+	ID, Refused string
+}
+
+// AcknowledgeAlerts acknowledges the alerts ids with one note as the person of who on the admin web UI (decision
+// 0051). Each refused alert is named in the outcomes while the others are acknowledged.
+func (w *Web) AcknowledgeAlerts(ctx context.Context, who APICaller, ids []string, note string) ([]AckOutcome,
+	error) {
+	p, err := sessionPerson(who)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.api.Require(who, "alerts.write"); err != nil {
+		return nil, err
+	}
+	if w.api.alerts == nil || who.port != AdminAPIPort {
+		return nil, NewProblem(ProblemForbidden, "alerts are acknowledged on the admin web UI only")
+	}
+	by, err := alerts.Person(p.ID, string(p.Role), clientAddress(ctx))
+	if err != nil {
+		return nil, NewProblem(ProblemForbidden, "only a security admin or an admin acknowledges an alert")
+	}
+	got, err := w.api.alerts.Acknowledge(ctx, by, ids, note)
+	switch {
+	case errors.Is(err, alerts.ErrNote):
+		return nil, NewProblem(ProblemInvalidRequest, err.Error())
+	case err != nil:
+		w.log.Error("an acknowledgment in the web UI failed", "category", "web-ui")
+		return nil, NewProblem(ProblemInternal, "nothing was acknowledged; the log of the node has the details")
+	}
+	out := make([]AckOutcome, 0, len(got))
+	for _, o := range got {
+		out = append(out, AckOutcome{ID: o.ID, Refused: ackRefusal(o.Err)})
+	}
+	return out, nil
+}
+
+func ackRefusal(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, alerts.ErrNotFound):
+		return "not-found"
+	case errors.Is(err, alerts.ErrEnded):
+		return "ended"
+	case errors.Is(err, alerts.ErrMeasured):
+		return "measured"
+	case errors.Is(err, alerts.ErrOwnAction):
+		return "own-action"
+	}
+	return "refused"
 }
 
 // LanguageBrowser is the language choice that lets the header Accept-Language decide.

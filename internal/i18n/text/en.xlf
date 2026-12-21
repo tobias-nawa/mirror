@@ -256,5 +256,295 @@
         <source><ph id="minutes"/> min</source>
       </segment>
     </unit>
+    <unit id="common.cancel">
+      <segment>
+        <source>Cancel</source>
+      </segment>
+    </unit>
+    <unit id="common.cannot-read">
+      <segment>
+        <source>cannot read: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.title">
+      <segment>
+        <source>Tokens</source>
+      </segment>
+    </unit>
+    <unit id="tokens.mine">
+      <segment>
+        <source>My tokens <ph id="count"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.create">
+      <segment>
+        <source>Create token...</source>
+      </segment>
+    </unit>
+    <unit id="tokens.machine">
+      <segment>
+        <source>Machine tokens <ph id="count"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.create-machine">
+      <segment>
+        <source>Create machine token...</source>
+      </segment>
+    </unit>
+    <unit id="tokens.of-users">
+      <segment>
+        <source>Tokens of users</source>
+      </segment>
+    </unit>
+    <unit id="tokens.user">
+      <segment>
+        <source>User</source>
+      </segment>
+    </unit>
+    <unit id="tokens.state">
+      <segment>
+        <source>State</source>
+      </segment>
+    </unit>
+    <unit id="tokens.all">
+      <segment>
+        <source>all</source>
+      </segment>
+    </unit>
+    <unit id="tokens.filter">
+      <segment>
+        <source>Filter</source>
+      </segment>
+    </unit>
+    <unit id="tokens.name">
+      <segment>
+        <source>Name</source>
+      </segment>
+    </unit>
+    <unit id="tokens.owner">
+      <segment>
+        <source>Owner</source>
+      </segment>
+    </unit>
+    <unit id="tokens.kind">
+      <segment>
+        <source>Kind</source>
+      </segment>
+    </unit>
+    <unit id="tokens.scope">
+      <segment>
+        <source>Scope</source>
+      </segment>
+    </unit>
+    <unit id="tokens.created">
+      <segment>
+        <source>Created</source>
+      </segment>
+    </unit>
+    <unit id="tokens.expires">
+      <segment>
+        <source>Expires</source>
+      </segment>
+    </unit>
+    <unit id="tokens.all-mirrors">
+      <segment>
+        <source>all mirrors</source>
+      </segment>
+    </unit>
+    <unit id="tokens.rotate">
+      <segment>
+        <source>Rotate</source>
+      </segment>
+    </unit>
+    <unit id="tokens.revoke">
+      <segment>
+        <source>Revoke</source>
+      </segment>
+    </unit>
+    <unit id="tokens.expires-in">
+      <segment>
+        <source>expires in <ph id="age"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.works-until">
+      <segment>
+        <source>works until <ph id="time"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.create-title">
+      <segment>
+        <source>Create</source>
+      </segment>
+    </unit>
+    <unit id="tokens.create-machine-title">
+      <segment>
+        <source>Create machine token</source>
+      </segment>
+    </unit>
+    <unit id="tokens.mirrors">
+      <segment>
+        <source>Mirrors</source>
+      </segment>
+    </unit>
+    <unit id="tokens.named">
+      <segment>
+        <source>named</source>
+      </segment>
+    </unit>
+    <unit id="tokens.scopes">
+      <segment>
+        <source>Scopes</source>
+      </segment>
+    </unit>
+    <unit id="tokens.days-max">
+      <segment>
+        <source>days, at most <ph id="days"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.create-submit">
+      <segment>
+        <source>Create</source>
+      </segment>
+    </unit>
+    <unit id="tokens.token">
+      <segment>
+        <source>Token</source>
+      </segment>
+    </unit>
+    <unit id="tokens.shown-once">
+      <segment>
+        <source>shown once</source>
+      </segment>
+    </unit>
+    <unit id="tokens.id">
+      <segment>
+        <source>Id</source>
+      </segment>
+    </unit>
+    <unit id="tokens.old-token">
+      <segment>
+        <source>Old token</source>
+      </segment>
+    </unit>
+    <unit id="tokens.done">
+      <segment>
+        <source>Done</source>
+      </segment>
+    </unit>
+    <unit id="tokens.revoke-confirm">
+      <segment>
+        <source>refused from the next request</source>
+      </segment>
+    </unit>
+    <unit id="tokens.days-invalid">
+      <segment>
+        <source>not created: expires: a whole number of days from 1</source>
+      </segment>
+    </unit>
+    <unit id="tokens.not-created">
+      <segment>
+        <source>not created: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.not-revoked">
+      <segment>
+        <source>not revoked: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.not-rotated">
+      <segment>
+        <source>not rotated: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.no-such-token">
+      <segment>
+        <source>no such token</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.title">
+      <segment>
+        <source>Exemptions</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.mine">
+      <segment>
+        <source>My requests <ph id="count"/></source>
+      </segment>
+    </unit>
+    <unit id="exemptions.ask">
+      <segment>
+        <source>Ask for one...</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.asked">
+      <segment>
+        <source>Asked</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.mirror">
+      <segment>
+        <source>Mirror</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.package">
+      <segment>
+        <source>Package</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.version">
+      <segment>
+        <source>Version</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.code">
+      <segment>
+        <source>Code</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.state">
+      <segment>
+        <source>State</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.withdraw">
+      <segment>
+        <source>Withdraw</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.by">
+      <segment>
+        <source>by <ph id="name"/></source>
+      </segment>
+    </unit>
+    <unit id="exemptions.rejected">
+      <segment>
+        <source>rejected: "<ph id="reason"/>"</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.ask-title">
+      <segment>
+        <source>Ask</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.reason">
+      <segment>
+        <source>Reason</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.ask-submit">
+      <segment>
+        <source>Ask</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.not-asked">
+      <segment>
+        <source>not asked: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="exemptions.not-withdrawn">
+      <segment>
+        <source>not withdrawn: <ph id="reason"/></source>
+      </segment>
+    </unit>
   </file>
 </xliff>

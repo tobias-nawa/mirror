@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/i18n"
+	"github.com/tobias-nawa/mirror/internal/service/admin"
 	"github.com/tobias-nawa/mirror/internal/service/user"
 	"github.com/tobias-nawa/mirror/internal/web"
 )
@@ -34,7 +35,10 @@ type Sessions interface {
 // Options configure the pages of the admin port.
 type Options struct {
 	Sessions Sessions
-	Text     *i18n.Catalog
+	// Account and Ops are the core of the pages after the login; without them only the dashboard exists.
+	Account Account
+	Ops     *admin.Ops
+	Text    *i18n.Catalog
 	// Viewer returns the person of the session of a request; nil means user.SessionViewer.
 	Viewer func(ctx context.Context) (user.Viewer, bool)
 	// Version is the version of mirror, for the dashboard.
@@ -103,11 +107,13 @@ func Handler(o Options) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	dashboard := Dashboard{Version: o.Version}
 	mux := http.NewServeMux()
-	// TODO(#31): the alerts, requests, blocks, feed, mirrors, and storage lines of the dashboard.
-	mux.Handle("GET /{$}", site.Page("dashboard",
-		func(*http.Request) any { return dashboard }))
+	if o.Account != nil && o.Ops != nil {
+		pages{site: site, acc: o.Account, ops: o.Ops, version: o.Version}.register(mux)
+		return site.Handler(mux), nil
+	}
+	dashboard := Dashboard{Version: o.Version}
+	mux.Handle("GET /{$}", site.Page("dashboard", func(*http.Request) any { return dashboard }))
 	return site.Handler(mux), nil
 }
 

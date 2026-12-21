@@ -140,7 +140,7 @@ func (a *API) Status(ctx context.Context, who APICaller) (Status, error) {
 	if err := a.Require(who, "status.read"); err != nil {
 		return Status{}, err
 	}
-	key := who.TokenID()
+	key := who.AuditActor().String()
 	if wait := a.statusRate.take(key, 1, a.now()); wait > 0 {
 		return Status{}, &Problem{Code: ProblemRateLimited, RetryAfter: wait,
 			Detail: "this token asked for the status more than 12 times in a minute; wait and ask again"}

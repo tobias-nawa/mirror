@@ -193,7 +193,7 @@ func (a *API) AppendAudit(ctx context.Context, tx *store.Agreed, who APICaller, 
 // AppendAuditEntry is AppendAudit that returns the entry, for an alert that links it.
 func (a *API) AppendAuditEntry(ctx context.Context, tx *store.Agreed, who APICaller, ev audit.Event) (audit.Entry,
 	error) {
-	ev.Time, ev.Actor, ev.Address = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx)
+	ev.Time, ev.Actor, ev.Address = a.now().UTC(), who.AuditActor(), clientAddress(ctx)
 	ev.Port = audit.AdminPort
 	if who.port == UserAPIPort {
 		ev.Port = audit.UserPort
@@ -204,10 +204,13 @@ func (a *API) AppendAuditEntry(ctx context.Context, tx *store.Agreed, who APICal
 // Alerts returns the alert state of the node, nil without one.
 func (a *API) Alerts() *alerts.Alerts { return a.alerts }
 
-// Person returns the user behind the token of who: the owner of a personal token, or the user who created a machine
-// token. A machine token created on the command line belongs to no user; it gets forbidden.
+// Person returns the user behind who: the person of a session, the owner of a personal token, or the user who
+// created a machine token. A machine token created on the command line belongs to no user; it gets forbidden.
 func (a *API) Person(ctx context.Context, who APICaller) (id int64, name string, err error) {
 	t, ok := who.actor.Token()
+	if p, isPerson := who.actor.Person(); isPerson && !ok {
+		return p.ID, p.Name, nil
+	}
 	switch {
 	case !ok:
 		return 0, "", NewProblem(ProblemForbidden, "the caller was not checked by the API")

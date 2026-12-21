@@ -105,7 +105,8 @@ func (n *node) webUIs(s *config.Settings) (userUI, adminUI http.Handler, err err
 		if err != nil {
 			return nil, nil, err
 		}
-		userUI, err = userweb.Handler(userweb.Options{Sessions: sessions, Text: n.text,
+		userUI, err = userweb.Handler(userweb.Options{Sessions: sessions, Account: sessions,
+			Exemptions: user.New(n.api), Text: n.text,
 			PlainHTTP: n.plainHTTP("user", s.User.Listener), IdleTimeout: s.Auth.IdleTimeout,
 			MaxSessionAge: s.Auth.MaxSessionAge, Logger: n.log})
 		if err != nil {
@@ -117,7 +118,8 @@ func (n *node) webUIs(s *config.Settings) (userUI, adminUI http.Handler, err err
 		if err != nil {
 			return nil, nil, err
 		}
-		adminUI, err = adminweb.Handler(adminweb.Options{Sessions: sessions, Text: n.text, Version: version,
+		adminUI, err = adminweb.Handler(adminweb.Options{Sessions: sessions, Account: sessions, Ops: admin.New(n.api),
+			Text: n.text, Version: version,
 			UserWebURL: s.User.PublicURL, PlainHTTP: n.plainHTTP("admin", s.Admin.Listener),
 			IdleTimeout: s.Auth.IdleTimeout, MaxSessionAge: s.Auth.MaxSessionAge, Logger: n.log})
 		if err != nil {
