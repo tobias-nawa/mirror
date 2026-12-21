@@ -285,14 +285,15 @@ func TestWayBackDatabaseFolderMissing(t *testing.T) {
 	}
 }
 
-func TestWayBackWithoutDatabase(t *testing.T) {
+func TestDatabaseWithoutFullPath(t *testing.T) {
 	e := newEnv(t)
 	e.publish(rel("v0.4.2", 17))
-	e.c.Settings = func(string) (Settings, error) { return Settings{Cooldown: time.Hour}, nil }
-	e.h.status = func(int) error { return errNoAnswer }
-	code, _, errw := e.run("--apply", "--yes", "--wait", "4s")
-	if code != exitFail || !strings.Contains(errw, "stays stopped until the database is checked") {
-		t.Fatalf("exit %d: %s", code, errw)
+	for _, db := range []string{"", "mirror-data/mirror.db"} {
+		e.c.Settings = func(string) (Settings, error) { return Settings{Cooldown: time.Hour, Database: db}, nil }
+		code, _, errw := e.run("--apply", "--yes")
+		if code != exitFail || !strings.Contains(errw, "has no full path") || e.read(e.l.Binary) != "old program" {
+			t.Errorf("%q: exit %d: %s", db, code, errw)
+		}
 	}
 }
 

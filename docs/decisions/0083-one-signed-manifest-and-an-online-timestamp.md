@@ -37,7 +37,9 @@ can only hold an installation on an old release, never make it install a file.
 - The timestamp holds the sequence number and the SHA-256 of the newest manifest, and an expiry 7 days after it was
   signed. A scheduled job of the release workflow signs a new one every day.
 - The timestamp key vouches for no file. A missing, expired, or mismatched timestamp makes the newest release
-  "unknown": the daily check raises an alert, and a release with a valid manifest can still be installed.
+  "unknown": the daily check raises an alert, and a release with a valid manifest can still be installed. Only a
+  person on a terminal confirms that; `--yes` does not answer the question, so a run without a terminal refuses
+  and names `--version <tag>`, as the install scripts do.
 - The install scripts and `mirror update` check the same manifest. This replaces the signed `SHA256SUMS` of
   decision 0080 (pull request #280); the scripts move to the manifest in a follow-up pull request.
 - mirror checks both signatures with the Go standard library only. The release keys are `ssh-ed25519` or

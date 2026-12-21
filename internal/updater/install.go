@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"path"
 	"path/filepath"
 	"regexp"
 	"time"
@@ -21,8 +22,8 @@ import (
 // pollEvery is the pause between two questions to the new version while it starts.
 const pollEvery = 2 * time.Second
 
-// install takes steps 4 to 7: download and check the program, swap, restart, wait, and record the state; on a
-// failure in steps 5 and 6 it takes the way back.
+// install takes steps 4 to 7: download and check the program, swap, restart, wait, and record the state. A failure
+// before the swap is done leaves the service alone; after it, the command takes the way back.
 func (u *run) install(ctx context.Context) int {
 	updated, err := u.updatedFile()
 	if err != nil {
@@ -34,7 +35,11 @@ func (u *run) install(ctx context.Context) int {
 	start := u.c.now()
 	h := u.m.Host
 	fmt.Fprintln(u.out)
-	if err := installer.UpdatePlan(u.l, release.UpdatedFile, updated).Apply(h, u.out); err != nil {
+	plan := installer.UpdatePlan(u.l, u.updatedPath(), updated)
+	if err := plan.Swap.Apply(h, u.out); err != nil {
+		return u.swapFailed(err)
+	}
+	if err := plan.Restart.Apply(h, u.out); err != nil {
 		return u.wayBack(start, err)
 	}
 	if err := u.waitReady(); err != nil {
@@ -123,17 +128,36 @@ func (u *run) waitReady() error {
 	}
 }
 
-// wayBack stops the service and moves the old program back. It starts the old version again only when the
-// database still has a schema that it reads: a backup that the new version wrote after start means it migrated.
-// On a member of a cluster it leaves the node stopped (docs/concepts/10-cluster-mode.md).
+// swapFailed reports a failed swap. The old program is still in place and the service was not touched, so only
+// the checked file at Incoming goes.
+func (u *run) swapFailed(cause error) int {
+	h := u.m.Host
+	if _, err := os.Lstat(h.Real(u.l.Binary)); err != nil {
+		return u.failf("%v. The service was not restarted, but %s is missing: move %s back to %s by hand.", cause,
+			u.l.Binary, u.l.Previous(), u.l.Binary)
+	}
+	if err := removeMissing(h.Real(u.l.Incoming())); err != nil {
+		return u.failf("%v. The service was not restarted; remove %s by hand: %v.", cause, u.l.Incoming(), err)
+	}
+	return u.failf("%v. The service was not restarted, and the program in place is unchanged.", cause)
+}
+
+// wayBack stops the service, then looks for a backup of the database, and moves the old program back. It starts
+// the old version again only when the database still has a schema that it reads: a backup that the new version
+// wrote after start means it migrated, and only a stopped service has finished writing it. On a member of a
+// cluster it leaves the node stopped (docs/concepts/10-cluster-mode.md).
 func (u *run) wayBack(start time.Time, cause error) int {
 	fmt.Fprintf(u.errw, "mirror update: %v\nTaking the way back to %s.\n", cause, printable(u.c.Version))
+	if err := installer.StopPlan(u.l).Apply(u.m.Host, u.out); err != nil {
+		return u.failf("the way back stopped: %v. Stop the service, move %s to %s by hand, then start it.", err,
+			u.l.Previous(), u.l.Binary)
+	}
 	backup, err := u.migrationBackup(start)
 	if err != nil {
 		fmt.Fprintf(u.errw, "mirror update: cannot look for a backup of the database: %v\n", err)
 	}
 	restart := backup == "" && err == nil && !u.c.member()
-	if err := installer.BackPlan(u.l, release.UpdatedFile, restart).Apply(u.m.Host, u.out); err != nil {
+	if err := installer.BackPlan(u.l, u.updatedPath(), restart).Apply(u.m.Host, u.out); err != nil {
 		return u.failf("the way back stopped: %v. Move %s to %s by hand, then start the service.",
 			err, u.l.Previous(), u.l.Binary)
 	}
@@ -162,15 +186,11 @@ var backupName = regexp.MustCompile(`^\.schema-[0-9]+\.([0-9]{8}T[0-9]{6}\.[0-9]
 // migrationBackup returns the name of a backup of the database written at or after start: the new version
 // migrated the database, which the old one cannot read.
 func (u *run) migrationBackup(start time.Time) (string, error) {
-	db := u.settings.Database
-	if db == "" {
-		return "", errors.New("the config file names no database file")
-	}
-	entries, err := os.ReadDir(filepath.Dir(db))
+	entries, err := os.ReadDir(u.m.Host.Real(u.dbDir))
 	if err != nil {
 		return "", err
 	}
-	base := filepath.Base(db)
+	base := path.Base(filepath.ToSlash(u.settings.Database))
 	for _, e := range entries {
 		name := e.Name()
 		if len(name) <= len(base) || name[:len(base)] != base {

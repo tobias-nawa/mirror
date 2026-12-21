@@ -203,14 +203,33 @@ func TestPrintableAndLogHint(t *testing.T) {
 func TestKeepStateFails(t *testing.T) {
 	e := newEnv(t)
 	e.publish(rel("v0.4.1", 12))
-	if err := os.Chmod(e.real(e.l.ConfigDir), 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(e.real(e.l.ConfigDir), 0o700) })
 	if os.Getuid() == 0 {
 		t.Skip("root writes into any folder")
 	}
-	if code, _, errw := e.run("--apply"); code != exitFail || !strings.Contains(errw, "cannot write") {
+	// The config folder turns read-only after the run took its lock there.
+	online := e.c.online
+	e.c.online = func(tag string) (releasefiles.Source, error) {
+		if err := os.Chmod(e.real(e.l.ConfigDir), 0o500); err != nil {
+			t.Fatal(err)
+		}
+		return online(tag)
+	}
+	t.Cleanup(func() { _ = os.Chmod(e.real(e.l.ConfigDir), 0o700) })
+	// run runs the command, which cannot remove its lock either, and then removes the lock as a person would.
+	run := func(args ...string) (int, string) {
+		code, _, errw := e.run(args...)
+		if !strings.Contains(errw, "cannot remove the lock") {
+			t.Errorf("no word on the lock left behind: %s", errw)
+		}
+		if err := os.Chmod(e.real(e.l.ConfigDir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(e.real(e.l.ConfigFolderFile(lockName))); err != nil {
+			t.Fatal(err)
+		}
+		return code, errw
+	}
+	if code, errw := run("--apply"); code != exitFail || !strings.Contains(errw, "cannot write") {
 		t.Errorf("exit %d: %s", code, errw)
 	}
 	rv := rel("v0.4.0", 5)
@@ -219,12 +238,12 @@ func TestKeepStateFails(t *testing.T) {
 	e.files["/latest/download/release-manifest.sig"] = e.signer.Spare.Sign(release.NamespaceRelease,
 		files["release-manifest"])
 	e.c.Sequence = 12
-	if code, _, errw := e.run("--apply"); code != exitFail || !strings.Contains(errw, "cannot write") {
+	if code, errw := run("--apply"); code != exitFail || !strings.Contains(errw, "cannot write") {
 		t.Errorf("revocation: exit %d: %s", code, errw)
 	}
 	r := rel("v0.4.2", 17)
 	e.publish(r)
-	if code, _, errw := e.run("--apply", "--yes"); code != exitFail || !strings.Contains(errw, "runs, but") {
+	if code, errw := run("--apply", "--yes"); code != exitFail || !strings.Contains(errw, "runs, but") {
 		t.Errorf("exit %d: %s", code, errw)
 	}
 }

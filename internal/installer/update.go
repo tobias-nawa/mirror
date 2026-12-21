@@ -102,10 +102,10 @@ func (l Layout) ConfigFolderFile(name string) string {
 	return l.join(l.ConfigDir, name)
 }
 
-// StatusArgv is the command that asks the running service for its state through the program in place: its exit
-// code is 0 only when a mirror of the same version answers and serves.
+// StatusArgv is the command that asks the running service for its state through the program in place: with
+// --ready its exit code is 0 only when a mirror of the same version answers and serves.
 func (l Layout) StatusArgv() []string {
-	return []string{l.Binary, "status", "--config", l.Config}
+	return []string{l.Binary, "status", "--config", l.Config, "--ready"}
 }
 
 // CheckDefinition refuses a service definition that is not, byte for byte, the one this program writes: the update
@@ -138,20 +138,29 @@ func CheckDefinition(l Layout, h Host) error {
 	return nil
 }
 
-// UpdatePlan swaps the program and restarts the service: the old program becomes Previous, the checked file at
-// Incoming takes its place, and the file updated with the content updated is written into the data folder for
-// the new version.
+// Update is an update in two parts. Swap removes the program of the update before and moves the old program aside
+// and the checked file at Incoming into its place; the running service does not notice. Restart writes the file
+// updated for the new version and restarts the service. Only a failure in Restart needs the way back.
+type Update struct {
+	Swap, Restart Plan
+}
+
+// UpdatePlan returns the update: the old program becomes Previous, the checked file at Incoming takes its place,
+// and the file at updatedPath, next to the database, gets the content updated for the new version.
 //
 // TODO(#105): write the service definition of the new release when it differs; every release so far writes the
 // one that CheckDefinition compares.
-func UpdatePlan(l Layout, updatedName string, updated []byte) Plan {
-	steps := []Step{
+func UpdatePlan(l Layout, updatedPath string, updated []byte) Update {
+	swap := []Step{
 		{Kind: Remove, Path: l.Previous(), Note: "the program before the last update"},
 		{Kind: Swap, Path: l.Binary, Src: l.Incoming(), Aside: l.Previous(), Note: "the old program stays"},
-		{Kind: Remove, Path: l.DataFile(updatedName), Note: "left by an update that stopped"},
-		updatedStep(l, l.DataFile(updatedName), updated),
 	}
-	return Plan{Mode: l.Mode, Title: "mirror update", Steps: append(steps, restart(l)...)}
+	restart := []Step{
+		{Kind: Remove, Path: updatedPath, Note: "left by an update that stopped"},
+		updatedStep(l, updatedPath, updated),
+	}
+	return Update{Swap: Plan{Mode: l.Mode, Title: "mirror update, the swap", Steps: swap},
+		Restart: Plan{Mode: l.Mode, Title: "mirror update, the restart", Steps: append(restart, restartSteps(l)...)}}
 }
 
 // updatedStep writes the file updated for the service account, which reads and removes it at its start.
@@ -169,8 +178,8 @@ func updatedStep(l Layout, path string, data []byte) Step {
 	return s
 }
 
-// restart is the restart of the service with the program now in place.
-func restart(l Layout) []Step {
+// restartSteps restart the service with the program now in place.
+func restartSteps(l Layout) []Step {
 	switch l.Mode {
 	case LinuxSystem:
 		return []Step{{Kind: Run, Argv: []string{l.Tools["systemctl"], "restart", unitName}}}
@@ -183,12 +192,17 @@ func restart(l Layout) []Step {
 	return []Step{{Kind: StopService, Path: serviceName}, {Kind: StartService, Path: serviceName}}
 }
 
-// BackPlan stops the service and moves the old program back into place. With start it starts the service again;
-// without it the service stays stopped, as on a member of a cluster or when the database needs a restore first.
-func BackPlan(l Layout, updatedName string, start bool) Plan {
-	steps := []Step{stopStep(l),
-		{Kind: SwapBack, Path: l.Binary, Src: l.Previous(), Note: "the program of the old version"},
-		{Kind: Remove, Path: l.DataFile(updatedName), Note: "the old version records no update"}}
+// StopPlan stops the service: the first step of the way back, before anything looks at the database.
+func StopPlan(l Layout) Plan {
+	return Plan{Mode: l.Mode, Title: "mirror update, stop", Steps: []Step{stopStep(l)}}
+}
+
+// BackPlan moves the old program back into place after StopPlan and removes the file at updatedPath. With start it
+// starts the service again; without it the service stays stopped, as on a member of a cluster or when the database
+// needs a restore first.
+func BackPlan(l Layout, updatedPath string, start bool) Plan {
+	steps := []Step{{Kind: SwapBack, Path: l.Binary, Src: l.Previous(), Note: "the program of the old version"},
+		{Kind: Remove, Path: updatedPath, Note: "the old version records no update"}}
 	if start {
 		steps = append(steps, startStep(l))
 	}

@@ -436,6 +436,8 @@ alerts      0
 - `node` is the host name of the machine; `node id` is the content of the file `node-id`.
 - With exit code 4 the lines that need a person come first, each with the alert code.
 - With exit code 5 it prints `not running` and the socket path.
+- `--ready` exits with 4 when mirror runs but does not serve; `mirror update` waits with it for a new version
+  ([updates](15-updates.md#mirror-update)).
 
 ### Backups
 

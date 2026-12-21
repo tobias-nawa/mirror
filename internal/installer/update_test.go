@@ -47,7 +47,7 @@ func TestUpdatePaths(t *testing.T) {
 		l.Previous(): "/usr/local/bin/mirror.previous", l.Incoming(): "/usr/local/bin/mirror.new",
 		w.Previous(): `C:\Program Files\mirror\mirror.previous.exe`, w.Incoming(): `C:\Program Files\mirror\mirror.new.exe`,
 		l.DataFile("updated"): "/var/lib/mirror/updated", l.ConfigFolderFile("release-state"): "/etc/mirror/release-state",
-		strings.Join(l.StatusArgv(), " "): "/usr/local/bin/mirror status --config /etc/mirror/mirror.toml",
+		strings.Join(l.StatusArgv(), " "): "/usr/local/bin/mirror status --config /etc/mirror/mirror.toml --ready",
 	} {
 		if got != want {
 			t.Errorf("%s, want %s", got, want)
@@ -129,26 +129,55 @@ func checkPlans(t *testing.T, m Mode, w [3]string) {
 		t.Fatal(err)
 	}
 	f.files[l.Binary], f.files[l.Incoming()] = []byte("old"), []byte("new")
-	if err := UpdatePlan(l, "updated", []byte("{}")).Apply(f, &strings.Builder{}); err != nil {
+	updated := l.DataFile("updated")
+	u := UpdatePlan(l, updated, []byte("{}"))
+	if err := u.Swap.Apply(f, &strings.Builder{}); err != nil {
 		t.Fatalf("%v: %v", m, err)
 	}
-	if string(f.files[l.Binary]) != "new" || string(f.files[l.Previous()]) != "old" ||
-		string(f.files[l.DataFile("updated")]) != "{}" || !slices.Contains(f.calls, w[0]) {
+	if string(f.files[l.Binary]) != "new" || string(f.files[l.Previous()]) != "old" || len(serviceCalls(f.calls)) != 0 ||
+		f.files[updated] != nil {
+		t.Errorf("%v swap touched the service or the data folder: %v %q", m, f.calls, f.files)
+	}
+	if err := u.Restart.Apply(f, &strings.Builder{}); err != nil {
+		t.Fatalf("%v: %v", m, err)
+	}
+	if string(f.files[updated]) != "{}" || !slices.Contains(f.calls, w[0]) {
 		t.Errorf("%v update: %v %q", m, f.calls, f.files)
 	}
+	checkBack(t, f, l, w)
+}
+
+// checkBack applies the stop and the way back after checkPlans; w as there.
+func checkBack(t *testing.T, f *fakeHost, l Layout, w [3]string) {
+	t.Helper()
+	m, updated := l.Mode, l.DataFile("updated")
 	f.calls = nil
-	if err := BackPlan(l, "updated", false).Apply(f, &strings.Builder{}); err != nil {
+	if err := StopPlan(l).Apply(f, &strings.Builder{}); err != nil || !slices.Equal(serviceCalls(f.calls), w[1:2]) {
+		t.Errorf("%v stop: %v %v", m, f.calls, err)
+	}
+	f.calls = nil
+	if err := BackPlan(l, updated, false).Apply(f, &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
-	if string(f.files[l.Binary]) != "old" || f.files[l.DataFile("updated")] != nil ||
-		!slices.Contains(f.calls, w[1]) || slices.Contains(f.calls, w[2]) {
+	if string(f.files[l.Binary]) != "old" || f.files[updated] != nil || len(serviceCalls(f.calls)) != 0 {
 		t.Errorf("%v back: %v", m, f.calls)
 	}
-	if p := BackPlan(l, "updated", true); p.Steps[len(p.Steps)-1].String() == "" {
+	if p := BackPlan(l, updated, true); p.Steps[len(p.Steps)-1].String() == "" {
 		t.Error("no start step")
 	} else if got := callOf(p.Steps[len(p.Steps)-1]); got != w[2] {
 		t.Errorf("%v start: %s, want %s", m, got, w[2])
 	}
+}
+
+// serviceCalls are the calls that run a program or change a service.
+func serviceCalls(calls []string) []string {
+	var out []string
+	for _, c := range calls {
+		if strings.HasPrefix(c, "run ") || strings.HasPrefix(c, "service ") {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // callOf names a step the way the fake host records it.
@@ -161,8 +190,9 @@ func callOf(s Step) string {
 
 func TestUpdateStepText(t *testing.T) {
 	l := mustLayout(LinuxSystem)
-	p := UpdatePlan(l, "updated", nil)
-	text := p.Steps[1].String() + "\n" + BackPlan(l, "updated", false).Steps[1].String() + "\n" + p.Steps[3].String()
+	p := UpdatePlan(l, l.DataFile("updated"), nil)
+	text := p.Swap.Steps[1].String() + "\n" + BackPlan(l, "updated", false).Steps[0].String() + "\n" +
+		p.Restart.Steps[1].String()
 	for _, want := range []string{"swap program   /usr/local/bin/mirror -> /usr/local/bin/mirror.previous, " +
 		"/usr/local/bin/mirror.new -> /usr/local/bin/mirror", "move program   /usr/local/bin/mirror.previous -> " +
 		"/usr/local/bin/mirror", "/var/lib/mirror/updated, mode 0600, owner mirror:mirror"} {

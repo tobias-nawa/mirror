@@ -51,11 +51,16 @@ type testHost struct {
 	nStatus int
 	fail    map[string]error
 	findErr error
+	// before runs before the program of a line, such as "--user stop mirror.service", when set.
+	before map[string]func()
 }
 
 func (h *testHost) Run(argv []string) error {
 	line := strings.Join(argv[1:], " ")
 	h.runs = append(h.runs, filepath.Base(argv[0])+" "+line)
+	if f := h.before[line]; f != nil {
+		f()
+	}
 	if len(argv) > 1 && argv[1] == "status" {
 		h.nStatus++
 		return h.status(h.nStatus)
@@ -86,7 +91,8 @@ func newEnv(t *testing.T) *env {
 	key := func(p string) error { return os.WriteFile(p, make([]byte, 32), 0o600) }
 	osh := installer.NewOSHost(key, nil)
 	osh.Root, osh.NewBlobKey, osh.RootUID = t.TempDir(), key, os.Getuid()
-	h := &testHost{OSHost: osh, status: func(int) error { return nil }, fail: map[string]error{}}
+	h := &testHost{OSHost: osh, status: func(int) error { return nil }, fail: map[string]error{},
+		before: map[string]func(){}}
 	l, err := installer.NewLayout(installer.LinuxUser, installer.SystemPaths{Home: "/srv/u", UID: 1000})
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +132,7 @@ func (e *env) command() Command {
 	return Command{Version: "v0.4.1", Sequence: 10,
 		Schema: func() (int, error) { return 23, nil },
 		Settings: func(string) (Settings, error) {
-			return Settings{Cooldown: 72 * time.Hour, Database: e.real(e.l.DataFile("mirror.db"))}, nil
+			return Settings{Cooldown: 72 * time.Hour, Database: e.l.DataFile("mirror.db")}, nil
 		},
 		Ask: func() (io.Reader, bool) { return strings.NewReader(e.answer), e.tty },
 		machine: func() (installer.Machine, error) {

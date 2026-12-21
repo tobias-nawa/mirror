@@ -19,11 +19,12 @@ import (
 )
 
 // runStatus runs `mirror status`: the state of this node from the running mirror (docs/concepts/11-host-operation.md,
-// Status). It exits with 5 when mirror is not running.
+// Status). It exits with 5 when mirror is not running, and with --ready with 4 when it runs but does not serve.
 func runStatus(args []string, stdout, stderr io.Writer) int {
 	flags := newFlagSet("mirror status", stderr)
 	file := flags.String("config", "", "the config file `path`; default: $"+configEnv)
 	asJSON := flags.Bool("json", false, "print one JSON object")
+	ready := flags.Bool("ready", false, "exit with 4 unless mirror serves")
 	if code := parseFlags(flags, args, stderr); code >= 0 {
 		return code
 	}
@@ -33,7 +34,17 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	return status(ctx, c, *asJSON, stdout, stderr)
+	return readyExit(status(ctx, c, *asJSON, stdout, stderr), *ready, stderr)
+}
+
+// readyExit turns the exit code 0 of a mirror that runs but does not serve into 4 when ready is set: mirror update
+// waits for a new version that serves, not one that only answers.
+func readyExit(st statusResult, ready bool, stderr io.Writer) int {
+	if !ready || st.exit != exitOK || st.serving {
+		return st.exit
+	}
+	fmt.Fprintln(stderr, "mirror: mirror runs but does not serve yet")
+	return hostcall.ExitAttention
 }
 
 // hostClient returns the client of the local socket that the config file names. On failure it prints why and
@@ -55,7 +66,13 @@ func clientFor(s *config.Settings) *hostcall.Client {
 		Version: versionText()}
 }
 
-func status(ctx context.Context, c *hostcall.Client, asJSON bool, stdout, stderr io.Writer) int {
+// statusResult is the exit code of mirror status and whether the node serves.
+type statusResult struct {
+	exit    int
+	serving bool
+}
+
+func status(ctx context.Context, c *hostcall.Client, asJSON bool, stdout, stderr io.Writer) statusResult {
 	var st hostcall.Status
 	items := 0
 	exit, err := c.Call(ctx, hostcall.CallStatus, nil, false, func(raw json.RawMessage) error {
@@ -73,19 +90,19 @@ func status(ctx context.Context, c *hostcall.Client, asJSON bool, stdout, stderr
 		} else {
 			fmt.Fprintf(stdout, "%-12s%s\n", "not running", nr.Path)
 		}
-		return hostcall.ExitNotRunning
+		return statusResult{exit: hostcall.ExitNotRunning}
 	case err != nil:
 		fmt.Fprintln(stderr, "mirror:", err)
-		return hostcall.Exit(err)
+		return statusResult{exit: hostcall.Exit(err)}
 	case items != 1:
 		fmt.Fprintln(stderr, "mirror: mirror sent no status")
-		return exitFail
+		return statusResult{exit: exitFail}
 	}
 	if asJSON {
 		if err := json.NewEncoder(stdout).Encode(st); err != nil {
-			return exitFail
+			return statusResult{exit: exitFail}
 		}
-		return exit
+		return statusResult{exit: exit, serving: st.Serving}
 	}
 	serving := "no"
 	if st.Serving {
@@ -99,7 +116,7 @@ func status(ctx context.Context, c *hostcall.Client, asJSON bool, stdout, stderr
 	} {
 		fmt.Fprintf(stdout, "%-12s%s\n", row[0], printable(row[1]))
 	}
-	return exit
+	return statusResult{exit: exit, serving: st.Serving}
 }
 
 // uptime returns a duration in the largest whole unit: days, hours, or minutes.

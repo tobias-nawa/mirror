@@ -156,9 +156,10 @@ func (u *run) failf(format string, args ...any) int {
 	return exitFail
 }
 
-// confirm asks a question on the terminal. Without a terminal there is nobody to ask: it refuses and names --yes.
-func (u *run) confirm(question string) bool {
-	if u.o.ok {
+// confirm asks a question on the terminal; --yes answers it when byYes is set. Without a terminal there is nobody
+// to ask: it refuses and names --yes, or --version for a question that --yes does not answer.
+func (u *run) confirm(question string, byYes bool) bool {
+	if u.o.ok && byYes {
 		return true
 	}
 	var in io.Reader
@@ -166,9 +167,14 @@ func (u *run) confirm(question string) bool {
 	if u.c.Ask != nil {
 		in, tty = u.c.Ask()
 	}
-	if !tty || in == nil {
+	switch {
+	case (!tty || in == nil) && byYes:
 		fmt.Fprintf(u.errw, "mirror update: %s? There is no terminal to ask; run it again with --yes. Nothing "+
 			"was changed.\n", question)
+		return false
+	case !tty || in == nil:
+		fmt.Fprintf(u.errw, "mirror update: %s? There is no terminal to ask, and --yes does not answer this "+
+			"question; name the release with --version <tag>. Nothing was changed.\n", question)
 		return false
 	}
 	fmt.Fprintf(u.errw, "%s? [y/N] ", question)

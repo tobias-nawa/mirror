@@ -25,6 +25,7 @@ type run struct {
 	m        installer.Machine
 	l        installer.Layout
 	settings Settings
+	dbDir    string
 	state    release.State
 	src      releasefiles.Source
 	res      release.Result
@@ -41,6 +42,16 @@ func (u *run) main(ctx context.Context) int {
 	if code := u.find(); code >= 0 {
 		return code
 	}
+	unlock, code := u.lock()
+	if code >= 0 {
+		return code
+	}
+	defer unlock()
+	return u.locked(ctx)
+}
+
+// locked takes the steps after find while this run holds the lock.
+func (u *run) locked(ctx context.Context) int {
 	if code := u.fetch(ctx); code >= 0 {
 		return code
 	}
@@ -85,6 +96,10 @@ func (u *run) find() int {
 	u.l = l
 	if u.settings, err = u.c.Settings(m.Host.Real(l.Config)); err != nil {
 		return u.failf("the config file %s: %v. Nothing was changed.", l.Config, err)
+	}
+	if u.dbDir, err = u.dbFolder(); err != nil {
+		return u.failf("the config file %s: %v; mirror update writes a file next to it. Nothing was changed.",
+			l.Config, err)
 	}
 	if u.schema, err = u.c.Schema(); err != nil {
 		return u.failf("%v", err)
@@ -197,18 +212,20 @@ func (u *run) checkSchema() int {
 	return -1
 }
 
-// ask asks the questions of the concept: an unknown newest release, and a named version.
+// ask asks the questions of the concept: an unknown newest release, a named version, and the replace. --yes
+// answers the last two; only a person on a terminal answers the first, as in the install scripts.
 func (u *run) ask() int {
 	if u.o.version == "" && u.res.Fresh != nil {
 		fmt.Fprintf(u.out, "The newest release is unknown: %v.\n", u.res.Fresh)
-		if !u.confirm("Install " + u.man.Version + " without knowing that it is the newest release") {
+		if !u.confirm("Install "+u.man.Version+" without knowing that it is the newest release", false) {
 			return exitFail
 		}
 	}
-	if u.o.version != "" && !u.confirm("Install "+u.man.Version+", which may be older than the newest release") {
+	if u.o.version != "" &&
+		!u.confirm("Install "+u.man.Version+", which may be older than the newest release", true) {
 		return exitFail
 	}
-	if !u.confirm("Replace mirror " + u.c.Version + " with " + u.man.Version + " and restart the service") {
+	if !u.confirm("Replace mirror "+u.c.Version+" with "+u.man.Version+" and restart the service", true) {
 		return exitFail
 	}
 	return -1
@@ -219,8 +236,8 @@ func (u *run) printPlan() {
 	fmt.Fprintf(u.out, "mirror update: %s -> %s, from %s\n\n", printable(u.c.Version), u.man.Version, u.src)
 	fmt.Fprintf(u.out, "download       %s (%d bytes) -> %s, then check its size and SHA-256\n", u.program.Name,
 		u.program.Size, u.l.Incoming())
-	plan := installer.UpdatePlan(u.l, release.UpdatedFile, nil)
-	for _, s := range plan.Steps {
+	plan := installer.UpdatePlan(u.l, u.updatedPath(), nil)
+	for _, s := range append(plan.Swap.Steps, plan.Restart.Steps...) {
 		fmt.Fprintln(u.out, s.String())
 	}
 	fmt.Fprintf(u.out, "wait           up to %s until %s answers\n", u.o.wait, u.man.Version)

@@ -17,7 +17,7 @@ sudo mirror update --from DIR  # the same from a folder, without internet access
 
 The running service reports; a person installs
 ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)). For unattended updates the operating
-system runs `mirror update --apply --yes` on a schedule.
+system runs `mirror update --apply --yes` on a schedule; it installs nothing while the newest release is unknown.
 
 ## The parts
 
@@ -202,7 +202,8 @@ and is reported.
 
 A failed step 5 does not refuse the manifest. It means "the newest release is unknown": the daily check raises
 `release-freshness-unknown`, and `mirror update` says that it cannot confirm that the release is the newest and asks
-before it goes on.
+before it goes on. `--yes` does not answer this question: without a terminal the command refuses and names
+`--version <tag>`, the same rule as in the install scripts.
 
 ## Which manifest counts
 
@@ -266,7 +267,12 @@ mirror update [--version <tag>] [--from <folder>] [--restore <backup>] [--skip-c
 
 Without `--apply` it is a dry run: it fetches and checks the manifest and prints the steps, and whether the new
 version will migrate the database. With `--apply` it asks before it changes anything, and needs `--yes` without a
-terminal, as `mirror install` does.
+terminal, as `mirror install` does; only the question about an unknown newest release needs a person.
+
+One run at a time: after step 2 the command creates the file `update.lock` next to the config file, with its
+process id and start time, and removes it when it ends. While the file exists, another run stops and names it. A
+lock left by a run that was killed is never taken over: a person checks that no `mirror update` runs and removes
+the file.
 
 1. Find the installation: the layout of `mirror install` (issue #273) for the running system, its program, and its
    service definition. An installation in another place stops the command, see
@@ -278,12 +284,13 @@ terminal, as `mirror install` does.
    the mode of the program, 0755. On Windows it inherits the access list of the program folder, which only SYSTEM,
    Administrators, and TrustedInstaller may change.
 5. Rename the installed program to `mirror.previous` (`mirror.previous.exe`) and move the new file into its place.
-   Write the file `updated` in the data folder: the old and the new version, the flags, the time, and the account
-   of the caller. Rewrite the service definition when the new release writes another one (not built yet: every
+   Write the file `updated` in the folder of the database file that the config file names, where the new version
+   reads it: the old and the new version, the flags, the time, and the account of the caller. A database path
+   that is not a full path stops the command in step 2. Rewrite the service definition when the new release writes another one (not built yet: every
    release so far writes the same one). Restart the service.
 6. Wait up to `--wait` (default 5 minutes; a migration of a large database takes time) until the local socket
-   answers with the new version and ready: the command runs `mirror status` of the program in place every 2
-   seconds, which exits with 0 only when a mirror of its own version answers and serves. No call starts at or after
+   answers with the new version and ready: the command runs `mirror status --ready` of the program in place every
+   2 seconds, which exits with 0 only when a mirror of its own version answers and serves. No call starts at or after
    the deadline; the last pause ends at it.
 7. Write the new sequence number to `release-state`. Print the version and the time it took.
 
@@ -294,7 +301,9 @@ missing file starts from the number inside the binary.
 At its start the new version reads `updated`, writes the audit log entry `update.install` with that account, and
 removes the file, as `mirror serve` does with `restored` ([restore](11-host-operation.md#restore)).
 
-A failure in steps 1 to 4 changes nothing. A failure in steps 5 and 6 takes [the way back](#the-way-back).
+A failure in steps 1 to 4 changes nothing. A failed swap in step 5 removes `mirror.new` and leaves the service
+alone; the old program is still in place. A failure after the swap, in steps 5 and 6, takes
+[the way back](#the-way-back).
 
 | System | Swap | Restart |
 |---|---|---|
@@ -312,9 +321,9 @@ A failure in steps 1 to 4 changes nothing. A failure in steps 5 and 6 takes [the
 
 ### The way back
 
-When the new version does not answer within `--wait`, or a step of 5 fails:
+When the new version does not answer within `--wait`, or a step of 5 after the swap fails:
 
-1. Stop the service.
+1. Stop the service. Only then look for a backup: the new version may write one until it stops.
 2. Move `mirror.previous` back into place, and the service definition of the old version with it.
 3. If the database has a schema newer than the old program reads (a backup of the database with a time after the
    start of the update is there), run the old program with
@@ -334,7 +343,8 @@ When the new version does not answer within `--wait`, or a step of 5 fails:
 
 `mirror update --from <folder>` reads `release-manifest`, `release-timestamp`, their signatures, and the program
 for this system from the folder, and runs every check of [Verification](#verification). The folder is a copy of the
-release folder, for example on a file share. A timestamp older than 7 days makes the newest release unknown, as
+release folder, for example on a file share. Each file must be a regular file: a link, a named pipe, or a device
+stops the command before it opens the file. A timestamp older than 7 days makes the newest release unknown, as
 online.
 
 ## Package managers and containers

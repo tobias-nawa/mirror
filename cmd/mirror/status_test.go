@@ -88,6 +88,7 @@ func TestStatusOfARunningMirror(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &st); err != nil || st.NodeID != r.n.nodeID {
 		t.Errorf("status --json %s: %v", &stdout, err)
 	}
+	checkReady(t, path, st.Serving)
 	if !strings.Contains(r.stderr.String(), "local call") || !strings.Contains(r.stderr.String(), "call=status") {
 		t.Errorf("the server did not log the call:\n%s", r.stderr)
 	}
@@ -105,6 +106,39 @@ func TestStatusOfARunningMirror(t *testing.T) {
 	if code := run([]string{"status", "--config", path, "--json"}, &stdout, &stderr); code != hostcall.ExitNotRunning ||
 		!strings.Contains(stdout.String(), `"running":false`) {
 		t.Errorf("status --json of a stopped mirror = %d: %s", code, &stdout)
+	}
+}
+
+// checkReady runs mirror status --ready against a running mirror that serves or not.
+func checkReady(t *testing.T, path string, serving bool) {
+	t.Helper()
+	want := hostcall.ExitAttention
+	if serving {
+		want = exitOK
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"status", "--config", path, "--ready"}, &stdout, &stderr); code != want {
+		t.Errorf("status --ready of a mirror with serving %v = %d: %s", serving, code, &stderr)
+	}
+}
+
+// TestReadyExit checks that --ready turns only the exit code 0 of a mirror that does not serve into 4.
+func TestReadyExit(t *testing.T) {
+	for _, c := range []struct {
+		st    statusResult
+		ready bool
+		want  int
+	}{
+		{statusResult{exit: exitOK}, false, exitOK},
+		{statusResult{exit: exitOK}, true, hostcall.ExitAttention},
+		{statusResult{exit: exitOK, serving: true}, true, exitOK},
+		{statusResult{exit: hostcall.ExitNotRunning}, true, hostcall.ExitNotRunning},
+		{statusResult{exit: hostcall.ExitAttention, serving: true}, true, hostcall.ExitAttention},
+	} {
+		var stderr bytes.Buffer
+		if got := readyExit(c.st, c.ready, &stderr); got != c.want {
+			t.Errorf("%+v ready %v = %d, want %d", c.st, c.ready, got, c.want)
+		}
 	}
 }
 
@@ -131,7 +165,7 @@ func TestStatusRefusesAFolderOfLinks(t *testing.T) {
 	}
 	c := &hostcall.Client{Dir: link, Configured: true, Version: versionText()}
 	var stdout, stderr bytes.Buffer
-	if code := status(context.Background(), c, false, &stdout, &stderr); code != exitFail ||
+	if code := status(context.Background(), c, false, &stdout, &stderr).exit; code != exitFail ||
 		!strings.Contains(stderr.String(), "symbolic link") {
 		t.Errorf("status = %d: %s", code, &stderr)
 	}

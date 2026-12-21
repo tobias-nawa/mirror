@@ -205,21 +205,31 @@ func (f Folder) small(ctx context.Context, name string, limit int64) ([]byte, er
 	return readLimited(r, name, limit)
 }
 
-// Open opens a file of the folder by a name from the manifest or a fixed name; neither holds a separator.
+// Open opens a file of the folder by a name from the manifest or a fixed name; neither holds a separator. It refuses
+// anything but a regular file before it opens it, since opening a named pipe waits for a writer, and opens without
+// following a link where the system allows it, so a file swapped in between does not count either.
 func (f Folder) Open(_ context.Context, name string, limit int64) (io.ReadCloser, error) {
 	if !filepath.IsLocal(name) || filepath.Base(name) != name {
 		return nil, fmt.Errorf("the file name %q is not a plain name", name)
 	}
-	file, err := os.Open(filepath.Join(f.Dir, name))
+	path := filepath.Join(f.Dir, name)
+	before, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("read %s: %w", name, ErrNotFound)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", name, err)
 	}
+	if !before.Mode().IsRegular() {
+		return nil, fmt.Errorf("read %s: it is not a regular file", name)
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|openFlags, 0)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
+	}
 	info, err := file.Stat()
-	if err == nil && !info.Mode().IsRegular() {
-		err = errors.New("it is not a regular file")
+	if err == nil && (!info.Mode().IsRegular() || !os.SameFile(before, info)) {
+		err = errors.New("it changed while it was opened")
 	}
 	if err != nil {
 		file.Close()

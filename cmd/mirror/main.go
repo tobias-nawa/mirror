@@ -117,8 +117,9 @@ func usage(w io.Writer) {
 
 Commands:
   serve [--config <path>]   start the server; it stops on Ctrl-C or SIGTERM
-  status [--config <path>] [--json]
-            the state of the running mirror; exit code 5 when it is not running
+  status [--config <path>] [--json] [--ready]
+            the state of the running mirror; exit code 5 when it is not running, with
+            --ready 4 when it runs but does not serve
   config    write, check, and show the config file ("mirror config help")
   certs     create a new CA for tls.names ("mirror certs help")
   token     create, list, rotate, and revoke machine tokens of the running mirror ("mirror token help")
