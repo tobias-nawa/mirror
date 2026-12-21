@@ -12,6 +12,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
 )
 
@@ -180,4 +181,106 @@ func printAcked(w io.Writer, a hostcall.AlertAcked) error {
 	}
 	_, err := fmt.Fprintf(w, "not acknowledged %s: %s\n", printable(a.ID), text)
 	return err
+}
+
+// runCache runs `mirror cache <command>`: the use of the cache of the running mirror against its limits
+// (docs/concepts/11-host-operation.md, The command list). TODO(#248): mirror cache evict, on the eviction core.
+func runCache(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		cacheUsage(stderr)
+		return exitUsage
+	}
+	switch args[0] {
+	case "show":
+		return cacheShow(args[1:], stdout, stderr)
+	case "help", "-h", "--help":
+		cacheUsage(stdout)
+		return exitOK
+	}
+	fmt.Fprintf(stderr, "mirror: unknown command \"cache %s\"\n\n", echoArg(args[0]))
+	cacheUsage(stderr)
+	return exitUsage
+}
+
+func cacheUsage(w io.Writer) {
+	fmt.Fprint(w, `Usage: mirror cache <command> [--config <path>]
+
+Commands:
+  show [--mirror <name>] [--json]
+            the use of the cache of this node against its limits: the whole cache, then each mirror
+
+Exit code 5: mirror is not running.
+`)
+}
+
+// cacheColumns are the columns of `mirror cache show`.
+var cacheColumns = []string{"mirror", "mode", "blobs", "size", "limit"}
+
+func cacheShow(args []string, stdout, stderr io.Writer) int {
+	set, file := hostFlags("mirror cache show", stderr)
+	name := set.String("mirror", "", "only the mirror with this `name`")
+	asJSON := set.Bool("json", false, "print one JSON object per line")
+	if code := tokenParse(set, args); code >= 0 {
+		return code
+	}
+	if set.NArg() > 0 {
+		fmt.Fprintln(stderr, "mirror cache show: takes no argument; name a mirror with --mirror")
+		return exitUsage
+	}
+	return tokenCall(*file, stderr, func(ctx context.Context, c *hostcall.Client) int {
+		enc := json.NewEncoder(stdout)
+		tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+		if !*asJSON {
+			fmt.Fprintln(tw, strings.Join(cacheColumns, "\t"))
+		}
+		exit, err := c.Call(ctx, hostcall.CallCacheShow, hostcall.CacheShowArgs{Mirror: *name}, false,
+			func(raw json.RawMessage) error {
+				var u hostcall.CacheUse
+				if err := hostcall.Strict(raw, &u); err != nil {
+					return fmt.Errorf("mirror sent a line that is not valid: %w", err)
+				}
+				if *asJSON {
+					return enc.Encode(u)
+				}
+				_, err := fmt.Fprintln(tw, strings.Join(cacheRow(u), "\t"))
+				return err
+			})
+		if err != nil {
+			fmt.Fprintln(stderr, "mirror:", printable(err.Error()))
+			return hostcall.Exit(err)
+		}
+		if err := tw.Flush(); err != nil {
+			return exitFail
+		}
+		return exit
+	})
+}
+
+// cacheRow is the line of u. The whole cache shows as "(all)"; a mirror without its own cache.max_size has no limit
+// of its own, because the global value covers it.
+func cacheRow(u hostcall.CacheUse) []string {
+	name, limit := u.Mirror, "-"
+	if name == "" {
+		name = "(all)"
+	}
+	if u.MaxSize > 0 {
+		limit = config.Size(u.MaxSize).String()
+	}
+	if u.MinFreeDisk > 0 {
+		limit += fmt.Sprintf(", %d%% of the disk free", u.MinFreeDisk)
+	}
+	return []string{printable(name), printable(u.Mode), strconv.FormatInt(u.Blobs, 10), byteText(u.Bytes), limit}
+}
+
+// byteText writes n in the largest decimal unit at or below it, with one decimal, such as "1.2GB".
+func byteText(n int64) string {
+	for _, u := range []struct {
+		unit   int64
+		suffix string
+	}{{1e12, "TB"}, {1e9, "GB"}, {1e6, "MB"}, {1e3, "kB"}} {
+		if n >= u.unit {
+			return strconv.FormatFloat(float64(n)/float64(u.unit), 'f', 1, 64) + u.suffix
+		}
+	}
+	return strconv.FormatInt(n, 10) + "B"
 }

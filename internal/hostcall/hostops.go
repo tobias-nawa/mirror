@@ -125,3 +125,26 @@ const (
 	AckMeasured  = "measured"
 	AckOwnAction = "own-action"
 )
+
+// CallCacheShow is the call of `mirror cache show`.
+const CallCacheShow = "cache.show"
+
+// CacheShowArgs are the arguments of CallCacheShow: one mirror by name, or every mirror.
+type CacheShowArgs struct {
+	Mirror string `json:"mirror,omitempty"`
+}
+
+// CacheUse is one item of CallCacheShow: the use of the cache of this node against its limits
+// (docs/concepts/09-storage-and-cache.md). The first item of a call without a mirror has no mirror: it is the whole
+// cache, against the global cache.max_size and cache.min_free_disk.
+type CacheUse struct {
+	Mirror string `json:"mirror,omitempty"`
+	// Mode is cache.mode in force: on, off, or keep; "removed" for a mirror whose uses outlive its config.
+	Mode  string `json:"mode"`
+	Blobs int64  `json:"blobs"`
+	Bytes int64  `json:"bytes"`
+	// MaxSize is cache.max_size in bytes; 0 for a mirror without its own limit.
+	MaxSize int64 `json:"max_size,omitempty"`
+	// MinFreeDisk is cache.min_free_disk in percent, on the item of the whole cache.
+	MinFreeDisk int `json:"min_free_disk,omitempty"`
+}

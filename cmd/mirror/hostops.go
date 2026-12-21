@@ -14,6 +14,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/hostapi"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
 	"github.com/tobias-nawa/mirror/internal/service"
@@ -28,13 +29,15 @@ type hostOps struct {
 	accounts *auth.Manager
 	st       *store.Store
 	alerts   *alerts.Alerts
+	settings func() *config.Settings
 	log      *slog.Logger
 }
 
 var _ hostapi.HostOps = hostOps{}
 
 func (n *node) hostOps() hostOps {
-	return hostOps{api: n.api, accounts: n.accounts, st: n.st, alerts: n.alerts, log: n.log}
+	return hostOps{api: n.api, accounts: n.accounts, st: n.st, alerts: n.alerts, settings: n.settings,
+		log: n.log}
 }
 
 // The longest values of the filters of an export, as the audit log stores them (api/openapi.yaml: MirrorName,
@@ -318,4 +321,72 @@ func ackReason(err error) string {
 		return hostcall.AckMeasured
 	}
 	return hostcall.AckNotFound
+}
+
+// ShowCache returns the use of the cache of this node against the limits in force: the whole cache first, then each
+// mirror of the config and each mirror whose uses outlive its config, by name.
+func (o hostOps) ShowCache(ctx context.Context, by hostcall.Caller, args hostcall.CacheShowArgs) ([]hostcall.CacheUse,
+	*hostcall.Error) {
+	if _, _, cerr := localAuditActor(by); cerr != nil {
+		return nil, cerr
+	}
+	s := o.settings()
+	if _, ok := s.Mirrors[args.Mirror]; args.Mirror != "" && !ok {
+		// The name is not repeated: the caller typed it, and the list of mirrors is in the config file.
+		return nil, invalid("no mirror of the config has this name")
+	}
+	use, err := o.st.CacheUse(ctx)
+	if err != nil {
+		return nil, o.failed(hostcall.CallCacheShow, err)
+	}
+	return cacheItems(s, use, args.Mirror), nil
+}
+
+// cacheItems are the items of ShowCache for one mirror, or for all when mirror is empty.
+func cacheItems(s *config.Settings, use store.CacheUse, mirror string) []hostcall.CacheUse {
+	if mirror != "" {
+		return []hostcall.CacheUse{mirrorUse(s, mirror, use.Mirrors[mirror])}
+	}
+	out := []hostcall.CacheUse{{Mode: s.Cache.Mode, Blobs: use.Blobs, Bytes: use.Bytes,
+		MaxSize: sizeOf(s.Cache.MaxSize), MinFreeDisk: percentOf(s.Cache.MinFreeDisk)}}
+	names := slices.Collect(maps.Keys(s.Mirrors))
+	for name := range use.Mirrors {
+		if _, ok := s.Mirrors[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		out = append(out, mirrorUse(s, name, use.Mirrors[name]))
+	}
+	return out
+}
+
+// mirrorUse is the item of one mirror. cache.mode and cache.max_size of a mirror fall back to the global level;
+// max_size stays 0 without the mirror's own value, because the global value covers the whole cache.
+func mirrorUse(s *config.Settings, name string, u store.MirrorCacheUse) hostcall.CacheUse {
+	out := hostcall.CacheUse{Mirror: name, Mode: "removed", Blobs: u.Blobs, Bytes: u.Bytes}
+	mc, ok := s.Mirrors[name]
+	if !ok {
+		return out
+	}
+	out.Mode, out.MaxSize = s.Cache.Mode, sizeOf(mc.Cache.MaxSize)
+	if mc.Cache.Mode != "" {
+		out.Mode = mc.Cache.Mode
+	}
+	return out
+}
+
+func sizeOf(v *config.Size) int64 {
+	if v == nil {
+		return 0
+	}
+	return int64(*v)
+}
+
+func percentOf(v *config.Percent) int {
+	if v == nil {
+		return 0
+	}
+	return int(*v)
 }

@@ -6,12 +6,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/alerts"
 	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
+	"github.com/tobias-nawa/mirror/internal/store"
 )
 
 // raiseAlerts raises an alert of an event and an alert of a measured state on the running mirror of h and returns
@@ -155,5 +158,70 @@ func TestAckReason(t *testing.T) {
 	if err := printAcked(&b, hostcall.AlertAcked{ID: "x", Reason: "newer\x07"}); err != nil ||
 		b.String() != "not acknowledged x: newer?\n" {
 		t.Errorf("unknown reason: %q", b.String())
+	}
+}
+
+func TestCacheCommands(t *testing.T) {
+	h := newHostTest(t)
+	out, _ := h.run(exitOK, "cache", "show")
+	if !strings.HasPrefix(out, "mirror ") || !strings.Contains(out, "(all)") ||
+		!strings.Contains(out, "50GB, 10% of the disk free") || !strings.Contains(out, "npmjs") {
+		t.Errorf("show:\n%s", out)
+	}
+	out, _ = h.run(exitOK, "cache", "show", "--mirror", "npmjs", "--json")
+	var u hostcall.CacheUse
+	if err := json.Unmarshal([]byte(out), &u); err != nil || u.Mirror != "npmjs" || u.Mode != "on" {
+		t.Errorf("show --mirror --json: %q, %v", out, err)
+	}
+	h.run(exitFail, "cache", "show", "--mirror", h.secrets[0])
+	if _, errOut := h.run(exitFail, "cache", "show", "--mirror", "pypi-gone"); !strings.Contains(errOut,
+		"no mirror of the config") || strings.Contains(errOut, "pypi-gone") {
+		t.Errorf("show of an unknown mirror: %q", errOut)
+	}
+	h.run(exitUsage, "cache")
+	h.run(exitUsage, "cache", "evict")
+	h.run(exitUsage, "cache", "show", "npmjs")
+	h.run(exitOK, "cache", "help")
+	h.checkNoSecret()
+	ops := h.r.n.hostOps()
+	if _, err := ops.ShowCache(context.Background(), hostcall.Caller{}, hostcall.CacheShowArgs{}); err == nil ||
+		err.Code != hostcall.CodeCallerUnknown {
+		t.Errorf("show of an unknown caller: %+v", err)
+	}
+	if err := h.r.n.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ops.ShowCache(context.Background(), localCaller, hostcall.CacheShowArgs{}); err == nil ||
+		err.Code != hostcall.CodeInternal {
+		t.Errorf("show on a closed database: %+v", err)
+	}
+}
+
+// TestCacheItems checks the items of the cache: the mode and the limit of a mirror over the global level, and a
+// mirror whose uses outlive its config.
+func TestCacheItems(t *testing.T) {
+	size, free := config.Size(2e9), config.Percent(10)
+	s := &config.Settings{Cache: config.Cache{Mode: "on", MaxSize: &size, MinFreeDisk: &free},
+		Mirrors: map[string]*config.Mirror{"pypi": {Cache: config.Cache{Mode: "keep", MaxSize: &size}}, "npmjs": {}}}
+	use := store.CacheUse{Blobs: 3, Bytes: 1500, Mirrors: map[string]store.MirrorCacheUse{
+		"npmjs": {Blobs: 1, Bytes: 500}, "gone": {Blobs: 2, Bytes: 1000}}}
+	got := cacheItems(s, use, "")
+	want := []hostcall.CacheUse{{Mode: "on", Blobs: 3, Bytes: 1500, MaxSize: 2e9, MinFreeDisk: 10},
+		{Mirror: "gone", Mode: "removed", Blobs: 2, Bytes: 1000}, {Mirror: "npmjs", Mode: "on", Blobs: 1, Bytes: 500},
+		{Mirror: "pypi", Mode: "keep", MaxSize: 2e9}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("cacheItems = %+v", got)
+	}
+	if got := cacheItems(&config.Settings{}, use, "npmjs"); len(got) != 1 || got[0].MaxSize != 0 ||
+		got[0].MinFreeDisk != 0 {
+		t.Errorf("cacheItems of one mirror = %+v", got)
+	}
+	for n, want := range map[int64]string{0: "0B", 999: "999B", 1500: "1.5kB", 2e9: "2.0GB", 3e12: "3.0TB"} {
+		if got := byteText(n); got != want {
+			t.Errorf("byteText(%d) = %q, want %q", n, got, want)
+		}
+	}
+	if row := cacheRow(hostcall.CacheUse{Mirror: "pypi", Mode: "keep", MaxSize: 2e9}); row[4] != "2GB" {
+		t.Errorf("cacheRow = %q", row)
 	}
 }

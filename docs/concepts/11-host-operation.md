@@ -4,7 +4,8 @@ How the people who run the machine operate mirror on that machine: the commands,
 through which both reach the running mirror.
 
 Planned design: today `mirror serve`, `mirror config` with `reload`, `mirror version`, `mirror status`,
-`mirror token`, and the local socket exist; the other commands and the terminal UI do not. The terms are defined in
+`mirror token`, `mirror audit export`, `mirror session`, `mirror alert`, `mirror cache show`, and the local socket
+exist; the other commands and the terminal UI do not. The terms are defined in
 `docs/concepts/01-overview.md`. Screens are in `docs/screens/` (see [Screens](#screens)).
 
 ## Who does what

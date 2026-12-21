@@ -306,7 +306,7 @@ A command talks to the running mirror through a local socket on the same machine
 ([decision 0034](../decisions/0034-local-socket-for-commands.md)). No command opens the database next to the server,
 and no command needs a port or a stored token. Who may open the socket may act as an operator of the host.
 `mirror config init`, `mirror config check`, and `mirror config ca` read only files and work without a running
-mirror; every other `config`, `token`, `user`, `audit`, `session`, and `alert` command says so when mirror is not running. The terminal UI uses
+mirror; every other `config`, `token`, `user`, `audit`, `session`, `alert`, and `cache` command says so when mirror is not running. The terminal UI uses
 the same socket ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). Operation on the host is defined in
 [operation on the host](11-host-operation.md).
 
@@ -340,6 +340,7 @@ the same socket ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)
 | `mirror session end <ref> [--yes] [--json]` | Ends one session after a question on the terminal or with `--yes`; its person is logged out at the next request. Exit 1 if the reference is unknown, or without a terminal and without `--yes`. | `ended <ref>` | the value of a session |
 | `mirror alert list [--json]` | Lists the active alerts, the newest first. Writes no entry. | id, severity, kind, count, raised, subject | who acknowledged and the note of an acknowledgment |
 | `mirror alert ack <id>... --note <text> [--json]` | Acknowledges alerts of events with the operator as the person, one `alert.acknowledge` entry each ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md)). Asks no question: it ends alerts and destroys nothing. Exit 1 if any alert was not acknowledged: unknown, ended, measured, or caused by the operator's own action. Exit 2 without `--note`. | `acknowledged <id>`, or `not acknowledged <id>: <reason>` | a token pasted as an id |
+| `mirror cache show [--mirror <name>] [--json]` | Shows the use of the cache of this node against its limits: the whole cache against the global `cache.max_size` and `cache.min_free_disk`, then each mirror with its `cache.mode` and its own `cache.max_size`. A mirror whose blobs outlive its config shows as `removed`. Writes no entry. Exit 1 for a name that no mirror of the config has. | mirror, mode, blobs, size, limit | the name of an unknown mirror |
 | `mirror user add <name> --role <role>` | Creates a local account. Asks for the password twice on the terminal without echo, or reads it from stdin with `--password-stdin`. Exit 1 if the name exists or the role is unknown. | `added <name>` | the password; no flag takes one, because the process list and the shell history would show it |
 | `mirror user list` | Lists the users. | name, role, state, kind of login, last login | a password hash |
 | `mirror user set-role <name> <role>`, `set-password <name>`, `disable <name>`, `enable <name>`, `remove <name>` | Changes one user. `set-password` sets a one-time password that the user changes at the next login. Exit 1 if the name is unknown. | one line that says what changed | the password |

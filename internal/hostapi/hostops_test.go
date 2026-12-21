@@ -78,6 +78,12 @@ func (f *fakeHost) AckAlerts(_ context.Context, by hostcall.Caller, args hostcal
 	return []hostcall.AlertAcked{{ID: f.text()}, {ID: "2", Reason: hostcall.AckOwnAction}}, f.err
 }
 
+func (f *fakeHost) ShowCache(_ context.Context, by hostcall.Caller, args hostcall.CacheShowArgs) ([]hostcall.CacheUse,
+	*hostcall.Error) {
+	f.caller, f.user = by, args.Mirror
+	return []hostcall.CacheUse{{Mode: f.text()}, {Mirror: "npmjs", Mode: "on"}}, f.err
+}
+
 func TestHostCalls(t *testing.T) {
 	refused := &hostcall.Error{Code: hostcall.CodeInvalid, Message: "no user has this name"}
 	for _, c := range []struct {
@@ -111,6 +117,10 @@ func TestHostCalls(t *testing.T) {
 		{"ack refused", hostcall.CallAlertAck, `{"ids":["a"],"note":""}`, refused, false, 0, hostcall.CodeInvalid},
 		{"ack with a number", hostcall.CallAlertAck, `{"ids":7}`, nil, false, 0, hostcall.CodeBadRequest},
 		{"ack too large", hostcall.CallAlertAck, `{"ids":["a"],"note":"n"}`, nil, true, 0, "broken"},
+		{"cache", hostcall.CallCacheShow, `{"mirror":"npmjs"}`, nil, false, 2, ""},
+		{"cache refused", hostcall.CallCacheShow, ``, refused, false, 0, hostcall.CodeInvalid},
+		{"cache with a number", hostcall.CallCacheShow, `{"mirror":1}`, nil, false, 0, hostcall.CodeBadRequest},
+		{"cache too large", hostcall.CallCacheShow, ``, nil, true, 0, "broken"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ops := &fakeHost{err: c.err, big: c.big}
