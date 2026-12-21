@@ -2,7 +2,8 @@
 
 Every setting of the mirror config file: key, type, default, allowed values, and one example.
 
-Planned: the binary only prints its version today. The file is a strict subset of TOML
+Planned, in part built: the keys of this page are read by `mirror serve` and `mirror config reload`; the settings
+in the database are planned. The file is a strict subset of TOML
 ([the format of the file](../concepts/07-configuration.md#the-format-of-the-file)). How the file, the database, and
 the admin web UI work together, and what happens on an error, is in
 [configuration](../concepts/07-configuration.md).
@@ -679,7 +680,8 @@ Each of these is off by default ([decision 0029](../decisions/0029-settings-that
 [decision 0044](../decisions/0044-dependencies-outside-the-registry.md),
 [decision 0045](../decisions/0045-file-hosts-of-an-upstream.md)). A change to one of them is written to the
 audit log, and every start writes a `config.start` entry for each one in force, with its value, reason, and owner,
-as it does for each `[[malware_releases]]` entry and for a port with `tls = "off"` or `tls = "proxy"`. A start whose entries cannot be written stops. Every one is of the class
+as it does for each `[[malware_releases]]` entry and for a port with `tls = "off"` or `tls = "proxy"`. A reload
+writes a `config.reload` entry of the same form for each one that it opens or changes. A start whose entries cannot be written stops. Every one is of the class
 live.
 
 | Key | Scope | Opens | What follows |

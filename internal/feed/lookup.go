@@ -77,5 +77,5 @@ func (f *Feed) Lookup(ctx context.Context, typ, pkg, version string) (Answer, er
 // fresh reports whether data read at readAt is current at now. The bounds are those of check 3 in internal/policy.
 func (f *Feed) fresh(readAt, now time.Time) bool {
 	age := now.Sub(readAt)
-	return !readAt.IsZero() && age >= 0 && age <= f.opts.MaxAge
+	return !readAt.IsZero() && age >= 0 && age <= f.tuned().maxAge
 }

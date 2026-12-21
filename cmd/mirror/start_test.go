@@ -33,7 +33,7 @@ func openNode(t *testing.T) *node {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = bs.Close() })
-	return &node{log: slog.New(slog.NewTextHandler(io.Discard, nil)), settings: config.Defaults(), st: st, blobs: bs,
+	return &node{log: slog.New(slog.NewTextHandler(io.Discard, nil)), live: config.NewLive(config.Defaults()), st: st, blobs: bs,
 		nodeID: "node-1", paths: dataPaths{database: filepath.Join(dir, "db", "mirror.db")}}
 }
 
@@ -45,7 +45,7 @@ func TestOpenCoreErrors(t *testing.T) {
 	}
 	n = openNode(t)
 	// The config check refuses this upstream; the client refuses it again.
-	n.settings.Mirrors["npmjs"] = &config.Mirror{Type: "npm", Upstream: "http://registry.example/"}
+	n.settings().Mirrors["npmjs"] = &config.Mirror{Type: "npm", Upstream: "http://registry.example/"}
 	if err := n.openCore(startOptions{}); err == nil || !strings.Contains(err.Error(), "mirrors.npmjs") {
 		t.Errorf("a plain HTTP upstream: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestOpenPortsErrors(t *testing.T) {
 			if err := n.openCore(startOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			edit(n.settings)
+			edit(n.settings())
 			if err := n.openPorts(true); err == nil || !strings.Contains(err.Error(), "repository") {
 				t.Errorf("openPorts = %v, want an error for the repository port", err)
 			}

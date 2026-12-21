@@ -74,7 +74,7 @@ func TestConfigCommands(t *testing.T) {
 	runCases(t, []cmdCase{
 		{"config alone", []string{"config"}, exitUsage, "", "Usage: mirror config <command>"},
 		{"config help", []string{"config", "help"}, exitOK, "Usage: mirror config <command>", ""},
-		{"unknown config command", []string{"config", "reload"}, exitUsage, "", `unknown command "config reload"`},
+		{"unknown config command", []string{"config", "restart"}, exitUsage, "", `unknown command "config restart"`},
 		{"check ok", []string{"config", "check", "--config", valid}, exitOK, "ok: " + valid + ", version 1, 1 mirrors", ""},
 		{"check findings", []string{"config", "check", "--config", invalid}, exitFail, "",
 			invalid + ":3:1: unknown key. Fix the key and start again.\n" + invalid +

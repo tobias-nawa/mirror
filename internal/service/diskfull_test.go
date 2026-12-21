@@ -26,7 +26,7 @@ func TestDiskFull(t *testing.T) {
 
 func TestFillFailureDiskFull(t *testing.T) {
 	e := newEnv(t, "pypi", nil)
-	r := &request{c: e.core, m: e.core.mirrors["main"], a: e.adapter}
+	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter}
 	if got := r.fillFailure(context.Background(), &fs.PathError{Op: "write", Err: syscall.ENOSPC}); got.fail == nil ||
 		got.fail.code != codeStorageFull {
 		t.Errorf("fillFailure = %+v", got.fail)

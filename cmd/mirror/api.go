@@ -23,15 +23,16 @@ func (n *node) openAPI(log *audit.Log) error {
 		caPEM = n.ca.CertificatePEM()
 	}
 	api, err := service.NewAPI(service.APIOptions{Store: n.st, Accounts: n.accounts, Audit: log,
-		Settings: n.settings, Ready: n.core.Ready, NodeID: n.nodeID, Version: version, CACertificate: caPEM,
+		Settings: n.settings(), Ready: n.core.Ready, NodeID: n.nodeID, Version: version, CACertificate: caPEM,
 		Logger: n.log})
 	if err != nil {
 		return err
 	}
 	n.api = api
-	s := n.settings
-	n.user = portHandler(s.User.API, userAPI(api, n.log))
-	n.admin = portHandler(s.Admin.API, adminAPI(api, n.log))
+	s := n.settings()
+	n.userAPI, n.adminAPI = userAPI(api, n.log), adminAPI(api, n.log)
+	n.user = newSwapHandler(portHandler(s.User.API, n.userAPI))
+	n.admin = newSwapHandler(portHandler(s.Admin.API, n.adminAPI))
 	return nil
 }
 

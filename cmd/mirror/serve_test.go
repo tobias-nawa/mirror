@@ -204,6 +204,9 @@ func (r *running) stop() {
 // url returns the URL of path on the first address of a port.
 func (r *running) url(name, path string) string {
 	r.t.Helper()
+	// A reload changes the servers.
+	r.n.reloadMu.Lock()
+	defer r.n.reloadMu.Unlock()
 	for _, p := range r.n.servers {
 		if p.name == name {
 			return "https://" + p.srv.Addrs()[0].String() + path
@@ -269,7 +272,7 @@ func TestServeInstallsThroughTheRepositoryPort(t *testing.T) {
 	if strings.Contains(body, `"1.1.0"`) {
 		t.Errorf("the package document lists the young version: %s", body)
 	}
-	if !strings.Contains(body, r.n.settings.RepositoryURL()+"/npm/npmjs/demo/-/demo-1.0.0.tgz") {
+	if !strings.Contains(body, r.n.settings().RepositoryURL()+"/npm/npmjs/demo/-/demo-1.0.0.tgz") {
 		t.Errorf("the tarball URL does not point to the repository port: %s", body)
 	}
 	tgz := r.want(r.url("repository", "/npm/npmjs/demo/-/demo-1.0.0.tgz"), token, http.StatusOK, "")

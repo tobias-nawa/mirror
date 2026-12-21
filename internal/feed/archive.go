@@ -64,6 +64,8 @@ func (f *Feed) loadArchive(ctx context.Context, res *Result, list []ModifiedID) 
 
 // download writes the archive of dir to a new private file in TempDir, at most MaxArchiveSize bytes.
 func (f *Feed) download(ctx context.Context, dir string) (*os.File, int64, error) {
+	// One limit for the whole download: a reload during it counts from the next one.
+	limit := f.tuned().maxArchiveSize
 	resp, err := f.get(ctx, dir, "all.zip", "")
 	if err != nil {
 		return nil, 0, fmt.Errorf("feed: the archive of %s: %w", dir, err)
@@ -72,21 +74,21 @@ func (f *Feed) download(ctx context.Context, dir string) (*os.File, int64, error
 	switch {
 	case resp.StatusCode != http.StatusOK:
 		return nil, 0, fmt.Errorf("feed: the archive of %s: the export answered with status %d", dir, resp.StatusCode)
-	case resp.ContentLength > f.opts.MaxArchiveSize:
+	case resp.ContentLength > limit:
 		return nil, 0, fmt.Errorf("feed: the archive of %s has %d bytes, more than feed.max_archive_size (%d)", dir,
-			resp.ContentLength, f.opts.MaxArchiveSize)
+			resp.ContentLength, limit)
 	}
 	file, err := fileperm.Create(filepath.Join(f.opts.TempDir, archivePrefix+rand.Text()+".zip"))
 	if err != nil {
 		return nil, 0, fmt.Errorf("feed: create the temp file of the archive of %s: %w", dir, err)
 	}
-	n, err := io.Copy(file, &capReader{r: resp.Body, left: f.opts.MaxArchiveSize})
+	n, err := io.Copy(file, &capReader{r: resp.Body, left: limit})
 	if err != nil {
 		_ = file.Close()
 		_ = os.Remove(file.Name())
 		if errors.Is(err, errTooLarge) {
 			return nil, 0, fmt.Errorf("feed: the archive of %s is larger than feed.max_archive_size (%d)", dir,
-				f.opts.MaxArchiveSize)
+				limit)
 		}
 		return nil, 0, fmt.Errorf("feed: the archive of %s: %w", dir, err)
 	}

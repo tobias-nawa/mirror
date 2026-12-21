@@ -21,7 +21,7 @@ import (
 
 func TestBlockedWithoutDecision(t *testing.T) {
 	e := newEnv(t, "pypi", nil)
-	r := &request{c: e.core, m: e.core.mirrors["main"], a: e.adapter}
+	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter}
 	if got := r.blocked(context.Background(), subject{}, policy.Decision{Action: policy.ActionNone}); got.Code !=
 		string(policy.CodeNoQuorum) {
 		t.Errorf("no decision: %s", got.Code)
@@ -49,7 +49,7 @@ func TestDiffersFromTypeHash(t *testing.T) {
 
 func TestDownloadWithoutHash(t *testing.T) {
 	e := newEnv(t, "pypi", nil)
-	r := &request{c: e.core, m: e.core.mirrors["main"], a: e.adapter}
+	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter}
 	vf := &versionFacts{v: ecosystem.Version{Package: "demo", Version: "1.0"}}
 	if got := r.download(context.Background(), vf, &fileFacts{}); got.fail == nil || got.fail.code != codeHashMissing {
 		t.Errorf("download = %+v", got.fail)
@@ -104,7 +104,7 @@ func TestTokensWithoutDatabase(t *testing.T) {
 // download then answer audit-unavailable and send nothing.
 func TestAuditRefused(t *testing.T) {
 	e := newEnv(t, "pypi", nil)
-	r := &request{c: e.core, m: e.core.mirrors["main"], a: e.adapter, now: time.Now()}
+	r := &request{c: e.core, m: e.core.state.Load().mirrors["main"], a: e.adapter, now: time.Now()}
 	ctx := context.Background()
 	block := policy.Decision{Action: policy.ActionBlock, Code: policy.CodeDenyList, Check: 2}
 	if got := r.blocked(ctx, subject{}, block); got.Code != codeAuditUnavailable {

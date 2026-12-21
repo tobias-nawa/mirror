@@ -248,3 +248,11 @@ func TestLoginReplaces(t *testing.T) {
 		t.Errorf("a login with a closed store: %v", err)
 	}
 }
+
+func TestSettingsCheck(t *testing.T) {
+	bad := DefaultSettings()
+	bad.IdleTimeout = time.Hour
+	if bad.Check() == nil || DefaultSettings().Check() != nil {
+		t.Error("Check does not run the checks of Reload")
+	}
+}
