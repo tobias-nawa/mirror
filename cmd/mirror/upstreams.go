@@ -70,12 +70,12 @@ func newAdapters(sums gomod.Sums) ([]ecosystem.Adapter, error) {
 	return []ecosystem.Adapter{gm, npm.New(), py, cg, mv, ng, rp}, nil
 }
 
-// limitLists puts types.<type>.max_listed_packages of s in force on every adapter that keeps package lists in
+// limitLists puts types.<type>.max_list_bytes of s in force on every adapter that keeps package lists in
 // memory.
 func limitLists(ads []ecosystem.Adapter, s *config.Settings) {
 	for _, a := range ads {
 		if l, ok := a.(distro.ListLimiter); ok {
-			l.SetMaxListed(s.MaxListedPackages(a.Type()))
+			l.SetMaxListBytes(s.MaxListBytes(a.Type()))
 		}
 	}
 }

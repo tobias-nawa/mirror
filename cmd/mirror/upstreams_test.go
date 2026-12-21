@@ -106,24 +106,24 @@ func TestMaxArtifactSize(t *testing.T) {
 type listLimiter struct {
 	ecosystem.Adapter
 	typ string
-	n   int
+	n   int64
 }
 
-func (l *listLimiter) Type() string       { return l.typ }
-func (l *listLimiter) SetMaxListed(n int) { l.n = n }
+func (l *listLimiter) Type() string            { return l.typ }
+func (l *listLimiter) SetMaxListBytes(n int64) { l.n = n }
 
 func TestLimitLists(t *testing.T) {
-	s, err := config.Load("m.toml", []byte("version = 1\n[types.rpm]\nmax_listed_packages = 20000\n"))
+	s, err := config.Load("m.toml", []byte("version = 1\n[types.rpm]\nmax_list_bytes = \"20MiB\"\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	rpm, apt := &listLimiter{typ: "rpm"}, &listLimiter{typ: "apt"}
 	limitLists([]ecosystem.Adapter{rpm, apt, &listLimiter{typ: "npm"}}, s)
-	if rpm.n != 20_000 || apt.n != config.DefaultMaxListedPackages {
+	if rpm.n != 20<<20 || apt.n != int64(config.DefaultMaxListBytes) {
 		t.Errorf("rpm = %d, apt = %d", rpm.n, apt.n)
 	}
 	limitLists([]ecosystem.Adapter{rpm}, config.Defaults())
-	if rpm.n != config.DefaultMaxListedPackages {
+	if rpm.n != int64(config.DefaultMaxListBytes) {
 		t.Errorf("after a reload without the key: %d", rpm.n)
 	}
 }

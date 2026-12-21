@@ -54,9 +54,9 @@ const (
 	maxPrimaryBytes = 1 << 30
 	// maxPackages bounds the packages of one package list, and so the memory of its index.
 	maxPackages = 300_000
-	// DefaultMaxListed is the default of types.rpm.max_listed_packages: the packages of all indexes the adapter
-	// keeps in memory. SetMaxListed changes it.
-	DefaultMaxListed = 600_000
+	// DefaultMaxListBytes is the default of types.rpm.max_list_bytes: the memory of all indexes the adapter keeps.
+	// SetMaxListBytes changes it.
+	DefaultMaxListBytes = 256 << 20
 	// maxRootDepth is the number of folders above a package file in which the adapter looks for repodata/. A
 	// Fedora package sits two folders below its repository (Packages/<letter>/).
 	maxRootDepth = 4
@@ -124,14 +124,14 @@ func New(opts Options) (*Adapter, error) {
 		now = time.Now
 	}
 	return &Adapter{normalize: opts.Normalize, versionKey: opts.VersionKey, now: now,
-		indexes: distro.NewCache[*index](distro.CacheOptions{MaxWeight: DefaultMaxListed, MaxBuilds: maxBuilds,
+		indexes: distro.NewCache[*index](distro.CacheOptions{MaxWeight: DefaultMaxListBytes, MaxBuilds: maxBuilds,
 			MaxQueued: maxQueued, Timeout: buildTimeout, MinIdle: minIdle, Now: now}),
 		absent: distro.NewAbsent(absentTTL, maxAbsent),
 		recent: newRecentIndexes(), maxPackages: maxPackages}, nil
 }
 
-// SetMaxListed sets types.rpm.max_listed_packages: the packages of all indexes the adapter keeps in memory.
-func (a *Adapter) SetMaxListed(n int) { a.indexes.SetMaxWeight(int64(n)) }
+// SetMaxListBytes sets types.rpm.max_list_bytes: the memory of all indexes the adapter keeps.
+func (a *Adapter) SetMaxListBytes(n int64) { a.indexes.SetMaxWeight(n) }
 
 // Type returns "rpm".
 func (a *Adapter) Type() string { return Type }

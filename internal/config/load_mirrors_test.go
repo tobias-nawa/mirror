@@ -201,14 +201,16 @@ func TestLoadDocumentedPyPIUpstream(t *testing.T) {
 
 func TestLoadMaxListed(t *testing.T) {
 	runLoadCases(t, []loadCase{
-		{"listed packages of npm", "[types.npm]\nmax_listed_packages = 20000",
-			"types.npm.max_listed_packages is a key of the package types rpm, apt, apk, pacman only."},
-		{"listed packages too few", "[types.rpm]\nmax_listed_packages = 9999",
-			"types.rpm.max_listed_packages must be from 10000 to 50000000."},
-		{"listed packages as text", "[types.rpm]\nmax_listed_packages = \"many\"", "must be an integer"},
+		{"list bytes of npm", "[types.npm]\nmax_list_bytes = \"1GiB\"",
+			"types.npm.max_list_bytes is a key of the package types rpm, apt, apk, pacman only."},
+		{"list bytes too few", "[types.rpm]\nmax_list_bytes = \"15MiB\"",
+			`types.rpm.max_list_bytes must be at least "16MiB".`},
+		{"list bytes too many", "[types.rpm]\nmax_list_bytes = \"17GiB\"",
+			`types.rpm.max_list_bytes must be at most "16GiB".`},
+		{"list bytes as a number", "[types.rpm]\nmax_list_bytes = 20000", "must be a string"},
 	})
-	s := mustLoad(t, "[types.apt]\nmax_listed_packages = 50000000\n")
-	if s.MaxListedPackages("apt") != 50_000_000 || s.MaxListedPackages("rpm") != DefaultMaxListedPackages {
-		t.Errorf("apt = %d, rpm = %d", s.MaxListedPackages("apt"), s.MaxListedPackages("rpm"))
+	s := mustLoad(t, "[types.apt]\nmax_list_bytes = \"16GiB\"\n")
+	if s.MaxListBytes("apt") != 16<<30 || s.MaxListBytes("rpm") != int64(DefaultMaxListBytes) {
+		t.Errorf("apt = %d, rpm = %d", s.MaxListBytes("apt"), s.MaxListBytes("rpm"))
 	}
 }

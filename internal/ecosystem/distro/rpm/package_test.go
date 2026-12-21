@@ -320,11 +320,11 @@ func TestRunGuardSplit(t *testing.T) {
 	}
 }
 
-// Above types.rpm.max_listed_packages a list is refused with ErrIndexFull, and then with the same code, without
+// Above types.rpm.max_list_bytes a list is refused with ErrIndexFull, and then with the same code, without
 // being read again, until minIdle passed.
 func TestMaxListed(t *testing.T) {
 	a := testAdapter(t)
-	a.SetMaxListed(1)
+	a.SetMaxListBytes(1)
 	h := strings.Repeat("1", 64)
 	two := primaryXML(pkg{name: "a", ver: "1", rel: "1", href: "demo.rpm", sum: h},
 		pkg{name: "b", ver: "1", rel: "1", href: "b.rpm", sum: h})
@@ -333,10 +333,22 @@ func TestMaxListed(t *testing.T) {
 	if !errors.Is(err, ecosystem.ErrIndexFull) {
 		t.Errorf("err = %v, want ErrIndexFull", err)
 	}
-	a.SetMaxListed(2)
+	a.SetMaxListBytes(1 << 20)
 	err = listErr(t, a, two)
 	wantCode(t, err, ecosystem.CodeSizeLimit)
 	if errors.Is(err, ecosystem.ErrIndexFull) {
 		t.Errorf("a refused list was read again at once: %v", err)
+	}
+}
+
+// The weight of an index is its string bytes and a fixed cost per entry.
+func TestIndexWeight(t *testing.T) {
+	idx := &index{files: map[string]pkgFile{
+		"a.rpm": {name: "a", version: "0:1-1", alg: HashSHA256, sum: "ff"},
+		"b.rpm": {},
+	}}
+	want := int64(indexCost + 2*entryCost + len("a.rpm") + len("a") + len("0:1-1") + len(HashSHA256) + 2 + len("b.rpm"))
+	if got := idx.weight(); got != want {
+		t.Errorf("weight = %d, want %d", got, want)
 	}
 }

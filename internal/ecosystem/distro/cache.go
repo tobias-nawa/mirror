@@ -206,7 +206,7 @@ func (c *Cache[V]) run(ctx context.Context, scopeKey string, sc *scope, key stri
 // fullError is the refusal of a value that does not fit; err is ecosystem.ErrIndexFull for the build that found it.
 func (c *Cache[V]) fullError(err error) error {
 	return &ecosystem.Error{Code: ecosystem.CodeSizeLimit, Msg: fmt.Sprintf("the package lists that this node "+
-		"keeps in memory reach the limit of %d packages; tell the operator", c.opts.MaxWeight), Err: err}
+		"keeps in memory reach the limit of %d bytes; tell the operator", c.opts.MaxWeight), Err: err}
 }
 
 // Peek returns the value of key when it is built and kept, without building it.

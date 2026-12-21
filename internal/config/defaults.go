@@ -16,26 +16,25 @@ var packageTypes = []string{"go", "pypi", "npm", "oci", "cargo", "maven", "nuget
 // type stops the start: a key that does nothing would look like protection.
 var typesWithCooldown = []string{"go", "pypi", "npm", "cargo", "maven", "nuget"}
 
-// listedTypes keep the package lists of their repositories in memory, bounded by types.<type>.max_listed_packages.
+// listedTypes keep the package lists of their repositories in memory, bounded by types.<type>.max_list_bytes.
 var listedTypes = []string{"rpm", "apt", "apk", "pacman"}
 
-// DefaultMaxListedPackages is the built-in types.<type>.max_listed_packages: about 180 MB of memory
-// (docs/use/config-reference.md, Package types).
-const DefaultMaxListedPackages = 600_000
+// DefaultMaxListBytes is the built-in types.<type>.max_list_bytes (docs/use/config-reference.md, Package types).
+const DefaultMaxListBytes = 256 * miB
 
-// The range of types.<type>.max_listed_packages: one large repository fits in the lowest value, and the highest
-// stays within the memory of a large server.
+// The range of types.<type>.max_list_bytes: the lowest holds one large repository, and the highest stays within
+// the memory of a large server. Starting values.
 const (
-	minListedPackages = 10_000
-	maxListedPackages = 50_000_000
+	minListBytes = 16 * miB
+	maxListBytes = 16 << 30
 )
 
-// MaxListedPackages returns types.<typ>.max_listed_packages of s, or the default where the file does not set it.
-func (s *Settings) MaxListedPackages(typ string) int {
-	if ts := s.Types[typ]; ts != nil && ts.MaxListedPackages != nil {
-		return *ts.MaxListedPackages
+// MaxListBytes returns types.<typ>.max_list_bytes of s in bytes, or the default where the file does not set it.
+func (s *Settings) MaxListBytes(typ string) int64 {
+	if ts := s.Types[typ]; ts != nil && ts.MaxListBytes != nil {
+		return int64(*ts.MaxListBytes)
 	}
-	return DefaultMaxListedPackages
+	return int64(DefaultMaxListBytes)
 }
 
 // roles are the roles that oidc.role_map can name (docs/concepts/05-roles-and-auth.md).

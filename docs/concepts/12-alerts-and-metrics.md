@@ -193,7 +193,7 @@ ends with an acknowledgment.
 | Kind | Severity | Scope | Raised when | Cleared when | Ack |
 |---|---|---|---|---|---|
 | `no-quorum` | critical | node | this node held no fresh confirmation for 1 minute and answers no package request ([decision 0037](../decisions/0037-a-node-serves-only-with-a-fresh-confirmation.md)); never on a single node. A write refused with `no-quorum` during an election raises no alert of its own. | it held a confirmation for 1 minute | no |
-| `index-full` | critical | node | a package list of a distribution repository does not fit within `types.<type>.max_listed_packages`, and the packages of that repository are refused with `size-limit` ([decision 0082](../decisions/0082-rpm-repositories.md)) | acknowledged | yes |
+| `index-full` | critical | node | a package list of a distribution repository does not fit within `types.<type>.max_list_bytes`, and the packages of that repository are refused with `size-limit` ([decision 0082](../decisions/0082-rpm-repositories.md)) | acknowledged | yes |
 | `feed-unavailable` | critical | node | the feed data of a package type is older than `feed.max_age`, or was never read: every version of that type that the feed does not list is blocked, and `/readyz` answers that the node may not serve ([security defaults](03-security-defaults.md)) | an update of that type succeeded | no |
 | `policy-unavailable` | critical | node | the policy could not be read, so a version was blocked | the policy was read for 5 minutes without a failure | no |
 | `auth-unavailable` | critical | node | the database could not be read to check a credential, so a request was refused ([fail closed](05-roles-and-auth.md#fail-closed)) | credentials were checked for 5 minutes without a failure | no |

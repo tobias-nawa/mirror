@@ -12,7 +12,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 )
 
-// alertIndexFull is the alert of a package list that does not fit in types.<type>.max_listed_packages.
+// alertIndexFull is the alert of a package list that does not fit in types.<type>.max_list_bytes.
 const alertIndexFull = "index-full"
 
 const msgFacts = "mirror cannot read the hash records or publish times it needs to decide; retry later, or tell " +
@@ -45,7 +45,7 @@ func (r *request) fetchMetadata(ctx context.Context) (ecosystem.Metadata, ecosys
 // refuses the requests that follow for a while without it, so this is not one alert write per request.
 func (r *request) indexFull(ctx context.Context) {
 	if r.c.alerts == nil {
-		r.c.logger.Warn("alert: the package lists in memory reach types.<type>.max_listed_packages", "alert",
+		r.c.logger.Warn("alert: the package lists in memory reach types.<type>.max_list_bytes", "alert",
 			alertIndexFull, "mirror", r.m.name, "type", r.m.typ)
 		return
 	}
