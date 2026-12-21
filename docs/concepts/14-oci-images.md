@@ -44,7 +44,10 @@ publish time, so the walk ends after check 4.
   digest from the upstream.
 - The media type of a manifest comes from its `mediaType` field. An OCI image manifest, an OCI image index, a Docker
   image manifest (schema 2), and a Docker manifest list are served; any other media type is refused, and a manifest
-  whose field does not match the `Content-Type` of the upstream is refused.
+  whose field does not match the `Content-Type` of the upstream is refused. For a manifest by digest, mirror reads the
+  verified bytes, at most 4 MiB, the size the specification asks every registry to accept, and takes the media type
+  from them before it sends any header; a larger manifest is refused with `size-limit`, and one without a served
+  media type with `download-invalid`.
 - A blob that the upstream answers with a redirect to another host is fetched from that host only when it is in the
   file hosts of the upstream ([decision 0045](../decisions/0045-file-hosts-of-an-upstream.md)), without the
   credentials of the upstream.
@@ -71,11 +74,16 @@ the tags of official images that move every day do not flood the alerts.
 
 A registry such as Docker Hub answers `401` with a Bearer challenge that names a token server
 ([token authentication](https://distribution.github.io/distribution/spec/auth/token/)). mirror then asks the token
-server for a pull token of the repository and retries. The token server is input of the upstream, so mirror sends
-the credentials of the upstream only to a token server that the adapter names for a known upstream, such as
-`auth.docker.io` for Docker Hub, or that the operator names in the config. Any other token server fails closed with
-`upstream-unavailable` and a log line that names the host. A token is kept in memory until it expires and is never
-written to a log.
+server for a pull token of the repository and retries. The token server is input of the upstream, so mirror asks
+only a token server that the adapter names for a known upstream, such as `auth.docker.io` for Docker Hub, or that
+the operator lists in `mirrors.<name>.upstream_token_servers`, over `https`. Any other token server fails closed with
+`upstream-unavailable` and a log line that names the host.
+
+- A token server gets no credential by default: mirror asks it for an anonymous token. It gets one only when the
+  config names a credential for that token server explicitly. The credentials of the upstream never go to it on
+  their own, because the token server is another host.
+- The token goes only to the host of the upstream, and never along a redirect to another host, such as a file host.
+- A token is kept in memory per repository until it expires, for at most an hour, and is never written to a log.
 
 Docker Hub limits pulls per address of the client, and every client of mirror pulls from one address: 100 manifest
 requests in 6 hours without an account, 200 with a free account. An operator who mirrors Docker Hub for more than a
