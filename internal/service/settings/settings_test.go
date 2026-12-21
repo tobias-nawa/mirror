@@ -295,7 +295,7 @@ func TestStoreRemovalNoRow(t *testing.T) {
 	f := newFixture(t)
 	k, _ := config.ParseKey("feed.max_age")
 	err := f.st.WriteAgreed(f.ctx, func(tx *store.Agreed) error {
-		removed, err := f.ops.store(f.ctx, tx, f.all, change{key: k}, "")
+		removed, err := f.ops.store(f.ctx, tx, f.all, change{key: k}, "", "")
 		if removed != "" {
 			t.Errorf("removed %q", removed)
 		}
@@ -376,9 +376,9 @@ func TestUpdateRemovesUnderIgnore(t *testing.T) {
 	text := testFile + "\n[database]\nignore_settings = true\n"
 	f := newFixtureWith(t, text, &applier{file: text})
 	err := f.st.WriteAgreed(f.ctx, func(a *store.Agreed) error {
-		for _, k := range []string{"feed.max_age", "mirrors.gone.cache.max_unused"} {
+		for k, typ := range map[string]string{"feed.max_age": "", "mirrors.gone.cache.max_unused": "npm"} {
 			if err := a.SetSetting(f.ctx, store.Setting{Key: k, Value: `"1h`, ChangedBy: "token:x",
-				ChangedAt: now}); err != nil {
+				ChangedAt: now, MirrorType: typ}); err != nil {
 				return err
 			}
 		}
@@ -402,5 +402,17 @@ func TestUpdateRemovesUnderIgnore(t *testing.T) {
 	}
 	if _, err := f.patch(f.all, `{"feed.max_age":"1h","update.check":null}`); code(err) != service.ProblemSettingsIgnored {
 		t.Errorf("a value with ignore_settings: %v", err)
+	}
+}
+
+// TestUpdateKeepsTheMirrorType: a setting of a mirror is stored with the package type of the mirror.
+func TestUpdateKeepsTheMirrorType(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.patch(f.cache, `{"mirrors.pypi-main.cache.max_unused":"30d","cache.max_unused":"60d"}`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.st.Settings(f.ctx)
+	if err != nil || len(rows) != 2 || rows[0].MirrorType != "" || rows[1].MirrorType != "pypi" {
+		t.Errorf("rows %+v, %v", rows, err)
 	}
 }

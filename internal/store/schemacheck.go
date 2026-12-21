@@ -103,6 +103,8 @@ var guardTriggers = [][2]string{
 	{"private_namespaces_count_delete", "private_namespaces"},
 	{"settings_fit_insert", "settings"},
 	{"settings_fit_update", "settings"},
+	{"settings_mirror_type_insert", "settings"},
+	{"settings_mirror_type_update", "settings"},
 }
 
 // checkGuards refuses a database in which a trigger of guardTriggers is missing, sits on another table, or has

@@ -378,7 +378,7 @@ func (o *Ops) write(ctx context.Context, who service.APICaller, old, next *confi
 			ev.Changes = append(ev.Changes, audit.Change{Key: d.Key, Old: d.Old, New: d.New})
 		}
 		for _, c := range changes {
-			removed, err := o.store(ctx, tx, who, c, reason)
+			removed, err := o.store(ctx, tx, who, c, reason, mirrorType(next, c.key))
 			if err != nil {
 				return err
 			}
@@ -404,11 +404,11 @@ func (o *Ops) write(ctx context.Context, who service.APICaller, old, next *confi
 
 // store saves or removes one setting in the transaction tx. For a removal it returns the value of the row it
 // removed, or "" when there was none.
-func (o *Ops) store(ctx context.Context, tx *store.Agreed, who service.APICaller, c change, reason string) (string,
-	error) {
+func (o *Ops) store(ctx context.Context, tx *store.Agreed, who service.APICaller, c change, reason, typ string) (
+	string, error) {
 	if c.text != "" {
 		return "", tx.SetSetting(ctx, store.Setting{Key: c.key.Path, Value: c.text, Reason: reason,
-			ChangedBy: audit.Token(who.TokenID()).String(), ChangedAt: o.api.Now()})
+			ChangedBy: audit.Token(who.TokenID()).String(), ChangedAt: o.api.Now(), MirrorType: typ})
 	}
 	rows, err := tx.Settings(ctx)
 	if err != nil {
@@ -421,6 +421,18 @@ func (o *Ops) store(ctx context.Context, tx *store.Agreed, who service.APICaller
 	}
 	// A merge patch removes a member that is not there without a word (RFC 7396, section 2).
 	return "", nil
+}
+
+// mirrorType returns the package type of the mirror of k in the settings s, for a key of one mirror; "" for any
+// other key. The row of the setting keeps it, so the setting never applies to a later mirror of another type.
+func mirrorType(s *config.Settings, k config.Key) string {
+	if k.Names[0] != "mirrors" {
+		return ""
+	}
+	if m := s.Mirrors[k.Names[1]]; m != nil {
+		return m.Type
+	}
+	return ""
 }
 
 // checkPins refuses a cache.mode that turns off on a mirror with pins, of the file or of the database

@@ -14,6 +14,9 @@ type Stored struct {
 	// Settings holds the value of each key path as the config file writes it, such as "7d" in quotes, true, or a
 	// list in brackets.
 	Settings map[string]string
+	// Types holds, for a setting of one mirror, the package type of the mirror it was saved for. A setting without
+	// one applies to the mirror of its name.
+	Types map[string]string
 	// Namespaces holds the private namespaces of each package type.
 	Namespaces map[string][]string
 }
@@ -120,7 +123,7 @@ func addStored(doc *Document, st Stored) ([]string, ErrorList, error) {
 			fail(path, "only the config file can set", hintRemove)
 			continue
 		}
-		if _, ok := left[k.Names[1]]; ok && k.Names[0] == "mirrors" {
+		if _, ok := left[path]; ok {
 			continue
 		}
 		v, err := storedValue(st.Settings[path])
@@ -136,10 +139,15 @@ func addStored(doc *Document, st Stored) ([]string, ErrorList, error) {
 			inserted = append(inserted, path)
 		}
 	}
-	for _, name := range sortedKeys(left) {
+	byMirror := map[string]string{}
+	for path, why := range left {
+		k, _ := ParseKey(path)
+		byMirror[k.Names[1]] = why
+	}
+	for _, name := range sortedKeys(byMirror) {
 		warnings = append(warnings, &Error{File: doc.name, Msg: "warning: the database holds settings of the mirror " +
-			name + ", which " + left[name] + ", so they are not applied. Remove them with updateSettings (value " +
-			"null) if the mirror does not come back."})
+			name + ", which " + byMirror[name] + ", so they are not applied. Remove them with updateSettings " +
+			"(value null) if they are not needed."})
 	}
 	for _, typ := range sortedKeys(st.Namespaces) {
 		added, err := addNamespaces(doc, typ, st.Namespaces[typ])
@@ -158,7 +166,8 @@ func addStored(doc *Document, st Stored) ([]string, ErrorList, error) {
 	return inserted, warnings, nil
 }
 
-// leftOut returns the mirrors whose settings of the database are left out, each with the reason of mirrorOf.
+// leftOut returns the settings of mirrors that st holds and that are left out, by key path, each with the reason of
+// mirrorOf.
 func leftOut(doc *Document, st Stored) map[string]string {
 	out := map[string]string{}
 	for path := range st.Settings {
@@ -166,8 +175,8 @@ func leftOut(doc *Document, st Stored) map[string]string {
 		if err != nil || k.Names[0] != "mirrors" {
 			continue
 		}
-		if why := mirrorOf(doc, k.Names[1], st); why != "" {
-			out[k.Names[1]] = why
+		if why := mirrorOf(doc, k.Names[1], st.Types[path], st); why != "" {
+			out[path] = why
 		}
 	}
 	return out
@@ -186,31 +195,45 @@ func fileSets(doc *Document, names []string) bool {
 	return t.entries[names[len(names)-1]] != nil
 }
 
-// mirrorOf returns why the settings of the database of the mirror name are left out, or "" when they apply. The
-// settings of a mirror apply only under its own name, to the mirror of that name in force: one of the file, or one
-// that the database defines with its type. A mirror that neither defines is not in force; its settings stay and are
-// in force again when it comes back. A mirror of the file whose package type differs from the type that the
-// database holds for the name is another mirror, and does not get the settings of the old one.
-func mirrorOf(doc *Document, name string, st Stored) string {
-	stored, hasType := st.Settings["mirrors."+quoteKey(name)+".type"]
-	var file *Table
-	if mirrors := doc.root.entries["mirrors"]; mirrors != nil && mirrors.val.kind == kindTable {
-		if e := mirrors.val.table.entries[name]; e != nil && e.val.kind == kindTable {
-			file = e.val.table
-		}
-	}
+// mirrorOf returns why a setting of the database of the mirror name, saved for a mirror of the package type typ, is
+// left out, or "" when it applies. A setting of a mirror applies only to the mirror of that name in force: one of
+// the file, or one that the database defines with its type. A mirror that neither defines is not in force; its
+// settings stay and are in force again when it comes back. A mirror in force of another package type than the
+// setting was saved for is another mirror, and does not get the settings of the old one. typ "" is a setting of an
+// earlier version, which applies to the mirror of its name.
+func mirrorOf(doc *Document, name, typ string, st Stored) string {
+	inForce, ok := typeOf(doc, name, st)
 	switch {
-	case file == nil && !hasType:
+	case !ok:
 		return "is not in force"
-	case file == nil || !hasType:
-		return ""
-	}
-	typ := file.entries["type"]
-	v, err := storedValue(stored)
-	if typ == nil || err != nil || v.kind != typ.val.kind || v.str != typ.val.str {
-		return "the config file defines with another package type"
+	case typ != "" && typ != inForce:
+		return "is now of another package type than the settings were saved for"
 	}
 	return ""
+}
+
+// typeOf returns the package type of the mirror name in force: that of the file, else the one that the database
+// defines. It reports false for a mirror that neither defines.
+func typeOf(doc *Document, name string, st Stored) (string, bool) {
+	if mirrors := doc.root.entries["mirrors"]; mirrors != nil && mirrors.val.kind == kindTable {
+		if e := mirrors.val.table.entries[name]; e != nil && e.val.kind == kindTable {
+			typ := e.val.table.entries["type"]
+			if typ == nil || typ.val.kind != kindString {
+				// The loader names the missing or broken type.
+				return "", true
+			}
+			return typ.val.str, true
+		}
+	}
+	text, ok := st.Settings["mirrors."+quoteKey(name)+".type"]
+	if !ok {
+		return "", false
+	}
+	v, err := storedValue(text)
+	if err != nil || v.kind != kindString {
+		return "", true
+	}
+	return v.str, true
 }
 
 // Storable reports whether a setting of the database can set the key k: an agreed setting that is no path on the

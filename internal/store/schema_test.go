@@ -102,7 +102,7 @@ var fixture = []string{
 	"INSERT INTO quarantine_marks VALUES ('" + hexB + "', 'npm', 'evil', '1.0.0', 'MAL-2026-1', 1)",
 	"INSERT INTO quarantine_files VALUES ('" + hexB + "', 'malware', NULL, 1)",
 	"INSERT INTO quarantine_files VALUES ('" + strings.Repeat("c", 64) + "', 'blob-damaged', '" + hexA + "', 1)",
-	"INSERT INTO settings VALUES ('policy.cooldown', '\"5d\"', 'slow team', 'platform', 'alice', 1)",
+	"INSERT INTO settings VALUES ('policy.cooldown', '\"5d\"', 'slow team', 'platform', 'alice', 1, NULL)",
 	"INSERT INTO deny_entries (level, scope, type, package, version, reason, created_by, created_at) " +
 		"VALUES ('type', 'npm', 'npm', 'evil-*', NULL, 'typosquats', 'alice', 1)",
 	"INSERT INTO allow_entries (level, scope, type, package, version, reason, created_by, created_at) " +
@@ -299,7 +299,7 @@ func constraintCases() []struct{ name, stmt, want string } {
 		{"longer session", "UPDATE sessions SET expires_at = 1000", "never changes"},
 		{"replaced session", "INSERT OR REPLACE INTO sessions VALUES (" + blob3 + ", 2, 'user', 1, 100)",
 			"never replaced"},
-		{"setting changed by nobody", "INSERT INTO settings VALUES ('cache.mode', 'on', '', '', '', 1)", "CHECK"},
+		{"setting changed by nobody", "INSERT INTO settings VALUES ('cache.mode', 'on', '', '', '', 1, NULL)", "CHECK"},
 	}...)
 }
 

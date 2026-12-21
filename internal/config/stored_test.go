@@ -322,19 +322,28 @@ func TestLoadStoredMirrors(t *testing.T) {
 	}
 }
 
-// TestLoadStoredLeavesOutOtherMirrors: a setting of a mirror that is not in force, or of a mirror whose package
-// type the file now sets to another one, is not applied, and a warning names the mirror.
+// TestLoadStoredLeavesOutOtherMirrors: a setting of a mirror that is not in force, or that was saved for a mirror of
+// another package type, is not applied, and a warning names the mirror. A setting without a type applies.
 func TestLoadStoredLeavesOutOtherMirrors(t *testing.T) {
 	file := storedFile + "\n[mirrors.py]\ntype = \"pypi\"\nupstream = \"https://pypi.org/simple/\"\n"
 	s, err := LoadStored("mirror.toml", []byte(file), Stored{Settings: map[string]string{
-		"mirrors.gone.cache.max_unused": `"3d"`,
-		"mirrors.py.type":               `"npm"`, "mirrors.py.cache.max_unused": `"4d"`,
-		"mirrors.npmjs.type": `"npm"`, "mirrors.npmjs.cache.max_unused": `"5d"`}})
+		"mirrors.gone.cache.max_unused":  `"3d"`,
+		"mirrors.py.cache.max_unused":    `"4d"`,
+		"mirrors.py.cache.mode":          `"keep"`,
+		"mirrors.npmjs.cache.max_unused": `"5d"`,
+		"mirrors.db.type":                `"cargo"`,
+		"mirrors.db.upstream":            `"https://index.crates.io/"`,
+		"mirrors.db.cache.max_unused":    `"6d"`,
+	}, Types: map[string]string{"mirrors.py.cache.max_unused": "npm", "mirrors.npmjs.cache.max_unused": "npm",
+		"mirrors.db.type": "cargo", "mirrors.db.upstream": "cargo", "mirrors.db.cache.max_unused": "npm"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Mirrors["gone"] != nil || s.Mirrors["py"].Cache.MaxUnused != nil || s.FromDatabase("mirrors.py.cache.max_unused") {
-		t.Errorf("a setting of another mirror is in force: %+v", s.Mirrors["py"].Cache)
+	if s.Mirrors["gone"] != nil || s.Mirrors["py"].Cache.MaxUnused != nil || s.Mirrors["db"].Cache.MaxUnused != nil {
+		t.Errorf("a setting of another mirror is in force: %+v %+v", s.Mirrors["py"].Cache, s.Mirrors["db"].Cache)
+	}
+	if s.Mirrors["py"].Cache.Mode != "keep" {
+		t.Errorf("a setting without a type: %+v", s.Mirrors["py"].Cache)
 	}
 	if got := s.Mirrors["npmjs"].Cache.MaxUnused; got == nil || *got != 5*day {
 		t.Errorf("the setting of a mirror of the same type: %v", got)
@@ -344,8 +353,8 @@ func TestLoadStoredLeavesOutOtherMirrors(t *testing.T) {
 		text = append(text, w.Error())
 	}
 	all := strings.Join(text, "\n")
-	for _, want := range []string{"mirror gone, which is not in force", "mirror py, which the config file defines " +
-		"with another package type"} {
+	for _, want := range []string{"mirror gone, which is not in force", "mirror py, which is now of another " +
+		"package type", "mirror db, which is now of another package type"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("warnings %q, want %q", all, want)
 		}

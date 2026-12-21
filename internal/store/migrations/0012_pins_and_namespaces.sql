@@ -103,6 +103,25 @@ END;
 
 -- A setting has the limits of SettingsPatch in api/openapi.yaml: a key path of 400 bytes, and a value that fits the
 -- body of one request. 10000 settings bound what every start and every change reads.
+-- The package type of the mirror that a setting of one mirror (a key under mirrors.<name>.) was saved for. A
+-- setting is applied only to a mirror of that name and type, so a mirror that comes back with another package type
+-- does not get the settings of the old one (docs/concepts/07-configuration.md, "Which value wins"). A row from an
+-- earlier schema version has none and applies to the mirror of its name.
+ALTER TABLE settings ADD COLUMN mirror_type TEXT
+    CHECK (mirror_type IN ('go', 'pypi', 'npm', 'oci', 'cargo', 'maven', 'nuget', 'rpm', 'apt', 'apk', 'pacman'));
+
+CREATE TRIGGER settings_mirror_type_insert BEFORE INSERT ON settings
+WHEN (NEW.key GLOB 'mirrors.*') <> (NEW.mirror_type IS NOT NULL)
+BEGIN
+    SELECT RAISE(ABORT, 'a setting of a mirror names the package type of the mirror, and no other setting does');
+END;
+
+CREATE TRIGGER settings_mirror_type_update BEFORE UPDATE ON settings
+WHEN (NEW.key GLOB 'mirrors.*') <> (NEW.mirror_type IS NOT NULL)
+BEGIN
+    SELECT RAISE(ABORT, 'a setting of a mirror names the package type of the mirror, and no other setting does');
+END;
+
 CREATE TRIGGER settings_fit_insert BEFORE INSERT ON settings
 WHEN length(CAST(NEW.key AS BLOB)) > 400 OR length(CAST(NEW.value AS BLOB)) > 65536
     OR length(CAST(NEW.reason AS BLOB)) > 4096 OR length(CAST(NEW.owner AS BLOB)) > 4096

@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -28,12 +29,18 @@ type Setting struct {
 	// operating system user of the local socket (decision 0034). ChangedAt is the time from the command.
 	ChangedBy string
 	ChangedAt time.Time
+	// MirrorType is the package type of the mirror that a setting of one mirror, a key under mirrors.<name>., was
+	// saved for; empty for any other key. A row from an earlier schema version may have none.
+	MirrorType string
 }
 
 func (s Setting) check() error {
 	switch {
 	case s.Key == "":
 		return errors.New("a setting needs a key")
+	case strings.HasPrefix(s.Key, "mirrors.") != (s.MirrorType != ""):
+		return fmt.Errorf("setting %s: a setting of a mirror names the package type of the mirror, and no other "+
+			"setting does", s.Key)
 	case s.ChangedBy == "":
 		return fmt.Errorf("setting %s: the user or token that changed it is missing", s.Key)
 	case s.ChangedAt.IsZero():
@@ -47,11 +54,12 @@ func (a *Agreed) SetSetting(ctx context.Context, s Setting) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	_, err := a.tx.ExecContext(ctx, `INSERT INTO settings (key, value, reason, owner, changed_by, changed_at)
-		VALUES (?, ?, ?, ?, ?, ?)
+	_, err := a.tx.ExecContext(ctx, `INSERT INTO settings (key, value, reason, owner, changed_by, changed_at,
+			mirror_type)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (key) DO UPDATE SET value = excluded.value, reason = excluded.reason, owner = excluded.owner,
-			changed_by = excluded.changed_by, changed_at = excluded.changed_at`,
-		s.Key, s.Value, s.Reason, s.Owner, s.ChangedBy, micros(s.ChangedAt))
+			changed_by = excluded.changed_by, changed_at = excluded.changed_at, mirror_type = excluded.mirror_type`,
+		s.Key, s.Value, s.Reason, s.Owner, s.ChangedBy, micros(s.ChangedAt), nullString(s.MirrorType))
 	if err != nil {
 		return fmt.Errorf("store setting %s: %w", s.Key, err)
 	}
@@ -78,7 +86,7 @@ func (a *Agreed) DeleteSetting(ctx context.Context, key string) error {
 // Setting returns the stored setting of key, or an error that wraps ErrNotFound.
 func (s *Store) Setting(ctx context.Context, key string) (Setting, error) {
 	row := s.db.QueryRowContext(ctx,
-		"SELECT key, value, reason, owner, changed_by, changed_at FROM settings WHERE key = ?", key)
+		"SELECT key, value, reason, owner, changed_by, changed_at, mirror_type FROM settings WHERE key = ?", key)
 	st, err := scanSetting(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Setting{}, fmt.Errorf("setting %s: %w", key, ErrNotFound)
@@ -94,7 +102,7 @@ func (s *Store) Settings(ctx context.Context) ([]Setting, error) { return readSe
 
 func readSettings(ctx context.Context, q queryer) ([]Setting, error) {
 	rows, err := q.QueryContext(ctx,
-		"SELECT key, value, reason, owner, changed_by, changed_at FROM settings ORDER BY key")
+		"SELECT key, value, reason, owner, changed_by, changed_at, mirror_type FROM settings ORDER BY key")
 	if err != nil {
 		return nil, fmt.Errorf("read the settings: %w", err)
 	}
@@ -116,9 +124,10 @@ func readSettings(ctx context.Context, q queryer) ([]Setting, error) {
 func scanSetting(row interface{ Scan(...any) error }) (Setting, error) {
 	var st Setting
 	var at int64
-	if err := row.Scan(&st.Key, &st.Value, &st.Reason, &st.Owner, &st.ChangedBy, &at); err != nil {
+	var typ sql.NullString
+	if err := row.Scan(&st.Key, &st.Value, &st.Reason, &st.Owner, &st.ChangedBy, &at, &typ); err != nil {
 		return Setting{}, err
 	}
-	st.ChangedAt = fromMicros(at)
+	st.ChangedAt, st.MirrorType = fromMicros(at), typ.String
 	return st, nil
 }

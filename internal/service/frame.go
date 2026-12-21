@@ -385,9 +385,13 @@ func StoredState(ctx context.Context, settings func(context.Context) ([]store.Se
 	if err != nil {
 		return config.Stored{}, err
 	}
-	st := config.Stored{Settings: make(map[string]string, len(rows)), Namespaces: map[string][]string{}}
+	st := config.Stored{Settings: make(map[string]string, len(rows)), Types: map[string]string{},
+		Namespaces: map[string][]string{}}
 	for _, r := range rows {
 		st.Settings[r.Key] = r.Value
+		if r.MirrorType != "" {
+			st.Types[r.Key] = r.MirrorType
+		}
 	}
 	for _, n := range ns {
 		st.Namespaces[n.Type] = append(st.Namespaces[n.Type], n.Namespace)

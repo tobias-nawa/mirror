@@ -338,7 +338,11 @@ func saveSettings(ctx context.Context, n *node, settings map[string]string) func
 	return func(_, _ *config.Settings) error {
 		return n.st.WriteAgreed(ctx, func(a *store.Agreed) error {
 			for k, v := range settings {
-				if err := a.SetSetting(ctx, store.Setting{Key: k, Value: v, ChangedBy: "token:1",
+				typ := ""
+				if strings.HasPrefix(k, "mirrors.") {
+					typ = "npm"
+				}
+				if err := a.SetSetting(ctx, store.Setting{Key: k, Value: v, ChangedBy: "token:1", MirrorType: typ,
 					ChangedAt: time.Now()}); err != nil {
 					return err
 				}

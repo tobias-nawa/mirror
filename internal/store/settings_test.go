@@ -118,3 +118,37 @@ func TestSettingsOnAClosedStore(t *testing.T) {
 		t.Error("WriteAgreed passed")
 	}
 }
+
+// TestSettingMirrorType: a setting of a mirror keeps the package type of its mirror, and every other setting has
+// none; the store and the schema both refuse a row that breaks it.
+func TestSettingMirrorType(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	set := Setting{Key: "mirrors.npm-main.cache.max_unused", Value: `"3d"`, ChangedBy: "alice", ChangedAt: at,
+		MirrorType: "npm"}
+	if err := agreed(s, func(ctx context.Context, a *Agreed) error { return a.SetSetting(ctx, set) }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Setting(ctx, set.Key); err != nil || got.MirrorType != "npm" {
+		t.Errorf("Setting: %+v, %v", got, err)
+	}
+	for _, bad := range []Setting{
+		{Key: "mirrors.npm-main.cache.mode", Value: `"keep"`, ChangedBy: "alice", ChangedAt: at},
+		{Key: "cache.mode", Value: `"keep"`, ChangedBy: "alice", ChangedAt: at, MirrorType: "npm"},
+	} {
+		if err := agreed(s, func(ctx context.Context, a *Agreed) error { return a.SetSetting(ctx, bad) }); err == nil {
+			t.Errorf("stored %+v", bad)
+		}
+	}
+	for _, q := range []string{
+		"INSERT INTO settings VALUES ('mirrors.a.cache.mode', 'on', '', '', 'alice', 1, NULL)",
+		"INSERT INTO settings VALUES ('cache.mode', 'on', '', '', 'alice', 1, 'npm')",
+		"INSERT INTO settings VALUES ('mirrors.a.cache.mode', 'on', '', '', 'alice', 1, 'deb')",
+		"UPDATE settings SET mirror_type = NULL",
+	} {
+		if _, err := s.db.writable.ExecContext(ctx, q); err == nil {
+			t.Errorf("the schema took %s", q)
+		}
+	}
+}
