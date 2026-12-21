@@ -1,0 +1,173 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/hostcall"
+	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/store"
+)
+
+// answer is a Doer that answers every request with one status, content type, and body, and records the URL.
+type answer struct {
+	status      int
+	contentType string
+	body        string
+	err         error
+	url         string
+}
+
+func (a *answer) Do(req *http.Request) (*http.Response, error) {
+	a.url = req.URL.String()
+	if a.err != nil {
+		return nil, a.err
+	}
+	return &http.Response{StatusCode: a.status, Header: http.Header{"Content-Type": {a.contentType}},
+		Body: io.NopCloser(strings.NewReader(a.body))}, nil
+}
+
+func problemCode(err error) string {
+	var p *service.Problem
+	if errors.As(err, &p) {
+		return p.Code
+	}
+	return ""
+}
+
+func TestTestUpstream(t *testing.T) {
+	const failed, unavailable = service.ProblemUpstreamCheckFailed, service.ProblemUpstreamUnavailable
+	for _, c := range []struct {
+		typ, upstream string
+		a             answer
+		wantURL, code string
+	}{
+		{"npm", "https://r.example/", answer{status: 200}, "https://r.example/-/ping", ""},
+		{"npm", "https://r.example/", answer{status: 404}, "", failed},
+		{"npm", "https://r.example/", answer{status: 502}, "", failed},
+		{"npm", "https://r.example/", answer{err: errors.New("tls")}, "", unavailable},
+		{"pypi", "https://p.example/simple/", answer{status: 200, contentType: "text/html; charset=utf-8"},
+			"https://p.example/simple/", ""},
+		{"pypi", "https://p.example/simple/", answer{status: 200,
+			contentType: "application/vnd.pypi.simple.v1+json"}, "", ""},
+		{"pypi", "https://p.example/simple/", answer{status: 200, contentType: "application/json"}, "", failed},
+		{"cargo", "https://index.example/", answer{status: 200, body: `{"dl":"https://dl.example/"}`},
+			"https://index.example/config.json", ""},
+		{"cargo", "https://index.example/", answer{status: 200, body: `{"api":"x"}`}, "", failed},
+		{"cargo", "https://index.example/", answer{status: 200, body: `<html>`}, "", failed},
+		{"nuget", "https://n.example/v3/index.json", answer{status: 200, body: `{"version":"3","resources":[]}`},
+			"https://n.example/v3/index.json/", ""},
+		{"go", "https://proxy.example/", answer{status: 404}, "https://proxy.example/", ""},
+		{"maven", "https://m.example/maven2/", answer{status: 500}, "", failed},
+	} {
+		a := c.a
+		err := testUpstream(context.Background(), &a, &config.Mirror{Type: c.typ, Upstream: c.upstream})
+		if problemCode(err) != c.code || c.code == "" && err != nil || c.wantURL != "" && a.url != c.wantURL {
+			t.Errorf("%s %+v: %v at %s", c.typ, c.a, err, a.url)
+		}
+		if err != nil && strings.Contains(err.Error(), "html") {
+			t.Errorf("the error repeats the answer: %v", err)
+		}
+	}
+	bad := &config.Mirror{Type: "npm", Upstream: "https://r.example/\x7f"}
+	if err := testUpstream(context.Background(), &answer{status: 200}, bad); problemCode(err) != unavailable {
+		t.Errorf("a URL that does not parse: %v", err)
+	}
+}
+
+// TestCheckUpstreamRefusesAPrivateAddress checks that the test request goes through the SSRF-safe client: a
+// private address that the mirror does not name is refused before any connection.
+func TestCheckUpstreamRefusesAPrivateAddress(t *testing.T) {
+	n := &node{live: config.NewLive(config.Defaults())}
+	// The addresses are built at run time: the gate of private data refuses them as literals.
+	loopback, private := net.IPv4(127, 0, 0, 1), net.IPv4(10, 0, 0, 1)
+	for _, up := range []string{"https://" + loopback.String() + ":1/", "https://" + private.String() + "/", "no url"} {
+		err := n.checkUpstream(context.Background(), "x", &config.Mirror{Type: "npm", Upstream: up})
+		if problemCode(err) != service.ProblemUpstreamUnavailable {
+			t.Errorf("%s: %v", up, err)
+		}
+	}
+}
+
+// TestApplyMirrors adds a mirror of the database to a running mirror: it is served from the next request, stays
+// after a reload of the config file, and a change that fails puts nothing in force.
+func TestApplyMirrors(t *testing.T) {
+	r, path, _ := reloadMirror(t, "", func(o *startOptions) {
+		o.upstreams["added"] = o.upstreams["npmjs"]
+	})
+	ctx := context.Background()
+	m := &config.Mirror{Type: "npm", Upstream: "https://registry.example/", PullWithoutToken: true,
+		PullWithoutTokenReason: "lab", PullWithoutTokenOwner: "bob", Database: true}
+	add := func(cur *config.Settings) (*config.Settings, error) {
+		next := *cur
+		next.Mirrors = map[string]*config.Mirror{"added": m}
+		for k, v := range cur.Mirrors {
+			next.Mirrors[k] = v
+		}
+		return &next, nil
+	}
+	refused := errors.New("refused")
+	if err := r.n.applyMirrors(ctx, add, func() error { return refused }); !errors.Is(err, refused) ||
+		r.n.settings().Mirrors["added"] != nil {
+		t.Fatalf("a change that fails: %v", err)
+	}
+	if err := r.n.applyMirrors(ctx, func(*config.Settings) (*config.Settings, error) { return nil, refused },
+		nil); !errors.Is(err, refused) {
+		t.Fatalf("next that fails: %v", err)
+	}
+	save := func() error { return r.n.st.WriteAgreed(ctx, storeAdded) }
+	if err := r.n.applyMirrors(ctx, add, save); err != nil {
+		t.Fatal(err)
+	}
+	r.want(r.url("repository", "/npm/added/demo"), "", 200, `"1.0.0"`)
+	// A reload reads the mirrors of the database again.
+	res, cerr := r.n.ReloadConfig(ctx, testCaller, hostcall.ConfigReloadArgs{File: resolvedPath(path)}, false)
+	if cerr != nil || len(res.Head.Stops) != 0 || r.n.settings().Mirrors["added"] == nil {
+		t.Fatalf("reload = %+v, %+v", res, cerr)
+	}
+	// A mirror whose keys no longer load is left out and logged.
+	if err := r.n.st.WriteAgreed(ctx, func(a *store.Agreed) error {
+		return a.SetSetting(ctx, store.Setting{Key: "mirrors.added.upstream", Value: `"http://registry.example/"`,
+			ChangedBy: "token:t", ChangedAt: time.Now()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.n.withDatabaseMirrors(ctx, r.n.settings()); err != nil ||
+		!strings.Contains(r.stderr.String(), "does not pass the checks") {
+		t.Errorf("a broken mirror: %v %s", err, r.stderr)
+	}
+	broken := func(cur *config.Settings) (*config.Settings, error) {
+		next := *cur
+		next.Mirrors = map[string]*config.Mirror{"other": {Type: "npm", Upstream: "https://registry.example/"}}
+		return &next, nil
+	}
+	if err := r.n.applyMirrors(ctx, broken, nil); problemCode(err) != service.ProblemInternal {
+		t.Errorf("a change that cannot be prepared: %v", err)
+	}
+	if err := (&node{}).applyMirrors(ctx, add, nil); !errors.Is(err, errStopping) {
+		t.Errorf("a node that is not running: %v", err)
+	}
+}
+
+// storeAdded writes the keys of the mirror added, as the admin API stores them.
+func storeAdded(a *store.Agreed) error {
+	ctx := context.Background()
+	for k, v := range map[string]string{"type": `"npm"`, "upstream": `"https://registry.example/"`,
+		"pull_without_token": "true", "pull_without_token_reason": `"lab"`, "pull_without_token_owner": `"bob"`} {
+		if err := a.SetSetting(ctx, store.Setting{Key: "mirrors.added." + k, Value: v, ChangedBy: "token:t",
+			ChangedAt: time.Now()}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

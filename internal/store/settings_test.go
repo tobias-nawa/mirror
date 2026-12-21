@@ -118,3 +118,75 @@ func TestSettingsOnAClosedStore(t *testing.T) {
 		t.Error("WriteAgreed passed")
 	}
 }
+
+func TestSettingsUnderAPrefix(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	keys := []string{"mirrors.npm-main.type", "mirrors.npm-main.policy.cooldown", "mirrors.npm-main2.type",
+		"mirrors.npm_main.type", "policy.cooldown"}
+	err := agreed(s, func(ctx context.Context, a *Agreed) error {
+		for _, k := range keys {
+			if err := a.SetSetting(ctx, Setting{Key: k, Value: `"x"`, ChangedBy: "alice", ChangedAt: at}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keysOf := func(list []Setting) string {
+		var out []string
+		for _, st := range list {
+			out = append(out, st.Key)
+		}
+		return strings.Join(out, " ")
+	}
+	// The prefix is compared byte for byte: "_" is no wildcard, and npm-main2 is not under "mirrors.npm-main.".
+	got, err := s.SettingsUnder(ctx, "mirrors.npm-main.")
+	if want := "mirrors.npm-main.policy.cooldown mirrors.npm-main.type"; err != nil || keysOf(got) != want {
+		t.Fatalf("SettingsUnder: %q, %v; want %q", keysOf(got), err, want)
+	}
+	var n int64
+	err = agreed(s, func(ctx context.Context, a *Agreed) error {
+		inTx, err := a.SettingsUnder(ctx, "mirrors.npm-main.")
+		if err != nil || len(inTx) != 2 {
+			return errors.Join(err, errors.New("the transaction reads another set"))
+		}
+		n, err = a.DeleteSettingsUnder(ctx, "mirrors.npm-main.")
+		return err
+	})
+	if err != nil || n != 2 {
+		t.Fatalf("DeleteSettingsUnder: %d, %v", n, err)
+	}
+	all, err := s.Settings(ctx)
+	if want := "mirrors.npm-main2.type mirrors.npm_main.type policy.cooldown"; err != nil || keysOf(all) != want {
+		t.Errorf("left: %q, %v; want %q", keysOf(all), err, want)
+	}
+}
+
+func TestSettingsUnderRefusesAnEmptyPrefix(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	if _, err := s.SettingsUnder(ctx, ""); err == nil {
+		t.Error("SettingsUnder with an empty prefix: no error")
+	}
+	err := agreed(s, func(ctx context.Context, a *Agreed) error {
+		_, err := a.DeleteSettingsUnder(ctx, "")
+		return err
+	})
+	if err == nil {
+		t.Error("DeleteSettingsUnder with an empty prefix: no error")
+	}
+}
+
+func TestSettingsUnderAClosedStore(t *testing.T) {
+	s := newStore(t)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SettingsUnder(context.Background(), "mirrors."); err == nil {
+		t.Error("SettingsUnder on a closed store: no error")
+	}
+}

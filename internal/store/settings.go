@@ -111,6 +111,59 @@ func (s *Store) Settings(ctx context.Context) ([]Setting, error) {
 	return out, nil
 }
 
+// SettingsUnder returns the stored settings whose key starts with prefix, such as "mirrors.npm-main.", ordered by
+// key.
+func (s *Store) SettingsUnder(ctx context.Context, prefix string) ([]Setting, error) {
+	return readSettingsUnder(ctx, s.db, prefix)
+}
+
+// SettingsUnder returns the stored settings whose key starts with prefix in the transaction of a, ordered by key.
+func (a *Agreed) SettingsUnder(ctx context.Context, prefix string) ([]Setting, error) {
+	return readSettingsUnder(ctx, a.tx, prefix)
+}
+
+// DeleteSettingsUnder removes every stored setting whose key starts with prefix and returns how many it removed. An
+// empty prefix is refused: it would remove every setting.
+func (a *Agreed) DeleteSettingsUnder(ctx context.Context, prefix string) (int64, error) {
+	if prefix == "" {
+		return 0, errors.New("delete settings: the prefix is empty")
+	}
+	// substr compares the bytes exactly; LIKE would read _ and % in the prefix as patterns.
+	res, err := a.tx.ExecContext(ctx, "DELETE FROM settings WHERE substr(key, 1, length(?)) = ?", prefix, prefix)
+	if err != nil {
+		return 0, fmt.Errorf("delete the settings under %s: %w", prefix, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("delete the settings under %s: %w", prefix, err)
+	}
+	return n, nil
+}
+
+func readSettingsUnder(ctx context.Context, q queryer, prefix string) ([]Setting, error) {
+	if prefix == "" {
+		return nil, errors.New("read settings: the prefix is empty")
+	}
+	rows, err := q.QueryContext(ctx, "SELECT key, value, reason, owner, changed_by, changed_at FROM settings "+
+		"WHERE substr(key, 1, length(?)) = ? ORDER BY key", prefix, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("read the settings under %s: %w", prefix, err)
+	}
+	defer rows.Close()
+	var out []Setting
+	for rows.Next() {
+		st, err := scanSetting(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read the settings under %s: %w", prefix, err)
+		}
+		out = append(out, st)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the settings under %s: %w", prefix, err)
+	}
+	return out, nil
+}
+
 func scanSetting(row interface{ Scan(...any) error }) (Setting, error) {
 	var st Setting
 	var at int64

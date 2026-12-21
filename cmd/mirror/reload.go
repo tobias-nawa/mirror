@@ -51,7 +51,7 @@ func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostca
 	if args.File != file || file == "" {
 		return hostapi.Reloaded{}, invalid(n.otherFile(file, args.File))
 	}
-	next, err := reloadSettings(file)
+	next, err := n.fileSettings(ctx, file)
 	if err != nil {
 		return hostapi.Reloaded{}, invalid(err.Error() + "\nNothing changed.")
 	}
@@ -88,6 +88,15 @@ func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostca
 	}
 	r.commit(ctx)
 	return res, nil
+}
+
+// fileSettings returns the settings of the config file with the mirrors of the database.
+func (n *node) fileSettings(ctx context.Context, file string) (*config.Settings, error) {
+	s, err := reloadSettings(file)
+	if err != nil {
+		return nil, err
+	}
+	return n.withDatabaseMirrors(ctx, s)
 }
 
 // reloadSettings opens the config file once by its resolved path, so the file that is checked, put in force, and

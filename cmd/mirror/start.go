@@ -239,6 +239,11 @@ func (n *node) openData() error {
 func (n *node) openCore(opts startOptions) error {
 	n.opts = opts
 	ctx := context.Background()
+	s, err := n.withDatabaseMirrors(ctx, n.settings())
+	if err != nil {
+		return err
+	}
+	n.live.Store(s)
 	log, err := audit.New(ctx, n.st, n.nodeID)
 	if err != nil {
 		return err

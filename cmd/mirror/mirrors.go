@@ -1,0 +1,183 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"mime"
+	"net/http"
+	"strings"
+
+	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/ecosystem"
+	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/service/mirrors"
+)
+
+// The mirrors of the database: they join the settings of the file at the start and at each reload, and a change
+// through the admin API puts them in force without a restart (docs/concepts/07-configuration.md).
+
+// withDatabaseMirrors returns file with the mirrors of the database added, and logs each one that is left out.
+func (n *node) withDatabaseMirrors(ctx context.Context, file *config.Settings) (*config.Settings, error) {
+	s, left, err := mirrors.Effective(ctx, n.st, file)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range left {
+		// The name matches MirrorName of api/openapi.yaml, so it holds no line break.
+		n.log.Warn("a mirror of the database does not pass the checks of the config file and is not served; "+
+			"change it through the admin API", "mirror", name)
+	}
+	return s, nil
+}
+
+// errStopping answers a change of a mirror while mirror starts or stops.
+var errStopping = service.NewProblem(service.ProblemUnavailable, "mirror is starting or stopping, and nothing "+
+	"changed; try again")
+
+// applyMirrors is the service.ApplyMirrors of the node: under the reload lock, it builds the settings that the
+// change leaves, prepares the parts that read the mirrors, stores the change, and only then puts the parts in
+// force. A failure before the change is stored changes nothing.
+func (n *node) applyMirrors(ctx context.Context, next func(*config.Settings) (*config.Settings, error),
+	change func() error) error {
+	n.reloadMu.Lock()
+	defer n.reloadMu.Unlock()
+	if !n.running {
+		return errStopping
+	}
+	cur := n.settings()
+	s, err := next(cur)
+	if err != nil {
+		return err
+	}
+	r := &reload{n: n, next: s}
+	if err := r.prepareCore(ctx, cur); err != nil {
+		// The checks of the API passed, so this is a fault of the node, such as a CA that the client cannot
+		// read; the error names no value of the request.
+		n.log.Error("a change of a mirror could not be prepared", "error", err)
+		return service.NewProblem(service.ProblemInternal, "mirror cannot serve the mirror with these keys, and "+
+			"nothing changed; the log of the node has the reason")
+	}
+	if err := change(); err != nil {
+		return err
+	}
+	n.live.Store(s)
+	for _, c := range r.commits {
+		c()
+	}
+	n.closeIdle(r.doers)
+	return nil
+}
+
+// upstreamTestTimeout bounds the test request, connection and answer. Starting value: the header timeout of the
+// upstream clients, which a test request that is served at all keeps.
+const upstreamTestTimeout = upstreamHeaderTimeout
+
+// maxTestBody bounds the part of the answer that the test request reads. Starting value: a service index of NuGet
+// and a config.json of Cargo are a few KiB.
+const maxTestBody = 64 << 10
+
+var errUpstreamUnavailable = service.NewProblem(service.ProblemUpstreamUnavailable, "the test request to the "+
+	"upstream failed: no connection, a TLS error, a timeout, or an address that the mirror does not allow; nothing "+
+	"was saved")
+
+// checkUpstream is the service.CheckUpstream of the node: one test request through a new client with the settings
+// of the mirror, which applies the rules of the SSRF-safe client of decision 0029.
+func (n *node) checkUpstream(ctx context.Context, _ string, m *config.Mirror) error {
+	var adapter ecosystem.Adapter
+	for _, a := range n.adapters {
+		if a.Type() == m.Type {
+			adapter = a
+		}
+	}
+	c, err := upstreamClient(n.settings(), m, adapter)
+	if err != nil {
+		return errUpstreamUnavailable
+	}
+	defer c.CloseIdleConnections()
+	return testUpstream(ctx, c, m)
+}
+
+// testUpstream sends the test request of m through c: a document that every upstream of the package type serves.
+// The answer of an upstream is hostile, so it is read up to maxTestBody and never repeated in the error.
+func testUpstream(ctx context.Context, c service.Doer, m *config.Mirror) error {
+	ctx, cancel := context.WithTimeout(ctx, upstreamTestTimeout)
+	defer cancel()
+	path, check := testOf(m.Type)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(m.Upstream, "/")+"/"+path, nil)
+	if err != nil {
+		return errUpstreamUnavailable
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return errUpstreamUnavailable
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= http.StatusInternalServerError {
+		return checkFailed("the upstream answered with a server error")
+	}
+	return check(resp)
+}
+
+// checkFailed is the answer for an upstream that answers, but not as its package type does.
+func checkFailed(detail string) error {
+	return service.NewProblem(service.ProblemUpstreamCheckFailed, detail+"; check the address and the type, "+
+		"nothing was saved")
+}
+
+// testOf returns the path of the test request of a package type, below the upstream, and the check of its answer.
+func testOf(typ string) (string, func(*http.Response) error) {
+	switch typ {
+	case "npm":
+		// GET /-/ping answers 200 on the npm registry and on registries that follow it (npm ping).
+		return "-/ping", isOK
+	case "pypi":
+		// The upstream is the simple index (PEP 503, PEP 691): HTML or JSON of the simple API.
+		return "", simpleIndex
+	case "cargo":
+		// The root of a sparse index holds config.json with dl
+		// (https://doc.rust-lang.org/cargo/reference/registry-index.html).
+		return "config.json", jsonWith("dl")
+	case "nuget":
+		// The upstream is the service index, with resources (https://learn.microsoft.com/nuget/api/service-index).
+		return "", jsonWith("resources")
+	}
+	// A module proxy and a Maven repository have no document at their root: any answer that is not a server
+	// error shows that the address is served.
+	return "", func(*http.Response) error { return nil }
+}
+
+func isOK(resp *http.Response) error {
+	if resp.StatusCode != http.StatusOK {
+		return checkFailed("the upstream did not answer 200")
+	}
+	return nil
+}
+
+func simpleIndex(resp *http.Response) error {
+	if err := isOK(resp); err != nil {
+		return err
+	}
+	mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if mt != "text/html" && !strings.HasPrefix(mt, "application/vnd.pypi.simple.") {
+		return checkFailed("the upstream did not answer with a simple index")
+	}
+	return nil
+}
+
+// jsonWith returns a check for a JSON object with the member key.
+func jsonWith(key string) func(*http.Response) error {
+	return func(resp *http.Response) error {
+		if err := isOK(resp); err != nil {
+			return err
+		}
+		var doc map[string]json.RawMessage
+		if err := json.NewDecoder(io.LimitReader(resp.Body, maxTestBody)).Decode(&doc); err != nil || doc[key] == nil {
+			return checkFailed("the upstream did not answer with the document of its package type")
+		}
+		return nil
+	}
+}

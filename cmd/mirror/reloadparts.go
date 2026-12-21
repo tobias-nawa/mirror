@@ -59,26 +59,11 @@ func (n *node) prepareReload(ctx context.Context, next *config.Settings) (*reloa
 	if err := r.auth.Check(); err != nil {
 		return nil, err
 	}
-	commitAPI, err := n.api.PrepareReload(next)
-	if err != nil {
+	if err := r.prepareCore(ctx, cur); err != nil {
 		return nil, err
-	}
-	if r.doers, err = n.upstreams(next); err != nil {
-		return nil, err
-	}
-	commitCore, err := n.core.PrepareReload(next, r.doers)
-	if err != nil {
-		return nil, err
-	}
-	r.commits = append(r.commits, commitAPI, commitCore)
-	if n.feed != nil {
-		commitFeed, err := n.prepareFeed(ctx, cur, next)
-		if err != nil {
-			return nil, err
-		}
-		r.commits = append(r.commits, commitFeed)
 	}
 	if !slices.Equal(cur.TLS.Names, next.TLS.Names) {
+		var err error
 		if r.issuer, err = n.ca.NewServer(next.TLS.Names); err != nil {
 			return nil, fmt.Errorf("tls.names: %w", err)
 		}
@@ -94,6 +79,32 @@ func (n *node) prepareReload(ctx context.Context, next *config.Settings) (*reloa
 		r.ports = append(r.ports, reloadPort{spec: spec, cfg: cfg})
 	}
 	return r, nil
+}
+
+// prepareCore prepares the parts of r.next that read the mirrors: the API, the upstream clients and the mirrors of
+// the core, and the feed. A change of a mirror through the admin API prepares only these.
+func (r *reload) prepareCore(ctx context.Context, cur *config.Settings) error {
+	n, next := r.n, r.next
+	commitAPI, err := n.api.PrepareReload(next)
+	if err != nil {
+		return err
+	}
+	if r.doers, err = n.upstreams(next); err != nil {
+		return err
+	}
+	commitCore, err := n.core.PrepareReload(next, r.doers)
+	if err != nil {
+		return err
+	}
+	r.commits = append(r.commits, commitAPI, commitCore)
+	if n.feed != nil {
+		commitFeed, err := n.prepareFeed(ctx, cur, next)
+		if err != nil {
+			return err
+		}
+		r.commits = append(r.commits, commitFeed)
+	}
+	return nil
 }
 
 // prepareFeed prepares the feed settings of next: the package types of its mirrors and the feed limits. A new

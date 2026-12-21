@@ -184,14 +184,14 @@ func (a *API) Decide(ctx context.Context, mirror, pkg, raw, version string) (pol
 }
 
 // AppendAudit appends ev in the transaction of a change, as who on the port of the call, at the time of the call.
+// Changes that do not fit one entry go into several (audit.Log.AppendParts).
 func (a *API) AppendAudit(ctx context.Context, tx *store.Agreed, who APICaller, ev audit.Event) error {
 	ev.Time, ev.Actor, ev.Address = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx)
 	ev.Port = audit.AdminPort
 	if who.port == UserAPIPort {
 		ev.Port = audit.UserPort
 	}
-	_, err := a.log.Append(ctx, tx.AuditLog(), ev)
-	return err
+	return a.log.AppendParts(ctx, tx.AuditLog(), ev)
 }
 
 // Person returns the user behind the token of who: the owner of a personal token, or the user who created a machine
@@ -279,3 +279,62 @@ func PageOf[T any](a *API, items []Sorted[T], desc bool, p PageRequest) (Page[T]
 	}
 	return listPage(a, all, desc, p)
 }
+
+// ApplyMirrors runs a change of the mirrors of the database and puts it in force on this node, as one step that no
+// reload and no other change of a mirror runs into. next builds the settings that the change leaves from the
+// settings in force; when it fails, nothing changed. change writes the change with its audit log entry; when it
+// fails, nothing is put in force. cmd/mirror builds the upstream clients and the mirrors of the core for next before
+// change runs, so a change that is stored is also served.
+type ApplyMirrors func(ctx context.Context, next func(cur *config.Settings) (*config.Settings, error),
+	change func() error) error
+
+// CheckUpstream sends the test request of the mirror name with the settings m to its upstream, through the
+// SSRF-safe client of the mirror (docs/concepts/02-user-flows.md, flow 2). The error is a *Problem with the code
+// upstream-unavailable or upstream-check-failed, and names no text of the upstream.
+type CheckUpstream func(ctx context.Context, name string, m *config.Mirror) error
+
+// ChangeMirrors runs a change of the mirrors of the database (see ApplyMirrors). Without the hook of cmd/mirror it
+// changes the settings of the API only, one change at a time.
+func (a *API) ChangeMirrors(ctx context.Context, next func(cur *config.Settings) (*config.Settings, error),
+	change func() error) error {
+	if a.applyMirrors != nil {
+		return a.applyMirrors(ctx, next, change)
+	}
+	a.mirrorsMu.Lock()
+	defer a.mirrorsMu.Unlock()
+	s, err := next(a.settings.Load())
+	if err != nil {
+		return err
+	}
+	if err := change(); err != nil {
+		return err
+	}
+	a.settings.Store(s)
+	return nil
+}
+
+// errNoUpstreamCheck is the answer for a new upstream on a node without the test request.
+var errNoUpstreamCheck = NewProblem(ProblemUpstreamUnavailable, "this node cannot send the test request to the "+
+	"upstream, so nothing was saved; tell the operator")
+
+// CheckMirrorUpstream sends the test request of a new or changed upstream (see CheckUpstream). An error that is no
+// *Problem becomes upstream-unavailable with a fixed text: no text of the upstream reaches the caller.
+func (a *API) CheckMirrorUpstream(ctx context.Context, name string, m *config.Mirror) error {
+	if a.checkUpstream == nil {
+		return errNoUpstreamCheck
+	}
+	err := a.checkUpstream(ctx, name, m)
+	var p *Problem
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &p) && (p.Code == ProblemUpstreamUnavailable || p.Code == ProblemUpstreamCheckFailed):
+		return p
+	}
+	return NewProblem(ProblemUpstreamUnavailable, "the test request to the upstream failed, so nothing was saved; "+
+		"check the address and the private host, then try again")
+}
+
+// CACertificatePEM returns the CA certificate of mirror in PEM, or nil when the node has none, such as a node whose
+// ports use the certificate of the operator.
+func (a *API) CACertificatePEM() []byte { return a.caCert }

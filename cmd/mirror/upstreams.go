@@ -160,6 +160,13 @@ func mainTarget(mc *config.Mirror) (upstream.Target, error) {
 			return upstream.Target{}, errors.New("upstream_ca_file holds no certificate in PEM")
 		}
 	}
+	// A mirror of the database holds its CA as content, which the admin API checked; it never names a file.
+	if mc.UpstreamCAPEM != "" {
+		t.RootCAs = x509.NewCertPool()
+		if !t.RootCAs.AppendCertsFromPEM([]byte(mc.UpstreamCAPEM)) {
+			return upstream.Target{}, errors.New("upstream_ca_pem holds no certificate in PEM")
+		}
+	}
 	return t, nil
 }
 
