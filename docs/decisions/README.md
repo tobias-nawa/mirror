@@ -96,6 +96,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0071](0071-exemption-max-lifetime.md) | An exemption lives at most 30 days, and never past the end of the cooldown it lifts | accepted |
 | [0072](0072-chunk-format-of-encrypted-blobs.md) | Encrypted blobs are chunks of 64 KiB, sealed with AES-256-GCM under a key per file | accepted |
 | [0074](0074-htmx-2-0-11-vendored.md) | The web UIs ship htmx 2.0.11 as one vendored file, pinned by SHA-256 | accepted |
+| [0080](0080-install-scripts-check-a-signed-sha256sums.md) | The install scripts check a signed SHA256SUMS with ssh-keygen | accepted |
 
 ## Open decisions
 
