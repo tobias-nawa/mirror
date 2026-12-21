@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -82,4 +83,35 @@ func badSwitch(set *flag.FlagSet, a string) (string, bool) {
 	}
 	_, err := strconv.ParseBool(value)
 	return name, err != nil
+}
+
+// newFlagSet returns the flag set of a command, named name, such as "mirror token create": every command makes its
+// flags here and parses them with parseQuiet, so that no error of the flag package reaches stderr.
+func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
+	set := flag.NewFlagSet(name, flag.ContinueOnError)
+	set.SetOutput(stderr)
+	return set
+}
+
+// parseQuiet parses args with set. The flag package repeats a wrong argument in its error, such as "flag provided but
+// not defined: -<argument>", and a secret that starts with "-" would be printed (issue #271). Its output goes to
+// io.Discard while it parses; the help of -h and of a wrong flag still prints, and a wrong flag gets a fixed message
+// without the argument.
+func parseQuiet(set *flag.FlagSet, args []string) error {
+	out, usage := set.Output(), set.Usage
+	set.SetOutput(io.Discard)
+	set.Usage = func() {
+		set.SetOutput(out)
+		fmt.Fprintf(out, "Usage of %s:\n", set.Name())
+		set.PrintDefaults()
+		set.SetOutput(io.Discard)
+	}
+	err := set.Parse(args)
+	set.SetOutput(out)
+	set.Usage = usage
+	if err != nil && !errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintf(out, "%s: flag provided but not defined, or a flag value that is not valid (the argument is not "+
+			"shown); run %s -h for the flags\n", set.Name(), set.Name())
+	}
+	return err
 }
