@@ -367,7 +367,8 @@ allow. No text of the answer is shown.
 | Go modules | `GET golang.org/x/mod/@v/list` | 200, 404, or 410, with `text/plain`; a proxy answers the version list in plain text, and 404 or 410 for a module it does not serve ([GOPROXY protocol](https://go.dev/ref/mod#goproxy-protocol)) |
 | Maven | `HEAD junit/junit/maven-metadata.xml` | 200 or 404, with any content type but `text/html` ([repository metadata](https://maven.apache.org/repositories/metadata.html)) |
 
-A package type without a row has no test request yet, and its mirror cannot be added through the API.
+A package type without a row has no test request yet: `createMirror` fails closed with `upstream-check-failed`, so
+its mirror cannot be added through the API until its rule exists. The config file can still define it.
 
 ### Audit log entries
 
