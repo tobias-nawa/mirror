@@ -294,3 +294,18 @@ func CheckEntryTypes(ctx context.Context, st *store.Store, s *config.Settings) e
 	}
 	return nil
 }
+
+// CheckNewMirrorType refuses a new mirror name of package type typ when deny or allow entries of the database on
+// that name, left from an earlier mirror of the name, have another type: they would block the mirror from its start,
+// so they go first. The answer is wrong-state and names the entries.
+func (a *API) CheckNewMirrorType(ctx context.Context, name, typ string) error {
+	err := entries.CheckTypes(ctx, a.st, map[string]string{name: typ})
+	var te *entries.TypeError
+	switch {
+	case errors.As(err, &te):
+		return NewProblem(ProblemWrongState, te.Error())
+	case err != nil:
+		return a.readFailed("the entries of the mirror", err)
+	}
+	return nil
+}

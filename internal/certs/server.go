@@ -4,8 +4,6 @@
 package certs
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -41,7 +39,8 @@ type issued struct {
 }
 
 // NewServer checks names and issues the first server certificate for them. A name is a host name or an IP
-// address; an empty list, an empty name, a wildcard, a duplicate, and anything else are errors.
+// address; an empty list, an empty name, a wildcard, a duplicate, a name outside the name constraints of the CA,
+// and anything else are errors.
 func (c *CA) NewServer(names []string) (*Server, error) {
 	s := &Server{ca: c}
 	if err := s.SetNames(names); err != nil {
@@ -102,30 +101,31 @@ func (i *issued) due(now time.Time) bool {
 // would compare by the monotonic clock and serve an expired certificate after a suspend.
 func (c *CA) wallNow() time.Time { return c.now().Round(0) }
 
-// issue signs a new server certificate with a new key. It never outlives the CA certificate.
+// issue signs a new server certificate with a new key, from the intermediate. It never outlives the CA, and the
+// chain it serves holds the intermediate, which clients do not have.
 func (c *CA) issue(names nameSet) (*issued, error) {
 	now := c.wallNow()
-	if !now.Before(c.cert.NotAfter) {
-		return nil, fmt.Errorf("certs: cannot issue a server certificate: the CA certificate expired on %s; "+
-			"move ca.crt and ca.key away, restart mirror to create a new CA, and give every client the new ca.crt",
-			c.cert.NotAfter.UTC().Format(time.RFC3339))
+	if !now.Before(c.NotAfter()) {
+		return nil, fmt.Errorf("certs: cannot issue a server certificate: the CA expired on %s; "+
+			"run \"mirror certs new-ca\" to create a new CA, and give every client the new ca.crt",
+			c.NotAfter().UTC().Format(time.RFC3339))
 	}
-	// P-256 for the reason given in create.
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err := c.checkPermits(names); err != nil {
+		return nil, err
+	}
+	key, err := newKey("server")
 	if err != nil {
-		return nil, fmt.Errorf("certs: create a server key: %w", err)
+		return nil, err
 	}
 	serial, err := newSerial()
 	if err != nil {
 		return nil, err
 	}
-	notBefore := maxTime(now.Add(-backdate), c.cert.NotBefore)
-	notAfter := minTime(now.Add(serverValidity), c.cert.NotAfter)
+	notBefore := maxTime(now.Add(-backdate), maxTime(c.cert.NotBefore, c.issuer.NotBefore))
+	notAfter := minTime(now.Add(serverValidity), c.NotAfter())
 	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		// Clients check the names in DNSNames and IPAddresses; a fixed short common name stays within the 64
-		// characters that RFC 5280, appendix A.1, allows, where a long host name would not.
-		Subject:               pkix.Name{CommonName: "mirror"},
+		SerialNumber:          serial,
+		Subject:               leafSubject(names),
 		NotBefore:             notBefore,
 		NotAfter:              notAfter,
 		BasicConstraintsValid: true,
@@ -135,19 +135,38 @@ func (c *CA) issue(names nameSet) (*issued, error) {
 		DNSNames:    names.dns,
 		IPAddresses: names.ips,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, c.cert, &key.PublicKey, c.key)
+	der, err := createCertificate(rand.Reader, tmpl, c.issuer, &key.PublicKey, c.key)
 	if err != nil {
 		return nil, fmt.Errorf("certs: sign the server certificate: %w", err)
 	}
-	leaf, err := x509.ParseCertificate(der)
+	leaf, err := parseCertificate(der)
 	if err != nil {
 		return nil, fmt.Errorf("certs: read the new server certificate: %w", err)
 	}
+	// crypto/x509 checks the chain and the name constraints by its own rules, so a mistake in checkPermits stops
+	// the certificate here and never reaches a client.
+	if err := c.verify(leaf, now); err != nil {
+		return nil, err
+	}
 	return &issued{
-		cert:    &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf},
+		cert:    &tls.Certificate{Certificate: [][]byte{der, c.issuer.Raw}, PrivateKey: key, Leaf: leaf},
 		names:   names,
 		renewAt: now.Add(notAfter.Sub(now) * 2 / 3),
 	}, nil
+}
+
+func (c *CA) verify(leaf *x509.Certificate, now time.Time) error {
+	roots, intermediates := x509.NewCertPool(), x509.NewCertPool()
+	roots.AddCert(c.cert)
+	intermediates.AddCert(c.issuer)
+	_, err := leaf.Verify(x509.VerifyOptions{
+		Roots: roots, Intermediates: intermediates, CurrentTime: now,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	})
+	if err != nil {
+		return fmt.Errorf("certs: the new server certificate does not verify against the CA: %w", err)
+	}
+	return nil
 }
 
 func maxTime(a, b time.Time) time.Time {
@@ -186,4 +205,16 @@ func (s *Server) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Names []string `json:"names"`
 	}{s.Names()})
+}
+
+// leafSubject returns the subject of a server certificate for names. Clients check the names in DNSNames and
+// IPAddresses; a fixed short common name stays within the 64 characters that RFC 5280, appendix A.1, allows, where a
+// long host name would not. Without a host name the subject is empty: GnuTLS and Java check a common name against the
+// host name constraints when the certificate has no host name, and the CA of an IP-only mirror permits none. With an
+// empty subject, crypto/x509 marks the subject alternative names critical, as RFC 5280, section 4.2.1.6, requires.
+func leafSubject(names nameSet) pkix.Name {
+	if len(names.dns) == 0 {
+		return pkix.Name{}
+	}
+	return pkix.Name{CommonName: "mirror"}
 }

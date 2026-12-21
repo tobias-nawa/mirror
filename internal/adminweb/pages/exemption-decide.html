@@ -1,0 +1,27 @@
+{{define "content"}}{{with .Data}}
+<h1><a href="/exemptions">{{t "exemptions.title"}}</a> &gt; {{.Mirror}} <bdi>{{.Package}}</bdi> <bdi>{{.Version}}</bdi></h1>
+{{template "refused" .Refused}}
+<p class="line"><span class="label">{{t "exemptions.asked-by"}}</span><bdi>{{.Requester}}</bdi> {{utc .Asked}}</p>
+<p class="line"><span class="label">{{t "exemptions.reason"}}</span>"<bdi>{{.Reason}}</bdi>"</p>
+<p class="line"><span class="label">{{t "exemptions.block"}}</span>{{.BlockCode}}</p>
+<p class="line"><span class="label">{{t "exemptions.state"}}</span>{{.State}}{{if .DecidedBy}} {{template "msg" (m "exemptions.by" "name" .DecidedBy)}}{{end}}</p>
+{{- if eq .State "open"}}
+{{- if or (not .Own) .OwnApproval}}
+<form class="form" method="post" action="/exemptions/requests/{{.ID}}/approve">
+<input type="hidden" name="etag" value="{{.ETag}}">
+<p class="field"><label class="label" for="expires">{{t "exemptions.expires"}}</label>
+<input id="expires" name="expires" value="{{.Expires}}" required placeholder="2026-12-31 00:00" size="16"> UTC
+{{- if .Own}} <span class="muted">{{t "exemptions.alert-own"}}</span>{{end}}
+<button class="primary" type="submit">{{t "exemptions.approve"}}</button></p>
+</form>
+{{- else}}
+<p class="line"><span class="label">{{t "exemptions.expires"}}</span><span class="muted">{{t "exemptions.needs-other"}}</span></p>
+{{- end}}
+<form class="form" method="post" action="/exemptions/requests/{{.ID}}/reject">
+<input type="hidden" name="etag" value="{{.ETag}}">
+<p class="field"><label class="label" for="reason">{{t "exemptions.reject"}}</label>
+<input id="reason" name="reason" required maxlength="1000" class="wide">
+<button type="submit">{{t "exemptions.reject"}}</button></p>
+</form>
+{{- end}}
+{{end}}{{end}}

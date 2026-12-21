@@ -279,9 +279,13 @@ Pins:
 
 ### A removed mirror
 
-Removing a mirror is one operation. It removes the settings of the mirror, its allow and deny entries, exemptions,
-releases, and pins. Its uses of blobs end with it: a blob that no other mirror uses is evicted at the next cleanup
-run, and a blob that another mirror uses stays. The hash records and the audit log stay
+Removing a mirror is one operation and one transaction. It removes the settings of the mirror, the allow and deny
+entries on the mirror, exemptions, releases, pins, and the limits of pull tokens to it, and closes each open request
+for an exemption on it (a request is never deleted). A pull token limited to that mirror alone is revoked
+([tokens](05-roles-and-auth.md#tokens)). The removal of entries and exemptions counts as a change of the policy.
+The entry `mirror.remove` of the audit log counts each kind of removed row and names up to 50 ids of each. Its uses
+of blobs end with it: a blob that no other mirror uses is evicted at the next cleanup run, and a blob that another
+mirror uses stays. The hash records and the audit log stay
 ([fixed rules](#fixed-rules), rules 6 and 7): a mirror added again under the same name gets no new first download
 for a file that was seen before.
 

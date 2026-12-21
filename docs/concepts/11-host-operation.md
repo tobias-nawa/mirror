@@ -4,8 +4,9 @@ How the people who run the machine operate mirror on that machine: the commands,
 through which both reach the running mirror.
 
 Planned design: today `mirror serve`, `mirror config` with `reload`, `mirror version`, `mirror status`,
-`mirror token`, and the local socket exist; the other commands and the terminal UI do not. The terms are defined in
-`docs/concepts/01-overview.md`. Screens are in `docs/screens/` (see [Screens](#screens)).
+`mirror token`, `mirror audit export`, `mirror session`, `mirror alert`, `mirror cache show`, `mirror blocked list`,
+`mirror install`, `mirror uninstall`, and the local socket exist; the other commands and the terminal UI do not. The
+terms are defined in `docs/concepts/01-overview.md`. Screens are in `docs/screens/` (see [Screens](#screens)).
 
 ## Who does what
 
@@ -34,7 +35,7 @@ Three groups work with mirror. Each has its own way in, and no way is a back doo
 | Create the first admin when the admin web UI is off | no admin exists who could log in | `mirror user add <name> --role admin` |
 | Create or replace the break-glass admin when its secret is lost | the account is the way in when every other login fails | `mirror user break-glass` |
 | Restore a backup of the database | mirror must be stopped, so no port is there to ask | `mirror backup restore` |
-| Install a new version of mirror | it runs with the rights of the person, never as a step of the service ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | `mirror update` (issue #105) |
+| Install a new version of mirror | it runs with the rights of the person, never as a step of the service ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | `mirror update` ([updates](15-updates.md)) |
 | Apply pending migrations when `database.migrate_at_start` is `false` | the database must not change under a running server ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)) | `mirror database migrate` (issue #103) |
 | Take a node out of service before a stop | the load balancer must see the node go before it stops ([decision 0040](../decisions/0040-clients-reach-a-cluster-through-a-load-balancer.md)) | `mirror drain` |
 | Open the cluster port, add or remove a node, recover a cluster that lost its majority for good | a person decides these steps ([decision 0036](../decisions/0036-mirror-assigns-the-kinds-of-nodes.md), [decision 0038](../decisions/0038-port-numbers-by-first-digit.md)) | `mirror cluster ...` (issue #110) |
@@ -69,7 +70,7 @@ only under a narrower rule ([Which socket the client trusts](#which-socket-the-c
 |---|---|---|---|---|
 | Linux | `/run/mirror/mirror.sock` | `/run/mirror`, created by systemd at each start (`RuntimeDirectory=mirror`, `RuntimeDirectoryMode=0750`, [systemd.exec(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)) | `mirror-operators` | folder: owner the service user, group `host.group`, mode 0750; socket: the same owner and group, mode 0660 |
 | macOS | `/Library/Application Support/mirror/run/mirror.sock` | `/Library/Application Support/mirror/run`, created once by the installer | `mirror-operators` | the same as on Linux |
-| Windows | the pipe `\\.\pipe\mirror-<32 hex digits>`, a new random name at each start; the file `pipe` in the socket folder holds the name | `C:\ProgramData\mirror\run`, created once by the installer, with `C:\ProgramData\mirror`; under another service name that name replaces `mirror` in both; the installer refuses a folder that exists with another owner | a local group `mirror-operators` | both folders: owner the service account `NT SERVICE\<host.service>`; an access list with inheritance from the parent off, full control for the service account, `SYSTEM`, and `Administrators`, read for `host.group`; pipe: see [Windows](#windows) |
+| Windows | the pipe `\\.\pipe\mirror-<32 hex digits>`, a new random name at each start; the file `pipe` in the socket folder holds the name | `C:\ProgramData\mirror\data\run`, created by `mirror serve` at its first start, in the data folder `C:\ProgramData\mirror\data`, which the installer creates; under another service name that name replaces `mirror` in the path; the installer refuses a folder that exists with an owner other than `SYSTEM`, `Administrators`, or the service account, with a list that lets another account change it, or with a junction or a link in its path ([decision 0078](../decisions/0078-service-setup-per-system.md)) | a local group `mirror-operators` | the data folder and `run`: an access list with inheritance from the parent off, full control for the service account, `SYSTEM`, and `Administrators`; `run` also read for `host.group`; owner of the data folder is `Administrators`, owner of `run` the service account `NT SERVICE\<host.service>`; `C:\ProgramData\mirror` is read only for the service; pipe: see [Windows](#windows) |
 
 - Without `host.group` the folder has mode 0700 and the socket 0600; on Windows the group has no entry.
 - On Windows the service runs as the virtual account `NT SERVICE\<service name>`, by default `NT SERVICE\mirror`. It
@@ -333,6 +334,8 @@ rights of the person who runs it; a file that only the service user can read nee
 | `mirror serve` | starts mirror in the foreground; the service manager runs it. Writes `node-id` at the first start and `setup-code` while no user exists, next to the database; serves `/livez` and `/readyz` on the repository and user ports | no | 0 at a clean stop, 1 when the start fails | the log on stderr; the path and the fingerprint of the CA certificate at the start | no |
 | `mirror status` | the state of this node: cluster, load, storage, health, active alerts | yes | 0, 1, 4, 5 | one line per row of the status page | yes |
 | `mirror tui` | opens the terminal UI | no: it waits for mirror | 0 at quit, 2 without a terminal | the pages below | no |
+| `mirror install [--user] [--apply] [--yes]` | sets mirror up as a service with an account of its own ([decision 0078](../decisions/0078-service-setup-per-system.md)); without `--apply` a dry run that changes nothing. Asks before it creates an account; `--yes` without a terminal. `--user`: a systemd user service on Linux, without root | no | 0, 1, 2 | every step, one per line, with the service definition | no |
+| `mirror uninstall [--user] [--purge] [--apply] [--yes]` | stops the service and removes it and the program; the config file, the keys, the data, and the accounts stay. `--purge` deletes them too, after a question | no | 0, 1, 2 | every step, one per line | no |
 | `mirror config init`, `check`, `ca` | write the default file, check the file, show the CA certificate (`docs/concepts/07-configuration.md`) | no | 0, 1, 2 | as 07 says | `check` |
 | `mirror config show`, `reload` | the effective settings; apply a changed file (`docs/concepts/07-configuration.md`) | yes | 0, 1, 2, 3, 5 | as 07 says | `show` |
 | `mirror user ...` | the accounts, as 07 says | yes | 0, 1, 2, 5 | one line that says what changed | `list` |
@@ -342,9 +345,10 @@ rights of the person who runs it; a file that only the service user can read nee
 | `mirror backup restore <name>` | replaces the database with a backup, with mirror stopped; see [Restore](#restore) | no: refuses while mirror runs | 0, 1, 2 | what it replaced and where it kept the old file | no |
 | `mirror storage replace-key [--yes]` | writes a new key of encrypted blobs; the encrypted blobs are deleted and fetched again. See [Replace the key of encrypted blobs](#replace-the-key-of-encrypted-blobs) | no: refuses while mirror runs | 0, 1, 2 | the number of blobs it deleted | no |
 | `mirror certs show` | the CA certificate and the server certificates of every port: mode, names, end of validity | yes | 0, 1, 4, 5 | one line per certificate | yes |
+| `mirror certs new-ca [--yes]` | creates a new CA for the `tls.names` of the config file, deletes the old CA key, and keeps the old CA certificates in a folder `old-<time>` in `tls.ca_dir`; asks first, because every client must trust the new CA certificate; once a client trusts it, remove the old `ca.crt` from that client ([decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md)) | no: refuses while a mirror holds the lock on `tls.ca_dir`, which a running mirror does from start to stop | 0, 1, 2 | the path and the fingerprint of the new CA certificate, the folder of the old certificates, the step to remove the old `ca.crt` from clients | no |
 | `mirror certs renew` | issues a new server certificate from the CA now, for the ports in the mode `mirror-ca`; clients keep the CA certificate | yes | 0, 1, 5 | the new end of validity | no |
 | `mirror update check [--now]` | the result of the last check for a new version; `--now` asks the running mirror to check at once ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | yes | 0, 1, 4, 5 | running version, newest version, its release date, the end of its cooldown | yes |
-| `mirror update` | installs a new version (issue #105) | no | issue #105 | issue #105 | issue #105 |
+| `mirror update [--version <tag>] [--from <folder>] [--restore <backup>] [--apply] [--yes]` | planned: checks the signed release, installs it, restarts the service, and goes back to the old version when the new one does not start ([updates](15-updates.md#mirror-update)) | no | 0, 1, 2, 4 | every step, one per line | no |
 | `mirror database status`, `migrate` | the state of the migrations; apply them (issue #103) | issue #103 | issue #103 | issue #103 | issue #103 |
 | `mirror drain` | takes this node out of service and stops it: `/readyz` fails first, then the listeners close and the requests in progress finish. The steps and their settings are defined with cluster mode (issue #110). Asks first on a single node, where it stops every client. | yes | 0, 1, 2, 5 | the steps as they finish | no |
 | `mirror cluster ...` | opens the cluster port, joins, removes, and shows nodes (issue #110) | yes | issue #110 | issue #110 | issue #110 |
@@ -356,7 +360,7 @@ something write an audit log entry.
 
 | Command | Does |
 |---|---|
-| `mirror blocked list [--mirror <name>]` | the blocked versions with their reason codes (`docs/concepts/04-policy-model.md`) |
+| `mirror blocked list [--since <time>] [--mirror <name>] [--package <name>]` | the latest recorded block of each version from the audit log, the newest first, with its reason code (`docs/concepts/04-policy-model.md`) and time. It shows what requests were answered, not a fresh decision: a version blocked by its cooldown then may pass now. `--since` defaults to 7 days and goes back at most 90; the repeats of a version count once; at most 10,000 versions |
 | `mirror cache show [--mirror <name>]` | the use of the cache per mirror against its limits (`docs/concepts/09-storage-and-cache.md`) |
 | `mirror cache evict <mirror> <package> [<version>]` | evicts the blobs of a package or a version; the hash records stay |
 | `mirror alert list`, `mirror alert ack <id>... --note <text>` | the active alerts; acknowledges alerts of events with a note ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md), [alerts](12-alerts-and-metrics.md#how-an-alert-ends)) |

@@ -50,6 +50,24 @@ type Core interface {
 	ShortenExemption(ctx context.Context, who admin.Caller, id string, ifMatch []string,
 		body func(*time.Time) error) (admin.ExemptionView, error)
 	RevokeExemption(ctx context.Context, who admin.Caller, id string, ifMatch []string) error
+	ListPins(ctx context.Context, who admin.Caller, q admin.Query) (admin.PinPage, error)
+	GetPin(ctx context.Context, who admin.Caller, id string) (admin.PinView, error)
+	CreatePin(ctx context.Context, who admin.Caller, body func(*admin.PinRequest) error) (admin.PinView, error)
+	DeletePin(ctx context.Context, who admin.Caller, id string, ifMatch []string) error
+	ListSettings(ctx context.Context, who admin.Caller, q admin.Query) (admin.SettingsView, error)
+	UpdateSettings(ctx context.Context, who admin.Caller, ifMatch []string, body func() ([]byte, error)) (
+		admin.SettingsView, error)
+	ListNamespaces(ctx context.Context, who admin.Caller, q admin.Query) (admin.NamespacePage, error)
+	GetNamespace(ctx context.Context, who admin.Caller, id string) (admin.Namespace, error)
+	CreateNamespace(ctx context.Context, who admin.Caller, body func(*admin.NamespaceRequest) error) (
+		admin.Namespace, error)
+	DeleteNamespace(ctx context.Context, who admin.Caller, id string, ifMatch []string) error
+	MirrorConfig(ctx context.Context, who admin.Caller, name string) (admin.MirrorConfig, error)
+	CreateMirror(ctx context.Context, who admin.Caller, body func(*admin.MirrorCreate) error) (admin.MirrorConfig,
+		error)
+	UpdateMirror(ctx context.Context, who admin.Caller, name string, ifMatch []string,
+		body func(*admin.MirrorPatch) error) (admin.MirrorConfig, error)
+	DeleteMirror(ctx context.Context, who admin.Caller, name string, ifMatch []string) error
 }
 
 // Options configure the routes.
@@ -86,6 +104,8 @@ func Routes(core Core, opts Options) []apihttp.Route {
 	}
 	routes = append(routes, a.entryRoutes(admin.DenyList, "/api/v1/deny-entries", "Deny")...)
 	routes = append(routes, a.entryRoutes(admin.AllowList, "/api/v1/allow-entries", "Allow")...)
+	routes = append(routes, a.settingsRoutes()...)
+	routes = append(routes, a.mirrorRoutes()...)
 	return append(routes, a.exemptionRoutes()...)
 }
 

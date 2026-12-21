@@ -27,6 +27,8 @@ type fakeCore struct {
 	cred                             user.Credentials
 	cancel                           context.CancelFunc
 	ex                               exFake
+	mirrorErr                        error
+	mirrorName                       string
 }
 
 func (f *fakeCore) Public(_ context.Context, cred user.Credentials) error {

@@ -8,8 +8,12 @@ Built: the steps every route shares (authentication, scopes, problem details, li
 cursor, and the request body, jobs, `ETag` and `If-Match`) and the operations `getMe`, `getCaCertificate`,
 `getStatus`, `listUsers`, `getUser`, `listTokens`, `getToken`, `listAuditEntries`, `getAuditEntry`,
 `verifyAuditChain`, `getAuditVerification`, and the deny and allow entries (`listDenyEntries`, `createDenyEntry`,
-`getDenyEntry`, `deleteDenyEntry`, and the same four of the allow entries). The contract tests 1 to 7, 11, 13, and
-14 run against the routes that exist and list the operations of the schema that are not built yet. Every other
+`getDenyEntry`, `deleteDenyEntry`, and the same four of the allow entries), the mirrors (`listMirrors`, `getMirror`,
+`createMirror`, `getMirrorConfig`, `updateMirror`, `deleteMirror`, `getClientSetup`), the pins (`listPins`,
+`getPin`, `createPin`, `deletePin`), the private namespaces (`listPrivateNamespaces`, `getPrivateNamespace`,
+`createPrivateNamespace`, `deletePrivateNamespace`), and the settings (`listSettings`, `updateSettings`). A change of
+the settings or of the private namespaces takes effect through the steps of a reload. The contract tests 1 to 7, 11,
+13, and 14 run against the routes that exist and list the operations of the schema that are not built yet. Every other
 operation is planned. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
 `docs/concepts/05-roles-and-auth.md`, reason codes in `docs/concepts/04-policy-model.md`, and config keys in
 `docs/use/config-reference.md`.
@@ -189,7 +193,7 @@ Every error is a problem details object, `application/problem+json`
 | `already-exists` | 409 | an object with the same key exists |
 | `wrong-state` | 409 | the action does not fit the state, such as approving a withdrawn request |
 | `set-in-file` | 409 | the config file sets this key or entry; `detail` names the key (`docs/concepts/07-configuration.md`) |
-| `settings-ignored` | 409 | `database.ignore_settings` is `true` |
+| `settings-ignored` | 409 | `database.ignore_settings` is `true`; a patch that only removes values (`null`) still runs, so a setting of the database that stops the start can be removed |
 | `start-setting` | 409 | the key is a start setting of the node and exists only in the file |
 | `not-exemptable` | 409 | the version is served, or blocked with a code that an exemption does not lift; `detail` names the code |
 | `version-not-seen` | 409 | mirror holds no publish time, hash record, or sight of the version; a pull of one of its files records it when the upstream lists it, and then it can be asked for |
@@ -324,8 +328,11 @@ reach it answers 503 `node-unreachable`. On a single node nothing is forwarded.
   ([which value wins](07-configuration.md#which-value-wins)).
 - A change that relaxes the policy needs `reason` in the same request
   ([decision 0017](../decisions/0017-operators-set-their-policy.md)). For settings this is the key `policy.reason` of
-  the same level. A key that opens a strict default needs its own `<key>_reason` and `<key>_owner` in the same request
-  ([settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default)).
+  the same level, and `policy.reason` for a longer `feed.max_age`
+  ([decision 0076](../decisions/0076-feed-max-age-bound.md)). A key that opens a strict default needs its own
+  `<key>_reason` and `<key>_owner` in the same request
+  ([settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default)). Each of
+  them is a text that is not empty; `null` or `""` is refused with `invalid-request`.
 - Settings are one object, `/api/v1/settings`, with one member per key, read with `GET` and changed with a merge
   patch. Every key needs the scope that owns its table: `policy.write` for a `policy` table at any level, `[feed]`,
   and `[update]`; `cache.write` for a `cache` table; `mirrors.write` for the keys of a mirror outside those two
@@ -341,6 +348,33 @@ reach it answers 503 `node-unreachable`. On a single node nothing is forwarded.
   `database.ignore_settings`, on a mirror the config does not hold, or on a mirror of another package type.
 - A new mirror takes its `policy` and `cache` tables in the same request, so it starts with them. Later changes to
   them go through the settings.
+- A mirror of the API passes the checks of a mirror of the file, against the settings in force: the cooldown and
+  the cache sizes of the levels above it, and one mirror for each private namespace, from the file or the database.
+  `createMirror` over deny or allow entries of another package type, left by an earlier mirror of that name, gets
+  `wrong-state` with the ids of the entries. An `updateMirror` that changes no value gets `invalid-request` and
+  writes no entry.
+- `deleteMirror` removes, in the same transaction, what belongs to the mirror alone
+  ([A removed mirror](09-storage-and-cache.md#a-removed-mirror)). A pull token limited to that mirror alone is
+  revoked with it ([pull tokens](05-roles-and-auth.md)).
+
+### The test request
+
+`createMirror`, and `updateMirror` when it changes the upstream or how mirror reaches it, send one request through
+the SSRF-safe client before anything is stored. It runs offline in the tests against a fake upstream. Any status of
+500 or above fails it with `upstream-check-failed`; so does an answer that the rule of its package type does not
+allow. No text of the answer is shown.
+
+| Type | Request | Passes when |
+|---|---|---|
+| npm | `GET -/ping` | 200 |
+| PyPI | `GET` of the upstream, the simple index | 200 with `text/html` or `application/vnd.pypi.simple.*` ([PEP 691](https://peps.python.org/pep-0691/)) |
+| Cargo | `GET config.json` | 200 with a JSON object that has `dl` ([registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html)) |
+| NuGet | `GET` of the upstream, the service index | 200 with a JSON object that has `resources` ([service index](https://learn.microsoft.com/nuget/api/service-index)) |
+| Go modules | `GET golang.org/x/mod/@v/list` | 200, 404, or 410, with `text/plain`; a proxy answers the version list in plain text, and 404 or 410 for a module it does not serve ([GOPROXY protocol](https://go.dev/ref/mod#goproxy-protocol)) |
+| Maven | `HEAD junit/junit/maven-metadata.xml` | 200 or 404, with any content type but `text/html` ([repository metadata](https://maven.apache.org/repositories/metadata.html)) |
+
+A package type without a row has no test request yet: `createMirror` fails closed with `upstream-check-failed`, so
+its mirror cannot be added through the API until its rule exists. The config file can still define it.
 
 ### Audit log entries
 
@@ -351,7 +385,7 @@ The schema names its kind in `x-mirror-audit-kind`; `none` marks a `POST` that c
 |---|---|---|
 | `createMirror` | `mirror.add` | |
 | `updateMirror` | `mirror.change` | |
-| `deleteMirror` | `mirror.remove` | |
+| `deleteMirror` | `mirror.remove` | the notes count the removed rows of each kind and list up to 50 ids each; one `token.revoke` entry for each pull token the removal revoked, with the note `mirror_removed` |
 | `createMyExemptionRequest` | `exemption.ask` | |
 | `withdrawMyExemptionRequest` | `exemption.withdraw` | |
 | `approveExemptionRequest` | `exemption.approve` | |
@@ -367,7 +401,7 @@ The schema names its kind in `x-mirror-audit-kind`; `none` marks a `POST` that c
 | `deletePrivateNamespace` | `namespace.remove` | new kind, with a migration |
 | `createMalwareRelease` | `malware.release` | |
 | `deleteMalwareRelease` | `malware.release-remove` | new kind, with a migration |
-| `updateSettings` | `setting.change` | one entry per request, with every changed key |
+| `updateSettings` | `setting.change` | one entry per request, with every changed key; a patch that changes nothing gets `invalid-request` and no entry |
 | `createPin` | `cache.pin` | |
 | `deletePin` | `cache.unpin` | |
 | `evictBlob` | `cache.evict` | |

@@ -26,6 +26,9 @@ func TestHelpers(t *testing.T) {
 	if AsProblem(errors.New("x")).Status() != 500 {
 		t.Error("an unnamed error is not internal")
 	}
+	if PinPath("2") != "/api/v1/pins/2" || NamespacePath("2") != "/api/v1/private-namespaces/2" {
+		t.Error("the paths of a pin and of a private namespace")
+	}
 	if ExemptionPath("9") != "/api/v1/exemptions/9" {
 		t.Error(ExemptionPath("9"))
 	}
@@ -70,6 +73,16 @@ func TestOpsCheckTheCaller(t *testing.T) {
 		"GrantExemption":    func() error { _, err := o.GrantExemption(ctx, who, nil); return err },
 		"ShortenExemption":  func() error { _, err := o.ShortenExemption(ctx, who, "1", nil, nil); return err },
 		"RevokeExemption":   func() error { return o.RevokeExemption(ctx, who, "1", nil) },
+		"ListPins":          func() error { _, err := o.ListPins(ctx, who, Query{}); return err },
+		"GetPin":            func() error { _, err := o.GetPin(ctx, who, "1"); return err },
+		"CreatePin":         func() error { _, err := o.CreatePin(ctx, who, nil); return err },
+		"DeletePin":         func() error { return o.DeletePin(ctx, who, "1", nil) },
+		"ListSettings":      func() error { _, err := o.ListSettings(ctx, who, Query{}); return err },
+		"UpdateSettings":    func() error { _, err := o.UpdateSettings(ctx, who, nil, nil); return err },
+		"ListNamespaces":    func() error { _, err := o.ListNamespaces(ctx, who, Query{}); return err },
+		"GetNamespace":      func() error { _, err := o.GetNamespace(ctx, who, "1"); return err },
+		"CreateNamespace":   func() error { _, err := o.CreateNamespace(ctx, who, nil); return err },
+		"DeleteNamespace":   func() error { return o.DeleteNamespace(ctx, who, "1", nil) },
 	} {
 		if p := AsProblem(call()); p.Code != service.ProblemForbidden {
 			t.Errorf("%s: %+v", name, p)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/service/exemptions"
+	"github.com/tobias-nawa/mirror/internal/service/mirrors"
 )
 
 // The types of the core that the user API uses.
@@ -25,6 +26,14 @@ type (
 	Me          = service.Me
 	TokenView   = service.TokenView
 	UserRef     = service.UserRef
+)
+
+// The states of a token.
+const (
+	TokenActive  = service.TokenActive
+	TokenRotated = service.TokenRotated
+	TokenExpired = service.TokenExpired
+	TokenRevoked = service.TokenRevoked
 )
 
 // The ports of the user API: the user port, and the admin port, which serves the user API too.
@@ -63,10 +72,11 @@ func NewProblem(code, detail string) *Problem { return service.NewProblem(code, 
 type Ops struct {
 	api *service.API
 	ex  *exemptions.Ops
+	mi  *mirrors.Ops
 }
 
 // New returns the user operations of api.
-func New(api *service.API) *Ops { return &Ops{api: api, ex: exemptions.New(api)} }
+func New(api *service.API) *Ops { return &Ops{api: api, ex: exemptions.New(api), mi: mirrors.New(api)} }
 
 // Public runs the checks of a route without a token.
 func (o *Ops) Public(ctx context.Context, cred Credentials) error { return o.api.Public(ctx, cred) }

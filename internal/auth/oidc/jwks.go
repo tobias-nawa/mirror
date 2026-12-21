@@ -34,6 +34,10 @@ const (
 // may fetch the key set again, at a rate it limits, and check the token once more.
 var ErrUnknownKey = errors.New("oidc: the key set holds no key with the kid of the ID token")
 
+// errOnlyKeyFailed marks a token without kid whose signature fails against the one key of the set. The provider may
+// have rotated that key, so the set is fetched again as for an unknown kid.
+var errOnlyKeyFailed = errors.New("the token names no kid, and the one key of the set does not check it")
+
 // privateMembers are the JWK members of private and symmetric keys (RFC 7518 sections 6.2.2, 6.3.2, and 6.4).
 // Discovery 1.0 section 3: the key set "MUST NOT contain private or symmetric key values".
 var privateMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"}

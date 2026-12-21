@@ -1,0 +1,21 @@
+{{define "content"}}{{with .Data}}
+<h1>{{t "users-roles.title"}}</h1>
+<p class="line"><span class="label">{{template "msg" (m "users-roles.users" "count" (len .Users | print))}}</span>
+<a class="button" href="/users/new">{{t "users-roles.add"}}</a></p>
+<table>
+<thead><tr><th>{{t "users-roles.name"}}</th><th>{{t "users-roles.role"}}</th><th>{{t "users-roles.login"}}</th><th>{{t "users-roles.state"}}</th><th>{{t "users-roles.sessions"}}</th><th></th></tr></thead>
+<tbody>
+{{- $me := .Me}}
+{{- range .Users}}
+<tr><td><bdi>{{.Name}}</bdi></td><td>{{.Role}}</td><td>{{.Kind}}</td>
+<td{{if or .PasswordDisabled (eq .State "disabled")}} class="danger"{{end}}>{{template "userstate" .}}</td><td>{{.Sessions}}</td>
+<td class="actions">{{if eq .Name $me}}{{t "users-roles.you"}}{{else if ne .Kind "break-glass"}}<a class="button" href="/users/{{.ID}}">{{t "users-roles.edit"}}</a>{{end}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+<h2>{{t "users-roles.login-title"}}</h2>
+<p class="line"><span class="label">{{t "users-roles.break-glass"}}</span>
+{{- if .BreakGlass.ID}}{{template "msg" (m "users-roles.break-glass-created" "date" (date .BreakGlass.CreatedAt))}} <a class="button" href="/users/break-glass">{{t "users-roles.rotate"}}</a>
+{{- else}}{{t "users-roles.none"}} <a class="button" href="/users/break-glass">{{t "users-roles.create"}}</a>{{end}}</p>
+{{end}}{{end}}
+{{define "userstate"}}{{if .PasswordDisabled}}! {{t "users-roles.password-disabled"}}{{else if eq .State "disabled"}}! {{t "users-roles.disabled"}}{{else}}{{t "users-roles.enabled"}}{{end}}{{end}}

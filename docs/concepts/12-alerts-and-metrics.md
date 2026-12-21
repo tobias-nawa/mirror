@@ -7,7 +7,8 @@ Partly built. mirror stores the alerts of the kinds it raises today: `hash-misma
 `publish-time-changed`, `break-glass-login`, `own-approval`, the feed and checksum database kinds,
 `local-socket-unavailable`, and `default-opened`. Each one shows in the status endpoint and in `listAlerts` and
 `getAlert`. A check without an active alert reports `off`, never `ok`, until every kind of the check is raised. The
-acknowledgment exists in the core; the admin web UI and `mirror alert ack` that call it are not built. A kind
+operator of the host lists and acknowledges them with `mirror alert list` and `mirror alert ack`; the admin web UI
+that acknowledges is not built. A kind
 that no code raises yet stays a log line with the attribute `alert`. The metrics port is not built, and
 `metrics.enabled = true` stops the start.
 
@@ -131,7 +132,7 @@ Who may acknowledge ([decision 0051](../decisions/0051-alerts-are-acknowledged-b
 | Tables | `alerts`: `id`, `kind`, `severity`, `scope`, `node`, `subject_key`, `subject`, `count`, `raised_at`, `last_seen_at`, `state`, `ended_at`, `acknowledged_by`, `note`, `raise_entry_node`, `raise_entry_seq`. `alert_events`: `alert_id`, `audit_entry_node`, `audit_entry_seq`, at most 100 rows per alert. `alert_causes`: `alert_id`, `actor`, the principal of each own action that an event of the alert came from, so the rule of the own action holds past the 100 links. Node and sequence number name an audit log entry on every node. Created by a migration of the database ([decision 0030](../decisions/0030-migrations-at-start-after-a-backup.md)). |
 | Which state | a cluster alert and every acknowledgment are agreed state, written by the apply function; a node alert is state of its node ([architecture](06-architecture.md)) |
 | Restart | the alerts survive it. A measured alert is checked again after the start; an alert that needs an acknowledgment ends only with one. |
-| Database unavailable | an alert that mirror cannot write, such as `audit-unavailable` or `auth-unavailable`, is held in memory, logged, shown in the terminal UI, and written with its `alert.raise` entry when the database answers again. It keeps the time of its event, and later raises and clears wait behind it in their order; one that the rules of the tables refuse is logged and dropped. The status endpoint and the metrics port show it as long as they can check a token. When the database cannot be read at all, both answer `503` with the code `unavailable`. The failed scrape is then the alert: the rule `MirrorDown` of [the metrics port](#the-metrics-port). |
+| Database unavailable | an alert that mirror cannot write, such as `audit-unavailable` or `auth-unavailable`, is held in memory, logged, shown in the terminal UI, and written with its `alert.raise` entry when the database answers again. It keeps the time of its event, and later raises and clears wait behind it in their order; one that the rules of the tables refuse is logged and dropped. Identical raises held in memory, of the same kind, subject, severity, and cause and without an entry of their own, merge into one with their count and the times of the first and the last event, so a flood of failed logins takes one place. The status endpoint and the metrics port show it as long as they can check a token. When the database cannot be read at all, both answer `503` with the code `unavailable`. The failed scrape is then the alert: the rule `MirrorDown` of [the metrics port](#the-metrics-port). |
 | Ended alerts | kept for 90 days, then deleted; their audit log entries stay. The global setting `alerts.keep_ended` (duration, `"30d"` or longer) changes the time ([config reference](../use/config-reference.md#alerts)). |
 
 ### Who sees an acknowledgment
@@ -181,7 +182,7 @@ ends with an acknowledgment.
 | `blob-damaged` | warning | node | the scrub or a serve finds a blob whose bytes do not match its name ([on a mismatch](09-storage-and-cache.md#on-a-mismatch)); the subject says whether the fetch again repaired it | acknowledged | yes |
 | `blob-missing` | warning | node | a database entry has no file ([scrub](09-storage-and-cache.md#scrub)) | acknowledged | yes |
 | `publish-time-changed` | warning | cluster | the upstream states another publish time than the one stored ([decision 0043](../decisions/0043-publish-time-pinned-at-first-sight.md)); the audit log entry `publish-time.change` holds both times | acknowledged; the stored time stays | yes |
-| `tag-moved` | warning | cluster | an OCI tag points to another digest than the one recorded ([security defaults](03-security-defaults.md)) | acknowledged; what a client gets is decided with issue [#36](https://github.com/tobias-nawa/mirror/issues/36) | yes |
+| `tag-moved` | info | cluster | an OCI tag points to another digest than the one recorded; the tag keeps the recorded digest for the cooldown ([decision 0081](../decisions/0081-oci-tag-moves-wait-for-the-cooldown.md)). The moves of one mirror and one day fold into one alert, and each move has its audit log entry | acknowledged | yes |
 | `feed-record-skipped` | warning | node | the malware feed names a record id in the form of a token of mirror, and the record is left out | acknowledged | yes |
 | `malware-release` | warning | cluster | a release of a version that the feed reports comes into force ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | acknowledged | yes |
 | `own-approval` | warning | cluster | a security admin or an admin approved an own request with `policy.approve_own_request` ([decision 0029](../decisions/0029-settings-that-open-a-strict-default.md)) | acknowledged | yes |
@@ -217,7 +218,10 @@ ends with an acknowledgment.
 | `backup-old` | warning | node | planned: the newest scheduled or command backup is older than twice `database.backup_interval`; never with the interval `"0"` ([backups](11-host-operation.md#backups)) | a backup was written | no |
 | `local-socket-unavailable` | warning | node | planned: on Windows the listener of the local socket could not create a pipe instance, or a new instance failed its owner and access list check, and stopped the local socket; the ports keep serving ([Windows](11-host-operation.md#windows)) | the next start | no |
 | `capacity-short` | warning | cluster | the other nodes could not carry the peak load after the loss of one node, see [capacity](#capacity-after-the-loss-of-a-node) | see there | no |
-| `update-available` | info | node | the daily check finds a newer signed release ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | the node runs that version or a newer one | no |
+| `update-check-failed` | warning | node | planned: the daily check could not fetch the release manifest or its signature ([updates](15-updates.md#the-daily-check)) | the next check fetched both | no |
+| `release-refused` | warning | node | planned: the release manifest failed a check: size, signature, format, or sequence number ([updates](15-updates.md#verification)); the subject names the check | the next check accepted a manifest | no |
+| `release-freshness-unknown` | warning | node | planned: the release timestamp is missing, expired, or names another manifest, so the newest release is unknown ([updates](15-updates.md#verification)) | the next check found a valid timestamp | no |
+| `update-available` | info | node | the daily check finds a newer signed release whose cooldown passed ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | the node runs that version or a newer one | no |
 | `default-opened` | info | cluster; node for a port | a setting of [settings that open a strict default](../use/config-reference.md#settings-that-open-a-strict-default) is in force, or a port has `tls = "off"` or `tls = "proxy"` ([decision 0019](../decisions/0019-tls-on-by-default.md)). One alert per setting and place; the subject names the setting, and the mirror or the port. | the setting is off | no |
 
 A cache at `cache.max_size` is no alert: it evicts, which is its job. The alerts are the full disk (`storage-full`)
@@ -329,7 +333,7 @@ counts every active alert, also past the 500 of the list. `off` means the check 
 | `storage` | `storage-full`, `disk-low`, `scrub-slow` |
 | `database` | `audit-unavailable`, `auth-unavailable`, `policy-unavailable`, `backup-failed`, `backup-old` |
 | `certificates` | `certificate-expiring`, `ca-expiring` |
-| `update` | `update-available` |
+| `update` | `update-available`, `update-check-failed`, `release-refused`, `release-freshness-unknown` |
 | `cluster` | the kinds of [Cluster](#cluster), `cluster-port-open`, `failover-address-conflict`, `audit-copy-broken`, `capacity-short` |
 
 ## Metrics

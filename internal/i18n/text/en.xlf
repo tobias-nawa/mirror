@@ -256,5 +256,1020 @@
         <source><ph id="minutes"/> min</source>
       </segment>
     </unit>
+    <unit id="common.cancel">
+      <segment>
+        <source>Cancel</source>
+      </segment>
+    </unit>
+    <unit id="common.cannot-read">
+      <segment>
+        <source>cannot read: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.title">
+      <segment>
+        <source>Tokens</source>
+      </segment>
+    </unit>
+    <unit id="tokens.mine">
+      <segment>
+        <source>My tokens <ph id="count"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.create">
+      <segment>
+        <source>Create token...</source>
+      </segment>
+    </unit>
+    <unit id="tokens.machine">
+      <segment>
+        <source>Machine tokens <ph id="count"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.create-machine">
+      <segment>
+        <source>Create machine token...</source>
+      </segment>
+    </unit>
+    <unit id="tokens.of-users">
+      <segment>
+        <source>Tokens of users</source>
+      </segment>
+    </unit>
+    <unit id="tokens.user">
+      <segment>
+        <source>User</source>
+      </segment>
+    </unit>
+    <unit id="tokens.state">
+      <segment>
+        <source>State</source>
+      </segment>
+    </unit>
+    <unit id="tokens.all">
+      <segment>
+        <source>all</source>
+      </segment>
+    </unit>
+    <unit id="tokens.filter">
+      <segment>
+        <source>Filter</source>
+      </segment>
+    </unit>
+    <unit id="tokens.name">
+      <segment>
+        <source>Name</source>
+      </segment>
+    </unit>
+    <unit id="tokens.owner">
+      <segment>
+        <source>Owner</source>
+      </segment>
+    </unit>
+    <unit id="tokens.kind">
+      <segment>
+        <source>Kind</source>
+      </segment>
+    </unit>
+    <unit id="tokens.scope">
+      <segment>
+        <source>Scope</source>
+      </segment>
+    </unit>
+    <unit id="tokens.created">
+      <segment>
+        <source>Created</source>
+      </segment>
+    </unit>
+    <unit id="tokens.expires">
+      <segment>
+        <source>Expires</source>
+      </segment>
+    </unit>
+    <unit id="tokens.all-mirrors">
+      <segment>
+        <source>all mirrors</source>
+      </segment>
+    </unit>
+    <unit id="tokens.rotate">
+      <segment>
+        <source>Rotate</source>
+      </segment>
+    </unit>
+    <unit id="tokens.revoke">
+      <segment>
+        <source>Revoke</source>
+      </segment>
+    </unit>
+    <unit id="tokens.expires-in">
+      <segment>
+        <source>expires in <ph id="age"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.works-until">
+      <segment>
+        <source>works until <ph id="time"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.create-title">
+      <segment>
+        <source>Create</source>
+      </segment>
+    </unit>
+    <unit id="tokens.create-machine-title">
+      <segment>
+        <source>Create machine token</source>
+      </segment>
+    </unit>
+    <unit id="tokens.mirrors">
+      <segment>
+        <source>Mirrors</source>
+      </segment>
+    </unit>
+    <unit id="tokens.named">
+      <segment>
+        <source>named</source>
+      </segment>
+    </unit>
+    <unit id="tokens.scopes">
+      <segment>
+        <source>Scopes</source>
+      </segment>
+    </unit>
+    <unit id="tokens.days-max">
+      <segment>
+        <source>days, at most <ph id="days"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.create-submit">
+      <segment>
+        <source>Create</source>
+      </segment>
+    </unit>
+    <unit id="tokens.token">
+      <segment>
+        <source>Token</source>
+      </segment>
+    </unit>
+    <unit id="tokens.shown-once">
+      <segment>
+        <source>shown once</source>
+      </segment>
+    </unit>
+    <unit id="tokens.id">
+      <segment>
+        <source>Id</source>
+      </segment>
+    </unit>
+    <unit id="tokens.old-token">
+      <segment>
+        <source>Old token</source>
+      </segment>
+    </unit>
+    <unit id="tokens.done">
+      <segment>
+        <source>Done</source>
+      </segment>
+    </unit>
+    <unit id="tokens.revoke-confirm">
+      <segment>
+        <source>refused from the next request</source>
+      </segment>
+    </unit>
+    <unit id="tokens.days-invalid">
+      <segment>
+        <source>not created: expires: a whole number of days from 1</source>
+      </segment>
+    </unit>
+    <unit id="tokens.not-created">
+      <segment>
+        <source>not created: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.not-revoked">
+      <segment>
+        <source>not revoked: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.not-rotated">
+      <segment>
+        <source>not rotated: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.no-such-token">
+      <segment>
+        <source>no such token</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.title">
+      <segment>
+        <source>Exemptions</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.mine">
+      <segment>
+        <source>My requests <ph id="count"/></source>
+      </segment>
+    </unit>
+    <unit id="exemptions.ask">
+      <segment>
+        <source>Ask for one...</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.asked">
+      <segment>
+        <source>Asked</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.mirror">
+      <segment>
+        <source>Mirror</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.package">
+      <segment>
+        <source>Package</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.version">
+      <segment>
+        <source>Version</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.code">
+      <segment>
+        <source>Code</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.state">
+      <segment>
+        <source>State</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.withdraw">
+      <segment>
+        <source>Withdraw</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.by">
+      <segment>
+        <source>by <ph id="name"/></source>
+      </segment>
+    </unit>
+    <unit id="exemptions.rejected">
+      <segment>
+        <source>rejected: "<ph id="reason"/>"</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.ask-title">
+      <segment>
+        <source>Ask</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.reason">
+      <segment>
+        <source>Reason</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.ask-submit">
+      <segment>
+        <source>Ask</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.not-asked">
+      <segment>
+        <source>not asked: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="exemptions.not-withdrawn">
+      <segment>
+        <source>not withdrawn: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="exemptions.open">
+      <segment>
+        <source>Open requests <ph id="count"/></source>
+      </segment>
+    </unit>
+    <unit id="exemptions.add">
+      <segment>
+        <source>Add exemption...</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.requester">
+      <segment>
+        <source>By</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.own-request">
+      <segment>
+        <source>own request</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.decide">
+      <segment>
+        <source>Decide...</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.in-force">
+      <segment>
+        <source>In force <ph id="count"/></source>
+      </segment>
+    </unit>
+    <unit id="exemptions.owner">
+      <segment>
+        <source>Owner</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.expires">
+      <segment>
+        <source>Expires</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.source">
+      <segment>
+        <source>From</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.left">
+      <segment>
+        <source><ph id="age"/> left</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.from-file">
+      <segment>
+        <source>config file</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.from-web">
+      <segment>
+        <source>web UI</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.shorten">
+      <segment>
+        <source>Shorten</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.revoke">
+      <segment>
+        <source>Revoke</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.closed">
+      <segment>
+        <source>Closed, last 30 days <ph id="count"/></source>
+      </segment>
+    </unit>
+    <unit id="exemptions.show">
+      <segment>
+        <source>Show</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.asked-by">
+      <segment>
+        <source>Asked by</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.block">
+      <segment>
+        <source>Block</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.alert-own">
+      <segment>
+        <source>alert own-approval</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.approve">
+      <segment>
+        <source>Approve</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.needs-other">
+      <segment>
+        <source>approval by another security admin or admin</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.reject">
+      <segment>
+        <source>Reject</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.new-expiry">
+      <segment>
+        <source>New expiry</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.revoke-confirm">
+      <segment>
+        <source>decided without the exemption from the next request</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.add-title">
+      <segment>
+        <source>Add</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.alert">
+      <segment>
+        <source>Alert</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.add-submit">
+      <segment>
+        <source>Add</source>
+      </segment>
+    </unit>
+    <unit id="exemptions.not-approved">
+      <segment>
+        <source>not approved: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="exemptions.not-rejected">
+      <segment>
+        <source>not rejected: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="exemptions.not-added">
+      <segment>
+        <source>not added: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="exemptions.not-changed">
+      <segment>
+        <source>not changed: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="exemptions.not-revoked">
+      <segment>
+        <source>not revoked: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="users-roles.title">
+      <segment>
+        <source>Users and roles</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.users">
+      <segment>
+        <source>Users <ph id="count"/></source>
+      </segment>
+    </unit>
+    <unit id="users-roles.add">
+      <segment>
+        <source>Add user...</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.name">
+      <segment>
+        <source>Name</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.role">
+      <segment>
+        <source>Role</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.login">
+      <segment>
+        <source>Login</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.state">
+      <segment>
+        <source>State</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.sessions">
+      <segment>
+        <source>Sessions</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.you">
+      <segment>
+        <source>you</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.edit">
+      <segment>
+        <source>Edit</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.enabled">
+      <segment>
+        <source>enabled</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.disabled">
+      <segment>
+        <source>disabled</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.password-disabled">
+      <segment>
+        <source>password disabled</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.login-title">
+      <segment>
+        <source>Login</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.break-glass">
+      <segment>
+        <source>Break-glass</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.break-glass-created">
+      <segment>
+        <source>created <ph id="date"/></source>
+      </segment>
+    </unit>
+    <unit id="users-roles.none">
+      <segment>
+        <source>none</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.create">
+      <segment>
+        <source>Create</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.rotate">
+      <segment>
+        <source>Rotate...</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.add-title">
+      <segment>
+        <source>Add</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.one-time-password">
+      <segment>
+        <source>One-time password</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.password-hint">
+      <segment>
+        <source>15 to 128 characters</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.repeat">
+      <segment>
+        <source>Repeat</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.add-submit">
+      <segment>
+        <source>Add</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.set-password">
+      <segment>
+        <source>Set one-time password...</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.end-sessions">
+      <segment>
+        <source>End sessions</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.enable">
+      <segment>
+        <source>Enable</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.disable">
+      <segment>
+        <source>Disable</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.password-ends-sessions">
+      <segment>
+        <source>ends all sessions of the user</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.secret">
+      <segment>
+        <source>Secret</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.secret-shown-once">
+      <segment>
+        <source>shown once; keep it offline</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.rotated">
+      <segment>
+        <source>Rotated</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.rotate-confirm">
+      <segment>
+        <source>a new secret; the old one stops working at once</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.create-confirm">
+      <segment>
+        <source>creates the break-glass admin and shows its secret once</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.password-repeat">
+      <segment>
+        <source>not saved: the two passwords differ</source>
+      </segment>
+    </unit>
+    <unit id="users-roles.not-added">
+      <segment>
+        <source>not added: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="users-roles.not-saved">
+      <segment>
+        <source>not saved: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="dashboard.alerts">
+      <segment>
+        <source>Alerts <ph id="count"/></source>
+      </segment>
+    </unit>
+    <unit id="dashboard.acknowledge">
+      <segment>
+        <source>Acknowledge</source>
+      </segment>
+    </unit>
+    <unit id="dashboard.ack.title">
+      <segment>
+        <source>Acknowledge alerts</source>
+      </segment>
+    </unit>
+    <unit id="dashboard.ack.note">
+      <segment>
+        <source>Note</source>
+      </segment>
+    </unit>
+    <unit id="dashboard.ack.note-hint">
+      <segment>
+        <source>required, at most 1,000 bytes</source>
+      </segment>
+    </unit>
+    <unit id="dashboard.ack.nothing">
+      <segment>
+        <source>no alert needs an acknowledgment</source>
+      </segment>
+    </unit>
+    <unit id="dashboard.ack.choose">
+      <segment>
+        <source>Choose 1 to 100 alerts</source>
+      </segment>
+    </unit>
+    <unit id="dashboard.ack.refused-own">
+      <segment>
+        <source><ph id="kind"/>: you caused this event; another admin or the operator acknowledges it</source>
+      </segment>
+    </unit>
+    <unit id="dashboard.ack.refused-measured">
+      <segment>
+        <source><ph id="kind"/> ends when its condition ends and cannot be acknowledged</source>
+      </segment>
+    </unit>
+    <unit id="dashboard.ack.refused-ended">
+      <segment>
+        <source><ph id="kind"/>: the alert ended already</source>
+      </segment>
+    </unit>
+    <unit id="dashboard.ack.refused-not-found">
+      <segment>
+        <source><ph id="kind"/>: no such alert</source>
+      </segment>
+    </unit>
+    <unit id="dashboard.ack.refused">
+      <segment>
+        <source><ph id="kind"/>: not acknowledged</source>
+      </segment>
+    </unit>
+    <unit id="dashboard.ack.note-required">
+      <segment>
+        <source>Write a note of what you checked, at most 1,000 bytes</source>
+      </segment>
+    </unit>
+    <unit id="dashboard.ack.not-acknowledged">
+      <segment>
+        <source>not acknowledged: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="dashboard.status-unavailable">
+      <segment>
+        <source>Status unavailable: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="audit-log.title">
+      <segment>
+        <source>Audit log</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.check-chain">
+      <segment>
+        <source>Check chain</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.from">
+      <segment>
+        <source>From</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.to">
+      <segment>
+        <source>To</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.kind">
+      <segment>
+        <source>Kind</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.code">
+      <segment>
+        <source>Code</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.mirror">
+      <segment>
+        <source>Mirror</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.package">
+      <segment>
+        <source>Package</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.version">
+      <segment>
+        <source>Version</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.user">
+      <segment>
+        <source>User</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.token">
+      <segment>
+        <source>Token</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.address">
+      <segment>
+        <source>Address</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.filter">
+      <segment>
+        <source>Filter</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.all">
+      <segment>
+        <source>all</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.time">
+      <segment>
+        <source>Time</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.actor">
+      <segment>
+        <source>Actor</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.older">
+      <segment>
+        <source>Older</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.count">
+      <segment>
+        <source><ph id="count"/> entries</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.none">
+      <segment>
+        <source>0 entries for this filter</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.filter-refused">
+      <segment>
+        <source>filter: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="audit-log.time-format">
+      <segment>
+        <source>filter: From and To take a time like 2026-12-18 14:05 in UTC</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.user-or-token">
+      <segment>
+        <source>filter: one of User and Token</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.no-user">
+      <segment>
+        <source>filter: no user <ph id="name"/>; a security admin filters by the user id</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.actor-name">
+      <segment>
+        <source><ph id="name"/></source>
+      </segment>
+    </unit>
+    <unit id="audit-log.actor-token">
+      <segment>
+        <source>token <ph id="name"/></source>
+      </segment>
+    </unit>
+    <unit id="audit-log.actor-operator">
+      <segment>
+        <source>operator <ph id="name"/></source>
+      </segment>
+    </unit>
+    <unit id="audit-log.actor-system">
+      <segment>
+        <source>system</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.file">
+      <segment>
+        <source>File</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.would-block">
+      <segment>
+        <source>Dry run code</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.reason">
+      <segment>
+        <source>Reason</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.changes">
+      <segment>
+        <source>Changes</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.node">
+      <segment>
+        <source>Node</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.sequence">
+      <segment>
+        <source>sequence <ph id="seq"/></source>
+      </segment>
+    </unit>
+    <unit id="audit-log.previous">
+      <segment>
+        <source>Previous</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.hash">
+      <segment>
+        <source>Hash</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.id">
+      <segment>
+        <source>Id</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.chain">
+      <segment>
+        <source>Chain</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.chain-running">
+      <segment>
+        <source>checking: <ph id="count"/> entries so far</source>
+      </segment>
+    </unit>
+    <unit id="audit-log.chain-whole">
+      <segment>
+        <source>whole   <ph id="count"/> entries checked   <ph id="from"/> to <ph id="to"/></source>
+      </segment>
+    </unit>
+    <unit id="audit-log.chain-broken">
+      <segment>
+        <source>broken at <ph id="time"/>   <ph id="node"/>   sequence <ph id="seq"/>: <ph id="problem"/></source>
+      </segment>
+    </unit>
+    <unit id="audit-log.chain-failed">
+      <segment>
+        <source>check failed: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="audit-log.not-checked">
+      <segment>
+        <source>chain not checked: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.deny-entries">
+      <segment>
+        <source>Deny entries <ph id="count"/></source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.allow-entries">
+      <segment>
+        <source>Allow entries <ph id="count"/></source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.package">
+      <segment>
+        <source>Package</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.version">
+      <segment>
+        <source>Version</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.version-every">
+      <segment>
+        <source>every</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.level">
+      <segment>
+        <source>Level</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.reason">
+      <segment>
+        <source>Reason</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.add">
+      <segment>
+        <source>Add</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.remove">
+      <segment>
+        <source>Remove</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.source-file">
+      <segment>
+        <source>config file</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.no-such-mirror">
+      <segment>
+        <source>no such mirror</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.no-such-entry">
+      <segment>
+        <source>no such entry of the database on this mirror</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.add-deny">
+      <segment>
+        <source>Add deny entry</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.add-allow">
+      <segment>
+        <source>Add allow entry</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.version-hint">
+      <segment>
+        <source>empty for every version</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.remove-confirm">
+      <segment>
+        <source>decides nothing from the next request</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.not-added">
+      <segment>
+        <source>not added: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.not-removed">
+      <segment>
+        <source>not removed: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="tokens.days-over">
+      <segment>
+        <source>not created: expires: at most <ph id="max"/> days</source>
+      </segment>
+    </unit>
   </file>
 </xliff>

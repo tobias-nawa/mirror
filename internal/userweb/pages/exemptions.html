@@ -1,0 +1,20 @@
+{{define "content"}}{{with .Data}}
+<h1>{{t "exemptions.title"}}</h1>
+<p class="line"><span class="label">{{template "msg" (m "exemptions.mine" "count" (len .Requests | print))}}</span>
+<a class="button" href="/exemptions/ask">{{t "exemptions.ask"}}</a></p>
+{{- if .Requests}}
+<table>
+<thead><tr><th>{{t "exemptions.asked"}}</th><th>{{t "exemptions.mirror"}}</th><th>{{t "exemptions.package"}}</th><th>{{t "exemptions.version"}}</th><th>{{t "exemptions.code"}}</th><th>{{t "exemptions.state"}}</th><th></th></tr></thead>
+<tbody>
+{{- range .Requests}}
+<tr><td>{{minute .Asked}}</td><td>{{.Mirror}}</td><td><bdi>{{.Package}}</bdi></td><td><bdi>{{.Version}}</bdi></td><td>{{.BlockCode}}</td><td>{{.State}}</td>
+<td class="actions">{{if eq .State "open"}}<form method="post" action="/exemptions/{{.ID}}/withdraw"><input type="hidden" name="etag" value="{{.ETag}}"><button type="submit">{{t "exemptions.withdraw"}}</button></form>{{end}}</td></tr>
+<tr><td></td><td colspan="4">"<bdi>{{.Reason}}</bdi>"</td><td colspan="2">{{if .DecidedBy}}{{template "msg" (m "exemptions.by" "name" .DecidedBy)}}{{end}}</td></tr>
+{{- if .RejectionReason}}
+<tr><td></td><td colspan="6">{{template "msg" (m "exemptions.rejected" "reason" .RejectionReason)}}</td></tr>
+{{- end}}
+{{- end}}
+</tbody>
+</table>
+{{- end}}
+{{end}}{{end}}

@@ -46,9 +46,11 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
 - The npm package document says only that a version has a shrinkwrap file (`_hasShrinkwrap`), not what the file
   names. Such a version is blocked with `external-source` until the core reads `npm-shrinkwrap.json` from the tarball
   and checks its entries (TODO(#167)).
-- Checks 6 to 9 are the age checks. They run only when the effective cooldown for the package is greater than 0. OCI
-  images and Linux distribution packages have no cooldown
-  ([decision 0005](../decisions/0005-default-cooldown.md)), so their walk ends after check 4 with serve `ok`.
+- Checks 6 to 9 are the age checks. They run only when the effective cooldown for the package is greater than 0.
+  Linux distribution packages have no cooldown ([decision 0005](../decisions/0005-default-cooldown.md)), so their
+  walk ends after check 4 with serve `ok`. OCI images have no publish time either: their walk also ends after
+  check 4, and the cooldown holds back a moved tag instead
+  ([decision 0081](../decisions/0081-oci-tag-moves-wait-for-the-cooldown.md), [OCI images](14-oci-images.md)).
 - The age is the current time minus the publish time, on the clock of the node that answers, in UTC, counted in
   seconds. One day is
   24 hours. A version is served from the second its age equals the cooldown. A publish time in the future gives a
@@ -82,8 +84,9 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   stored with the hash record and is the input of checks 8 and 9 from then on. A later, different time from the
   upstream changes nothing; it is written to the audit log and raises the alert `publish-time-changed`
   ([decision 0043](../decisions/0043-publish-time-pinned-at-first-sight.md)).
-- An OCI tag that points to another digest than the recorded one raises an alert. What the client gets then is open
-  decision 5 of `docs/concepts/03-security-defaults.md`.
+- An OCI tag that points to another digest than the recorded one raises an alert, and the tag keeps its recorded
+  digest until the new one has been seen for the cooldown
+  ([decision 0081](../decisions/0081-oci-tag-moves-wait-for-the-cooldown.md)).
 - Where a package type gives the publish time per file, as PyPI does with `upload-time`, checks 8 and 9 decide per
   file. A file added later to an old version starts its own cooldown, and the older files stay served.
 
@@ -178,7 +181,8 @@ level that has a value gives the effective value. Entries are not looked up this
 | Setting | Global | Package type | A mirror | Package | Direction |
 |---|---|---|---|---|---|
 | Cooldown (`policy.cooldown`) | 3 days | any length | any length | any length | shorter or longer on every level; 0 turns the age checks off |
-| Cooldown for OCI and Linux distribution packages | none | no setting | no setting | no | fixed by decision 0005 |
+| Cooldown for Linux distribution packages | none | no setting | no setting | no | fixed by decision 0005 |
+| Cooldown for OCI | 3 days for a moved tag | any length | any length | any length | as `policy.cooldown`; it delays a moved tag, never a digest (decision 0081) |
 | Dry run (`policy.dry_run`, `policy.dry_run_until`) | off | on or off | on or off | never | either way; turned on with an end time, or without an end with a reason |
 | Install scripts (`policy.install_scripts`) | no | npm: flag or block | npm: flag or block | no | stricter only: a mirror cannot go back to flag when its package type blocks |
 | External sources (`policy.external_sources`) | no | no | npm and Cargo: block or allow | no | block by default; allow needs a reason and an owner (decision 0044) |
@@ -250,7 +254,7 @@ Where a blocked version disappears, per package type:
 | Cargo | the line of the version is removed from the index file of the crate | [registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html) |
 | Maven | the version is removed from `maven-metadata.xml`, and the checksum files of that file are computed again | [repository metadata](https://maven.apache.org/repositories/metadata.html) |
 | NuGet | the leaf of the version is removed from the registration index and its pages | [package metadata resource](https://learn.microsoft.com/en-us/nuget/api/registration-base-url-resource) |
-| OCI | decided in the adapter research and with open decision 5 of `docs/concepts/03-security-defaults.md`: a client asks for a manifest by tag or digest, and a tag list exists | [distribution specification](https://github.com/opencontainers/distribution-spec/blob/main/spec.md) |
+| OCI | a version is a tag: a held tag answers with its recorded digest, and a blocked tag or digest answers with the block; the tag list is passed through ([OCI images](14-oci-images.md)) | [distribution specification](https://github.com/opencontainers/distribution-spec/blob/main/spec.md) |
 | Linux distribution packages | not possible: the signed metadata is passed through unchanged, so the version stays listed and only the file request fails | [decision 0005](../decisions/0005-default-cooldown.md); for APT the [repository format](https://wiki.debian.org/DebianRepository/Format) |
 
 Fixed for every package type:
@@ -328,7 +332,7 @@ inputs of the example. The feed entry for `chalk`
 | `npm-internal` | npm; an internal upstream | 3 days, from the global level | `policy.serve_private_namespaces` names `@acme/*` |
 | `go-main` | Go modules | 3 days, from the global level | |
 | `pypi-html` | PyPI; its upstream sends no `upload-time` | 3 days, from the global level | |
-| `oci-main` | OCI | none | |
+| `oci-main` | OCI | 3 days for a moved tag, from the global level | |
 
 The package type npm has the private namespace `@acme/*`, the deny entry `event-stream` 3.3.6, and the allow entry
 `typescript` for the whole package. Unless a row says otherwise, the feed was read at 2026-12-18T11:00:00Z, the hash
@@ -352,7 +356,7 @@ matches, the metadata flags no install script, and no entry or exemption names t
 | 14 | `npm-trial`, `chalk` 5.6.1 | the feed lists the version; dry run on | 3 | block `malware` |
 | 15 | `npm-main`, `typescript` 7.1.2 | published 2026-12-17T21:07:07Z; age 14 hours; the allow entry for the package `typescript` | 6 | serve `allow-list` |
 | 16 | `go-main`, `golang.org/x/crypto` v0.62.0 | `Time` in `.info` is 2026-12-15T17:53:12Z; age 2 days 18 hours | 9 | block `cooldown-active` until 2026-12-18T17:53:12Z |
-| 17 | `oci-main`, `pause` tag `3.10` | no publish time; OCI has no cooldown | 4 | serve `ok` |
+| 17 | `oci-main`, `pause` tag `3.10` | no publish time; the tag is seen for the first time | 4 | serve `ok` |
 | 18 | `npm-main`, `express` 5.3.0 | published 2026-10-09T12:56:54Z; the feed has not been read since the first start | 3 | block `feed-unavailable` |
 | 19 | `npm-main`, `chalk` 5.6.1 | as 10; an allow entry of the package type for the package `chalk` | 3 | block `malware` |
 | 20 | `npm-ci`, `esbuild` 0.28.2 | published 2026-08-08T20:00:55Z; the metadata flags an install script; an exemption on `npm-ci` for `esbuild` 0.28.2 | 5 | block `install-script` |
