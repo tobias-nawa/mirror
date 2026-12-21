@@ -56,3 +56,15 @@ Pinned by full commit SHA in `.github/workflows/`. They run on GitHub's runners 
 | `actions/dependency-review-action` | MIT | fails a pull request that adds a vulnerable or copyleft dependency |
 | `github/codeql-action` | MIT | code scanning for Go and the workflow files; uploads Scorecard results |
 | `ossf/scorecard-action` | Apache-2.0 | OpenSSF Scorecard |
+
+## Test data
+
+Copied into the repository and read by the tests only. They are not part of the binary, and no test downloads them.
+
+| Files | Source and commit | License | Used for |
+|---|---|---|---|
+| `internal/config/testdata/toml-test/` | [`toml-lang/toml-test`](https://github.com/toml-lang/toml-test), commit `96fd088448ec0f4d9f061c730ed7854399c46faf`: the list `tests/files-toml-1.0.0`, every `.toml` file it names, and the `.json` file of each valid case inside the subset of [decision 0020](../decisions/0020-config-file-format.md) | MIT, copyright 2018 TOML authors | the config parser refuses every invalid case, reads every valid case inside the subset to the expected values, and refuses every other valid case with the form it does not support |
+
+To move to a newer commit, copy the same files from it, remove the `.json` file of each valid case that the parser
+refuses, check each refusal by hand, and update the commit here, the case counts in
+`internal/config/tomltest_test.go`, and the list in `internal/config/tomltest_cases_test.go`.
