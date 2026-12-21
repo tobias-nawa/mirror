@@ -54,6 +54,21 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `adminweb` | the pages of the admin web UI | the same as `userweb` |
 | `installer` | `mirror install` and `mirror uninstall`: the plan of the steps for each system, the dry run, the service definitions, the accounts and folders of the service, and the report of `mirror serve` to the service manager of Windows ([decision 0078](../decisions/0078-service-setup-per-system.md)). It is the one package that runs programs, through `os/exec` | run a program through a shell, by a relative path, or with an argument from outside the binary; overwrite a config file or a key; delete data without `--purge` |
 
+### Security headers of the web UIs
+
+`web` sets these headers on every answer of a web UI: a page, a redirect, a static file, a 404, and the refusal of a
+request from another origin.
+
+| Header | Value | Why |
+|---|---|---|
+| `Content-Security-Policy` | `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` | no inline script or style and no source outside the port, so an injected tag runs nothing; a form posts to the port only; no other site frames a page |
+| `X-Content-Type-Options` | `nosniff` | a browser reads an answer only as its stated type |
+| `X-Frame-Options` | `DENY` | the same as `frame-ancestors` for browsers without it |
+| `Referrer-Policy` | `no-referrer` | the path of a page never leaves the port in a link |
+| `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy` | `same-origin` | a page of another origin gets no handle on a window and cannot embed an answer |
+| `Cache-Control` | `no-store` on a page and every answer of the login and the logout; `no-cache` with an entity tag on a static file | a page shows data of the person who is logged in; a static file is checked at every use and loaded once |
+| `Strict-Transport-Security` | not set | it binds every port of the host name, a port in plain HTTP mode included; an operator who wants it sets it at the reverse proxy |
+
 Code that differs per operating system (service control, signals, disk space, file permissions, the user behind a call
 on the local socket) lives in files with an operating system suffix, such as `_windows.go`. Each has a twin for the
 other systems with the same function names, so no caller has a condition for the system. A gate cross-compiles every
