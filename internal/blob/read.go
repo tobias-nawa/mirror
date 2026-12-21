@@ -5,6 +5,7 @@ package blob
 
 import (
 	"context"
+	"crypto/cipher"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -26,10 +27,16 @@ type MismatchError struct {
 	// already, and when the move failed; MoveErr then holds the reason.
 	Quarantined bool
 	MoveErr     error
+	// KeyFailed is true when the file is in the format of an encrypted blob and did not open with the key of this
+	// store: it was changed, or it was encrypted with another key. Found is then the digest of the bytes on disk.
+	KeyFailed bool
 }
 
 func (e *MismatchError) Error() string {
 	msg := fmt.Sprintf("%s file %s does not match its content, found sha256 %s", e.Area, e.Want, e.Found)
+	if e.KeyFailed {
+		msg += "; it is encrypted and does not open with the key of this store"
+	}
 	switch {
 	case e.Quarantined:
 		msg += "; moved to quarantine"
@@ -52,7 +59,8 @@ const readBuf = 256 << 10
 // that was hashed, so a swap of the file on disk after the check is not served (rule 4 of
 // docs/concepts/09-storage-and-cache.md). It reads at most the bytes that were hashed. A known limit: a process with
 // the rights of the service account can still write into the open file after the hash; the threat model leaves such
-// an attacker out of scope, and the scrub finds the change.
+// an attacker out of scope, and the scrub finds the change. An encrypted blob reads as its plain content, and each
+// chunk is authenticated again when it is read (decision 0072), so a change there fails the read.
 type File struct {
 	f      *os.File
 	sr     *io.SectionReader
@@ -98,7 +106,7 @@ func (s *Store) openVerified(ctx context.Context, a Area, d Digest) (*File, erro
 			return nil, err
 		}
 		if h.found == d {
-			return &File{f: h.f, sr: io.NewSectionReader(h.f, 0, h.n), digest: d}, nil
+			return &File{f: h.f, sr: io.NewSectionReader(h.reader(h.f), 0, h.n), digest: d}, nil
 		}
 		err = s.mismatch(a, d, h)
 		_ = h.f.Close()
@@ -114,11 +122,34 @@ func (s *Store) openVerified(ctx context.Context, a Area, d Digest) (*File, erro
 
 // hashed is an open file of an area with the hash of its content. The handle stays open until the file was moved
 // or the check is done, so the file cannot be removed and its identity reused in between.
+//
+// found and n are the digest and the size of the content: of the plain bytes when the file opened as an encrypted
+// blob, else of the bytes on disk (decision 0072).
 type hashed struct {
 	f     *os.File
 	fi    fs.FileInfo
 	found Digest
 	n     int64
+	// aead and header are set when the file opened as an encrypted blob.
+	aead   cipher.AEAD
+	header []byte
+	// keyFailed is true when the file is in the format of an encrypted blob and did not open.
+	keyFailed bool
+	// raw and rawN are the digest and the size of the bytes on disk.
+	raw  Digest
+	rawN int64
+	// fault is set when a file in the format could not be checked for a reason of this process, not of the file:
+	// the store has no key, or AES-GCM cannot run. Such a file is not the content of its name, and it is not
+	// damaged either, so it is refused and stays where it is.
+	fault error
+}
+
+// reader returns the content that was hashed, read from r, the file: the plain bytes of an encrypted blob, else r.
+func (h *hashed) reader(r io.ReaderAt) io.ReaderAt {
+	if h.aead != nil {
+		return newSealedReader(r, h.aead, h.header, h.n)
+	}
+	return r
 }
 
 // hashOpen opens the file of d in an area and hashes its whole content.
@@ -127,12 +158,22 @@ func (s *Store) hashOpen(ctx context.Context, a Area, d Digest, lim *limiter) (*
 	if err != nil {
 		return nil, err
 	}
-	found, n, err := hashFile(ctx, f, lim)
+	h, err := scanFile(ctx, f, s.key, lim)
 	if err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("check %s file %s: %w", a, d, err)
 	}
-	return &hashed{f: f, fi: fi, found: found, n: n}, nil
+	h.f, h.fi = f, fi
+	// A file whose bytes on disk have the name is that file, also when it opens as an encrypted blob: a public
+	// file can hold such bytes. Either view is verified content.
+	if h.found != d && h.raw == d {
+		h.found, h.n, h.aead, h.header = h.raw, h.rawN, nil, nil
+	}
+	if h.found != d && h.fault != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("check %s file %s: %w", a, d, h.fault)
+	}
+	return h, nil
 }
 
 // openRegular opens the file of d in an area. Its folder is opened as a root of its own and must not be a link. The
@@ -174,7 +215,7 @@ func (s *Store) openRegular(a Area, d Digest) (*os.File, fs.FileInfo, error) {
 // the bytes found, so it is never served again (docs/concepts/09-storage-and-cache.md, "On a mismatch"). It returns
 // errReplaced, not a *MismatchError, when the name refers to another file by now.
 func (s *Store) mismatch(a Area, want Digest, h *hashed) error {
-	e := &MismatchError{Area: a, Want: want, Found: h.found}
+	e := &MismatchError{Area: a, Want: want, Found: h.found, KeyFailed: h.keyFailed}
 	if a == AreaBlobs {
 		e.MoveErr = s.moveToQuarantine(want, h)
 		if errors.Is(e.MoveErr, errReplaced) {
@@ -185,31 +226,48 @@ func (s *Store) mismatch(a Area, want Digest, h *hashed) error {
 	return e
 }
 
-// hashFile hashes r from its current position to EOF and returns the digest and the number of bytes. It stops when
-// ctx ends, and waits for lim when lim is not nil.
-func hashFile(ctx context.Context, r io.Reader, lim *limiter) (Digest, int64, error) {
-	h := sha256.New()
+// scanFile reads r from its current position to EOF in one pass. It hashes the bytes, and when they are in the
+// format of an encrypted blob it also decrypts and hashes the plain content with k. A file that opens is
+// described by its plain content; any other file by its bytes, so a damaged encrypted blob goes to quarantine
+// under the hash of what is on disk. It stops when ctx ends, and waits for lim when lim is not nil.
+func scanFile(ctx context.Context, r io.Reader, k *Key, lim *limiter) (*hashed, error) {
+	raw := sha256.New()
+	chk := newSealCheck(k)
 	buf := make([]byte, readBuf)
 	var total int64
 	for {
 		if err := ctx.Err(); err != nil {
-			return Digest{}, total, err
+			return nil, err
 		}
 		n, err := r.Read(buf)
-		h.Write(buf[:n])
+		raw.Write(buf[:n])
+		chk.write(buf[:n])
 		total += int64(n)
 		if lim != nil && n > 0 {
 			if werr := lim.wait(ctx, n); werr != nil {
-				return Digest{}, total, werr
+				return nil, werr
 			}
 		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return Digest{}, total, err
+			return nil, err
 		}
 	}
-	d, err := DigestFromBytes(h.Sum(nil))
-	return d, total, err
+	// A sha256 sum always has 32 bytes.
+	rd, _ := DigestFromBytes(raw.Sum(nil))
+	d, n, err := chk.finish()
+	if err == nil {
+		return &hashed{found: d, n: n, aead: chk.aead, header: chk.head, raw: rd, rawN: total}, nil
+	}
+	h := &hashed{found: rd, n: total, raw: rd, rawN: total}
+	switch {
+	case !chk.format():
+	case errors.Is(err, ErrNoKey), errors.Is(err, errCipher):
+		h.fault = err
+	default:
+		h.keyFailed = true
+	}
+	return h, nil
 }
