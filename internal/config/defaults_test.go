@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -291,5 +292,50 @@ func TestTypeCacheMatchesTheStorageConcept(t *testing.T) {
 	}
 	if _, _, ok := TypeCacheDefaults("deb"); ok {
 		t.Errorf("TypeCacheDefaults knows a type that does not exist")
+	}
+}
+
+// TestDefaultsAreTheStartWithoutAFile compares the built-in defaults with the row "no config file" of
+// docs/concepts/07-configuration.md: the three ports on loopback, on their port numbers, with TLS from the CA of
+// mirror, the metrics port off, the cluster port closed, and no mirror.
+func TestDefaultsAreTheStartWithoutAFile(t *testing.T) {
+	m := regexp.MustCompile(`\| no config file \| The three ports listen on loopback, on (\d+) \(repository\), (\d+) ` +
+		`\(user\), and (\d+) \(admin\) \(\[decision \d+\]\([^)]*\)\), with TLS from the CA of mirror ` +
+		`\(\[decision \d+\]\([^)]*\)\)\. The metrics port is ` +
+		`off, and the cluster port is closed\. \|`).FindStringSubmatch(readDoc(t, "docs/concepts/07-configuration.md"))
+	if m == nil {
+		t.Fatal("07-configuration.md has no row \"no config file\" in the form this test checks")
+	}
+	s := Defaults()
+	for i, ln := range []Listener{s.Repository.Listener, s.User.Listener, s.Admin.Listener} {
+		checkLoopbackPort(t, ln, m[i+1])
+	}
+	if !s.User.WebUI || !s.User.API || !s.Admin.WebUI || !s.Admin.API {
+		t.Errorf("a web UI or an API is off without a file: %+v %+v", s.User, s.Admin)
+	}
+	if s.Metrics.Enabled {
+		t.Errorf("the metrics port is on without a file")
+	}
+	// This version has no cluster port: no setting can open one.
+	for _, l := range s.Lines() {
+		if strings.HasPrefix(l.Key, "cluster") {
+			t.Errorf("setting %s: the cluster port must be closed without a file", l.Key)
+		}
+	}
+	if len(s.Mirrors) != 0 || len(s.Exemptions)+len(s.MalwareReleases)+len(s.Pins) != 0 {
+		t.Errorf("without a file nothing is served: %+v", s)
+	}
+}
+
+// checkLoopbackPort checks one port of the start without a file: on loopback, on port, with TLS from the CA of mirror.
+func checkLoopbackPort(t *testing.T, ln Listener, port string) {
+	t.Helper()
+	if strconv.Itoa(ln.Port) != port || ln.TLS != TLSMirrorCA || len(ln.Addresses) == 0 {
+		t.Errorf("%+v, the concept says port %s with TLS from the CA of mirror", ln, port)
+	}
+	for _, a := range ln.Addresses {
+		if !a.IsLoopback() {
+			t.Errorf("port %s listens on %v, not on loopback", port, a)
+		}
 	}
 }
