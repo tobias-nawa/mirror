@@ -6,6 +6,7 @@ package service
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,8 +46,8 @@ func (w *Web) Login() http.Handler {
 			plain(rw, http.StatusInternalServerError, msgLoginUnavail)
 			return
 		}
-		if left, locked := w.lock.Locked(from.Address); locked {
-			retryAfter(rw, left)
+		if wait := w.api.lock.locked(from.Address, w.api.now()); wait > 0 {
+			rw.Header().Set("Retry-After", strconv.Itoa(wait))
 			plain(rw, http.StatusTooManyRequests, msgLoginLocked)
 			return
 		}
@@ -148,11 +149,11 @@ func (w *Web) loginFailed(rw http.ResponseWriter, from auth.Origin, err error) {
 		w.log.Error("the login check failed", "port", string(w.port), "cause", authFailure(err))
 		plain(rw, http.StatusServiceUnavailable, msgLoginUnavail)
 	case errors.As(err, &wait):
-		w.lock.Fail(from.Address)
+		w.api.lock.fail(from.Address, w.api.now())
 		retryAfter(rw, wait.Wait)
 		plain(rw, http.StatusTooManyRequests, wait.Error())
 	case errors.Is(err, auth.ErrUnauthenticated):
-		w.lock.Fail(from.Address)
+		w.api.lock.fail(from.Address, w.api.now())
 		plain(rw, http.StatusUnauthorized, msgLoginFailed)
 	case errors.Is(err, auth.ErrNoAdminRole):
 		plain(rw, http.StatusForbidden, msgNoAdminRole)
@@ -200,8 +201,8 @@ func (w *Web) Logout() http.Handler {
 // origin (docs/concepts/05-roles-and-auth.md, "Sessions"): http.CrossOriginProtection without trusted origins or
 // bypass patterns refuses a request that is not GET, HEAD, or OPTIONS from another origin, the other port of the
 // host included, and a request of such a method that carries a session cookie of mirror and neither Sec-Fetch-Site
-// nor Origin is refused as well. deny answers a refused request; nil answers 403 with a fixed text. Protect sets no
-// CORS header.
+// nor Origin is refused as well; a Cookie header that cannot be read counts as one. deny answers a refused request;
+// nil answers 403 with a fixed text. Protect sets no CORS header.
 func Protect(next, deny http.Handler) http.Handler {
 	if deny == nil {
 		deny = http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
@@ -213,7 +214,7 @@ func Protect(next, deny http.Handler) http.Handler {
 	checked := cop.Handler(next)
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if !safeMethod(r.Method) && r.Header.Get("Sec-Fetch-Site") == "" && r.Header.Get("Origin") == "" &&
-			HasSessionCookie(r) {
+			mayHoldSession(r.Header.Values("Cookie")) {
 			deny.ServeHTTP(rw, r)
 			return
 		}

@@ -40,11 +40,14 @@ type node struct {
 	sweeps   *sweeper
 	ca       *certs.CA
 	certs    *certs.Server
+	api      *service.API
 	// local is the local socket of the commands; started is the time of the start.
 	local   *server.Local
 	started time.Time
-	// repository is the handler of the repository port.
+	// repository, user, and admin are the handlers of the three ports.
 	repository http.Handler
+	user       http.Handler
+	admin      http.Handler
 	servers    []*port
 }
 
@@ -129,7 +132,7 @@ func (n *node) open(opts startOptions) error {
 		return err
 	}
 	if !opts.noLocal {
-		if err := n.openLocal(); err != nil {
+		if err := n.openLocal(opts.localCalls); err != nil {
 			return err
 		}
 	}
@@ -220,7 +223,7 @@ func (n *node) openCore(opts startOptions) error {
 		return err
 	}
 	n.repository = repositoryHandler(n.core, ads, n.log)
-	return nil
+	return n.openAPI(log)
 }
 
 // auditOpeners writes a config.start entry for each setting in force that opens a strict default
@@ -307,6 +310,11 @@ func (n *node) shutdown(ctx context.Context) error {
 	if n.core != nil {
 		if err := n.core.Close(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("downloads: %w", err))
+		}
+	}
+	if n.api != nil {
+		if err := n.api.Close(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("jobs: %w", err))
 		}
 	}
 	return errors.Join(append(errs, n.close())...)

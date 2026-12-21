@@ -7,7 +7,8 @@ that heading. Within `/api/v1` the headings and their anchors never change
 ([decision 0065](../decisions/0065-problem-types-under-the-repository-address.md)). The rules behind the codes are in
 [the API concept](../concepts/08-api.md#errors).
 
-Planned: no route of the API exists yet.
+The first routes exist: `getMe` and `getCaCertificate` on the user port and the admin port, and `getStatus` on
+the admin port. The other operations of `api/openapi.yaml` are planned.
 
 ## invalid-request
 
@@ -32,7 +33,8 @@ header.
 
 ## session-on-api
 
-403. The request carries a session cookie of mirror. The API takes only tokens; send the request without cookies.
+403. The request carries a session cookie of mirror, or a `Cookie` header without a cookie name. The API takes only
+tokens; send the request without cookies.
 
 ## own-request
 

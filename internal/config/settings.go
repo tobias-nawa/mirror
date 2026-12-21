@@ -25,6 +25,7 @@ type Settings struct {
 	Log             Log                      `key:"log"`
 	Metrics         Metrics                  `key:"metrics"`
 	Host            Host                     `key:"host"`
+	API             API                      `key:"api"`
 	Policy          Policy                   `key:"policy"`
 	Types           map[string]*TypeSettings `key:"types"`
 	Mirrors         map[string]*Mirror       `key:"mirrors"`
@@ -127,6 +128,12 @@ type Host struct {
 
 // DefaultSocketDir is the socket folder below the working directory when host.socket_dir is not set.
 const DefaultSocketDir = "mirror-data/run"
+
+// API is the table [api]: the one key of the user API and the admin API (docs/concepts/08-api.md, "Limits").
+type API struct {
+	// RateLimit is the requests per second that one API token may make on one node; the burst is five times it.
+	RateLimit int `key:"rate_limit"`
+}
 
 // Policy is a [policy] table at one level. The level decides which keys it may hold. A key that opens a strict
 // default has its own reason and owner next to it (decision 0029); they are set exactly when the key opens it.

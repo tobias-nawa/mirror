@@ -4,8 +4,10 @@ The rules for the user API and the admin API: which port serves which route, ver
 lists, changes, and limits. The schema of both APIs is [`api/openapi.yaml`](../../api/openapi.yaml)
 ([decision 0010](../decisions/0010-admin-api-versioning.md)).
 
-Planned design: no route of the user API or the admin API exists yet; the repository port serves the package
-endpoints. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
+Built: the steps every route shares (authentication, scopes, problem details, limits, the checks of the query and the
+cursor, jobs) and the operations `getMe`, `getCaCertificate`, and `getStatus`. The contract tests 1 to 6, 11, and 14
+run against the routes that exist and list the operations of the schema that are not built yet. Every other operation
+is planned. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
 `docs/concepts/05-roles-and-auth.md`, reason codes in `docs/concepts/04-policy-model.md`, and config keys in
 `docs/use/config-reference.md`.
 
@@ -20,7 +22,8 @@ endpoints. The terms are defined in `docs/concepts/01-overview.md`, roles and sc
 
 - The schema has one `servers` entry for the user port and one for the admin port. An operation of the admin API
   names only the admin port; an operation of the user API names both.
-- Everything under `/api/` belongs to the API of the port. Every other path, except the bare health routes, belongs
+- Everything under `/api/` belongs to the API of the port. A path that is not clean, such as `/api/v1//me` or one
+  with `.` or `..` segments, gets 404 `not-found` as problem details and no redirect. Every other path, except the bare health routes, belongs
   to the web UI. With `user.api` or `admin.api` set to `false`, `/api/` answers 404, and with `user.web_ui` or
   `admin.web_ui` set to `false`, the other paths answer 404 ([decision 0015](../decisions/0015-three-ports.md)).
 - `admin.api` switches both APIs on the admin port; `user.api` switches only the user API on the user port.
@@ -174,7 +177,7 @@ Every error is a problem details object, `application/problem+json`
 | `secret-reference-refused` | 400 | a secret field holds a value that starts with `file:` or `env:` |
 | `unauthenticated` | 401 | no token, an unknown, expired, or revoked token, or a pull token; with `WWW-Authenticate: Bearer realm="mirror"` ([RFC 6750](https://www.rfc-editor.org/rfc/rfc6750#section-3)) |
 | `forbidden` | 403 | the token lacks a scope the route needs; `detail` names the scope |
-| `session-on-api` | 403 | the request carries a session cookie of mirror |
+| `session-on-api` | 403 | the request carries a session cookie of mirror, or a `Cookie` header without a cookie name |
 | `own-request` | 403 | the approver made the request, and `policy.approve_own_request` is off |
 | `cross-origin` | 403 | `http.CrossOriginProtection` refused the request; its deny handler answers with this problem |
 | `not-found` | 404 | no route, or no object with that name or id; the same code as in `docs/concepts/04-policy-model.md` |
@@ -223,7 +226,9 @@ holds the code.
 - A token does what its scopes say and no more, on both ports. A personal token never does more than its owner may
   do at that moment.
 - The API reads no cookie. A request on an API route that carries a session cookie of mirror is refused with
-  `session-on-api`: a browser sent it, and the API is for scripts. A web UI route refuses an API token.
+  `session-on-api`: a browser sent it, and the API is for scripts. The API splits the `Cookie` headers itself and
+  refuses a header without a cookie name the same way, so a header that a parser skips cannot hide a session
+  cookie. A web UI route refuses an API token.
 - The admin web UI shows the status after a login; the status endpoint of the API takes only a token.
 - While no user exists, every API route answers `setup-mode`. Setup runs in the setup wizard or with
   `mirror user add` ([flow 1](02-user-flows.md#1-first-start-and-setup)).
@@ -251,7 +256,7 @@ holds the code.
 
 | Route | Rule |
 |---|---|
-| API | no ambient credential: the token is in a header that a browser does not add by itself, and cookies are refused. [`http.CrossOriginProtection`](https://pkg.go.dev/net/http#CrossOriginProtection) still wraps every route of the port, as `docs/concepts/05-roles-and-auth.md` says. A script sends neither `Sec-Fetch-Site` nor `Origin`, and the type lets such a request through ("Requests without Sec-Fetch-Site or Origin headers are currently assumed to be either same-origin or non-browser requests"). A refused request gets 403 `cross-origin` as problem details, from the handler that `SetDenyHandler` sets |
+| API | cookies are refused, but a browser adds Basic credentials that it cached for the origin by itself, so a token sent with Basic is ambient. The cross-origin check of [`http.CrossOriginProtection`](https://pkg.go.dev/net/http#CrossOriginProtection) therefore runs on every method, `GET` included, and covers it. A script sends neither `Sec-Fetch-Site` nor `Origin`, and the type lets such a request through ("Requests without Sec-Fetch-Site or Origin headers are currently assumed to be either same-origin or non-browser requests"). A refused request gets 403 `cross-origin` as problem details, from the handler that `SetDenyHandler` sets |
 | Web UI | the session cookie of the port. Every rule of the section "Sessions" in `docs/concepts/05-roles-and-auth.md` applies: `http.CrossOriginProtection` without trusted origins or bypass patterns, a request with a cookie and neither header is refused, no state change by `GET`, `HEAD`, or `OPTIONS` |
 | Both | no CORS headers, so a page of another origin, the other port included, cannot read an answer |
 
@@ -407,13 +412,23 @@ The four new kinds come with the migration that adds them to the table `audit_ki
 - The token rate is the one limit with a key: a script that checks a large lock file, or a monitoring system that
   asks often, may need more. `api.rate_limit` takes 1 to 1000 requests per second, and the burst is five times the
   rate. A call of `checkVersions` counts as one request per 100 versions, rounded up: 500 versions count as 5.
-- Only a request whose credential fails counts toward the 401 lockout: a wrong, unknown, expired, or revoked token.
-  A request without a credential, a refused scope, and a 404 do not count, so a client that probes routes cannot lock
-  out an address it shares with others.
+- Only a request whose credential fails counts toward the 401 lockout: an `Authorization` header that cannot be
+  read, an unknown token id, a wrong secret, or a pull token on the API. A known token whose secret is right but that
+  expired, was revoked, or was rotated gets 401 and does not count: its caller proved the secret and guesses nothing,
+  and a stale local job cannot lock out every admin script of its address. A request without a credential, a refused
+  scope, and a 404 do not count either, so a client that probes routes cannot lock out an address it shares with
+  others.
+- A failed login on the login page of the user web UI or the admin web UI counts toward the same lockout, in the one
+  table of the node: a wrong name or password, and a try refused during the wait after failed logins
+  ([local accounts](05-roles-and-auth.md#local-accounts)). A locked address gets 429 on the login page without a
+  check, also for the right password. The waits of each account stay apart from it.
 - The client address is the one of [the three servers](../use/config-reference.md#the-three-servers): behind a proxy
   in `trusted_proxies` it comes from `X-Forwarded-For`, never from a client that is not in that list. IPv6 addresses
-  count per /64 prefix, because one host can use every address of its prefix.
-- The table of addresses holds at most 10,000 entries; when it is full, the oldest entry is dropped. Each node keeps
+  count per /64 prefix, because one host can use every address of its prefix. A request without a client address is
+  refused with `unauthenticated`, as on the repository port.
+- The table of addresses holds at most 10,000 entries. When it is full, a new address drops a lock that has ended,
+  else the address that is not locked and failed longest ago, and only when every entry is locked, the lock that ends
+  first, so a flood of single failures from many addresses cannot end a lock early. Each node keeps
   its own table and its own token rates: a cluster of three nodes behind a load balancer lets a token make up to three
   times the rate.
 - The other values are fixed. A key comes when a measurement shows that an installation needs another value. The

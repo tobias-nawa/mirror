@@ -90,7 +90,7 @@ func TestDocBlockValues(t *testing.T) {
 		t.Errorf("default file version = %d, %v, %v", n, ok, err)
 	}
 	if err := defaults.CheckKeys("version", "storage", "database", "repository", "user", "admin", "tls", "log",
-		"metrics", "host", "policy", "types", "cache", "auth", "feed", "update"); err != nil {
+		"metrics", "host", "api", "policy", "types", "cache", "auth", "feed", "update"); err != nil {
 		t.Errorf("default file tables: %v", err)
 	}
 }

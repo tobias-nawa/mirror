@@ -1,0 +1,133 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+// Package adminapi holds the routes of the admin API under /api/v1, the status endpoint with the active alerts
+// included (docs/concepts/08-api.md). Only the admin port serves them. A route calls one operation of
+// internal/service/admin and holds no logic: the operation checks the caller and its scope.
+package adminapi
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+
+	"github.com/tobias-nawa/mirror/internal/apihttp"
+	"github.com/tobias-nawa/mirror/internal/service/admin"
+)
+
+// Core is what the routes call. *admin.Ops implements it.
+type Core interface {
+	Authenticate(ctx context.Context, cred admin.Credentials) (admin.Caller, error)
+	Status(ctx context.Context, who admin.Caller) (admin.Status, error)
+}
+
+// Options configure the routes.
+type Options struct {
+	// Logger gets a line with a fixed text when an operation fails with internal. Nil means slog.Default().
+	Logger *slog.Logger
+}
+
+type api struct {
+	core Core
+	log  *slog.Logger
+}
+
+// Routes returns the routes of the admin API that exist. The operations of api/openapi.yaml that are not built yet
+// have no route; the contract test lists them as missing.
+func Routes(core Core, opts Options) []apihttp.Route {
+	a := &api{core: core, log: opts.Logger}
+	if a.log == nil {
+		a.log = slog.Default()
+	}
+	return []apihttp.Route{
+		a.route(http.MethodGet, "/api/v1/status", "getStatus", nil, a.status),
+	}
+}
+
+// call is one request after the checks of its route.
+type call struct {
+	who admin.Caller
+	q   admin.Query
+}
+
+type operation func(ctx context.Context, c call) (apihttp.Answer, error)
+
+// route returns a route that needs an API token.
+func (a *api) route(method, pattern, op string, params []string, fn operation) apihttp.Route {
+	return apihttp.Route{Method: method, Pattern: pattern, Operation: op, Params: params,
+		Handler: a.handler(op, params, fn)}
+}
+
+// handler runs the steps of a route: the check of the caller, the query, and the operation within its time limit.
+func (a *api) handler(op string, params []string, fn operation) http.Handler {
+	spec := apihttp.Call{Operation: op, Timeout: admin.CallTimeout, Problem: problemOf, Log: a.log}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		apihttp.Serve(w, r, spec, func(ctx context.Context) (apihttp.Answer, error) {
+			cookies, cookieHeader := apihttp.CookieNames(r)
+			cred := admin.Credentials{Port: admin.AdminPort, Authorization: r.Header.Values("Authorization"),
+				Cookies: cookies, CookieHeader: cookieHeader}
+			var c call
+			var err error
+			if c.who, err = a.core.Authenticate(ctx, cred); err != nil {
+				return apihttp.Answer{}, err
+			}
+			if c.q, err = admin.ParseQuery(r.URL.RawQuery, params...); err != nil {
+				return apihttp.Answer{}, err
+			}
+			return fn(ctx, c)
+		})
+	})
+}
+
+// Handler returns the router of routes, with the problems of the core. The admin port serves the routes of the
+// user API too; their errors come from the same core and become the same problems.
+func Handler(routes []apihttp.Route, log *slog.Logger) http.Handler {
+	return apihttp.Handler(routes, problems, log)
+}
+
+// problemOf turns an error of the core into the problem that the router writes.
+func problemOf(err error) apihttp.Problem {
+	p := admin.AsProblem(err)
+	out := apihttp.Problem{Type: p.Type(), Status: p.Status(), Title: p.Title(), Detail: p.Detail, Code: p.Code,
+		Existing: p.Existing, RetryAfter: p.RetryAfter}
+	for _, e := range p.FieldErrors() {
+		out.Errors = append(out.Errors, apihttp.FieldError(e))
+	}
+	return out
+}
+
+func problems(code, detail string) apihttp.Problem { return problemOf(admin.NewProblem(code, detail)) }
+
+func (a *api) status(ctx context.Context, c call) (apihttp.Answer, error) {
+	s, err := a.core.Status(ctx, c.who)
+	if err != nil {
+		return apihttp.Answer{}, err
+	}
+	d := statusDTO{Node: s.Node, MirrorVersion: s.Version, Time: apihttp.TimeText(s.Time), Ready: s.Ready,
+		Checks: []checkDTO{}, Alerts: []struct{}{}, Truncated: s.Truncated}
+	for _, ch := range s.Checks {
+		d.Checks = append(d.Checks, checkDTO{Name: ch.Name, State: ch.State, Since: apihttp.TimeText(ch.Since),
+			Message: ch.Message})
+	}
+	return apihttp.Answer{Status: http.StatusOK, Body: d}, nil
+}
+
+// statusDTO is the schema Status.
+type statusDTO struct {
+	Node          string     `json:"node"`
+	MirrorVersion string     `json:"mirror_version"`
+	Time          string     `json:"time"`
+	Ready         bool       `json:"ready"`
+	Checks        []checkDTO `json:"checks"`
+	// Alerts stays empty until the alert state of docs/concepts/12-alerts-and-metrics.md exists.
+	Alerts    []struct{} `json:"alerts"`
+	Truncated bool       `json:"truncated"`
+}
+
+// checkDTO is the schema Check.
+type checkDTO struct {
+	Name    string `json:"name"`
+	State   string `json:"state"`
+	Since   string `json:"since"`
+	Message string `json:"message,omitempty"`
+}

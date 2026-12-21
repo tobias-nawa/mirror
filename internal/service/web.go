@@ -34,9 +34,6 @@ const (
 	hostPrefix  = "__Host-"
 )
 
-// sessionCookies are every name a session cookie of mirror has, on any port and in any mode.
-var sessionCookies = []string{hostPrefix + userCookie, hostPrefix + adminCookie, userCookie, adminCookie}
-
 // WebOptions are what the session handlers of one port need.
 type WebOptions struct {
 	// Port is auth.UserPort or auth.AdminPort.
@@ -44,9 +41,10 @@ type WebOptions struct {
 	// PlainHTTP is <port>.tls = "off". Only then the cookie has no Secure flag and no __Host- prefix; behind a
 	// reverse proxy that ends TLS it keeps both.
 	PlainHTTP bool
-	// Lockout is the table of client addresses whose credential failed. One table serves every port of the node.
-	Lockout *Lockout
-	Logger  *slog.Logger
+	// API holds the lockout of client addresses whose credential failed: one table of the node serves the API and
+	// the logins of both web UIs (docs/concepts/08-api.md, "Limits").
+	API    *API
+	Logger *slog.Logger
 }
 
 // Web holds the login, the logout, and the session check of the web UI of one port. The pages of the web UI mount
@@ -56,7 +54,7 @@ type Web struct {
 	port   auth.Port
 	plain  bool
 	cookie string
-	lock   *Lockout
+	api    *API
 	log    *slog.Logger
 	alert  *alertLimit
 }
@@ -75,8 +73,8 @@ func NewWeb(m *auth.Manager, opt WebOptions) (*Web, error) {
 	switch {
 	case m == nil:
 		return nil, errors.New("service: the accounts are missing")
-	case opt.Lockout == nil:
-		return nil, errors.New("service: the lockout of client addresses is missing")
+	case opt.API == nil:
+		return nil, errors.New("service: the API with the lockout of client addresses is missing")
 	}
 	if !opt.PlainHTTP {
 		name = hostPrefix + name
@@ -85,7 +83,7 @@ func NewWeb(m *auth.Manager, opt WebOptions) (*Web, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Web{m: m, port: opt.Port, plain: opt.PlainHTTP, cookie: name, lock: opt.Lockout, log: log,
+	return &Web{m: m, port: opt.Port, plain: opt.PlainHTTP, cookie: name, api: opt.API, log: log,
 		alert: newAlertLimit(alertEvery)}, nil
 }
 
@@ -100,18 +98,6 @@ func SessionActor(ctx context.Context) (auth.Actor, bool) {
 	return a, ok
 }
 
-// HasSessionCookie reports whether r carries a session cookie of mirror under any of its names. An API route
-// refuses such a request with session-on-api, and the cross-origin check refuses it without Sec-Fetch-Site and
-// Origin.
-func HasSessionCookie(r *http.Request) bool {
-	for _, n := range sessionCookies {
-		if len(r.CookiesNamed(n)) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
 // origin is where a request came from, for the audit log.
 func (w *Web) origin(r *http.Request) auth.Origin {
 	return auth.Origin{Port: w.port, Address: clientAddress(r.Context())}
@@ -123,13 +109,17 @@ func (w *Web) sessionID(r *http.Request) (string, bool) {
 	return cookieValue(r.Header.Values("Cookie"), w.cookie)
 }
 
-// cookieValue returns the value of the cookie name in the Cookie header lines when they hold it exactly once and
-// can be read. It splits the lines itself: http.Request.Cookies stops after a fixed number of parts and skips a part
-// it cannot parse, so a second cookie of the name could hide behind them. A part without "=" or with an empty name
-// makes the lines unreadable, and they then name no session.
-func cookieValue(lines []string, name string) (string, bool) {
-	var value string
-	n := 0
+// cookiePart is one part of a Cookie header line: a name and a value, or a part that cannot be read.
+type cookiePart struct {
+	name, value string
+	ok          bool
+}
+
+// cookieParts splits the Cookie header lines into their parts. It splits them itself: http.Request.Cookies stops
+// after a fixed number of parts and skips a part it cannot parse, so a second cookie of a name could hide behind
+// them. A part without "=" or with an empty name cannot be read.
+func cookieParts(lines []string) []cookiePart {
+	var out []cookiePart
 	for _, line := range lines {
 		for part := range strings.SplitSeq(line, ";") {
 			part = strings.Trim(part, " \t")
@@ -138,18 +128,40 @@ func cookieValue(lines []string, name string) (string, bool) {
 			}
 			k, v, ok := strings.Cut(part, "=")
 			k = strings.Trim(k, " \t")
-			if !ok || k == "" {
-				return "", false
-			}
-			if k == name {
-				value, n = strings.Trim(v, " \t"), n+1
-			}
+			out = append(out, cookiePart{name: k, value: strings.Trim(v, " \t"), ok: ok && k != ""})
+		}
+	}
+	return out
+}
+
+// cookieValue returns the value of the cookie name in the Cookie header lines when they hold it exactly once and
+// every part can be read; otherwise the lines name no session.
+func cookieValue(lines []string, name string) (string, bool) {
+	var value string
+	n := 0
+	for _, p := range cookieParts(lines) {
+		if !p.ok {
+			return "", false
+		}
+		if p.name == name {
+			value, n = p.value, n+1
 		}
 	}
 	if n != 1 {
 		return "", false
 	}
 	return value, true
+}
+
+// mayHoldSession reports whether the Cookie header lines carry a session cookie of mirror under any of its names,
+// or a part that cannot be read and so might be one.
+func mayHoldSession(lines []string) bool {
+	for _, p := range cookieParts(lines) {
+		if !p.ok || hasSessionCookie([]string{p.name}) {
+			return true
+		}
+	}
+	return false
 }
 
 // setCookie sends the session id as the cookie of the port: HttpOnly, SameSite=Strict, Path=/, no Domain, and no

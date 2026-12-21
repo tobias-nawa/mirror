@@ -84,7 +84,7 @@ func TestLoginHandlerWaits(t *testing.T) {
 func TestLoginLockout(t *testing.T) {
 	e := newWebEnv(t, false)
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	e.lock.now = func() time.Time { return now }
+	e.api.now = func() time.Time { return now }
 	for i := range 10 {
 		if rec := e.login(e.user, "192.0.2.1", "user"+string(rune('a'+i)), wrongPassword); rec.Code !=
 			http.StatusUnauthorized {
@@ -279,35 +279,36 @@ func TestProtect(t *testing.T) {
 	}
 }
 
-// TestHasSessionCookie checks every name of a session cookie of mirror, for the refusal session-on-api.
-func TestHasSessionCookie(t *testing.T) {
-	for _, n := range []string{"__Host-mirror_user", "__Host-mirror_admin", "mirror_user", "mirror_admin"} {
-		r := webRequest(http.MethodGet, "/api/v1/me", "", nil)
-		r.AddCookie(&http.Cookie{Name: n, Value: "x"})
-		if !HasSessionCookie(r) {
+// TestMayHoldSession checks the Cookie header lines that the cross-origin check treats as a session: every name of a
+// session cookie of mirror, and a part that cannot be read.
+func TestMayHoldSession(t *testing.T) {
+	for _, n := range sessionCookies {
+		if !mayHoldSession([]string{"a=1; " + n + "=x"}) {
 			t.Errorf("cookie %s is not a session cookie", n)
 		}
 	}
-	r := webRequest(http.MethodGet, "/api/v1/me", "", nil)
-	r.AddCookie(&http.Cookie{Name: "other", Value: "x"})
-	if HasSessionCookie(r) {
-		t.Error("another cookie is a session cookie")
+	for line, want := range map[string]bool{"other=x": false, "": false, "junk": true, "=x": true,
+		strings.Repeat("a=1;", 4000) + "mirror_admin=x": true} {
+		if got := mayHoldSession([]string{line}); got != want {
+			t.Errorf("mayHoldSession(%.40q) = %v", line, got)
+		}
 	}
 }
 
 func TestNewWebRefused(t *testing.T) {
 	st, _, _ := openStores(t)
-	m, _ := accounts(t, st)
+	m, log := accounts(t, st)
+	api := webAPI(t, st, m, log)
 	for _, opt := range []WebOptions{
-		{Port: auth.RepositoryPort, Lockout: NewLockout(nil)},
-		{Port: auth.MetricsPort, Lockout: NewLockout(nil)},
+		{Port: auth.RepositoryPort, API: api},
+		{Port: auth.MetricsPort, API: api},
 		{Port: auth.UserPort},
 	} {
 		if _, err := NewWeb(m, opt); err == nil {
 			t.Errorf("NewWeb(%+v) passed", opt)
 		}
 	}
-	if _, err := NewWeb(nil, WebOptions{Port: auth.UserPort, Lockout: NewLockout(nil)}); err == nil {
+	if _, err := NewWeb(nil, WebOptions{Port: auth.UserPort, API: api}); err == nil {
 		t.Error("NewWeb without accounts passed")
 	}
 }

@@ -50,7 +50,6 @@ func (n *node) openCA() error {
 // that cannot be opened stops the start.
 func (n *node) openPorts(anyPort bool) error {
 	s := n.settings
-	web := webHandler()
 	for _, p := range []struct {
 		name    string
 		l       config.Listener
@@ -61,8 +60,8 @@ func (n *node) openPorts(anyPort bool) error {
 		// The bare health routes are on the repository port and the user port; the admin port has the detailed
 		// health behind a login (decision 0040, docs/concepts/06-architecture.md).
 		{"repository", s.Repository.Listener, true, true, n.repository},
-		{"user", s.User.Listener, s.User.Opened(), true, web},
-		{"admin", s.Admin.Listener, s.Admin.Opened(), false, web},
+		{"user", s.User.Listener, s.User.Opened(), true, n.user},
+		{"admin", s.Admin.Listener, s.Admin.Opened(), false, n.admin},
 	} {
 		if !p.on {
 			n.log.Info("port is off: web_ui and api are false", "port", p.name)
@@ -178,14 +177,4 @@ func withClientAddress(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// webHandler is the router of the user port and the admin port. Their web UIs and APIs are not built yet, so it
-// answers 404 to every path; the server answers /livez and /readyz on the user port before it. State-changing
-// cross-origin requests are refused already, as on every route these ports will have
-// (docs/concepts/06-architecture.md, "Three servers in one binary").
-//
-// TODO(#30): the routes of userapi, userweb, adminapi, and adminweb.
-func webHandler() http.Handler {
-	return http.NewCrossOriginProtection().Handler(http.NotFoundHandler())
 }

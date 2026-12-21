@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/feed"
+	"github.com/tobias-nawa/mirror/internal/hostapi"
 	"github.com/tobias-nawa/mirror/internal/service"
 )
 
@@ -41,6 +42,8 @@ type startOptions struct {
 	// noLocal leaves the local socket closed. Tests that do not call it use it: the checks of the socket folder
 	// refuse a temporary folder below /tmp, which every account can write.
 	noLocal bool
+	// localCalls adds calls to the local socket, such as one that holds its connection open.
+	localCalls map[string]hostapi.Call
 	// started is called once every port listens.
 	started func(*node)
 }

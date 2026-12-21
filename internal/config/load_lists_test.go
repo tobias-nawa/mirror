@@ -156,3 +156,20 @@ func TestLoadOIDCAndAuth(t *testing.T) {
 	// With the web UIs off, OIDC needs no public_url.
 	mustLoad(t, "[user]\nweb_ui = false\n[admin]\nweb_ui = false\n"+issuer+roles)
 }
+
+func TestLoadAPI(t *testing.T) {
+	runLoadCases(t, []loadCase{
+		{"rate zero", "[api]\nrate_limit = 0", "api.rate_limit must be from 1 to 1000."},
+		{"rate too high", "[api]\nrate_limit = 1001", "api.rate_limit must be from 1 to 1000."},
+		{"rate string", "[api]\nrate_limit = \"20\"", "rate_limit is a string and must be an integer."},
+		{"unknown api key", "[api]\nburst = 100", "m.toml:3:1: unknown key."},
+	})
+	for _, c := range []struct {
+		file string
+		want int
+	}{{"", 20}, {"[api]\nrate_limit = 1", 1}, {"[api]\nrate_limit = 1000", 1000}} {
+		if got := mustLoad(t, c.file).API.RateLimit; got != c.want {
+			t.Errorf("%q: rate_limit = %d, want %d", c.file, got, c.want)
+		}
+	}
+}

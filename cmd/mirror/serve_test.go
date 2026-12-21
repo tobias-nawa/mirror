@@ -283,6 +283,11 @@ func TestServeInstallsThroughTheRepositoryPort(t *testing.T) {
 	r.want(r.url("user", "/readyz"), "", http.StatusOK, "ok")
 	r.want(r.url("user", "/"), "", http.StatusNotFound, "")
 	r.want(r.url("admin", "/livez"), "", http.StatusNotFound, "")
+	// Without a user, every API route answers setup-mode; the admin API is only on the admin port.
+	r.want(r.url("user", "/api/v1/ca-certificate"), "", http.StatusServiceUnavailable, "setup-mode")
+	r.want(r.url("admin", "/api/v1/status"), "", http.StatusServiceUnavailable, "setup-mode")
+	r.want(r.url("user", "/api/v1/status"), "", http.StatusNotFound, "not-found")
+	r.want(r.url("repository", "/api/v1/status"), "", http.StatusNotFound, "")
 
 	first := snapshot(t, r)
 	if !strings.Contains(r.stderr.String(), "created the certificate authority") {

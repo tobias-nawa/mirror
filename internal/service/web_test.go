@@ -17,6 +17,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -27,20 +28,30 @@ type webEnv struct {
 	log   *audit.Log
 	user  *Web
 	admin *Web
-	lock  *Lockout
+	api   *API
+}
+
+// webAPI returns the API part of the core on st, which holds the lockout of client addresses of the node.
+func webAPI(t *testing.T, st *store.Store, m *auth.Manager, log *audit.Log) *API {
+	t.Helper()
+	a, err := NewAPI(APIOptions{Store: st, Accounts: m, Audit: log, Settings: config.Defaults(), NodeID: "node-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close(context.Background()) })
+	return a
 }
 
 func newWebEnv(t *testing.T, plain bool) *webEnv {
 	t.Helper()
 	st, _, _ := openStores(t)
 	m, log := accounts(t, st)
-	lock := NewLockout(nil)
-	e := &webEnv{t: t, m: m, log: log, lock: lock}
+	e := &webEnv{t: t, m: m, log: log, api: webAPI(t, st, m, log)}
 	var err error
-	if e.user, err = NewWeb(m, WebOptions{Port: auth.UserPort, PlainHTTP: plain, Lockout: lock}); err != nil {
+	if e.user, err = NewWeb(m, WebOptions{Port: auth.UserPort, PlainHTTP: plain, API: e.api}); err != nil {
 		t.Fatal(err)
 	}
-	if e.admin, err = NewWeb(m, WebOptions{Port: auth.AdminPort, PlainHTTP: plain, Lockout: lock}); err != nil {
+	if e.admin, err = NewWeb(m, WebOptions{Port: auth.AdminPort, PlainHTTP: plain, API: e.api}); err != nil {
 		t.Fatal(err)
 	}
 	for _, u := range []auth.NewUser{{Name: "admin", Role: auth.Admin, Password: testPassword},
@@ -247,8 +258,8 @@ func wantKinds(t *testing.T, log *audit.Log, want ...audit.Kind) {
 // that its cookie is cleared.
 func TestRequireSessionEnded(t *testing.T) {
 	st, _, _ := openStores(t)
-	m, _ := accounts(t, st)
-	w, err := NewWeb(m, WebOptions{Port: auth.UserPort, Lockout: NewLockout(nil)})
+	m, log := accounts(t, st)
+	w, err := NewWeb(m, WebOptions{Port: auth.UserPort, API: webAPI(t, st, m, log)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,9 +291,9 @@ func TestRequireSessionEnded(t *testing.T) {
 // request through and never answer as for a wrong credential.
 func TestWebDatabaseDown(t *testing.T) {
 	st, _, _ := openStores(t)
-	m, _ := accounts(t, st)
-	lock := NewLockout(nil)
-	w, err := NewWeb(m, WebOptions{Port: auth.UserPort, Lockout: lock})
+	m, log := accounts(t, st)
+	api := webAPI(t, st, m, log)
+	w, err := NewWeb(m, WebOptions{Port: auth.UserPort, API: api})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +313,7 @@ func TestWebDatabaseDown(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("login with the database down: %d", rec.Code)
 	}
-	if _, locked := lock.Locked(netip.MustParseAddr("192.0.2.1")); locked || len(lock.entries) != 0 {
+	if api.lock.locked(netip.MustParseAddr("192.0.2.1"), time.Now()) != 0 || len(api.lock.m) != 0 {
 		t.Error("a login the database could not check counted as a failure")
 	}
 }

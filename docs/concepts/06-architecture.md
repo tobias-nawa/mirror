@@ -41,6 +41,7 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `server` | one HTTP server per port, the metrics port included: listener, address, the TLS mode of the port (`<port>.tls`), the client address from a trusted reverse proxy (`<port>.trusted_proxies`), limits and timeouts, the bare routes `/livez` and `/readyz`. The local socket: its listener, the check of the rights on its folder, and the operating system user of the caller ([decision 0034](../decisions/0034-local-socket-for-commands.md)). | know a route other than the two bare routes, read the CA key, open a connection |
 | `repoapi` | the routes of the repository port, and the interface with the one function through which it reaches the core | change a setting, import any package but `ecosystem` |
 | `web` | what both web UIs share: layout templates, embedded static files, rendering | register a route, call an operation |
+| `apihttp` | what the user API and the admin API share: the router with its answers for an unknown path, a wrong method, a cross-origin request, and a panic; the writers of JSON and of problem details; the steps of one call ([decision 0069](../decisions/0069-shared-http-package-for-both-apis.md)) | call an operation, check a token, hold the table of problem codes |
 | `i18n` | the translated text of the two web UIs and the terminal UI: one XLIFF file per language inside the binary, read at start; English is the source and the fallback ([decision 0028](../decisions/0028-web-ui-languages.md), [decision 0035](../decisions/0035-terminal-ui-with-own-code.md)) | translate the output of commands, logs, API errors, or reason codes |
 | `hostcall` | the calls on the local socket: their format, which is internal, and the client that the command line and the terminal UI use | open the database, dial anything but the local socket |
 | `tui` | the terminal UI ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)): a page is a function from state to lines; drawing, layout, and key handling; raw input and the size of the terminal through `golang.org/x/term` | reach mirror by any way but `hostcall`; draw text from outside mirror before its control sequences are removed |
@@ -90,15 +91,16 @@ row. Every row names only rows above it, so the table has no cycle.
 | `certs` | `fileperm` | code that holds the CA key gets a path to the network or the database |
 | `server` | `certs` | a certificate that is signed anywhere but in `certs`: only `server` and `cmd/mirror` import it |
 | `web` | nothing | |
+| `apihttp` | nothing | shared API code that reaches the core: the operations a port may call stay in the row of its API |
 | `i18n` | nothing | translated text in an API error, a log line, or a reason code, where scripts and searches need one fixed text. Only `userweb`, `adminweb`, and `tui` import it. |
 | `hostcall` | nothing | a command that opens the database next to the running server: two writers on one file, and a change that skips the core |
 | `tui` | `i18n`, `hostcall` | the same, for the terminal UI |
 | `service` | `config`, `store`, `blob`, `upstream`, `archive`, `version`, `policy`, `ecosystem`, `audit`, `command`, `cluster`, `feed`, `auth`, `metrics` | |
 | `service/user` | `store`, `service` | a user operation that skips the permission check or the audit log entry of the core |
 | `service/admin` | `store`, `service` | the same, for an admin operation |
-| `userapi` | `service/user` | an admin operation linked into the user port: a stolen admin password changes nothing there |
+| `userapi` | `service/user`, `apihttp` | an admin operation linked into the user port: a stolen admin password changes nothing there |
 | `userweb` | `web`, `i18n`, `service/user` | the same |
-| `adminapi` | `service/admin` | a handler that changes something without the permission check and the audit log entry |
+| `adminapi` | `service/admin`, `apihttp` | a handler that changes something without the permission check and the audit log entry |
 | `hostapi` | `hostcall`, `service/admin` | the same, for a call on the local socket |
 | `adminweb` | `web`, `i18n`, `service/user`, `service/admin` | the same |
 
