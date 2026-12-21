@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 
 	"github.com/tobias-nawa/mirror/internal/auth"
@@ -27,6 +28,8 @@ type reload struct {
 	issuer  *certs.Server
 	logs    slog.Handler
 	commits []func()
+	// userUI and adminUI are the web UIs of next; nil where web_ui is off.
+	userUI, adminUI http.Handler
 	// contents are the contents of the files that next names; opened are the settings that next opens anew.
 	contents map[string]config.Content
 	opened   []config.Opened
@@ -77,6 +80,9 @@ func (n *node) prepareReload(ctx context.Context, next *config.Settings) (*reloa
 			return nil, err
 		}
 		r.commits = append(r.commits, commitFeed)
+	}
+	if r.userUI, r.adminUI, err = n.webUIs(next); err != nil {
+		return nil, err
 	}
 	if !slices.Equal(cur.TLS.Names, next.TLS.Names) {
 		if r.issuer, err = n.ca.NewServer(next.TLS.Names); err != nil {
@@ -195,8 +201,8 @@ func (r *reload) commit(ctx context.Context) {
 		n.log.Error("the sessions of local accounts did not end; the next sweep ends them", "error", err)
 	}
 	n.certs = r.issuer
-	n.user.set(portHandler(r.next.User.API, n.userAPI))
-	n.admin.set(portHandler(r.next.Admin.API, n.adminAPI))
+	n.user.set(portHandler(r.next.User.API, n.userAPI, r.userUI))
+	n.admin.set(portHandler(r.next.Admin.API, n.adminAPI, r.adminUI))
 	servers := make([]*port, 0, len(r.pending))
 	for _, pp := range r.pending {
 		if err := pp.pending.Commit(); err != nil {
@@ -263,7 +269,7 @@ func (n *node) closeIdle(next map[string]service.Doer) {
 }
 
 // logReload logs the reload, the warnings of the file, and the alert default-opened for each setting that the
-// reload opens, with the attributes of the start.
+// reload opens, with the attributes of the start. It clears the alert of each setting that next no longer opens.
 func (n *node) logReload(next *config.Settings, opened []config.Opened) {
 	n.log.Info("config reloaded", "file", n.path)
 	for _, w := range warningTexts(next) {
@@ -272,4 +278,5 @@ func (n *node) logReload(next *config.Settings, opened []config.Opened) {
 	for _, o := range opened {
 		n.alertOpened(o)
 	}
+	n.clearClosed(context.Background(), next)
 }

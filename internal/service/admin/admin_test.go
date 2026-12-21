@@ -35,6 +35,9 @@ func TestHelpers(t *testing.T) {
 	if AdminPort == "" || CallTimeout <= 0 {
 		t.Error("the constants are not set")
 	}
+	if AuditVerificationPath("j") == "" || EntryPath(DenyList, "1") == "" {
+		t.Error("a path is empty")
+	}
 }
 
 // TestOpsCheckTheCaller: every operation of Ops reaches the API, which refuses a caller that it did not check before
@@ -56,6 +59,8 @@ func TestOpsCheckTheCaller(t *testing.T) {
 		"GetEntry":          func() error { _, err := o.GetEntry(ctx, who, AllowList, "1"); return err },
 		"CreateEntry":       func() error { _, err := o.CreateEntry(ctx, who, DenyList, body); return err },
 		"DeleteEntry":       func() error { return o.DeleteEntry(ctx, who, DenyList, "1", nil) },
+		"ListAlerts":        func() error { _, err := o.ListAlerts(ctx, who, Query{}); return err },
+		"GetAlert":          func() error { _, err := o.GetAlert(ctx, who, "a"); return err },
 		"ListRequests":      func() error { _, err := o.ListRequests(ctx, who, Query{}); return err },
 		"GetRequest":        func() error { _, err := o.GetRequest(ctx, who, "1"); return err },
 		"ApproveRequest":    func() error { _, err := o.ApproveRequest(ctx, who, "1", nil, nil); return err },

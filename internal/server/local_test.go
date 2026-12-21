@@ -219,9 +219,13 @@ func (s *scripted) close() error {
 func TestLocalRunRetriesAndStops(t *testing.T) {
 	var log strings.Builder
 	acc := &scripted{errs: []error{errors.New("too many open files"), &fatalError{err: errors.New("instance check")}}}
+	stopped := 0
 	l := &Local{acc: acc, log: slog.New(slog.NewTextHandler(&log, nil)), exited: make(chan struct{}),
-		conns: map[localConn]struct{}{}}
+		conns: map[localConn]struct{}{}, cfg: LocalConfig{Stopped: func() { stopped++ }}}
 	l.run()
+	if stopped != 1 {
+		t.Errorf("the alert of the stop was raised %d times, want 1", stopped)
+	}
 	if !acc.closed || !strings.Contains(log.String(), "retrying") || !strings.Contains(log.String(),
 		"stops until the next start") || !strings.Contains(log.String(), "instance check") {
 		t.Errorf("closed %v, log:\n%s", acc.closed, &log)
