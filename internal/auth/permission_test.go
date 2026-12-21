@@ -24,6 +24,7 @@ var roleTable = []struct {
 	{AlertsWrite, [4]bool{false, false, true, true}},
 	{AuditRead, [4]bool{false, false, true, true}},
 	{StatusRead, [4]bool{false, false, true, true}},
+	{SettingsRead, [4]bool{false, false, true, true}},
 	{MetricsRead, [4]bool{false, false, true, true}},
 	{QuarantineRead, [4]bool{false, false, true, true}},
 	{QuarantineWrite, [4]bool{false, false, true, true}},
@@ -32,6 +33,8 @@ var roleTable = []struct {
 	{UsersWrite, [4]bool{false, false, false, true}},
 	{TokensWrite, [4]bool{false, false, false, true}},
 	{AuthWrite, [4]bool{false, false, false, true}},
+	{UsersRead, [4]bool{false, false, false, true}},
+	{TokensRead, [4]bool{false, false, false, true}},
 }
 
 // tokenTable is the table of token kinds: whether a personal pull, personal API, machine pull, and machine API token
@@ -48,6 +51,7 @@ var tokenTable = map[Scope][4]bool{
 	AlertsWrite:       {false, false, false, false},
 	AuditRead:         {false, true, false, true},
 	StatusRead:        {false, true, false, true},
+	SettingsRead:      {false, true, false, true},
 	MetricsRead:       {false, true, false, true},
 	QuarantineRead:    {false, true, false, true},
 	QuarantineWrite:   {false, true, false, true},
@@ -56,6 +60,8 @@ var tokenTable = map[Scope][4]bool{
 	UsersWrite:        {false, false, false, false},
 	TokensWrite:       {false, false, false, false},
 	AuthWrite:         {false, false, false, false},
+	UsersRead:         {false, true, false, true},
+	TokensRead:        {false, true, false, true},
 }
 
 func TestTablesCoverEveryScope(t *testing.T) {

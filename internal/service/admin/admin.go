@@ -22,6 +22,20 @@ type (
 	Query       = service.Query
 	Status      = service.Status
 	Check       = service.Check
+	UserView    = service.UserView
+	TokenView   = service.TokenView
+	UserRef     = service.UserRef
+	AuditView   = service.AuditView
+	UserPage    = service.Page[service.UserView]
+	TokenPage   = service.Page[service.TokenView]
+	AuditPage   = service.Page[service.AuditView]
+)
+
+// The query parameters of the list operations.
+var (
+	UserListParams  = service.UserListParams
+	TokenListParams = service.TokenListParams
+	AuditListParams = service.AuditListParams
 )
 
 // AdminPort is the one port of the admin API.
@@ -68,3 +82,33 @@ func (o *Ops) Authenticate(ctx context.Context, cred Credentials) (Caller, error
 
 // Status is getStatus: the detailed health of this node.
 func (o *Ops) Status(ctx context.Context, who Caller) (Status, error) { return o.api.Status(ctx, who) }
+
+// ListUsers returns one page of the users.
+func (o *Ops) ListUsers(ctx context.Context, who Caller, q Query) (UserPage, error) {
+	return o.api.ListUsers(ctx, who, q)
+}
+
+// GetUser returns one user.
+func (o *Ops) GetUser(ctx context.Context, who Caller, id string) (UserView, error) {
+	return o.api.GetUser(ctx, who, id)
+}
+
+// ListTokens returns one page of the tokens.
+func (o *Ops) ListTokens(ctx context.Context, who Caller, q Query) (TokenPage, error) {
+	return o.api.ListTokens(ctx, who, q)
+}
+
+// GetToken returns one token, never its value.
+func (o *Ops) GetToken(ctx context.Context, who Caller, id string) (TokenView, error) {
+	return o.api.GetToken(ctx, who, id)
+}
+
+// ListAudit returns one page of the audit log of this node.
+func (o *Ops) ListAudit(ctx context.Context, who Caller, q Query) (AuditPage, error) {
+	return o.api.ListAudit(ctx, who, q)
+}
+
+// AuditEntry returns one audit log entry.
+func (o *Ops) AuditEntry(ctx context.Context, who Caller, node, seq string) (AuditView, error) {
+	return o.api.AuditEntry(ctx, who, node, seq)
+}

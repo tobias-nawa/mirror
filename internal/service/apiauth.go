@@ -22,11 +22,9 @@ type Credentials struct {
 	Port APIPort
 	// Authorization holds the values of every Authorization header of the request.
 	Authorization []string
-	// Cookies holds the names of the cookies of the request; their values are never read.
-	Cookies []string
-	// CookieHeader is set when the request has a Cookie header. A header that yields no name is refused, so a
-	// header that a parser skips cannot hide a session cookie.
-	CookieHeader bool
+	// Cookie holds the lines of every Cookie header of the request. They are split as the web UI splits them, and
+	// only the names are read.
+	Cookie []string
 	// Weight is the number of requests the call counts as for the token rate; 0 counts as 1.
 	Weight int
 }
@@ -68,11 +66,15 @@ func (a *API) Public(ctx context.Context, cred Credentials) error {
 	if err := a.locked(ctx); err != nil {
 		return err
 	}
-	if cred.CookieHeader && len(cred.Cookies) == 0 {
-		return NewProblem(ProblemSessionOnAPI, msgBadCookie)
-	}
-	if hasSessionCookie(cred.Cookies) {
-		return NewProblem(ProblemSessionOnAPI, msgSessionOnAPI)
+	if len(cred.Cookie) > 0 {
+		// A part without a name may be a session cookie to a client, and a header without any part hides nothing
+		// that a check could see; both are refused like a session cookie.
+		if mayHoldSession(cred.Cookie) {
+			return NewProblem(ProblemSessionOnAPI, msgSessionOnAPI)
+		}
+		if len(cookieParts(cred.Cookie)) == 0 {
+			return NewProblem(ProblemSessionOnAPI, msgBadCookie)
+		}
 	}
 	return a.setupMode(ctx)
 }

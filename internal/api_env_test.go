@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -352,4 +353,31 @@ func samplePath(path string) string {
 func operator() auth.Actor {
 	return auth.LocalActor("root").From(auth.Origin{Notes: []auth.Note{{Name: "uid", Value: "0"},
 		{Name: "pid", Value: "1"}}})
+}
+
+// target fills the path parameters of a pattern with objects that exist: the first user, the first token, and the
+// first entry of the audit log.
+func (e *apiEnv) target(t *testing.T, pattern string) string {
+	t.Helper()
+	if !strings.Contains(pattern, "{") {
+		return pattern
+	}
+	ctx := context.Background()
+	users, err := e.st.Users(ctx)
+	if err != nil || len(users) == 0 {
+		t.Fatalf("no user: %v", err)
+	}
+	tokens, err := e.st.Tokens(ctx)
+	if err != nil || len(tokens) == 0 {
+		t.Fatalf("no token: %v", err)
+	}
+	return strings.NewReplacer("{id}", idFor(pattern, users[0].ID, tokens[0].ID), "{node}", "node-1",
+		"{seq}", "1").Replace(pattern)
+}
+
+func idFor(pattern string, user int64, token string) string {
+	if strings.HasPrefix(pattern, "/api/v1/users/") {
+		return strconv.FormatInt(user, 10)
+	}
+	return token
 }

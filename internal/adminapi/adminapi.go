@@ -19,6 +19,12 @@ import (
 type Core interface {
 	Authenticate(ctx context.Context, cred admin.Credentials) (admin.Caller, error)
 	Status(ctx context.Context, who admin.Caller) (admin.Status, error)
+	ListUsers(ctx context.Context, who admin.Caller, q admin.Query) (admin.UserPage, error)
+	GetUser(ctx context.Context, who admin.Caller, id string) (admin.UserView, error)
+	ListTokens(ctx context.Context, who admin.Caller, q admin.Query) (admin.TokenPage, error)
+	GetToken(ctx context.Context, who admin.Caller, id string) (admin.TokenView, error)
+	ListAudit(ctx context.Context, who admin.Caller, q admin.Query) (admin.AuditPage, error)
+	AuditEntry(ctx context.Context, who admin.Caller, node, seq string) (admin.AuditView, error)
 }
 
 // Options configure the routes.
@@ -41,6 +47,12 @@ func Routes(core Core, opts Options) []apihttp.Route {
 	}
 	return []apihttp.Route{
 		a.route(http.MethodGet, "/api/v1/status", "getStatus", nil, a.status),
+		a.route(http.MethodGet, "/api/v1/users", "listUsers", admin.UserListParams, a.listUsers),
+		a.route(http.MethodGet, "/api/v1/users/{id}", "getUser", nil, a.getUser),
+		a.route(http.MethodGet, "/api/v1/tokens", "listTokens", admin.TokenListParams, a.listTokens),
+		a.route(http.MethodGet, "/api/v1/tokens/{id}", "getToken", nil, a.getToken),
+		a.route(http.MethodGet, "/api/v1/audit", "listAuditEntries", admin.AuditListParams, a.listAudit),
+		a.route(http.MethodGet, "/api/v1/audit/{node}/{seq}", "getAuditEntry", nil, a.getAuditEntry),
 	}
 }
 
@@ -48,6 +60,7 @@ func Routes(core Core, opts Options) []apihttp.Route {
 type call struct {
 	who admin.Caller
 	q   admin.Query
+	r   *http.Request
 }
 
 type operation func(ctx context.Context, c call) (apihttp.Answer, error)
@@ -63,9 +76,8 @@ func (a *api) handler(op string, params []string, fn operation) http.Handler {
 	spec := apihttp.Call{Operation: op, Timeout: admin.CallTimeout, Problem: problemOf, Log: a.log}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		apihttp.Serve(w, r, spec, func(ctx context.Context) (apihttp.Answer, error) {
-			cookies, cookieHeader := apihttp.CookieNames(r)
 			cred := admin.Credentials{Port: admin.AdminPort, Authorization: r.Header.Values("Authorization"),
-				Cookies: cookies, CookieHeader: cookieHeader}
+				Cookie: r.Header.Values("Cookie")}
 			var c call
 			var err error
 			if c.who, err = a.core.Authenticate(ctx, cred); err != nil {
@@ -74,6 +86,7 @@ func (a *api) handler(op string, params []string, fn operation) http.Handler {
 			if c.q, err = admin.ParseQuery(r.URL.RawQuery, params...); err != nil {
 				return apihttp.Answer{}, err
 			}
+			c.r = r
 			return fn(ctx, c)
 		})
 	})

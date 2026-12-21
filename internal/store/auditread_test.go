@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -165,10 +166,30 @@ func TestAuditOnAClosedStore(t *testing.T) {
 	if _, err := s.LastAuditID(ctx); err == nil {
 		t.Error("LastAuditID passed")
 	}
+	if _, err := s.AuditEntryAt(ctx, "node-1", 1); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("AuditEntryAt: %v", err)
+	}
 	if _, err := s.VerifyAudit(ctx, AuditFilter{}, nil); err == nil {
 		t.Error("VerifyAudit passed")
 	}
 	if err := s.WriteAudit(ctx, func(*AuditWriter) error { return nil }); err == nil {
 		t.Error("WriteAudit passed")
+	}
+}
+
+func TestAuditEntryAt(t *testing.T) {
+	s := newStore(t)
+	mixedAudit(t, s)
+	ctx := context.Background()
+	all, err := s.AuditEntries(ctx, AuditFilter{}, AuditPage{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := s.AuditEntryAt(ctx, all[1].Node, all[1].Seq)
+	if err != nil || !reflect.DeepEqual(e, all[1]) {
+		t.Errorf("%+v, %v", e, err)
+	}
+	if _, err := s.AuditEntryAt(ctx, all[1].Node, 99); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an entry that is not there: %v", err)
 	}
 }

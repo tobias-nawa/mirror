@@ -168,7 +168,7 @@ func TestAnswersMatchSchema(t *testing.T) {
 			if c.want == http.StatusUnauthorized && op.security == nil {
 				continue
 			}
-			w := send(h, op.method, r.pattern, c.token)
+			w := send(h, op.method, e.target(t, r.pattern), c.token)
 			if w.Code != c.want {
 				t.Errorf("%s: %d, want %d: %s", r.op, w.Code, c.want, w.Body)
 				continue
@@ -177,7 +177,7 @@ func TestAnswersMatchSchema(t *testing.T) {
 				t.Errorf("%s: %v", r.op, err)
 			}
 		}
-		w := send(h, op.method, r.pattern+"?unknown=1", tok)
+		w := send(h, op.method, e.target(t, r.pattern)+"?unknown=1", tok)
 		if err := s.checkAnswer(op, w.Code, w.Header().Get("Content-Type"), w.Body.Bytes()); err != nil ||
 			w.Code != http.StatusBadRequest {
 			t.Errorf("%s with an unknown parameter: %d, %v", r.op, w.Code, err)
@@ -223,16 +223,16 @@ func TestScopesOfEveryOperation(t *testing.T) {
 		}
 		switch {
 		case op.security == nil:
-			if w := send(h, op.method, r.pattern, ""); w.Code != http.StatusOK {
+			if w := send(h, op.method, e.target(t, r.pattern), ""); w.Code != http.StatusOK {
 				t.Errorf("%s is public, but answers %d without a token", r.op, w.Code)
 			}
 			continue
 		case len(op.security[0]) == 0:
 			// An API token has at least one scope; metrics.read is one that no operation of the API needs.
-			if w := send(h, op.method, r.pattern, e.token(t, r.op+"-any", auth.MetricsRead)); w.Code != http.StatusOK {
+			if w := send(h, op.method, e.target(t, r.pattern), e.token(t, r.op+"-any", auth.MetricsRead)); w.Code != http.StatusOK {
 				t.Errorf("%s needs any token, but answers %d to a token with metrics.read", r.op, w.Code)
 			}
-			if w := send(h, op.method, r.pattern, e.pullToken(t)); w.Code != http.StatusUnauthorized {
+			if w := send(h, op.method, e.target(t, r.pattern), e.pullToken(t)); w.Code != http.StatusUnauthorized {
 				t.Errorf("%s answers %d to a pull token, want 401", r.op, w.Code)
 			}
 			continue
@@ -243,7 +243,7 @@ func TestScopesOfEveryOperation(t *testing.T) {
 				rest = append(rest, sc)
 			}
 		}
-		w := send(h, op.method, r.pattern, e.token(t, r.op+"-rest", rest...))
+		w := send(h, op.method, e.target(t, r.pattern), e.token(t, r.op+"-rest", rest...))
 		if w.Code != http.StatusForbidden || problemCode(w.Body.Bytes()) != "forbidden" {
 			t.Errorf("%s with every other scope: %d %s, want 403 forbidden", r.op, w.Code, w.Body)
 		}
@@ -252,7 +252,7 @@ func TestScopesOfEveryOperation(t *testing.T) {
 			for _, sc := range l {
 				scopes = append(scopes, auth.Scope(sc))
 			}
-			if w := send(h, op.method, r.pattern, e.token(t, r.op+"-ok", scopes...)); w.Code != http.StatusOK {
+			if w := send(h, op.method, e.target(t, r.pattern), e.token(t, r.op+"-ok", scopes...)); w.Code != http.StatusOK {
 				t.Errorf("%s with %v: %d %s", r.op, l, w.Code, w.Body)
 			}
 		}
@@ -278,7 +278,7 @@ func TestEveryOperationRefusesCrossOrigin(t *testing.T) {
 			h = e.admin
 		}
 		for _, hdr := range [][]string{{"Sec-Fetch-Site", "cross-site"}, {"Origin", "https://evil.example"}} {
-			w := send(h, r.method, r.pattern, tok, hdr...)
+			w := send(h, r.method, e.target(t, r.pattern), tok, hdr...)
 			if w.Code != http.StatusForbidden || problemCode(w.Body.Bytes()) != "cross-origin" {
 				t.Errorf("%s with %s: %d %s, want 403 cross-origin", r.op, hdr[0], w.Code, w.Body)
 			}
@@ -300,7 +300,7 @@ func TestNoSecretInAnswers(t *testing.T) {
 		if r.adminPort {
 			h = e.admin
 		}
-		body := send(h, r.method, r.pattern, tok).Body.String()
+		body := send(h, r.method, e.target(t, r.pattern), tok).Body.String()
 		for _, sec := range e.secrets {
 			if strings.Contains(body, sec) {
 				t.Errorf("%s returns a secret", r.op)
@@ -321,7 +321,7 @@ func TestSetupModeOnEveryRoute(t *testing.T) {
 		if r.adminPort {
 			h = e.admin
 		}
-		if w := send(h, r.method, r.pattern, tok); problemCode(w.Body.Bytes()) != "setup-mode" ||
+		if w := send(h, r.method, samplePath(r.pattern), tok); problemCode(w.Body.Bytes()) != "setup-mode" ||
 			w.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s: %d %s, want 503 setup-mode", r.op, w.Code, w.Body)
 		}

@@ -5,6 +5,7 @@ package service
 
 import (
 	"errors"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -173,7 +174,10 @@ func TestPaging(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			page := pageOf(listOf(10), desc, p)
+			page, err := pageOf(listOf(10), desc, p)
+			if err != nil {
+				t.Fatal(err)
+			}
 			seen = append(seen, page.Items...)
 			if cursor = page.Next; cursor == "" {
 				break
@@ -204,8 +208,48 @@ func TestPageLimits(t *testing.T) {
 	// A cursor past the last item gives an empty page.
 	var b [8]byte
 	p := PageRequest{Limit: 2, After: cursorPos{set: true, key: "~", id: "~"}, binding: b}
-	if page := pageOf(listOf(3), false, p); len(page.Items) != 0 || page.Next != "" {
-		t.Errorf("past the end: %+v", page)
+	if page, err := pageOf(listOf(3), false, p); err != nil || len(page.Items) != 0 || page.Next != "" {
+		t.Errorf("past the end: %+v %v", page, err)
+	}
+}
+
+// TestPageLongKey: a key or an id that a cursor cannot hold fails the page that would make the cursor, never the
+// request that sends it back. A key at the bound still pages.
+func TestPageLongKey(t *testing.T) {
+	a := &API{logger: slog.New(slog.DiscardHandler)}
+	fit, over := strings.Repeat("k", maxCursorPart), strings.Repeat("k", maxCursorPart+1)
+	for _, c := range []struct {
+		name, key, id string
+		fails         bool
+	}{
+		{"key at the bound", fit, "1", false},
+		{"id at the bound", "k", fit, false},
+		{"key over the bound", over, "1", true},
+		{"id over the bound", "k", over, true},
+	} {
+		all := []sortable[string]{{key: c.key, id: c.id, item: "a"}, {key: c.key + "~", id: "2", item: "b"}}
+		q, _ := ParseQuery("limit=1", "limit")
+		first, err := q.Page(MaxPageSize, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := listPage(a, all, false, first)
+		if c.fails {
+			if codeOf(err) != ProblemInternal || page.Next != "" {
+				t.Errorf("%s: %+v %v", c.name, page, err)
+			}
+			continue
+		}
+		if err != nil || page.Next == "" {
+			t.Fatalf("%s: %+v %v", c.name, page, err)
+		}
+		q, err = ParseQuery("cursor="+page.Next, "cursor")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p, err := q.Page(MaxPageSize, ""); err != nil || p.After.key != c.key || p.After.id != c.id {
+			t.Errorf("%s: the cursor does not come back: %+v %v", c.name, p.After, err)
+		}
 	}
 }
 

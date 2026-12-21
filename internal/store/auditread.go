@@ -124,6 +124,19 @@ func (s *Store) CountAudit(ctx context.Context, f AuditFilter, upTo int64, most 
 	return n, nil
 }
 
+// AuditEntryAt returns the entry with seq on node, or an error that wraps ErrNotFound. node and seq are unique
+// together (migration 0002), so a node and a number name one entry on every node.
+func (s *Store) AuditEntryAt(ctx context.Context, node string, seq int64) (AuditEntry, error) {
+	rows, err := s.auditRows(ctx, "SELECT "+auditColumns+" FROM audit_log WHERE node = ? AND seq = ?", node, seq)
+	if err != nil {
+		return AuditEntry{}, err
+	}
+	if len(rows) == 0 {
+		return AuditEntry{}, fmt.Errorf("audit entry %d of node %s: %w", seq, node, ErrNotFound)
+	}
+	return rows[0], nil
+}
+
 // LastAuditID returns the id of the newest entry, or 0 for an empty audit log.
 func (s *Store) LastAuditID(ctx context.Context) (int64, error) {
 	var id int64
