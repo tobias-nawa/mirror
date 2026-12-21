@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -28,9 +29,13 @@ const (
 	FromFirstDownload HashSource = "first-download"
 )
 
-// HashKey names one file of one version, the same on every mirror and every upstream of the package type. Package
-// is the name as the adapter of the package type writes it; the store compares it byte for byte.
+// HashKey names one file of one version. Package is the name as the adapter of the package type writes it; the store
+// compares it byte for byte. A key without Mirror is the same on every public mirror and upstream of the package
+// type. A key with Mirror belongs to that mirror alone: the records of a mirror whose upstream needs credentials are
+// private to it (docs/concepts/09-storage-and-cache.md, Hash records and their scope).
 type HashKey struct {
+	// Mirror is the mirror of a private record, or "" for the type-wide record of public mirrors.
+	Mirror string
 	// Type is the package type, as the config file names it: go, pypi, npm, oci, cargo, maven, nuget, rpm, apt, apk,
 	// or pacman.
 	Type    string
@@ -41,7 +46,21 @@ type HashKey struct {
 
 // String names the file for errors and logs. The names come from an upstream, so they are quoted.
 func (k HashKey) String() string {
-	return fmt.Sprintf("%s package %q version %q file %q", k.Type, k.Package, k.Version, k.File)
+	s := fmt.Sprintf("%s package %q version %q file %q", k.Type, k.Package, k.Version, k.File)
+	if k.Mirror != "" {
+		s += fmt.Sprintf(" of mirror %q", k.Mirror)
+	}
+	return s
+}
+
+// table is the table of the record of k, and the condition and the arguments that select it.
+func (k HashKey) table() (table, where string, args []any) {
+	args = []any{k.Type, k.Package, k.Version, k.File}
+	if k.Mirror == "" {
+		return "hash_records", "type = ? AND package = ? AND version = ? AND file = ?", args
+	}
+	return "mirror_hash_records", "mirror = ? AND type = ? AND package = ? AND version = ? AND file = ?",
+		append([]any{k.Mirror}, args...)
 }
 
 // HashRecord is the hash of a file the first time mirror saw it. It never changes.
@@ -86,11 +105,16 @@ func (a *Agreed) PutHashRecord(ctx context.Context, r HashRecord) error {
 	stored, err := hashRecord(ctx, a.tx, r.HashKey)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		_, err = a.tx.ExecContext(ctx, `INSERT INTO hash_records
-			(type, package, version, file, sha256, size, type_hash_alg, type_hash, first_seen_at, source)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			r.Type, r.Package, r.Version, r.File, hex.EncodeToString(r.SHA256[:]), r.Size,
-			nullString(r.TypeHashAlg), nullString(r.TypeHash), micros(r.FirstSeen), string(r.Source))
+		table, _, key := r.HashKey.table()
+		cols := "type, package, version, file"
+		if r.Mirror != "" {
+			cols = "mirror, " + cols
+		}
+		_, err = a.tx.ExecContext(ctx, "INSERT INTO "+table+" ("+cols+
+			", sha256, size, type_hash_alg, type_hash, first_seen_at, source) VALUES ("+
+			strings.Repeat("?, ", len(key))+"?, ?, ?, ?, ?, ?)",
+			append(key, hex.EncodeToString(r.SHA256[:]), r.Size, nullString(r.TypeHashAlg), nullString(r.TypeHash),
+				micros(r.FirstSeen), string(r.Source))...)
 		if err != nil {
 			return fmt.Errorf("store the hash record of %s: %w", r.HashKey, err)
 		}
@@ -132,9 +156,9 @@ func hashRecord(ctx context.Context, q querier, key HashKey) (HashRecord, error)
 	var sum, source string
 	var alg, typeHash sql.NullString
 	var firstSeen int64
-	err := q.QueryRowContext(ctx, `SELECT sha256, size, type_hash_alg, type_hash, first_seen_at, source
-		FROM hash_records WHERE type = ? AND package = ? AND version = ? AND file = ?`,
-		key.Type, key.Package, key.Version, key.File).Scan(&sum, &r.Size, &alg, &typeHash, &firstSeen, &source)
+	table, where, args := key.table()
+	err := q.QueryRowContext(ctx, "SELECT sha256, size, type_hash_alg, type_hash, first_seen_at, source FROM "+
+		table+" WHERE "+where, args...).Scan(&sum, &r.Size, &alg, &typeHash, &firstSeen, &source)
 	if errors.Is(err, sql.ErrNoRows) {
 		return HashRecord{}, fmt.Errorf("hash record of %s: %w", key, ErrNotFound)
 	}

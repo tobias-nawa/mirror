@@ -67,49 +67,60 @@ func (s *Store) checkKeyID() error {
 
 // readKeyID reads the key id: a regular file, not a link, of exactly sha256.Size bytes, private like a blob.
 func (s *Store) readKeyID() ([]byte, error) {
-	li, err := s.root.Lstat(keyIDName)
+	return s.readFixed(keyIDName, sha256.Size)
+}
+
+// readFixed reads the file name in the storage folder: a regular file, not a link, private, of exactly size bytes.
+func (s *Store) readFixed(name string, size int) ([]byte, error) {
+	li, err := s.root.Lstat(name)
 	if err != nil {
-		return nil, fmt.Errorf("check %s: %w", keyIDName, err)
+		return nil, fmt.Errorf("check %s: %w", name, err)
 	}
 	if !li.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: %s is not a regular file (%s)", ErrLayout, keyIDName, li.Mode().Type())
+		return nil, fmt.Errorf("%w: %s is not a regular file (%s)", ErrLayout, name, li.Mode().Type())
 	}
-	f, err := s.root.Open(keyIDName)
+	f, err := s.root.Open(name)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", keyIDName, err)
+		return nil, fmt.Errorf("open %s: %w", name, err)
 	}
 	defer func() { _ = f.Close() }()
 	if fi, err := f.Stat(); err != nil || !os.SameFile(li, fi) {
-		return nil, fmt.Errorf("%w: %s changed while it was opened", ErrLayout, keyIDName)
+		return nil, fmt.Errorf("%w: %s changed while it was opened", ErrLayout, name)
 	}
-	if err := checkHandle(keyIDName, f); err != nil {
+	if err := checkHandle(name, f); err != nil {
 		return nil, err
 	}
-	buf := make([]byte, sha256.Size+1)
-	if n, err := io.ReadFull(f, buf); n != sha256.Size || !errors.Is(err, io.ErrUnexpectedEOF) {
-		return nil, fmt.Errorf("%w: %s does not hold %d bytes", ErrLayout, keyIDName, sha256.Size)
+	buf := make([]byte, size+1)
+	if n, err := io.ReadFull(f, buf); n != size || !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, fmt.Errorf("%w: %s does not hold %d bytes", ErrLayout, name, size)
 	}
-	return buf[:sha256.Size], nil
+	return buf[:size], nil
 }
 
-// writeKeyID writes the key id through a synced temp file and a rename, so the folder never holds half an id.
+// writeKeyID writes the key id.
 func (s *Store) writeKeyID(id []byte) error {
+	return s.writeFixed(keyIDName, id)
+}
+
+// writeFixed writes the file name in the storage folder through a synced temp file and a rename, so the folder
+// never holds half of it.
+func (s *Store) writeFixed(name string, data []byte) error {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
-	name := hex.EncodeToString(b[:])
-	f, err := s.tmp.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, fileMode)
+	tmp := hex.EncodeToString(b[:])
+	f, err := s.tmp.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, fileMode)
 	if err != nil {
-		return fmt.Errorf("write %s: %w", keyIDName, err)
+		return fmt.Errorf("write %s: %w", name, err)
 	}
-	_, err = f.Write(id)
-	if err = errors.Join(err, checkHandle(keyIDName, f), f.Sync(), f.Close()); err == nil {
+	_, err = f.Write(data)
+	if err = errors.Join(err, checkHandle(name, f), f.Sync(), f.Close()); err == nil {
 		err = s.rootDirIs(dirTmp, s.tmp)
 	}
 	if err == nil {
-		err = s.root.Rename(filepath.Join(dirTmp, name), keyIDName)
+		err = s.root.Rename(filepath.Join(dirTmp, tmp), name)
 	}
 	if err != nil {
-		return errors.Join(fmt.Errorf("write %s: %w", keyIDName, err), s.tmp.Remove(name))
+		return errors.Join(fmt.Errorf("write %s: %w", name, err), s.tmp.Remove(tmp))
 	}
 	return syncDir(s.root, ".")
 }

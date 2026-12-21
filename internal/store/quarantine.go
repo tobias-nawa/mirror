@@ -76,10 +76,14 @@ type FeedCandidate struct {
 // holds the name as the adapter normalized it, and the feed stores the same form, so equal bytes are the same
 // package. The caller checks the version against the entry.
 func (s *Store) FeedCandidates(ctx context.Context, typ string) ([]FeedCandidate, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT e.id, e.withdrawn, e.data, h.package, h.version, h.file, h.sha256
-		FROM hash_records h JOIN feed_entries e ON e.type = h.type AND e.name IN (h.package, '*')
+	// The private records of mirrors with credentials count too: a private upstream can serve a package that the
+	// feed reports.
+	rows, err := s.db.QueryContext(ctx, `SELECT e.id, e.withdrawn, e.data, h.mirror, h.package, h.version, h.file,
+		h.sha256 FROM (SELECT '' AS mirror, type, package, version, file, sha256 FROM hash_records
+		UNION ALL SELECT mirror, type, package, version, file, sha256 FROM mirror_hash_records) h
+		JOIN feed_entries e ON e.type = h.type AND e.name IN (h.package, '*')
 		WHERE h.type = ? AND NOT EXISTS (SELECT 1 FROM quarantine_marks q WHERE q.sha256 = h.sha256)
-		ORDER BY h.package, h.version, h.file, e.id`, typ)
+		ORDER BY h.package, h.version, h.file, h.mirror, e.id`, typ)
 	if err != nil {
 		return nil, fmt.Errorf("read the cached files that the feed may report for %s: %w", typ, err)
 	}
@@ -88,7 +92,7 @@ func (s *Store) FeedCandidates(ctx context.Context, typ string) ([]FeedCandidate
 	for rows.Next() {
 		c := FeedCandidate{HashKey: HashKey{Type: typ}}
 		var sum string
-		c.FeedMatch, err = scanFeedMatch(rows, &c.Package, &c.Version, &c.File, &sum)
+		c.FeedMatch, err = scanFeedMatch(rows, &c.Mirror, &c.Package, &c.Version, &c.File, &sum)
 		if err == nil {
 			// The schema allows only 64 lower-case hex digits, so this decodes into exactly 32 bytes.
 			_, err = hex.Decode(c.SHA256[:], []byte(sum))

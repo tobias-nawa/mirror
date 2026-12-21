@@ -204,23 +204,49 @@ func TestFeedCandidates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	putPrivateChalk(t, s)
 	if err := s.PutFeedRecords(ctx, sampleFeedRecords()[:1]); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.FeedCandidates(ctx, "npm")
-	// chalk matches its entry and the entry "*"; debug matches "*".
-	if err != nil || len(got) != 5 || got[0].Package != "chalk" || got[0].SHA256 != [32]byte{2} {
+	// chalk matches its entry and the entry "*", also the private record of corp; debug matches "*".
+	if err != nil || len(got) != 7 || got[0].Package != "chalk" || got[0].SHA256 != [32]byte{2} {
 		t.Fatalf("FeedCandidates = %+v, %v", got, err)
 	}
+	wantPrivateCandidates(t, got, 2)
 	if _, err := putMark(s, QuarantineMark{SHA256: [32]byte{2}, Type: "npm", Package: "chalk", Version: "5.6.0",
 		Report: "MAL-2025-1", MarkedAt: feedTime}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.FeedCandidates(ctx, "npm"); err != nil || len(got) != 3 {
+	if got, err := s.FeedCandidates(ctx, "npm"); err != nil || len(got) != 5 {
 		t.Errorf("a marked file is still a candidate: %+v, %v", got, err)
 	}
 	if got, err := s.FeedCandidates(ctx, "pypi"); err != nil || len(got) != 0 {
 		t.Errorf("FeedCandidates of pypi = %+v, %v", got, err)
 	}
 	sweep(t, "FeedCandidates", func(ctx context.Context) error { _, err := s.FeedCandidates(ctx, "npm"); return err })
+}
+
+// putPrivateChalk stores a hash record of the mirror corp for chalk 5.6.1, which the feed checks as well.
+func putPrivateChalk(t *testing.T, s *Store) {
+	t.Helper()
+	priv := sampleRecord()
+	priv.Mirror, priv.Type, priv.Package, priv.Version, priv.File = "corp", "npm", "chalk", "5.6.1", "chalk.tgz"
+	priv.SHA256 = [32]byte{9}
+	if err := putHashRecord(s, priv); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantPrivateCandidates(t *testing.T, got []FeedCandidate, want int) {
+	t.Helper()
+	n := 0
+	for _, c := range got {
+		if c.Mirror == "corp" && c.SHA256 == [32]byte{9} {
+			n++
+		}
+	}
+	if n != want {
+		t.Fatalf("the private record is a candidate %d times, want %d", n, want)
+	}
 }

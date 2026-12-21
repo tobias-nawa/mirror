@@ -269,6 +269,10 @@ func (r tbl) authRules(m *Mirror) {
 			"holds the secret.", auth)
 	case auth == "none" && r.t.Has("upstream_secret"):
 		r.fail("upstream_secret", `is not used with upstream_auth = "none". Remove the key.`)
+	case auth != "none" && m.UpstreamPlainHTTP:
+		// Plain HTTP would send the secret, and the private files, readable to everyone on the path.
+		r.fail("upstream_auth", "is not allowed with upstream_plain_http = true: plain HTTP sends the credentials "+
+			"in the clear. Use https with upstream_ca_file.")
 	}
 }
 

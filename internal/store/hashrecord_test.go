@@ -133,11 +133,13 @@ func TestHashRecordNotFound(t *testing.T) {
 	if err := putHashRecord(s, sampleRecord()); err != nil {
 		t.Fatal(err)
 	}
+	// The public record does not answer for the key of a mirror with credentials.
 	for _, k := range []HashKey{
-		{"npm", "Left-Pad", "1.3.0", "left-pad-1.3.0.tgz"},
-		{"npm", "left-pad", "1.3.1", "left-pad-1.3.0.tgz"},
-		{"npm", "left-pad", "1.3.0", "left-pad-1.3.1.tgz"},
-		{"pypi", "left-pad", "1.3.0", "left-pad-1.3.0.tgz"},
+		{"corp", "npm", "left-pad", "1.3.0", "left-pad-1.3.0.tgz"},
+		{"", "npm", "Left-Pad", "1.3.0", "left-pad-1.3.0.tgz"},
+		{"", "npm", "left-pad", "1.3.1", "left-pad-1.3.0.tgz"},
+		{"", "npm", "left-pad", "1.3.0", "left-pad-1.3.1.tgz"},
+		{"", "pypi", "left-pad", "1.3.0", "left-pad-1.3.0.tgz"},
 	} {
 		if _, err := s.HashRecord(context.Background(), k); !errors.Is(err, ErrNotFound) {
 			t.Errorf("HashRecord(%v): %v, want ErrNotFound", k, err)
@@ -232,5 +234,37 @@ func TestWriteAgreedRollsBack(t *testing.T) {
 	cancel()
 	if err := s.WriteAgreed(canceled, func(*Agreed) error { return nil }); err == nil {
 		t.Error("WriteAgreed with a canceled context passed")
+	}
+}
+
+// TestPrivateHashRecords: the record of a mirror with credentials and the public record of the same file are two
+// records; neither answers for the other, and each is put once.
+func TestPrivateHashRecords(t *testing.T) {
+	s := newStore(t)
+	public := sampleRecord()
+	private := sampleRecord()
+	private.Mirror = "corp"
+	private.SHA256[0] ^= 0xff
+	other := private
+	other.Mirror = "corp-2"
+	for _, r := range []HashRecord{private, public, other} {
+		if err := putHashRecord(s, r); err != nil {
+			t.Fatalf("put %s: %v", r.HashKey, err)
+		}
+	}
+	for _, want := range []HashRecord{private, public, other} {
+		got, err := s.HashRecord(context.Background(), want.HashKey)
+		if err != nil || got.SHA256 != want.SHA256 || got.Mirror != want.Mirror {
+			t.Fatalf("HashRecord(%s) = %x, %v", want.HashKey, got.SHA256, err)
+		}
+	}
+	changed := private
+	changed.SHA256[1] ^= 0xff
+	var conflict *HashRecordConflict
+	if err := putHashRecord(s, changed); !errors.As(err, &conflict) || conflict.Stored.SHA256 != private.SHA256 {
+		t.Fatalf("put a changed private record: %v", err)
+	}
+	if !strings.Contains(private.HashKey.String(), `of mirror "corp"`) {
+		t.Fatalf("String = %s", private.HashKey)
 	}
 }

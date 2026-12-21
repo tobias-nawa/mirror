@@ -4,15 +4,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/fileperm"
 )
 
@@ -226,5 +229,107 @@ func TestServeWithoutConfigFile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join("mirror-data", "mirror.db")); err != nil {
 		t.Errorf("no database in mirror-data: %v", err)
+	}
+}
+
+func TestStorageCommand(t *testing.T) {
+	root := t.TempDir()
+	path := testConfig(t, root, "")
+	runCases(t, []cmdCase{
+		{name: "no command", args: []string{"storage"}, wantCode: exitUsage, wantStderr: "Usage: mirror storage"},
+		{name: "help", args: []string{"storage", "help"}, wantCode: exitOK, wantStdout: "replace-key"},
+		{name: "unknown", args: []string{"storage", "shrink"}, wantCode: exitUsage,
+			wantStderr: `unknown command "storage shrink"`},
+		{name: "flag help", args: []string{"storage", "replace-key", "-h"}, wantCode: exitOK, wantStderr: "-yes"},
+		{name: "argument", args: []string{"storage", "replace-key", "x"}, wantCode: exitUsage,
+			wantStderr: "unexpected argument"},
+		{name: "missing file", args: []string{"storage", "replace-key", "--config", filepath.Join(root, "none.toml")},
+			wantCode: exitFail, wantStderr: "cannot read the config file"},
+		{name: "broken file", args: []string{"storage", "replace-key", "--config", writeFile(t, "bad.toml", "x")},
+			wantCode: exitFail, wantStderr: "bad.toml"},
+	})
+	answering(t, "", false)
+	_, stderr, code := call("storage", "replace-key", "--config", path)
+	if code != exitFail || !strings.Contains(stderr, "no terminal to ask; pass --yes") {
+		t.Fatalf("without a terminal: %d %q", code, stderr)
+	}
+	answering(t, "n\n", true)
+	_, stderr, code = call("storage", "replace-key", "--config", path)
+	if code != exitFail || !strings.Contains(stderr, "Replace "+filepath.Join(root, "data", "db", "blob.key")+
+		" for the storage folder "+filepath.Join(root, "data", "storage")+"?") ||
+		!strings.Contains(stderr, "canceled; nothing changed") {
+		t.Fatalf("answer n: %d %q", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(root, "data", "db", blob.KeyFileName)); err == nil {
+		t.Fatal("a canceled run wrote a key")
+	}
+	answering(t, "y\n", true)
+	stdout, stderr, code := call("storage", "replace-key", "--config", path)
+	if code != exitOK || !strings.Contains(stdout, "deleted 0 encrypted blobs") {
+		t.Fatalf("answer y: %d %q %q", code, stdout, stderr)
+	}
+}
+
+// TestStorageReplaceKeyWhileRunning: the command takes the lock of the storage folder, so it changes nothing while
+// mirror runs.
+func TestStorageReplaceKeyWhileRunning(t *testing.T) {
+	root := t.TempDir()
+	path := testConfig(t, root, "")
+	r := startServe(t, path, newFakeRegistry(t))
+	keyPath := filepath.Join(root, "data", "db", blob.KeyFileName)
+	before, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, code := call("storage", "replace-key", "--config", path, "--yes")
+	if code != exitFail || !strings.Contains(stderr, "mirror runs with this storage folder. Stop it first") {
+		t.Fatalf("replace-key while mirror runs: %d %q", code, stderr)
+	}
+	if after, err := os.ReadFile(keyPath); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("the key file changed")
+	}
+	if _, err := os.Stat(recordPath(root)); err == nil {
+		t.Fatal("a refused run left a record")
+	}
+	r.stop()
+}
+
+// TestStorageReplaceKeyRefuses: a storage folder that others can open, and a record that cannot be read, stop the
+// command before it changes anything; a finished run that no start logged stops the next one.
+func TestStorageReplaceKeyRefuses(t *testing.T) {
+	root := t.TempDir()
+	path := testConfig(t, root, "")
+	startServe(t, path, newFakeRegistry(t)).stop()
+	if _, _, code := call("storage", "replace-key", "--config", path, "--yes"); code != exitOK {
+		t.Fatal("first run")
+	}
+	_, stderr, code := call("storage", "replace-key", "--config", path, "--yes")
+	if code != exitFail || !strings.Contains(stderr, "start mirror once, which logs it") {
+		t.Fatalf("a run before the start: %d %q", code, stderr)
+	}
+	if err := os.Remove(recordPath(root)); err != nil {
+		t.Fatal(err)
+	}
+	writeRecord(t, root, []byte("x"))
+	_, stderr, code = call("storage", "replace-key", "--config", path, "--yes")
+	if code != exitFail || !strings.Contains(stderr, "Remove the file key-replaced from the storage folder, or "+
+		"restore it from the backup") {
+		t.Fatalf("a damaged record: %d %q", code, stderr)
+	}
+	code, stderr = serveOnce(t, path)
+	if code != exitFail || !strings.Contains(stderr, "Remove the file key-replaced") {
+		t.Fatalf("a start with a damaged record: %d %q", code, stderr)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	storage := filepath.Join(root, "data", "storage")
+	if err := os.Chmod(storage, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(storage, 0o700) }()
+	_, stderr, code = call("storage", "replace-key", "--config", path, "--yes")
+	if code != exitFail || !strings.Contains(stderr, "the storage folder "+storage) {
+		t.Fatalf("a folder that others can open: %d %q", code, stderr)
 	}
 }

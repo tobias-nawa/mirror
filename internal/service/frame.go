@@ -52,7 +52,7 @@ func (c *Core) StoredDecision(ctx context.Context, mirror, pkg, raw, version str
 	if err != nil {
 		return policy.Decision{}, err
 	}
-	published, err := c.seenAt(ctx, m.typ, version, pkg, raw)
+	published, err := c.seenAt(ctx, m.typ, m.recordScope(), version, pkg, raw)
 	if err != nil {
 		return policy.Decision{}, err
 	}
@@ -66,11 +66,11 @@ func (c *Core) StoredDecision(ctx context.Context, mirror, pkg, raw, version str
 			PublishedKnown: !published.IsZero(), Hash: policy.HashFirstSeen}}), nil
 }
 
-// seenAt returns the publish time the store holds of version, compared in the exact form of the package type, under
+// seenAt returns the publish time the store holds of version, with the hash records of scope (mirror.recordScope), compared in the exact form of the package type, under
 // any of names. The time of the whole version counts first; otherwise the latest time of a file, as Maven keeps one
 // per file (a request decides each file by its own time, facts.go). A version with only a hash record has no time.
 // None of either gives ErrNotSeen.
-func (c *Core) seenAt(ctx context.Context, typ, version string, names ...string) (time.Time, error) {
+func (c *Core) seenAt(ctx context.Context, typ, scope, version string, names ...string) (time.Time, error) {
 	r, ok := entries.RulesOf(typ)
 	if !ok {
 		return time.Time{}, ErrNotSeen
@@ -82,7 +82,7 @@ func (c *Core) seenAt(ctx context.Context, typ, version string, names ...string)
 	if names[0] == names[len(names)-1] {
 		names = names[:1]
 	}
-	rows, err := c.st.SeenVersions(ctx, typ, names...)
+	rows, err := c.st.SeenVersions(ctx, typ, scope, names...)
 	if err != nil {
 		return time.Time{}, err
 	}

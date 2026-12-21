@@ -91,8 +91,9 @@ The key:
   bytes, written through a synced temp file and a rename at the first start with the key. A start with another key,
   or with no key, on a folder that has the file is refused, so a mixed-up key file stops mirror and moves no blob.
 - Replacing the key is a step of the operator: `mirror storage replace-key`, with mirror stopped
-  (`docs/concepts/11-host-operation.md`). It renames a synced temp file over the old key, moves every blob that no
-  longer opens to quarantine, and writes the new key id last. mirror never replaces the key by itself, and no message
+  (`docs/concepts/11-host-operation.md`). It renames a synced temp file over the old key, deletes every blob that no
+  longer opens, and writes the new key id last. The old ciphertext does not go to quarantine, because a leaked key
+  must not open the files in a later backup of the folder. mirror never replaces the key by itself, and no message
   tells the operator to remove the key file.
 - An error names the file and never its folder or a byte of the key. The key prints as a redacted text in every
   format, also in JSON, in a log line, and inside a struct that holds it.
@@ -108,14 +109,15 @@ What a copy of the storage folder still shows:
 
 ## Consequences
 
-- A lost key file stops the start. Once the operator replaces the key, the encrypted blobs no longer open, go to
-  quarantine, and are fetched again, as decision 0026 says.
+- A lost key file stops the start. Once the operator replaces the key, the encrypted blobs no longer open, are
+  deleted, and are fetched again.
 - The format adds 49 bytes and 16 bytes per 64 KiB, 0.02% of the size.
 - A serve of an encrypted blob decrypts the file twice: for the check and while it sends. A range request decrypts
   the chunks it touches, at most 64 KiB more at each end.
 - `cipher.NewGCM` refuses to run in the FIPS 140-only mode of Go (`GODEBUG=fips140=only`), because the caller chooses
   the nonce. A start with a key in that mode is refused with this reason.
-- The storage folder holds one more file, `blob-key-id`, next to the version marker of its layout.
+- The storage folder holds one more file, `blob-key-id`, next to the version marker of its layout, and, until the
+  next start logs it, the record `key-replaced` of a key replacement.
 - A change of the format gets a new version byte and a new record. A reader keeps reading version 1.
 - The package has tests for every change in the table above, a cut at every chunk boundary, and a fuzz target for the
   reader.

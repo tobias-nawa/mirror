@@ -4,6 +4,8 @@
 package config
 
 import (
+	"crypto/hkdf"
+	"crypto/sha256"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,17 +19,22 @@ func keyBytes(n int, b byte) string { return strings.Repeat(string([]byte{b}), n
 func TestCheckFilesBlobKey(t *testing.T) {
 	cases := []struct {
 		name, content string
-		keyID         bool
+		keyID         string
 		want          string
 	}{
-		{"no key, no blobs", "", false, ""},
-		{"no key, encrypted blobs", "", true, "m.toml:6:12: database.key_file: blob.key next to the key file does " +
+		{"no key, no blobs", "", "", ""},
+		{"no key, encrypted blobs", "", idOf(keyBytes(32, 7)), "m.toml:6:12: database.key_file: blob.key next to the key file does " +
 			"not exist, and the storage folder holds blobs encrypted with it. Restore blob.key from the backup, or " +
 			"run mirror storage replace-key"},
-		{"good key", keyBytes(32, 7), true, ""},
-		{"short key", keyBytes(31, 7), false, "blob.key next to the key file: the file does not hold a key of 32 bytes."},
-		{"long key", keyBytes(33, 7), false, "the file does not hold a key of 32 bytes."},
-		{"zero key", keyBytes(32, 0), false, "blob.key next to the key file: the file holds only zero bytes."},
+		{"good key", keyBytes(32, 7), idOf(keyBytes(32, 7)), ""},
+		{"good key, no key id yet", keyBytes(32, 7), "", ""},
+		{"another key", keyBytes(32, 8), idOf(keyBytes(32, 7)), "blob.key next to the key file: the key does not " +
+			"belong to the storage folder. Restore blob.key"},
+		{"short key id", keyBytes(32, 7), "id", "blob-key-id in the storage folder does not hold 32 bytes."},
+		{"long key id", keyBytes(32, 7), keyBytes(33, 1), "cannot read blob-key-id in the storage folder"},
+		{"short key", keyBytes(31, 7), "", "blob.key next to the key file: the file does not hold a key of 32 bytes."},
+		{"long key", keyBytes(33, 7), "", "the file does not hold a key of 32 bytes."},
+		{"zero key", keyBytes(32, 0), "", "blob.key next to the key file: the file holds only zero bytes."},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -36,8 +43,8 @@ func TestCheckFilesBlobKey(t *testing.T) {
 			if c.content != "" {
 				f.write(BlobKeyFileName, c.content, 0o600)
 			}
-			if c.keyID {
-				f.write(filepath.Join("storage", BlobKeyIDFileName), "id", 0o600)
+			if c.keyID != "" {
+				f.write(filepath.Join("storage", BlobKeyIDFileName), c.keyID, 0o600)
 			}
 			checkFiles(t, s, true, c.want)
 			if err := s.CheckFiles(true); err != nil && strings.Contains(err.Error(), keyBytes(4, 7)) {
@@ -45,6 +52,15 @@ func TestCheckFilesBlobKey(t *testing.T) {
 			}
 		})
 	}
+}
+
+// idOf is the key id of key, as blob writes it.
+func idOf(key string) string {
+	id, err := hkdf.Key(sha256.New, []byte(key), nil, blobKeyIDInfo, sha256.Size)
+	if err != nil {
+		panic(err)
+	}
+	return string(id)
 }
 
 func TestCheckFilesBlobKeyNotAFile(t *testing.T) {

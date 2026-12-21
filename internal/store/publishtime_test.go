@@ -157,7 +157,7 @@ func TestSeenVersions(t *testing.T) {
 	if err := write(s, func(ctx context.Context, a *Agreed) error { return a.PutHashRecord(ctx, rec) }); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.SeenVersions(context.Background(), "npm", "left-pad", "Left-Pad")
+	got, err := s.SeenVersions(context.Background(), "npm", "", "left-pad", "Left-Pad")
 	var lines []string
 	for _, v := range got {
 		lines = append(lines, v.Version+"/"+v.File+"/"+strconv.FormatBool(v.Published.IsZero()))
@@ -167,17 +167,33 @@ func TestSeenVersions(t *testing.T) {
 		strings.Join(lines, " ") != want {
 		t.Errorf("%v %v, want %s", err, lines, want)
 	}
-	if got, err := s.SeenVersions(context.Background(), "pypi", "left-pad"); err != nil || len(got) != 0 {
+	seenPrivate(t, s)
+	if got, err := s.SeenVersions(context.Background(), "pypi", "", "left-pad"); err != nil || len(got) != 0 {
 		t.Errorf("another type: %v %v", got, err)
 	}
-	if got, err := s.SeenVersions(context.Background(), "npm"); err != nil || got != nil {
+	if got, err := s.SeenVersions(context.Background(), "npm", ""); err != nil || got != nil {
 		t.Errorf("no names: %v %v", got, err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SeenVersions(context.Background(), "npm", "left-pad"); err == nil {
+	if _, err := s.SeenVersions(context.Background(), "npm", "", "left-pad"); err == nil {
 		t.Error("a closed database")
+	}
+}
+
+// seenPrivate: a private record shows only to its own mirror.
+func seenPrivate(t *testing.T, s *Store) {
+	t.Helper()
+	priv := sampleRecord()
+	priv.Mirror, priv.Version, priv.File = "corp", "3.0.0", "left-pad-3.0.0.tgz"
+	if err := write(s, func(ctx context.Context, a *Agreed) error { return a.PutHashRecord(ctx, priv) }); err != nil {
+		t.Fatal(err)
+	}
+	for scope, want := range map[string]int{"": 3, "corp": 4, "other": 3} {
+		if got, err := s.SeenVersions(context.Background(), "npm", scope, "left-pad"); err != nil || len(got) != want {
+			t.Errorf("scope %q: %d rows, want %d, %v", scope, len(got), want, err)
+		}
 	}
 }
 

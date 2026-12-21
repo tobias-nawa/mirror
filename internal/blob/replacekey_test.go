@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // replaceKey runs a whole replacement with a new key file at keyPath, as the command does.
@@ -21,7 +22,12 @@ func replaceKey(t *testing.T, dir, keyPath string) (int, error) {
 		return 0, err
 	}
 	defer func() { _ = r.Close() }()
-	return r.Replace(context.Background(), keyPath)
+	m, err := r.Replace(context.Background(), keyPath, "local:ops", time.Now())
+	if err == nil {
+		// The start logs the run and drops the record, so the next run is a new one.
+		err = r.s.DropKeyReplacement()
+	}
+	return int(m.Removed), err
 }
 
 func TestReplaceKey(t *testing.T) {
@@ -58,7 +64,8 @@ func TestReplaceKey(t *testing.T) {
 		t.Fatalf("second replace: %d moved, %v", moved, err)
 	}
 	assertGone(t, dir, again)
-	if n := countFiles(t, filepath.Join(dir, dirQuarantine)); n != len(enc)+1 {
+	// The old ciphertext is deleted, not kept in quarantine: a leaked old key must not open a later copy.
+	if n := countFiles(t, filepath.Join(dir, dirQuarantine)); n != 0 {
 		t.Fatalf("quarantine holds %d files", n)
 	}
 }
@@ -135,7 +142,7 @@ func TestReplaceKeyFails(t *testing.T) {
 		defer func() { _ = r.Close() }()
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		if _, err := r.Replace(ctx, filepath.Join(t.TempDir(), KeyFileName)); !errors.Is(err, context.Canceled) {
+		if _, err := r.Replace(ctx, filepath.Join(t.TempDir(), KeyFileName), "local:ops", time.Now()); !errors.Is(err, context.Canceled) {
 			t.Fatalf("Replace with a canceled context: %v", err)
 		}
 	})

@@ -57,6 +57,11 @@ func TestLoadMirrors(t *testing.T) {
 			`mirrors.m.upstream_auth is "bearer" and upstream_secret is not set.`},
 		{"secret without auth", npmMirror + "upstream_secret = \"env:X\"",
 			`mirrors.m.upstream_secret is not used with upstream_auth = "none".`},
+		{"credentials over plain HTTP", "[mirrors.m]\ntype = \"npm\"\nupstream = \"http://npm.corp.example/\"\n" +
+			"upstream_private_host = \"npm.corp.example\"\nupstream_private_host_reason = \"r\"\n" +
+			"upstream_private_host_owner = \"o\"\nupstream_plain_http = true\nupstream_plain_http_reason = \"r\"\n" +
+			"upstream_plain_http_owner = \"o\"\nupstream_auth = \"bearer\"\nupstream_secret = \"env:X\"",
+			"upstream_auth is not allowed with upstream_plain_http = true"},
 		{"secret value", npmMirror + "upstream_auth = \"bearer\"\nupstream_secret = \"hunter2\"",
 			"m.toml:6:19: mirrors.m.upstream_secret must be a reference (file: or env:). Move the value to a file"},
 		{"relative secret file", npmMirror + "upstream_auth = \"bearer\"\nupstream_secret = \"file:secret\"",

@@ -75,7 +75,7 @@ func (r *request) serveFile(ctx context.Context, vf *versionFacts, ff *fileFacts
 		if ans, ok := r.quarantined(err, ff.record, d); !ok {
 			return ans
 		}
-		if !r.refetch(ctx, err, d.subject) {
+		if !errors.Is(err, errPrivateBlob) && !r.refetch(ctx, err, d.subject) {
 			return refuse(r.req, codeBlobDamaged, msgBlobDamaged)
 		}
 	}
@@ -86,7 +86,7 @@ func (r *request) serveFile(ctx context.Context, vf *versionFacts, ff *fileFacts
 	if out.fail != nil {
 		return r.failed(ctx, d.subject, out.fail)
 	}
-	f, err := r.c.blobs.Open(ctx, out.digest)
+	f, err := r.openBlob(ctx, out.digest)
 	if err != nil {
 		r.c.logger.Error("a blob cannot be opened after its download", "mirror", r.m.name, "error", logErr(err))
 		return refuse(r.req, codeBlobDamaged, msgBlobDamaged)
@@ -145,7 +145,23 @@ func (r *request) checkAndSend(ctx context.Context, vf *versionFacts, ff *fileFa
 }
 
 func (r *request) openRecorded(ctx context.Context, rec *store.HashRecord) (*blob.File, error) {
-	return r.c.blobs.Open(ctx, recordDigest(*rec))
+	return r.openBlob(ctx, recordDigest(*rec))
+}
+
+// errPrivateBlob is the answer of openBlob for an encrypted blob on a public mirror: a miss, so the mirror fetches
+// the file from its own upstream, whose plain copy then replaces the encrypted one.
+var errPrivateBlob = errors.New("the blob is stored for a mirror with credentials")
+
+// openBlob opens the blob d for this mirror. A public mirror never opens an encrypted blob: such a blob was written
+// for a mirror whose upstream needs credentials (docs/concepts/09-storage-and-cache.md, Hash records and their
+// scope).
+func (r *request) openBlob(ctx context.Context, d blob.Digest) (*blob.File, error) {
+	f, err := r.c.blobs.Open(ctx, d)
+	if err == nil && f.Encrypted() && !r.m.credentials {
+		_ = f.Close()
+		return nil, errPrivateBlob
+	}
+	return f, err
 }
 
 // recordDigest is the digest of the blob of rec. The record holds the 32 bytes that DigestFromBytes takes, so it

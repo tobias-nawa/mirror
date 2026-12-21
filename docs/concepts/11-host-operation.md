@@ -340,7 +340,7 @@ rights of the person who runs it; a file that only the service user can read nee
 | `mirror backup create` | writes a backup of the database now; see [Backups](#backups) | yes | 0, 1, 5 | the name, the size, and the time of the backup | yes |
 | `mirror backup list` | the backups with name, time, size, and reason | no: with the running mirror it asks the socket, without it reads the folder of the database | 0, 1 | one line per backup | yes |
 | `mirror backup restore <name>` | replaces the database with a backup, with mirror stopped; see [Restore](#restore) | no: refuses while mirror runs | 0, 1, 2 | what it replaced and where it kept the old file | no |
-| `mirror storage replace-key [--yes]` | writes a new key of encrypted blobs; the encrypted blobs move to quarantine and are fetched again. See [Replace the key of encrypted blobs](#replace-the-key-of-encrypted-blobs) | no: refuses while mirror runs | 0, 1, 2 | the number of blobs it moved | no |
+| `mirror storage replace-key [--yes]` | writes a new key of encrypted blobs; the encrypted blobs are deleted and fetched again. See [Replace the key of encrypted blobs](#replace-the-key-of-encrypted-blobs) | no: refuses while mirror runs | 0, 1, 2 | the number of blobs it deleted | no |
 | `mirror certs show` | the CA certificate and the server certificates of every port: mode, names, end of validity | yes | 0, 1, 4, 5 | one line per certificate | yes |
 | `mirror certs renew` | issues a new server certificate from the CA now, for the ports in the mode `mirror-ca`; clients keep the CA certificate | yes | 0, 1, 5 | the new end of validity | no |
 | `mirror update check [--now]` | the result of the last check for a new version; `--now` asks the running mirror to check at once ([decision 0031](../decisions/0031-updates-are-installed-by-a-person.md)) | yes | 0, 1, 4, 5 | running version, newest version, its release date, the end of its cooldown | yes |
@@ -534,29 +534,39 @@ A node of a cluster gets a new node id when it rejoins (`docs/concepts/06-archit
 that does not belong to the storage folder, is refused, and its message names this command. Like a restore, the
 command works with mirror stopped, because the running mirror holds the key in memory.
 
-1. On a terminal it asks `Replace the key of encrypted blobs? Every encrypted blob moves to quarantine and is fetched
-   again from its upstream. [y/N]`, and only `y` goes on. `--yes` skips the question; without a terminal and
-   without `--yes`, exit code 1 and nothing changes.
-2. It takes the storage lock that `mirror serve` holds, as a restore does. A lock that is held means mirror runs:
+1. It refuses a storage folder that another account owns or that others can open, and names the folder: run it as
+   the service user, so the new key file belongs to that account.
+2. On a terminal it asks `Replace <key file> for the storage folder <folder>? Every encrypted blob is deleted and
+   fetched again from its upstream. [y/N]`, and only `y` goes on. `--yes` skips the question; without a terminal
+   and without `--yes`, exit code 1 and nothing changes.
+3. It takes the storage lock that `mirror serve` holds, as a restore does. A lock that is held means mirror runs:
    exit code 1, and nothing changes.
-3. It writes the file `key-replaced` next to the database, mode 0600: the time, the operating system account of the
-   caller, and that the run has not finished.
-4. It writes a new key to a synced temp file and renames it over `blob.key`.
-5. It moves every blob in the encrypted format that does not open with the new key to quarantine, under the sha256
-   of its bytes. A plain blob stays. The next request for the file fetches it again, and it must match its hash
-   record.
-6. It writes the key id of the new key into the storage folder, then `key-replaced` again with the number of blobs
-   it moved and that the run finished.
+4. It writes the file `key-replaced` in the storage folder, mode 0600: a random run id, the time, the operating
+   system account of the caller, and that the run has not finished.
+5. It writes a new key to a synced temp file and renames it over `blob.key`.
+6. It deletes every blob in the encrypted format that does not open with the new key, and syncs its folder. A plain
+   blob stays. The next request for the file fetches it again, and it must match its hash record. The old ciphertext
+   does not go to quarantine: a leaked key must not open the files in a later backup.
+7. It writes `key-replaced` again with the number of deleted blobs, the key id of the new key, and that the run
+   finished; then the key id into the storage folder.
 
-It prints `replaced blob.key; moved <n> encrypted blobs to quarantine, mirror fetches them again`. Run it as the
-service user, so the new key file belongs to that account.
+It prints `replaced blob.key; deleted <n> encrypted blobs, mirror fetches them again`.
 
 A run that stops half way leaves a key id that does not match the new key, so mirror refuses to start until a new
-run finishes. The new run keeps the time and the account of the first in `key-replaced` and adds its count.
+run finishes. The new run keeps the run id, the time, and the account of the first and adds its count. A run after a
+finished one that no start has logged yet is refused: start mirror once, then run the command again.
 
-At the next start, `mirror serve` reads `key-replaced`, writes the entry `storage.key-replace` with that account and
-the notes `replaced` (the time), `moved`, and `complete`, and removes the file after the entry is committed. A
-`key-replaced` file that is a link, not a regular file, or not of its fixed size stops the start.
+At the next start, `mirror serve` reads `key-replaced`. When its key id is the key id of the storage folder, it
+writes the entry `storage.key-replace` with that account and the notes `run`, `replaced` (the time), and `removed`,
+and removes the file after the entry is committed. A run id that an entry names already gets no second entry. A
+record whose key id is another one took no effect: the start logs why, writes no entry, and removes the file. A
+`key-replaced` file that is a link, not a regular file, not of its fixed size, or not in its format stops the start
+and the command with:
+
+```text
+the record of a key replacement is damaged. Remove the file key-replaced from the storage folder, or restore it from
+the backup
+```
 
 ### Audit export
 

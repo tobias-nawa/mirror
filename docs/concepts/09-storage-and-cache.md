@@ -81,10 +81,10 @@ mirror-data/
     tmp/<random name>
     quarantine/sha256/e3/e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
     blob-key-id            names the key of the encrypted blobs
+    key-replaced           left by mirror storage replace-key until the next start logs it
   mirror.db                database.path
   database.key             database.key_file
   blob.key                 the key of the encrypted blobs
-  key-replaced             left by mirror storage replace-key until the next start logs it
 ```
 
 - `blobs/` holds one file per blob. The name is the sha256 of the content in 64 hex characters, in a folder named by
@@ -92,8 +92,9 @@ mirror-data/
 - `tmp/` holds downloads that are not verified yet. mirror makes the names from its own random numbers.
 - `quarantine/` holds files that must never be served and are kept for analysis. Who may read or delete them is in
   `docs/concepts/05-roles-and-auth.md`.
-- The storage folder holds nothing else but the version marker of its layout (decision 0030) and the key id of its
-  [encrypted blobs](#encrypted-blobs). Its three folders are on one file system, so a rename between them never
+- The storage folder holds nothing else but the version marker of its layout (decision 0030), the key id of its
+  [encrypted blobs](#encrypted-blobs), and the record of a key replacement that no start has logged yet. Its three
+  folders are on one file system, so a rename between them never
   copies data.
 - A metadata document is stored as a blob, byte for byte as the upstream sent it. The database holds its hash, the
   time of the fetch, and the values mirror read from it.
@@ -211,6 +212,21 @@ mirror requires one, and the policy decided to serve (`docs/concepts/04-policy-m
   other stated algorithm computed from the blob. A difference is a `hash-mismatch`.
 - `hash-mismatch` raises an alert with the expected and the received hash. What the block means for later requests is
   in `docs/concepts/04-policy-model.md`.
+
+### Scope of hash records
+
+- A mirror without credentials (`upstream_auth = "none"`) reads and writes the hash records of its package type.
+  Every such mirror of the type shares them, so a second public mirror of npm checks the first download of the
+  other.
+- A mirror with credentials reads and writes its own hash records, under its name. No other mirror reads them, and
+  it reads no record of the type. A private package has a name, version, and file that a public registry can list
+  too; a shared record would let the public mirror serve the private bytes, or let the private file block the
+  public one.
+- A public mirror treats a blob in the encrypted format as a miss: it never opens it. It downloads the file from its
+  own upstream, which must match the upstream metadata and its own hash record. The same bytes from a public
+  upstream replace the encrypted blob with a plain one; the mirror with credentials opens a plain blob as well.
+- The checks of the malware feed read both kinds of records. The versions a mirror has seen, for an exemption, are
+  the records of the type plus the records of that mirror when it has credentials.
 - At start, before a port opens, mirror removes every file in `tmp/`. No download runs at that time.
 - Outside Unix, `os.Rename` is not atomic ([package os](https://pkg.go.dev/os#Rename)). mirror does not depend on it:
   the target name is the hash of the content, and rule 4 checks the bytes before every serve.
@@ -342,8 +358,9 @@ mirror encrypts the blobs of an upstream that needs credentials, with AES-GCM fr
 [decision 0072](../decisions/0072-chunk-format-of-encrypted-blobs.md).
 
 - What is encrypted: every blob that a mirror with `upstream_auth` other than `"none"` stores. A blob that a public
-  upstream also sent is stored once; whichever copy was stored first stays. A mirror that gets credentials later
-  keeps the plain blobs it stored before.
+  upstream also sent is stored once, as a plain blob: the public download replaces an encrypted copy, and an
+  encrypted download keeps a plain copy ([scope of hash records](#scope-of-hash-records)). A mirror that gets
+  credentials later keeps the plain blobs it stored before.
 - A file is split into chunks of 64 KiB, and each chunk is sealed under a key of its own for the file, with its
   place in the file. A changed, cut, reordered, or swapped chunk fails.
 - The name and the hash record are the sha256 of the bytes the upstream sent, with and without encryption. Rules 1,
@@ -353,8 +370,9 @@ mirror encrypts the blobs of an upstream that needs credentials, with AES-GCM fr
   or with no key, on a folder that has encrypted blobs is refused, and no blob is moved. `mirror config check` checks
   the key file as the start does and never prints it.
 - `mirror storage replace-key` replaces a lost or leaked key, with mirror stopped
-  ([Replace the key of encrypted blobs](11-host-operation.md#replace-the-key-of-encrypted-blobs)). The encrypted
-  blobs then go to quarantine, are fetched again, and must match their hash records.
+  ([Replace the key of encrypted blobs](11-host-operation.md#replace-the-key-of-encrypted-blobs)). It deletes the
+  encrypted blobs, which are fetched again and must match their hash records. They do not go to quarantine: a leaked
+  old key must not open a later copy of the folder.
 - On disk an encrypted blob takes 49 bytes and 16 bytes per 64 KiB more than its content. `cache.max_size` and
   `cache.min_free_disk` count the size on disk; `cache.max_artifact_size` counts the content, as the upstream sends
   it.

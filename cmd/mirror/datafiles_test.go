@@ -8,12 +8,14 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/auth"
+	"github.com/tobias-nawa/mirror/internal/config"
 )
 
 func TestServeSetupCode(t *testing.T) {
@@ -215,5 +217,75 @@ func TestUnreadableFolder(t *testing.T) {
 	}
 	if err := belowFolder(filepath.Join(closed, "a", "b")); err == nil || !strings.Contains(err.Error(), "cannot read") {
 		t.Errorf("belowFolder in a closed folder = %v", err)
+	}
+}
+
+func TestActorOf(t *testing.T) {
+	cases := []struct {
+		name string
+		u    *user.User
+		err  error
+		want string
+	}{
+		{"name", &user.User{Username: "ops", Uid: "1000"}, nil, "local:ops"},
+		{"no name", &user.User{Uid: "1000"}, nil, "local:1000"},
+		{"no id", &user.User{Username: "ops"}, nil, "local:unknown"},
+		{"error", nil, errors.New("no passwd"), "local:unknown"},
+		{"control character", &user.User{Username: "a\x01", Uid: "\x01"}, nil, "local:unknown"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := actorOf(func() (*user.User, error) { return c.u, c.err })
+			if got != c.want {
+				t.Fatalf("actorOf = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestCredential(t *testing.T) {
+	setUpstreamToken(t)
+	t.Setenv("MIRROR_TEST_BAD_TOKEN", "a b")
+	env := func(name string) config.SecretRef { return config.SecretRef{Kind: "env", Target: name} }
+	cases := []struct {
+		name string
+		mc   config.Mirror
+		zero bool
+		want string
+	}{
+		{"none", config.Mirror{UpstreamAuth: "none"}, true, ""},
+		{"unset", config.Mirror{}, true, ""},
+		{"bearer", config.Mirror{UpstreamAuth: "bearer", UpstreamSecret: env("MIRROR_TEST_UPSTREAM_TOKEN")}, false, ""},
+		{"basic", config.Mirror{UpstreamAuth: "basic", UpstreamUser: "ci",
+			UpstreamSecret: env("MIRROR_TEST_UPSTREAM_TOKEN")}, false, ""},
+		{"missing secret", config.Mirror{UpstreamAuth: "bearer", UpstreamSecret: env("MIRROR_TEST_NONE")}, true,
+			"upstream_secret: the environment variable MIRROR_TEST_NONE is not set or is empty"},
+		{"bad token", config.Mirror{UpstreamAuth: "bearer", UpstreamSecret: env("MIRROR_TEST_BAD_TOKEN")}, true,
+			"upstream_auth: bearer credential"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := credential(&c.mc)
+			switch {
+			case c.want == "" && err != nil:
+				t.Fatal(err)
+			case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+				t.Fatalf("credential: %v, want %q", err, c.want)
+			case got.IsZero() != c.zero:
+				t.Fatalf("credential is zero: %v, want %v", got.IsZero(), c.zero)
+			case err != nil && strings.Contains(err.Error(), "a b"):
+				t.Fatal("the error holds the secret")
+			}
+		})
+	}
+	s := config.Defaults()
+	s.Mirrors["m"] = &config.Mirror{Type: "npm", Upstream: "https://npm.corp.example/", UpstreamAuth: "bearer",
+		UpstreamSecret: env("MIRROR_TEST_NONE")}
+	ads, err := newAdapters(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := upstreamClients(s, ads); err == nil || !strings.Contains(err.Error(), "upstream_secret") {
+		t.Fatalf("upstreamClients without the secret: %v", err)
 	}
 }

@@ -4,6 +4,7 @@
 package blob
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -174,7 +175,7 @@ func (t *Temp) Commit(want Digest) error {
 		_ = t.s.tmp.Remove(t.name)
 		return fmt.Errorf("close temp file: %w", err)
 	}
-	if err := t.s.place(t.name, t.digest, fi); err != nil {
+	if err := t.s.place(t.name, t.digest, fi, t.seal == nil); err != nil {
 		_ = t.s.tmp.Remove(t.name)
 		return err
 	}
@@ -192,8 +193,10 @@ func (t *Temp) Discard() error {
 
 // place renames the temp file tmp, which fi describes, to the name of d under blobs/. When the blob exists, from an
 // earlier download or one that ran at the same time, the temp file goes (step 7 of the write path): the name is the
-// hash, so both hold the same bytes, and the read path checks them anyway.
-func (s *Store) place(tmp string, d Digest, fi fs.FileInfo) error {
+// hash, so both hold the same bytes, and the read path checks them anyway. One exception: a plain temp file, from a
+// public mirror, replaces an encrypted blob, which a public mirror never serves; the content is the same, and it
+// came from a public upstream.
+func (s *Store) place(tmp string, d Digest, fi fs.FileInfo, plain bool) error {
 	unlock := s.locks.lock(d)
 	defer unlock()
 	sr, err := s.openShard(AreaBlobs, d, true)
@@ -202,7 +205,7 @@ func (s *Store) place(tmp string, d Digest, fi fs.FileInfo) error {
 	}
 	defer func() { _ = sr.Close() }()
 	name := d.String()
-	if done, err := existingIn(sr, name); done || err != nil {
+	if done, err := existingIn(sr, name); err != nil || done && !(plain && s.sealedBlob(d)) {
 		return errors.Join(err, s.tmp.Remove(tmp))
 	}
 	if err := sameName(s.tmp, tmp, fi); err != nil {
@@ -218,6 +221,17 @@ func (s *Store) place(tmp string, d Digest, fi fs.FileInfo) error {
 		return fmt.Errorf("store blob %s: %w", d, err)
 	}
 	return syncDir(sr, ".")
+}
+
+// sealedBlob reports whether the blob d opens as an encrypted blob with the content of its name. Any other state
+// keeps the blob as it is; the read path checks it.
+func (s *Store) sealedBlob(d Digest) bool {
+	h, err := s.hashOpen(context.Background(), AreaBlobs, d, nil)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = h.f.Close() }()
+	return h.found == d && h.aead != nil
 }
 
 // existingIn reports whether a regular file has the name in r. Anything else in its place is an error.

@@ -72,8 +72,8 @@ Start settings of the node: they exist only in the file of that node.
 | `database.ignore_settings` | boolean | `false` | `false`; `true`: mirror ignores every setting and every list entry in the database, and the file is the whole truth | `ignore_settings = true` |
 | `database.migrate_at_start` | boolean | `true` | `true`: mirror applies pending migrations at the start, after a backup; `false`: mirror refuses to start while a migration is pending | `migrate_at_start = false` |
 
-- The storage folder holds only `blobs/`, `tmp/`, `quarantine/`, and the files `layout-version` and `blob-key-id`
-  (`docs/concepts/09-storage-and-cache.md`).
+- The storage folder holds only `blobs/`, `tmp/`, `quarantine/`, and the files `layout-version`, `blob-key-id`, and
+  `key-replaced` (`docs/concepts/09-storage-and-cache.md`).
 - The folder of `database.key_file` also holds `blob.key`, the key of encrypted blobs. The first start creates it,
   with the rights of the key file of the database. Back up both key files; without `blob.key`, the encrypted blobs
   are fetched again after `mirror storage replace-key`.
@@ -444,7 +444,8 @@ The name is part of the package path: clients reach the mirror `npmjs` at `/npm/
 - With `upstream_auth`, mirror sends the credentials only to the origin of `upstream`, and stores the files of the
   mirror encrypted with the key `blob.key` next to `database.key_file`
   ([decision 0026](../decisions/0026-encrypt-blobs-from-private-upstreams.md)). Files stored before the mirror got
-  credentials stay plain.
+  credentials stay plain. Such a mirror keeps its own hash records, which no other mirror reads. `upstream_auth`
+  with `upstream_plain_http = true` stops the start: plain HTTP would send the credentials in the clear.
 
 File hosts that a package type declares for a known public upstream. Every other upstream has none:
 

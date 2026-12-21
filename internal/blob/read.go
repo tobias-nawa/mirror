@@ -66,6 +66,7 @@ type File struct {
 	sr     *io.SectionReader
 	digest Digest
 	disk   int64
+	sealed bool
 }
 
 // Read reads from the verified content.
@@ -82,6 +83,10 @@ func (f *File) Size() int64 { return f.sr.Size() }
 
 // DiskSize returns the size of the file on disk: Size, plus the overhead of the format of an encrypted blob.
 func (f *File) DiskSize() int64 { return f.disk }
+
+// Encrypted reports whether the blob is stored encrypted: it was written for a mirror whose upstream needs
+// credentials. A public mirror never serves such a blob (docs/concepts/09-storage-and-cache.md, Encrypted blobs).
+func (f *File) Encrypted() bool { return f.sealed }
 
 // Digest returns the digest the content matched.
 func (f *File) Digest() Digest { return f.digest }
@@ -110,7 +115,8 @@ func (s *Store) openVerified(ctx context.Context, a Area, d Digest) (*File, erro
 			return nil, err
 		}
 		if h.found == d {
-			return &File{f: h.f, sr: io.NewSectionReader(h.reader(h.f), 0, h.n), digest: d, disk: h.rawN}, nil
+			return &File{f: h.f, sr: io.NewSectionReader(h.reader(h.f), 0, h.n), digest: d, disk: h.rawN,
+				sealed: h.aead != nil}, nil
 		}
 		err = s.mismatch(a, d, h)
 		_ = h.f.Close()

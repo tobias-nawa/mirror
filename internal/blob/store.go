@@ -229,7 +229,7 @@ func (s *Store) checkEntries() error {
 	}
 	for _, e := range entries {
 		switch e.Name() {
-		case markerName, keyIDName, "blobs", dirTmp, "quarantine":
+		case markerName, keyIDName, replacedName, "blobs", dirTmp, "quarantine":
 			continue
 		}
 		return fmt.Errorf("%w: unknown entry %q; move it out of the storage folder", ErrLayout, e.Name())

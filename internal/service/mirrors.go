@@ -43,6 +43,15 @@ type mirror struct {
 	base string
 }
 
+// recordScope is the Mirror of the hash keys of m: its name when its upstream needs credentials, whose records and
+// blobs are private to it, and "" for the type-wide records of public mirrors.
+func (m *mirror) recordScope() string {
+	if m.credentials {
+		return m.name
+	}
+	return ""
+}
+
 // buildMirrors builds every mirror of s.
 //
 // TODO(#30): the settings and exemptions an admin saves through the admin API join the layers here.

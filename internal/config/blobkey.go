@@ -4,6 +4,9 @@
 package config
 
 import (
+	"crypto/hkdf"
+	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"io"
 	"io/fs"
@@ -50,30 +53,61 @@ func (c *fileChecker) blobKey() {
 		c.fail("database.key_file", "blob.key next to the key file is a link. Put the file in its place.")
 		return
 	}
-	if msg := blobKeyContent(c.s.BlobKeyFile()); msg != "" {
+	key, msg := blobKeyContent(c.s.BlobKeyFile())
+	defer clear(key)
+	if msg == "" {
+		msg = matchKeyID(key, filepath.Join(c.s.Storage.Dir, BlobKeyIDFileName))
+	}
+	if msg != "" {
 		c.fail("database.key_file", "blob.key next to the key file: "+msg)
 	}
 }
 
-// blobKeyContent checks the size and the bytes of the key file and clears what it read.
-func blobKeyContent(path string) string {
+// blobKeyIDInfo is the HKDF info of the key id, as blob derives it (decision 0072). A test of cmd/mirror checks
+// that a key the start accepts passes here, and that another one fails.
+const blobKeyIDInfo = "mirror blob key id v1"
+
+// matchKeyID compares the key with the key id in the storage folder, as the start does, so the check finds a key
+// that the start would refuse. A folder without a key id passes: the start writes it.
+func matchKeyID(key []byte, idPath string) string {
+	if !exists(idPath) {
+		return ""
+	}
+	id, err := ReadFile(idPath, true, sha256.Size)
+	switch {
+	case err != nil:
+		return "cannot read blob-key-id in the storage folder: " + err.Error()
+	case len(id) != sha256.Size:
+		return "blob-key-id in the storage folder does not hold 32 bytes. " + msgReplaceKey
+	}
+	// hkdf.Key fails only for a length over 255 hash sizes (RFC 5869, section 2.3).
+	want, _ := hkdf.Key(sha256.New, key, nil, blobKeyIDInfo, sha256.Size)
+	if subtle.ConstantTimeCompare(id, want) != 1 {
+		return "the key does not belong to the storage folder. " + msgReplaceKey
+	}
+	return ""
+}
+
+// blobKeyContent reads the key file and checks its size and bytes. It returns the key, which the caller clears.
+func blobKeyContent(path string) ([]byte, string) {
 	f, msg := openFile(path, true)
 	if msg != "" {
-		return msg
+		return nil, msg
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, blobKeySize+1))
-	defer clear(data)
 	switch {
 	case err != nil:
-		return "cannot read the file: " + reason(err) + "."
+		clear(data)
+		return nil, "cannot read the file: " + reason(err) + "."
 	case len(data) != blobKeySize:
-		return "the file does not hold a key of 32 bytes. " + msgReplaceKey
+		clear(data)
+		return nil, "the file does not hold a key of 32 bytes. " + msgReplaceKey
 	}
 	for _, b := range data {
 		if b != 0 {
-			return ""
+			return data, ""
 		}
 	}
-	return "the file holds only zero bytes. " + msgReplaceKey
+	return nil, "the file holds only zero bytes. " + msgReplaceKey
 }

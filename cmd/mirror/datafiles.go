@@ -13,9 +13,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
+	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/blob"
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/fileperm"
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -225,4 +229,112 @@ func (n *node) firstStart() error {
 	}
 	n.log.Warn("no user exists: the setup code for the first admin is in this file", "path", path)
 	return nil
+}
+
+// msgReplaceKey is the way out when the key of encrypted blobs is lost or does not match.
+const msgReplaceKey = "Restore blob.key from the backup, or run mirror storage replace-key with mirror stopped: " +
+	"the encrypted blobs are then fetched again"
+
+// blobKeyPath is the key file of encrypted blobs, next to the key file of the database (decision 0072).
+func blobKeyPath(p dataPaths) string {
+	return filepath.Join(filepath.Dir(p.keyFile), blob.KeyFileName)
+}
+
+// openBlobs opens the storage folder with the key of encrypted blobs. It creates the key file when neither the file
+// nor a key id in the storage folder exists: a key id without its key means the blobs it encrypted cannot be read,
+// and a new key would not change that. A key that does not match the key id stops the start before a blob is read,
+// so no blob moves to quarantine for it. It reports whether it created the key file.
+func openBlobs(p dataPaths) (*blob.Store, bool, error) {
+	path := blobKeyPath(p)
+	keyExists, err := exists(path)
+	if err != nil {
+		return nil, false, err
+	}
+	if !keyExists {
+		idExists, err := exists(filepath.Join(p.storage, blob.KeyIDFileName))
+		if err != nil {
+			return nil, false, err
+		}
+		if idExists {
+			return nil, false, fmt.Errorf("%s does not exist, and the storage folder holds blobs encrypted with "+
+				"it. %s", blob.KeyFileName, msgReplaceKey)
+		}
+		if err := blob.CreateKey(path); err != nil {
+			return nil, false, err
+		}
+	}
+	k, err := blob.ReadKey(path)
+	if err != nil {
+		return nil, false, err
+	}
+	s, err := blob.OpenWithKey(p.storage, k)
+	if errors.Is(err, blob.ErrWrongKey) {
+		return nil, false, fmt.Errorf("%s does not belong to the storage folder. %s", blob.KeyFileName, msgReplaceKey)
+	}
+	return s, !keyExists, err
+}
+
+// msgReplacedDamaged is the way out for a record of a key replacement that cannot be read.
+const msgReplacedDamaged = "Remove the file key-replaced from the storage folder, or restore it from the backup"
+
+// auditKeyReplaced writes the entry storage.key-replace for the record that mirror storage replace-key left in the
+// storage folder, and removes the record only after the entry committed. A record whose key is not the key of the
+// store took no effect: it writes no entry and logs why. A run that an entry names already is not logged twice,
+// for a start that stopped between the commit and the removal.
+func (n *node) auditKeyReplaced(ctx context.Context, log *audit.Log) error {
+	m, found, err := n.blobs.KeyReplacement()
+	if err != nil {
+		return fmt.Errorf("the record of a key replacement: %w. %s", err, msgReplacedDamaged)
+	}
+	if !found {
+		return nil
+	}
+	actor, err := audit.ParseActor(m.Actor)
+	if err != nil {
+		return fmt.Errorf("the record of a key replacement: %w. %s", err, msgReplacedDamaged)
+	}
+	logged, err := keyReplaceLogged(ctx, log, m.Run)
+	switch {
+	case err != nil:
+		return err
+	case !m.Current:
+		n.log.Warn("a key replacement did not take effect: the storage folder has another key; no audit log entry",
+			"run", m.Run)
+	case !logged:
+		e := audit.Event{Time: time.Now(), Kind: audit.StorageKeyReplace, Actor: actor, Notes: []audit.Note{
+			{Name: "run", Value: m.Run},
+			{Name: "replaced", Value: m.Time.UTC().Format(time.RFC3339)},
+			{Name: "removed", Value: strconv.FormatInt(m.Removed, 10)},
+		}}
+		err := n.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
+			_, err := log.Append(ctx, w, e)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		n.log.Info("logged the replacement of the key of encrypted blobs", "run", m.Run, "removed", m.Removed)
+	}
+	return n.blobs.DropKeyReplacement()
+}
+
+// keyReplaceLogged reports whether an entry storage.key-replace names the run.
+func keyReplaceLogged(ctx context.Context, log *audit.Log, run string) (bool, error) {
+	want := `{"name":"run","value":"` + run + `"}`
+	c := audit.Cursor{}
+	for {
+		page, err := log.Query(ctx, audit.Filter{Kind: audit.StorageKeyReplace}, c, 0)
+		if err != nil {
+			return false, err
+		}
+		for _, e := range page.Entries {
+			if strings.Contains(string(e.Details), want) {
+				return true, nil
+			}
+		}
+		if !page.More || len(page.Entries) == 0 {
+			return false, nil
+		}
+		c = audit.Cursor{Before: page.Entries[len(page.Entries)-1].ID}
+	}
 }

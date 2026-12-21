@@ -123,7 +123,7 @@ entry or the longer cooldown that the operator wrote.
 | The named file can be read | `MIRROR_CONFIG` points to a path that does not exist |
 | Syntax, inside the subset | a missing quote; a key that is defined twice; an inline table |
 | The database has its key file | the database exists and the file of `database.key_file` does not |
-| The key of encrypted blobs | `blob.key` next to the key file of the database is a link, does not hold 32 bytes, holds only zero bytes, or can be read by others; or it is missing and the storage folder holds `blob-key-id` |
+| The key of encrypted blobs | `blob.key` next to the key file of the database is a link, does not hold 32 bytes, holds only zero bytes, or can be read by others; or it is missing and the storage folder holds `blob-key-id`, or its key id differs from `blob-key-id` |
 | `version` | missing; `version = 2` on a binary that reads version 1 |
 | Every key and table is known, in the exact spelling | `cooldwon = "7d"`; `Cooldown = "7d"` |
 | Types and allowed values | `cooldown = 3`; `mode = "auto"` in `[cache]`; an `http` upstream without `upstream_plain_http` |

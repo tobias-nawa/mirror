@@ -102,8 +102,10 @@ func (r *request) record(ctx context.Context, key store.HashKey) (*store.HashRec
 	return &rec, nil
 }
 
+// hashKey is the key of the hash record of a file: type-wide for a public mirror, and private to the mirror when its
+// upstream needs credentials (docs/concepts/09-storage-and-cache.md, Hash records and their scope).
 func (r *request) hashKey(v ecosystem.Version, file string) store.HashKey {
-	return store.HashKey{Type: r.m.typ, Package: v.Package, Version: v.Version, File: file}
+	return store.HashKey{Mirror: r.m.recordScope(), Type: r.m.typ, Package: v.Package, Version: v.Version, File: file}
 }
 
 func (r *request) publishKey(v ecosystem.Version, file string) store.PublishKey {

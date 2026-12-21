@@ -15,6 +15,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/blob"
+	"github.com/tobias-nawa/mirror/internal/fileperm"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
@@ -187,8 +188,20 @@ func TestConfigReloadRestartKeys(t *testing.T) {
 	if err := store.CreateKey(keyCopy); err != nil {
 		t.Fatal(err)
 	}
-	// The key of encrypted blobs lives next to the key file, and the storage folder holds its key id.
-	if err := blob.CreateKey(filepath.Join(other, blob.KeyFileName)); err != nil {
+	// The key of encrypted blobs lives next to the key file, and the storage folder holds its key id: a copy of the
+	// key goes with the copy of the key file.
+	blobKey, err := os.ReadFile(filepath.Join(filepath.Dir(r.n.paths.keyFile), blob.KeyFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := fileperm.Create(filepath.Join(other, blob.KeyFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(blobKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
 	before := r.n.settings()

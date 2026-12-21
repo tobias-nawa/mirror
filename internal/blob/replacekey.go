@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // KeyReplacer holds the lock of a storage folder for the replacement of its key, while mirror is stopped
@@ -31,39 +32,66 @@ func OpenKeyReplacer(dir string) (*KeyReplacer, error) {
 // Close releases the lock.
 func (r *KeyReplacer) Close() error { return r.s.Close() }
 
-// Replace writes a new key to keyPath in place of the old one, moves every blob in the encrypted format that does
-// not open with the new key to quarantine under the sha256 of its bytes, so the next request fetches it again and
-// checks it against its hash record, and then writes the key id of the new key. It returns the number of blobs it
-// moved, also on an error. A run that stops half way leaves a key id that does not match, so mirror refuses to
-// start until a new run finishes.
-func (r *KeyReplacer) Replace(ctx context.Context, keyPath string) (int, error) {
-	if err := writeKey(keyPath, os.Rename); err != nil {
-		return 0, err
-	}
-	if err := syncFolder(filepath.Dir(keyPath)); err != nil {
-		return 0, fmt.Errorf("sync the folder of the key file: %w", pathless(err))
-	}
-	k, err := ReadKey(keyPath)
-	if err != nil {
-		return 0, err
-	}
-	if _, err := fileAEAD(k, make([]byte, saltSize)); err != nil {
-		return 0, fmt.Errorf("the key of encrypted blobs cannot be used: %w", err)
-	}
+// Replace writes a new key to keyPath in place of the old one and deletes every blob in the encrypted format that
+// does not open with it; the next request fetches such a file again and checks it against its hash record. The
+// blobs are deleted, not moved to quarantine: a leaked old key must not open a later copy of the folder. It records
+// the run in key-replaced before it changes anything, and again with the count and the new key id before it writes
+// that key id, so the next start logs the replacement also after a crash. A run after one that stopped half way
+// continues its record; a finished run that no start logged yet refuses a new one with ErrReplacementNotLogged.
+func (r *KeyReplacer) Replace(ctx context.Context, keyPath, actor string, now time.Time) (KeyReplacement, error) {
 	s := r.s
+	m, found, err := s.readReplaced()
+	switch {
+	case err != nil:
+		return KeyReplacement{}, err
+	case found && m.Complete:
+		return m, ErrReplacementNotLogged
+	case !found:
+		m = newRun(actor, now)
+	}
+	if err := s.writeReplaced(m); err != nil {
+		return m, err
+	}
+	k, err := r.newKey(keyPath)
+	if err != nil {
+		return m, err
+	}
 	s.key = k
-	moved := 0
 	err = s.eachBlob(func(d Digest) error {
 		ok, err := s.dropUnopened(ctx, d)
 		if ok {
-			moved++
+			m.Removed++
 		}
 		return err
 	})
 	if err != nil {
-		return moved, err
+		return m, errors.Join(err, s.writeReplaced(m))
 	}
-	return moved, s.writeKeyID(keyID(k))
+	m.Complete = true
+	copy(m.keyID[:], keyID(k))
+	if err := s.writeReplaced(m); err != nil {
+		return m, err
+	}
+	m.Current = true
+	return m, s.writeKeyID(keyID(k))
+}
+
+// newKey writes a new key over the file at keyPath and reads it back as the start does.
+func (r *KeyReplacer) newKey(keyPath string) (*Key, error) {
+	if err := writeKey(keyPath, os.Rename); err != nil {
+		return nil, err
+	}
+	if err := syncFolder(filepath.Dir(keyPath)); err != nil {
+		return nil, fmt.Errorf("sync the folder of the key file: %w", pathless(err))
+	}
+	k, err := ReadKey(keyPath)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := fileAEAD(k, make([]byte, saltSize)); err != nil {
+		return nil, fmt.Errorf("the key of encrypted blobs cannot be used: %w", err)
+	}
+	return k, nil
 }
 
 // syncFolder syncs the folder dir, so the new name of the key file survives a crash.
@@ -75,8 +103,8 @@ func syncFolder(dir string) error {
 	return errors.Join(syncDir(root, "."), root.Close())
 }
 
-// dropUnopened moves the blob d to quarantine when it is in the encrypted format and does not open with the key of
-// the store. Any other blob stays: a damaged plain file is the work of the scrub.
+// dropUnopened deletes the blob d when it is in the encrypted format and does not open with the key of the store,
+// and syncs its shard folder. Any other blob stays: a damaged plain file is the work of the scrub.
 func (s *Store) dropUnopened(ctx context.Context, d Digest) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -92,10 +120,20 @@ func (s *Store) dropUnopened(ctx context.Context, d Digest) (bool, error) {
 	if h.found == d || !h.keyFailed {
 		return false, nil
 	}
-	if err := s.moveToQuarantine(d, h); err != nil {
-		return false, fmt.Errorf("move blob %s to quarantine: %w", d, err)
+	unlock := s.locks.lock(d)
+	defer unlock()
+	sr, err := s.openShard(AreaBlobs, d, false)
+	if err != nil {
+		return false, err
 	}
-	return true, nil
+	defer func() { _ = sr.Close() }()
+	if err := sameName(sr, d.String(), h.fi); err != nil {
+		return false, err
+	}
+	if err := sr.Remove(d.String()); err != nil {
+		return false, fmt.Errorf("delete blob %s: %w", d, err)
+	}
+	return true, syncDir(sr, ".")
 }
 
 // eachBlob calls fn for every file under blobs/ whose name is a digest in its own shard, in name order.

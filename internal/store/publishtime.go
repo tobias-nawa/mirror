@@ -126,26 +126,29 @@ type SeenVersion struct {
 const maxSeen = 100000
 
 // SeenVersions returns what the store holds of every version of the packages names of the package type typ: the
-// publish times and the hash records, as many rows as they have files. The caller compares the versions in the form
-// of the package type, since the store keeps them as the upstream wrote them.
-func (s *Store) SeenVersions(ctx context.Context, typ string, names ...string) ([]SeenVersion, error) {
+// publish times and the hash records, as many rows as they have files. The hash records are the public ones and,
+// when mirror is not "", the private ones of that mirror; a public mirror passes "" and never sees the records of a
+// mirror with credentials. The caller compares the versions in the form of the package type, since the store keeps
+// them as the upstream wrote them.
+func (s *Store) SeenVersions(ctx context.Context, typ, mirror string, names ...string) ([]SeenVersion, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
 	in := strings.TrimSuffix(strings.Repeat("?, ", len(names)), ", ")
-	args := make([]any, 0, 2*len(names)+3)
-	args = append(args, typ)
-	for _, n := range names {
+	args := make([]any, 0, 3*len(names)+5)
+	for _, n := range append([]string{typ}, names...) {
 		args = append(args, n)
 	}
-	args = append(args, typ)
-	for _, n := range names {
+	args = append(args, args...)
+	args = append(args, mirror)
+	for _, n := range append([]string{typ}, names...) {
 		args = append(args, n)
 	}
 	args = append(args, maxSeen)
 	rows, err := s.db.QueryContext(ctx, "SELECT package, version, file, published_at FROM publish_times "+
 		"WHERE type = ? AND package IN ("+in+") UNION ALL SELECT package, version, file, 0 FROM hash_records "+
-		"WHERE type = ? AND package IN ("+in+") LIMIT ?", args...)
+		"WHERE type = ? AND package IN ("+in+") UNION ALL SELECT package, version, file, 0 FROM mirror_hash_records "+
+		"WHERE mirror = ? AND type = ? AND package IN ("+in+") LIMIT ?", args...)
 	if err != nil {
 		return nil, fmt.Errorf("read the versions seen of %s: %w", typ, err)
 	}

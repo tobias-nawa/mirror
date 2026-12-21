@@ -65,6 +65,10 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   `download-mismatch` ([errors that are not decisions](#errors-that-are-not-decisions)).
 - Check 4 reads every file of the version. `hash-missing` blocks the file that has no hash. `hash-mismatch` blocks
   every file of the version for as long as the upstream states or sends a hash that differs from the hash record.
+- A hash record of a mirror without credentials holds for every such mirror of the package type. A mirror with
+  credentials has its own records, which no other mirror reads, and it reads no record of the type: a private file
+  never blocks or vouches for a public one of the same name and version (`docs/concepts/09-storage-and-cache.md`,
+  "Scope of hash records").
 - A hash record is never replaced: no response of an upstream, no setting, no command, and no web UI does it
   (decision 0029). A version whose hash changed for a legitimate reason stays blocked, and users take another version.
 - For a public Go module, the upstream hash is its `h1:` record in the checksum database. mirror uses a record only
@@ -147,7 +151,8 @@ walk. Every decision is serve or block and has exactly one [reason code](#reason
   `policy.approve_own_request` on, a security admin or an admin can approve an own request, and each such approval
   raises an alert (decision 0029, `docs/concepts/05-roles-and-auth.md`).
 - A request or a grant is taken only for a version that mirror holds a record of: a publish time of the version or
-  of one of its files, a hash record, or a sight, compared in the normal form of the package type. A sight is
+  of one of its files, a hash record, or a sight, compared in the normal form of the package type. The hash records
+  of a mirror with credentials count only for an exemption on that mirror. A sight is
   written when a pull of a file is decided from upstream metadata that lists the version, whatever the decision:
   the package type, the name in its normal form, the version as its exact key, and the time, nothing from the
   request. It is written once and kept, and a package holds at most 100000. Any other version gets

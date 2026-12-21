@@ -361,7 +361,7 @@ func TestStoredDecisionPerFile(t *testing.T) {
 			t.Errorf("%s: %+v %v, want %s", v, d, err, want)
 		}
 	}
-	if _, err := x.core.seenAt(ctx, "oci", "1.0", "demo"); !errors.Is(err, ErrNotSeen) {
+	if _, err := x.core.seenAt(ctx, "oci", "", "1.0", "demo"); !errors.Is(err, ErrNotSeen) {
 		t.Errorf("a type without versions to compare: %v", err)
 	}
 }
