@@ -4,6 +4,7 @@
 package config
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -200,5 +201,51 @@ func TestParseFileLimits(t *testing.T) {
 				t.Errorf("got\n%v\nwant one finding that starts with\n%s", err, c.want)
 			}
 		})
+	}
+}
+
+// TestParseReportsEveryFinding: after a finding inside a value the parser skips the whole value, also over lines,
+// and reads on, so the file gives one finding per mistake and none for the content of a refused value.
+func TestParseReportsEveryFinding(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want []string // line:column of each finding
+	}{
+		{"string over lines", "a = \"\"\"x\nb = 1\n\"\"\"\nc d\n", []string{"1:5", "4:3"}},
+		{"literal string over lines with quotes", "a = '''x\n''''\nb c", []string{"1:5", "3:3"}},
+		{"escaped quote in a string over lines", "a = \"\"\"x\\\"\"\"\n\"\"\"\nb c", []string{"1:5", "3:3"}},
+		{"inline table with a list over lines", "a = {b = [\n1]}\nc d", []string{"1:5", "3:3"}},
+		{"dotted key with a value over lines", "a.b = [\n\"x\",\n]\nc d", []string{"1:1", "4:3"}},
+		{"list of lists", "a = [\n[\"x\"],\n[\"y\"],\n]\nb c", []string{"2:1", "5:3"}},
+		{"list not closed before a header", "a = [\"x\"\n[t]\nb = c\n", []string{"2:1", "3:5"}},
+		{"indented header ends a broken list", "a = [\n \"x\",\n 1,\n  [t] # c\nk = 1 1", []string{"3:2", "5:7"}},
+		{"list that looks like a header", "a = [\n1,\n[\"x\"]\n]\nb = 1", []string{"2:1", "4:1"}},
+		{"string over lines that is not closed", "a = \"\"\"x\nb c\n", []string{"1:5"}},
+		{"two broken lists", "a = [1,\n2]\nb = [\n'x', 3]", []string{"1:6", "4:6"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse("f.toml", []byte(c.in))
+			list := errorList(t, err)
+			var got []string
+			for _, e := range list {
+				got = append(got, strconv.Itoa(e.Line)+":"+strconv.Itoa(e.Column))
+			}
+			if strings.Join(got, " ") != strings.Join(c.want, " ") {
+				t.Errorf("findings at %v, want %v\n%v", got, c.want, err)
+			}
+		})
+	}
+}
+
+func TestIsHeaderLine(t *testing.T) {
+	for in, want := range map[string]bool{
+		"[a]": true, "  [[a . \"b c\".'d']] # c\nx": true, "[a]\r\n": true, "[a]\t": true,
+		"a = [": false, "[\"x\"], 1": false, "[1, 2]": false, "[\"x]": false, "[a] b": false, "[[a]": false, "": false,
+	} {
+		if got := isHeaderLine([]byte(in)); got != want {
+			t.Errorf("isHeaderLine(%q) = %v, want %v", in, got, want)
+		}
 	}
 }

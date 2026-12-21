@@ -9,7 +9,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
+	"slices"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -180,15 +183,18 @@ func configCheck(args []string, stdout, stderr io.Writer) int {
 	if s == nil {
 		return exitFail
 	}
+	// The checks of the files and of the policies read different settings, so both run and the command reports the
+	// findings of both at once.
+	failed := false
 	if err := s.CheckFiles(!*skipSecrets); err != nil {
 		fmt.Fprintln(stderr, err)
-		return exitFail
+		failed = true
 	}
-	// The policy of each mirror merges as at the start, so a name that the rules of its package type refuse is a
-	// finding here too. The entries of the database are checked at the start and at a reload: check opens no
-	// database.
-	if err := service.CheckPolicies(s); err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", path, err)
+	for _, f := range policyFindings(s) {
+		fmt.Fprintln(stderr, f)
+		failed = true
+	}
+	if failed {
 		return exitFail
 	}
 	for _, w := range s.Warnings(time.Now()) {
@@ -196,6 +202,25 @@ func configCheck(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "ok: %s, version %d, %d mirrors\n", path, s.Version, len(s.Mirrors))
 	return exitOK
+}
+
+// policyFindings merges the policy of each mirror as the start does, so a name that the rules of its package type
+// refuse is a finding here too. Each mirror is checked on its own, so that every finding points to the line of its
+// mirror. The entries of the database are checked at the start and at a reload: check opens no database.
+func policyFindings(s *config.Settings) []*config.Error {
+	var out []*config.Error
+	for _, name := range slices.Sorted(maps.Keys(s.Mirrors)) {
+		one := *s
+		one.Mirrors = map[string]*config.Mirror{name: s.Mirrors[name]}
+		err := service.CheckPolicies(&one)
+		if err == nil {
+			continue
+		}
+		for _, line := range strings.Split(err.Error(), "\n") {
+			out = append(out, s.Finding("mirrors."+name+".type", line))
+		}
+	}
+	return out
 }
 
 func configShow(args []string, stdout, stderr io.Writer) int {

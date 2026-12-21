@@ -294,3 +294,9 @@ func (s *Settings) FromFile(key string) bool {
 	_, ok := s.origin[key]
 	return ok
 }
+
+// Finding returns a finding at the value of key, named as in FromFile, or for the whole file when the file does not
+// set the key. A check that runs outside this package uses it, so that its finding names the line too.
+func (s *Settings) Finding(key, msg string) *Error {
+	return &Error{File: s.file, Pos: s.origin[key], Msg: msg}
+}

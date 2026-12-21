@@ -19,11 +19,21 @@ type parser struct {
 	lineStart int // the offset of the first byte of that line
 	root      *Table
 	cur       *Table // the table that keys go to; nil after a broken header
-	inList    bool   // an error inside a list skips to the end of the list
+	valueAt   *mark  // the start of the value being read: a finding inside it skips the whole value
 	entries   int
 	errs      ErrorList
 	stopped   bool
 }
+
+// mark is a place in the file that the parser can return to.
+type mark struct {
+	off, line, lineStart int
+}
+
+// markValue records that a value starts at off.
+func (p *parser) markValue() { p.valueAt = &mark{p.off, p.line, p.lineStart} }
+
+func (p *parser) reset(m mark) { p.off, p.line, p.lineStart = m.off, m.line, m.lineStart }
 
 func (p *parser) eof() bool { return p.off >= len(p.data) }
 
@@ -135,23 +145,95 @@ func (p *parser) skipLine() {
 	p.newline()
 }
 
-// skipList follows a finding inside a list: it moves past the "]" that closes the list, so the entries on the next
-// lines do not show up as findings of their own. A line that starts with "[" is a header and ends the skip.
-func (p *parser) skipList() {
+// skipValue follows a finding inside a value: it moves past the end of the value, also over the lines of a list, an
+// inline table, or a string over several lines, so their content does not show up as findings of its own. Inside
+// brackets, a line that has the form of a header ends the skip: a list that is not closed does not hide the tables
+// after it. It reports whether it stopped at the start of such a line.
+func (p *parser) skipValue() bool {
+	depth := 0
 	for !p.eof() {
-		switch p.data[p.off] {
-		case '\n':
-			p.newline()
-			if bytes.HasPrefix(bytes.TrimLeft(p.data[p.off:], " \t"), []byte("[")) {
-				return
+		switch c := p.data[p.off]; {
+		case p.hasPrefix(`"""`) || p.hasPrefix("'''"):
+			p.skipMultiline(c)
+		case c == '"' || c == '\'':
+			p.skipQuoted(c)
+		case c == '[' || c == '{':
+			depth++
+			p.off++
+		case c == ']' || c == '}':
+			depth--
+			p.off++
+			if depth <= 0 {
+				return false
 			}
-		case '#':
+		case c == '#':
 			p.skipTo('\n')
-		case '"', '\'':
-			p.skipQuoted(p.data[p.off])
-		case ']':
-			p.skipLine()
+		case c == '\n':
+			if depth <= 0 {
+				return false
+			}
+			p.newline()
+			if isHeaderLine(p.data[p.off:]) {
+				return true
+			}
+		default:
+			p.off++
+		}
+	}
+	return false
+}
+
+// isHeaderLine reports whether b starts with a line of the form [name] or [[name]], with dotted and quoted names,
+// whitespace before it, and only whitespace or a comment after it. ["a"] is a header and also a list in a list; the skip that asks
+// stops early in that rare case, and the rest of the list gives findings of its own.
+func isHeaderLine(b []byte) bool {
+	line, _, _ := bytes.Cut(b, []byte("\n"))
+	line = bytes.TrimLeft(line, " \t")
+	open := 1
+	if bytes.HasPrefix(line, []byte("[[")) {
+		open = 2
+	} else if !bytes.HasPrefix(line, []byte("[")) {
+		return false
+	}
+	i := open
+	for i < len(line) && line[i] != ']' {
+		c := line[i]
+		switch {
+		case c == '"' || c == '\'':
+			end := bytes.IndexByte(line[i+1:], c)
+			if end < 0 {
+				return false
+			}
+			i += end + 2
+		case isBareChar(rune(c)) || c == '.' || c == ' ' || c == '\t':
+			i++
+		default:
+			return false
+		}
+	}
+	if !bytes.HasPrefix(line[i:], bytes.Repeat([]byte("]"), open)) {
+		return false
+	}
+	rest := bytes.TrimLeft(bytes.TrimSuffix(line[i+open:], []byte("\r")), " \t")
+	return len(rest) == 0 || rest[0] == '#'
+}
+
+// skipMultiline moves past a string over several lines that starts at off, or to the end of the file. Up to two
+// quotes after the closing three belong to the string (TOML 1.0.0, String).
+func (p *parser) skipMultiline(q byte) {
+	delim := string([]byte{q, q, q})
+	p.off += 3
+	for !p.eof() {
+		switch {
+		case p.hasPrefix(delim):
+			p.off += 3
+			for i := 0; i < 2 && p.peekIs(q); i++ {
+				p.off++
+			}
 			return
+		case p.newline():
+		case q == '"' && p.peekIs('\\') && p.off+1 < len(p.data) && p.data[p.off+1] != '\n':
+			p.off += 2
 		default:
 			p.off++
 		}

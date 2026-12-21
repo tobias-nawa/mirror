@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -291,5 +292,33 @@ func TestTypeCacheMatchesTheStorageConcept(t *testing.T) {
 	}
 	if _, _, ok := TypeCacheDefaults("deb"); ok {
 		t.Errorf("TypeCacheDefaults knows a type that does not exist")
+	}
+}
+
+// TestDefaultsAreTheStartWithoutAFile compares the built-in defaults with the row "no config file" of
+// docs/concepts/07-configuration.md: the three ports on loopback, on their port numbers, with TLS from the CA of
+// mirror, the metrics port off, and no mirror.
+func TestDefaultsAreTheStartWithoutAFile(t *testing.T) {
+	m := regexp.MustCompile(`\| no config file \| The three ports listen on loopback, on (\d+) \(repository\), (\d+) ` +
+		`\(user\), and (\d+) \(admin\)`).FindStringSubmatch(readDoc(t, "docs/concepts/07-configuration.md"))
+	if m == nil {
+		t.Fatal("07-configuration.md has no row \"no config file\" in the expected form")
+	}
+	s := Defaults()
+	for i, ln := range []Listener{s.Repository.Listener, s.User.Listener, s.Admin.Listener} {
+		if strconv.Itoa(ln.Port) != m[i+1] || ln.TLS != TLSMirrorCA || len(ln.Addresses) == 0 {
+			t.Errorf("port %d: %+v, the concept says port %s with TLS from the CA of mirror", i+1, ln, m[i+1])
+		}
+		for _, a := range ln.Addresses {
+			if !a.IsLoopback() {
+				t.Errorf("port %d listens on %v, not on loopback", i+1, a)
+			}
+		}
+	}
+	if !s.User.WebUI || !s.User.API || !s.Admin.WebUI || !s.Admin.API {
+		t.Errorf("a web UI or an API is off without a file: %+v %+v", s.User, s.Admin)
+	}
+	if s.Metrics.Enabled || len(s.Mirrors) != 0 || len(s.Exemptions)+len(s.MalwareReleases)+len(s.Pins) != 0 {
+		t.Errorf("without a file the metrics port is off and nothing is served: %+v", s)
 	}
 }
