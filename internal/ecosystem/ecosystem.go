@@ -155,6 +155,23 @@ type Fetcher interface {
 	Get(ctx context.Context, source, accept string) (io.ReadCloser, error)
 }
 
+// FormManifest is the Form of a KindFile request for an OCI manifest by digest. The media type of such a file is in
+// its bytes, and the core stores none with a file: for this form it reads the verified manifest and asks the
+// adapter, a ManifestTyper, for the Content-Type before it writes the audit log entry or any header.
+const FormManifest = "manifest"
+
+// MaxManifestSize bounds a manifest the core reads for its media type. The OCI distribution specification
+// ("Pushing Manifests") says clients and registries should expect manifests of at least 4 MiB, so a registry may
+// refuse a larger one, and mirror does too.
+const MaxManifestSize = 4 << 20
+
+// ManifestTyper is an Adapter that serves files of the form FormManifest.
+type ManifestTyper interface {
+	// MediaType returns the media type of manifest, the verified bytes of an OCI manifest. An error means the
+	// manifest names no media type the adapter serves; the core then refuses the file.
+	MediaType(manifest []byte) (string, error)
+}
+
 // HeadFetcher is a Fetcher that also sends a HEAD request, through the same client, limits, and token flow. The
 // OCI adapter reads the digest of a tag this way: Docker Hub counts a GET of a manifest as a pull, a HEAD not.
 type HeadFetcher interface {

@@ -65,7 +65,12 @@ func (a *fakeAdapter) Parse(method, path, accept string) (ecosystem.Request, err
 		pkg, rest, ok := strings.Cut(path[len("file/"):], "@")
 		v, _, ok2 := strings.Cut(rest, "/")
 		if ok && ok2 {
-			return ecosystem.Request{Kind: ecosystem.KindFile, Package: pkg, Version: v, Path: path}, nil
+			// An Accept of "manifest" asks for the form of an OCI manifest, whose media type is in its bytes.
+			form := ""
+			if accept == ecosystem.FormManifest {
+				form = accept
+			}
+			return ecosystem.Request{Kind: ecosystem.KindFile, Package: pkg, Version: v, Path: path, Form: form}, nil
 		}
 	case path == "nokind":
 		return ecosystem.Request{Path: path}, nil

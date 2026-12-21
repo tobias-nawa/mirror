@@ -183,6 +183,15 @@ func (r *request) refetch(ctx context.Context, err error, s subject) bool {
 // send writes the audit log entry of the serve, then hands the verified blob to the repository port. No byte
 // leaves before the entry is written.
 func (r *request) send(ctx context.Context, f *blob.File, d decision) ecosystem.Answer {
+	ct := contentType(r.req)
+	if r.req.Form == ecosystem.FormManifest {
+		var ans ecosystem.Answer
+		var ok bool
+		if ct, ans, ok = r.manifestType(f); !ok {
+			_ = f.Close()
+			return ans
+		}
+	}
 	e := r.event(audit.PackageServe, d.subject, string(d.Code), []audit.Note{
 		{Name: "sha256", Value: f.Digest().String()},
 	})
@@ -193,7 +202,31 @@ func (r *request) send(ctx context.Context, f *blob.File, d decision) ecosystem.
 		return refuse(r.req, codeAuditUnavailable, msgAuditUnavailable)
 	}
 	return ecosystem.Answer{Outcome: ecosystem.OutcomeServe, Body: f, Length: f.Size(),
-		ContentType: contentType(r.req), Digest: "sha256:" + f.Digest().String()}
+		ContentType: ct, Digest: "sha256:" + f.Digest().String()}
+}
+
+// manifestType reads the verified manifest f and returns the media type the adapter names for it. It refuses a
+// manifest larger than MaxManifestSize, and one whose media type the adapter does not serve, so a client never
+// gets a manifest with a Content-Type that is a guess.
+func (r *request) manifestType(f *blob.File) (string, ecosystem.Answer, bool) {
+	mt, ok := r.a.(ecosystem.ManifestTyper)
+	if !ok {
+		r.c.logger.Error("the adapter has no media type for a manifest", "mirror", r.m.name)
+		return "", refuse(r.req, codeDownloadInvalid, msgManifestType), false
+	}
+	if f.Size() > ecosystem.MaxManifestSize {
+		return "", refuse(r.req, ecosystem.CodeSizeLimit, "the manifest is larger than 4 MiB"), false
+	}
+	buf := make([]byte, f.Size())
+	if _, err := f.ReadAt(buf, 0); err != nil {
+		r.c.logger.Error("a stored manifest cannot be read", "mirror", r.m.name, "error", logErr(err))
+		return "", refuse(r.req, codeBlobDamaged, "mirror cannot read the stored file; retry later, or tell the operator"), false
+	}
+	t, err := mt.MediaType(buf)
+	if err != nil || t == "" {
+		return "", refuse(r.req, codeDownloadInvalid, msgManifestType), false
+	}
+	return t, ecosystem.Answer{}, true
 }
 
 // quarantine moves the cached copy of a version the feed reports to quarantine (rule 8 of

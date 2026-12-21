@@ -428,3 +428,44 @@ func TestFetcherHead(t *testing.T) {
 		t.Error("Head of an ftp URL passed")
 	}
 }
+
+// MediaType takes a manifest that starts with "application/" as its own media type.
+func (a *fakeAdapter) MediaType(manifest []byte) (string, error) {
+	if !strings.HasPrefix(string(manifest), "application/") {
+		return "", errors.New("no media type")
+	}
+	return string(manifest), nil
+}
+
+// plainAdapter hides the MediaType method of the adapter it wraps.
+type plainAdapter struct{ ecosystem.Adapter }
+
+// TestManifestType: a file of the form manifest gets the media type the adapter reads from its verified bytes, and
+// is refused when it is too large, names none, or the adapter cannot name one.
+func TestManifestType(t *testing.T) {
+	e := newEnv(t, "pypi", nil)
+	const media = "application/vnd.oci.image.manifest.v1+json"
+	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "m", content: media},
+		{name: "bad", content: "{}"}, {name: "big", content: strings.Repeat("a", ecosystem.MaxManifestSize+1)}}})
+	ctx := WithClientAddress(context.Background(), netip.MustParseAddr("127.0.0.1"))
+	tests := []struct {
+		file    string
+		adapter ecosystem.Adapter
+		code    string
+	}{
+		{"m", e.adapter, ""},
+		{"bad", e.adapter, codeDownloadInvalid},
+		{"big", e.adapter, ecosystem.CodeSizeLimit},
+		{"m", plainAdapter{e.adapter}, codeDownloadInvalid},
+	}
+	for _, tt := range tests {
+		ans := e.core.Serve(ctx, ecosystem.Pull{Adapter: tt.adapter, Mirror: "main", Method: http.MethodGet,
+			Path: "file/demo@1.0/" + tt.file, Accept: ecosystem.FormManifest, Token: ecosystem.NewToken(goodToken)})
+		if ans.Body != nil {
+			_ = ans.Body.Close()
+		}
+		if ans.Code != tt.code || tt.code == "" && ans.ContentType != media {
+			t.Errorf("%s with %T: code %q, Content-Type %q", tt.file, tt.adapter, ans.Code, ans.ContentType)
+		}
+	}
+}
