@@ -61,18 +61,42 @@ func ReadMergePatch(r *http.Request, dst any) error {
 }
 
 func readBody(r *http.Request, dst any, mediaType string) error {
-	if err := checkMediaType(r.Header.Values("Content-Type"), mediaType); err != nil {
+	body, err := readRaw(r, mediaType)
+	if err != nil {
 		return err
+	}
+	return decodeJSON(body, dst)
+}
+
+// ReadMergePatchRaw reads a JSON merge patch whose member names are key paths of the config, such as
+// mirrors.npmjs.policy.cooldown, which the form of ReadJSON refuses. It checks what ReadMergePatch checks before
+// the members: the type, the size, an object, UTF-8, and no half of a surrogate pair. The caller decodes the members
+// with rules of its own.
+func ReadMergePatchRaw(r *http.Request) ([]byte, error) {
+	body, err := readRaw(r, "application/merge-patch+json")
+	if err != nil {
+		return nil, err
+	}
+	if err := checkText(body); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// readRaw reads the body of r with the type mediaType and at most MaxBody bytes.
+func readRaw(r *http.Request, mediaType string) ([]byte, error) {
+	if err := checkMediaType(r.Header.Values("Content-Type"), mediaType); err != nil {
+		return nil, err
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooLarge) || len(body) > MaxBody:
-		return &BodyError{Code: CodeRequestTooLarge, Detail: "the body is larger than 1 MiB; send less"}
+		return nil, &BodyError{Code: CodeRequestTooLarge, Detail: "the body is larger than 1 MiB; send less"}
 	case err != nil:
-		return invalidBody("", "the body cannot be read; send it again")
+		return nil, invalidBody("", "the body cannot be read; send it again")
 	}
-	return decodeJSON(body, dst)
+	return body, nil
 }
 
 // checkMediaType allows one Content-Type, want, with no parameter but charset=utf-8.
@@ -110,16 +134,8 @@ func BodyTime(pointer, v string) (time.Time, error) {
 
 // decodeJSON checks the form of body and then decodes it into dst.
 func decodeJSON(body []byte, dst any) error {
-	// Every request body of the schema is an object; null would decode into nothing and change nothing.
-	if trimmed := bytes.TrimSpace(body); len(trimmed) == 0 || trimmed[0] != '{' {
-		return invalidBody("", "the request needs a JSON object as its body")
-	}
-	// encoding/json puts U+FFFD in place of a byte that is not UTF-8; the API refuses such a body instead.
-	if !utf8.Valid(body) {
-		return invalidBody("", "the body is not UTF-8")
-	}
-	if unpairedSurrogate(body) {
-		return invalidBody("", "the body escapes half of a UTF-16 surrogate pair; send the character as UTF-8")
+	if err := checkText(body); err != nil {
+		return err
 	}
 	if err := checkMembers(body); err != nil {
 		return err
@@ -131,6 +147,22 @@ func decodeJSON(body []byte, dst any) error {
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return invalidBody("", "the body holds more than one JSON value; send one object")
+	}
+	return nil
+}
+
+// checkText checks that body is an object in UTF-8 without half of a surrogate pair.
+func checkText(body []byte) error {
+	// Every request body of the schema is an object; null would decode into nothing and change nothing.
+	if trimmed := bytes.TrimSpace(body); len(trimmed) == 0 || trimmed[0] != '{' {
+		return invalidBody("", "the request needs a JSON object as its body")
+	}
+	// encoding/json puts U+FFFD in place of a byte that is not UTF-8; the API refuses such a body instead.
+	if !utf8.Valid(body) {
+		return invalidBody("", "the body is not UTF-8")
+	}
+	if unpairedSurrogate(body) {
+		return invalidBody("", "the body escapes half of a UTF-16 surrogate pair; send the character as UTF-8")
 	}
 	return nil
 }

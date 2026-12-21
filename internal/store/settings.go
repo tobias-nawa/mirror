@@ -90,8 +90,10 @@ func (s *Store) Setting(ctx context.Context, key string) (Setting, error) {
 }
 
 // Settings returns every stored setting, ordered by key.
-func (s *Store) Settings(ctx context.Context) ([]Setting, error) {
-	rows, err := s.db.QueryContext(ctx,
+func (s *Store) Settings(ctx context.Context) ([]Setting, error) { return readSettings(ctx, s.db) }
+
+func readSettings(ctx context.Context, q queryer) ([]Setting, error) {
+	rows, err := q.QueryContext(ctx,
 		"SELECT key, value, reason, owner, changed_by, changed_at FROM settings ORDER BY key")
 	if err != nil {
 		return nil, fmt.Errorf("read the settings: %w", err)

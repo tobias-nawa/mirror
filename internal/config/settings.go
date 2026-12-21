@@ -38,20 +38,23 @@ type Settings struct {
 	Feed            Feed                     `key:"feed"`
 	Update          Update                   `key:"update"`
 
-	file     string
-	origin   map[string]Pos // every key the file sets, with the position of its value
-	warnings ErrorList      // found while loading; Warnings adds the ones that depend on the time
+	file   string
+	origin map[string]Pos  // every key the file sets, with the position of its value
+	stored map[string]bool // every key that a setting of the database sets (LoadStored)
+	// storedNS holds the private namespaces that only the database declares, by package type.
+	storedNS map[string]map[string]bool
+	warnings ErrorList // found while loading; Warnings adds the ones that depend on the time
 }
 
 // Storage is the table [storage].
 type Storage struct {
-	Dir string `key:"dir"`
+	Dir string `key:"dir" kind:"path"`
 }
 
 // Database is the table [database].
 type Database struct {
-	Path           string `key:"path"`
-	KeyFile        string `key:"key_file"`
+	Path           string `key:"path" kind:"path"`
+	KeyFile        string `key:"key_file" kind:"path"`
 	IgnoreSettings bool   `key:"ignore_settings"`
 	MigrateAtStart bool   `key:"migrate_at_start"`
 }
@@ -72,8 +75,8 @@ type Listener struct {
 	Addresses      []netip.Addr   `key:"addresses"`
 	Port           int            `key:"port"`
 	TLS            TLSMode        `key:"tls"`
-	TLSCertFile    string         `key:"tls_cert_file"`
-	TLSKeyFile     string         `key:"tls_key_file"`
+	TLSCertFile    string         `key:"tls_cert_file" kind:"path"`
+	TLSKeyFile     string         `key:"tls_key_file" kind:"path"`
 	TrustedProxies []netip.Prefix `key:"trusted_proxies"` // an address is stored as a prefix of its full length
 }
 
@@ -98,7 +101,7 @@ func (w *WebListener) Opened() bool { return w.WebUI || w.API }
 // TLS is the table [tls], the CA of mirror.
 type TLS struct {
 	Names []string `key:"names"`
-	CADir string   `key:"ca_dir"`
+	CADir string   `key:"ca_dir" kind:"path"`
 }
 
 // Log is the table [log].
@@ -118,7 +121,7 @@ type Metrics struct {
 // (docs/concepts/11-host-operation.md).
 type Host struct {
 	// SocketDir is the socket folder. Empty means not set: mirror-data/run below the working directory.
-	SocketDir string `key:"socket_dir"`
+	SocketDir string `key:"socket_dir" kind:"path"`
 	// Group is the group of the operating system whose members may open the socket: a name, a number, or a SID.
 	// Empty means only the service user.
 	Group string `key:"group"`
@@ -180,7 +183,7 @@ type Rule struct {
 
 // TypeSettings is the table [types.<type>].
 type TypeSettings struct {
-	PrivateNamespaces []string `key:"private_namespaces"`
+	PrivateNamespaces []string `key:"private_namespaces" kind:"entries"`
 	Policy            Policy   `key:"policy"`
 	Cache             Cache    `key:"cache"`
 }
@@ -195,7 +198,7 @@ type Mirror struct {
 	UpstreamPrivateHost       string    `key:"upstream_private_host"`
 	UpstreamPrivateHostReason string    `key:"upstream_private_host_reason"`
 	UpstreamPrivateHostOwner  string    `key:"upstream_private_host_owner"`
-	UpstreamCAFile            string    `key:"upstream_ca_file"`
+	UpstreamCAFile            string    `key:"upstream_ca_file" kind:"path"`
 	UpstreamPlainHTTP         bool      `key:"upstream_plain_http"`
 	UpstreamPlainHTTPReason   string    `key:"upstream_plain_http_reason"`
 	UpstreamPlainHTTPOwner    string    `key:"upstream_plain_http_owner"`
@@ -261,7 +264,7 @@ type OIDC struct {
 	PrivateHost       string            `key:"private_host"`
 	PrivateHostReason string            `key:"private_host_reason"`
 	PrivateHostOwner  string            `key:"private_host_owner"`
-	CAFile            string            `key:"ca_file"`
+	CAFile            string            `key:"ca_file" kind:"path"`
 }
 
 // Auth is the table [auth].
@@ -296,3 +299,7 @@ func (s *Settings) FromFile(key string) bool {
 	_, ok := s.origin[key]
 	return ok
 }
+
+// FromDatabase reports whether a setting of the database sets the key (LoadStored), named by its path as FromFile
+// names it.
+func (s *Settings) FromDatabase(key string) bool { return s.stored[key] }

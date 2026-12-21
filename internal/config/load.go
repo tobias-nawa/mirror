@@ -23,6 +23,11 @@ func Load(name string, data []byte) (*Settings, error) {
 	if err != nil {
 		return nil, err
 	}
+	return loadDoc(name, doc)
+}
+
+// loadDoc checks a parsed file as Load does and returns its settings.
+func loadDoc(name string, doc *Document) (*Settings, error) {
 	l := &loader{file: name, s: Defaults(), served: map[string]string{}}
 	l.s.file = name
 	root := l.table(doc.Root(), "")

@@ -98,7 +98,7 @@ var fixture = []string{
 	"INSERT INTO publish_times VALUES ('pypi', 'requests', '2.32.3', 'requests-2.32.3.tar.gz', 1, 2)",
 	"INSERT INTO blobs VALUES ('" + hexA + "', 10, 'present', 1)",
 	"INSERT INTO blob_uses VALUES ('npm-main', '" + hexA + "', 1, 1)",
-	"INSERT INTO pins (mirror, package, version, pinned_by, pinned_at) VALUES ('npm-main', 'left-pad', NULL, 'alice', 1)",
+	"INSERT INTO pins (mirror, type, package, version, pinned_by, pinned_at) VALUES ('npm-main', 'npm', 'left-pad', NULL, 'alice', 1)",
 	"INSERT INTO quarantine_marks VALUES ('" + hexB + "', 'npm', 'evil', '1.0.0', 'MAL-2026-1', 1)",
 	"INSERT INTO quarantine_files VALUES ('" + hexB + "', 'malware', NULL, 1)",
 	"INSERT INTO quarantine_files VALUES ('" + strings.Repeat("c", 64) + "', 'blob-damaged', '" + hexA + "', 1)",
@@ -246,8 +246,8 @@ func constraintCases() []struct{ name, stmt, want string } {
 	return append(cases, []struct{ name, stmt, want string }{
 		{"use of an unknown blob", "INSERT INTO blob_uses VALUES ('npm-main', '" + hexB + "', 1, 1)", "FOREIGN KEY"},
 		{"blob in use", "DELETE FROM blobs", "FOREIGN KEY"},
-		{"second pin of a package", "INSERT INTO pins (mirror, package, pinned_by, pinned_at) " +
-			"VALUES ('npm-main', 'left-pad', 'bob', 2)", "UNIQUE"},
+		{"second pin of a package", "INSERT INTO pins (mirror, type, package, pinned_by, pinned_at) " +
+			"VALUES ('npm-main', 'npm', 'left-pad', 'bob', 2)", "never replaced"},
 		{"damaged file without its blob", "INSERT INTO quarantine_files VALUES ('" + hexA +
 			"', 'blob-damaged', NULL, 1)", "CHECK"},
 		{"release without owner", "INSERT INTO malware_releases (mirror, package, version, owner, reason, " +

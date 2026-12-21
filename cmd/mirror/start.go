@@ -69,6 +69,9 @@ type node struct {
 	// changes the node only while it is set.
 	reloadMu reloadLock
 	servers  []*port
+	// file is the content of the config file of the last start or reload, nil for the built-in defaults: a change
+	// of the settings of the database is loaded with it (Apply).
+	file []byte
 	// contents are the contents of the files that the settings in force name, to show a renewed certificate.
 	contents map[string]config.Content
 	running  bool
@@ -90,12 +93,13 @@ type port struct {
 // core, and only then the ports. A failure closes what it opened and returns the error; a port that is turned on and
 // cannot be opened stops the start.
 func start(path string, stderr io.Writer, opts startOptions) (*node, error) {
-	s, err := loadSettings(path, stderr)
+	s, data, err := loadSettings(path, stderr)
 	if err != nil {
 		return nil, err
 	}
 	logs := newLogSwitch(newLogger(stderr, s.Log).Handler())
-	n := &node{live: config.NewLive(s), log: slog.New(logs), logs: logs, stderr: stderr, started: time.Now()}
+	n := &node{live: config.NewLive(s), log: slog.New(logs), logs: logs, stderr: stderr, started: time.Now(),
+		file: data}
 	if path == "" {
 		n.log.Info("no config file, using the built-in defaults")
 	} else if n.path, err = filepath.Abs(path); err != nil {
@@ -116,35 +120,37 @@ func start(path string, stderr io.Writer, opts startOptions) (*node, error) {
 
 // loadSettings reads and checks the config file, or returns the built-in defaults without one. Every finding is
 // printed to stderr, one line each, with the line and the reason.
-func loadSettings(path string, stderr io.Writer) (*config.Settings, error) {
-	s, err := checkedSettings(path)
+func loadSettings(path string, stderr io.Writer) (*config.Settings, []byte, error) {
+	s, data, err := checkedSettings(path)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return nil, errReported
+		return nil, nil, errReported
 	}
 	if err := checkMetrics(s); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return s, nil
+	return s, data, nil
 }
 
 // checkedSettings reads and checks the config file as the start does, or returns the built-in defaults without one.
-// The error holds every finding, one per line, with the line and the reason.
-func checkedSettings(path string) (*config.Settings, error) {
+// The error holds every finding, one per line, with the line and the reason. The content of the file comes back
+// with the settings, nil without a file: the settings of the database are added to it once the database is open.
+func checkedSettings(path string) (*config.Settings, []byte, error) {
 	s := config.Defaults()
+	var data []byte
 	if path != "" {
-		data, err := readFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("%s: cannot read the config file: %v", path, err)
+		var err error
+		if data, err = readFile(path); err != nil {
+			return nil, nil, fmt.Errorf("%s: cannot read the config file: %v", path, err)
 		}
 		if s, err = config.Load(path, data); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if err := s.CheckFiles(true); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return s, nil
+	return s, data, nil
 }
 
 // checkMetrics refuses metrics.enabled: a port that is turned on and cannot be opened stops the start
@@ -177,6 +183,9 @@ func (n *node) open(opts startOptions) error {
 	}
 	n.paths = paths
 	if err := n.openData(); err != nil {
+		return err
+	}
+	if err := n.addStored(); err != nil {
 		return err
 	}
 	if err := n.openCA(); err != nil {
@@ -232,6 +241,18 @@ func (n *node) openData() error {
 	if created {
 		n.log.Info("created the node id", "node", id)
 	}
+	return nil
+}
+
+// addStored adds the settings and the private namespaces of the database to the settings of the file, once the
+// database is open and before anything reads the settings. A setting of the database that breaks a rule of the
+// config reference stops the start with the finding.
+func (n *node) addStored() error {
+	next, err := n.withStored(context.Background(), n.path, n.file, n.settings())
+	if err != nil {
+		return fmt.Errorf("the settings of the database: %w", err)
+	}
+	n.live.Store(next)
 	return nil
 }
 

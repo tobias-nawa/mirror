@@ -85,6 +85,16 @@ var guardTriggers = [][2]string{
 	{"deny_entries_count_delete", "deny_entries"},
 	{"allow_entries_count_insert", "allow_entries"},
 	{"allow_entries_count_delete", "allow_entries"},
+	{"pins_never_replaced", "pins"},
+	{"pins_never_changed", "pins"},
+	{"pins_fit", "pins"},
+	{"private_namespaces_never_replaced", "private_namespaces"},
+	{"private_namespaces_never_changed", "private_namespaces"},
+	{"private_namespaces_fit", "private_namespaces"},
+	{"private_namespaces_count_insert", "private_namespaces"},
+	{"private_namespaces_count_delete", "private_namespaces"},
+	{"settings_fit_insert", "settings"},
+	{"settings_fit_update", "settings"},
 }
 
 // checkGuards refuses a database in which a trigger of guardTriggers is missing, sits on another table, or has

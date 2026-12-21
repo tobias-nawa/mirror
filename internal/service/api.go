@@ -51,6 +51,9 @@ type APIOptions struct {
 	// Decider decides a version for a request for an exemption; cmd/mirror passes the Core. Nil decides every
 	// version as policy-unavailable, so nothing can be asked for.
 	Decider Decider
+	// Applier puts a change of the settings of the database in force; cmd/mirror passes the reload path of the
+	// node. Nil refuses every change of the settings and the private namespaces.
+	Applier Applier
 	// Now is the clock. Nil means time.Now.
 	Now    func() time.Time
 	Logger *slog.Logger
@@ -71,6 +74,7 @@ type API struct {
 	logger   *slog.Logger
 	started  time.Time
 	decider  Decider
+	applier  Applier
 	// settings is the config in force; a reload replaces it.
 	settings atomic.Pointer[config.Settings]
 
@@ -101,7 +105,7 @@ func NewAPI(opts APIOptions) (*API, error) {
 	}
 	a := &API{st: opts.Store, accounts: opts.Accounts, log: opts.Audit,
 		ready: opts.Ready, node: opts.NodeID, version: opts.Version, caCert: opts.CACertificate, now: opts.Now,
-		logger: opts.Logger, decider: opts.Decider}
+		logger: opts.Logger, decider: opts.Decider, applier: opts.Applier}
 	a.settings.Store(opts.Settings)
 	if a.now == nil {
 		a.now = time.Now

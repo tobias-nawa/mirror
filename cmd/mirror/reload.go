@@ -51,7 +51,10 @@ func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostca
 	if args.File != file || file == "" {
 		return hostapi.Reloaded{}, invalid(n.otherFile(file, args.File))
 	}
-	next, err := reloadSettings(file)
+	next, data, err := reloadSettings(file)
+	if err == nil {
+		next, err = n.withStored(ctx, file, data, next)
+	}
 	if err != nil {
 		return hostapi.Reloaded{}, invalid(err.Error() + "\nNothing changed.")
 	}
@@ -87,27 +90,28 @@ func (n *node) ReloadConfig(ctx context.Context, by hostcall.Caller, args hostca
 		return hostapi.Reloaded{}, n.unrecorded(err)
 	}
 	r.commit(ctx)
+	n.file = data
 	return res, nil
 }
 
 // reloadSettings opens the config file once by its resolved path, so the file that is checked, put in force, and
 // named in the audit log is one file, and runs every check of the start on it.
-func reloadSettings(file string) (*config.Settings, error) {
+func reloadSettings(file string) (*config.Settings, []byte, error) {
 	data, err := config.ReadFile(file, false, config.MaxFileSize)
 	if err != nil {
-		return nil, fmt.Errorf("%s: cannot read the config file: %v", file, err)
+		return nil, nil, fmt.Errorf("%s: cannot read the config file: %v", file, err)
 	}
 	s, err := config.Load(file, data)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := s.CheckFiles(true); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := checkMetrics(s); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return s, nil
+	return s, data, nil
 }
 
 // restartChanges returns the changes of keys that need a restart.

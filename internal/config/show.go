@@ -14,7 +14,7 @@ import (
 )
 
 // Line is one setting as `mirror config show` prints it: the path of the key, its value as the file writes it, and
-// where the value comes from: "file" or "default".
+// where the value comes from: "file", "database", or "default".
 type Line struct {
 	Key    string
 	Value  string
@@ -32,7 +32,7 @@ const (
 // settings hold no secret. repository.public_url shows the address in force, which is derived when the file does
 // not set it (RepositoryURL).
 func (s *Settings) Lines() []Line {
-	w := &walker{origin: s.origin}
+	w := &walker{origin: s.origin, stored: s.stored}
 	w.fields("", reflect.ValueOf(s).Elem(), false)
 	for _, t := range packageTypes {
 		w.builtins(s, t)
@@ -47,6 +47,7 @@ func (s *Settings) Lines() []Line {
 
 type walker struct {
 	origin map[string]Pos
+	stored map[string]bool
 	lines  []Line
 }
 
@@ -54,6 +55,8 @@ func (w *walker) emit(key, value string) {
 	source := "default"
 	if _, ok := w.origin[key]; ok {
 		source = "file"
+	} else if w.stored[key] {
+		source = "database"
 	}
 	w.lines = append(w.lines, Line{Key: key, Value: value, Source: source})
 }
