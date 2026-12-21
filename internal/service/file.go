@@ -76,7 +76,7 @@ func (r *request) serveFile(ctx context.Context, vf *versionFacts, ff *fileFacts
 		if ans, ok := r.quarantined(err, ff.record, d); !ok {
 			return ans
 		}
-		if !r.refetch(ctx, err, d.subject) {
+		if !r.refetch(ctx, err, d.subject, recordDigest(*ff.record)) {
 			return refuse(r.req, codeBlobDamaged, msgBlobDamaged)
 		}
 	}
@@ -156,19 +156,19 @@ func recordDigest(rec store.HashRecord) blob.Digest {
 	return d
 }
 
-// refetch reports whether a blob that failed to open is fetched again: a missing one, and a damaged one, which the
-// blob store moved to quarantine and which is recorded there with the cause blob-damaged
-// (docs/concepts/09-storage-and-cache.md, "On a mismatch").
-//
-// TODO(#30): record the blob as absent in the database.
-func (r *request) refetch(ctx context.Context, err error, s subject) bool {
+// refetch reports whether the blob d that failed to open is fetched again: a missing one, and a damaged one, which
+// the blob store moved to quarantine and which is recorded there with the cause blob-damaged
+// (docs/concepts/09-storage-and-cache.md, "On a mismatch"). Either is recorded as absent until it is stored again.
+func (r *request) refetch(ctx context.Context, err error, s subject, d blob.Digest) bool {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		r.c.logger.Warn("a stored file is missing; mirror fetches it again", "mirror", r.m.name,
 			"package", logText(s.pkg), "version", logText(s.version))
+		r.absent(ctx, d)
 		return true
 	case errors.Is(err, blob.ErrMismatch):
 		r.damaged(ctx, err, s)
+		r.absent(ctx, d)
 		return true
 	}
 	r.c.logger.Error("a stored file cannot be opened", "mirror", r.m.name, "error", logErr(err))
@@ -205,6 +205,8 @@ func (r *request) send(ctx context.Context, f *blob.File, d decision) ecosystem.
 		r.c.logger.Error("the audit log entry of a serve cannot be written", "mirror", r.m.name, "error", logErr(err))
 		return refuse(r.req, codeAuditUnavailable, msgAuditUnavailable)
 	}
+	// TODO(#240): the size on disk, File.DiskSize, once the blobs of private upstreams are encrypted.
+	r.c.uses.Served(r.m.name, f.Digest().String(), f.Size())
 	return ecosystem.Answer{Outcome: ecosystem.OutcomeServe, Body: f, Length: f.Size()}
 }
 
@@ -216,9 +218,21 @@ func (r *request) quarantine(ctx context.Context, rec *store.HashRecord) {
 	if rec == nil {
 		return
 	}
-	_, err := r.c.blobs.Quarantine(ctx, recordDigest(*rec))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	d := recordDigest(*rec)
+	_, err := r.c.blobs.Quarantine(ctx, d)
+	switch {
+	case err == nil:
+		r.absent(ctx, d)
+	case !errors.Is(err, fs.ErrNotExist):
 		r.c.logger.Error("a reported file cannot be moved to quarantine", "mirror", r.m.name, "error", logErr(err))
+	}
+}
+
+// absent records the blob d as absent, so the use of the cache no longer counts it. A failed write is logged: the
+// scrub finds the file missing again.
+func (r *request) absent(ctx context.Context, d blob.Digest) {
+	if err := r.c.st.MarkBlobAbsent(ctx, d.String()); err != nil {
+		r.c.logger.Error("a missing blob cannot be recorded", "mirror", r.m.name, "error", logErr(err))
 	}
 }
 

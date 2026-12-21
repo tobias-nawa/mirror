@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -158,12 +159,15 @@ type e2e struct {
 	port    *httptest.Server
 	st      *store.Store
 	blobDir string
+	blobs   *blob.Store
 	token   string
 	// The parts an API on the same node needs.
 	core     *service.Core
 	accounts *auth.Manager
 	log      *audit.Log
 	settings *config.Settings
+	// later moves the clock of the core past e2eNow, in nanoseconds.
+	later atomic.Int64
 }
 
 // e2eFeed lists no version, read an hour ago.
@@ -212,6 +216,7 @@ func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings))
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = bs.Close() })
+	e.blobs = bs
 	log, err := audit.New(context.Background(), st, "node-1")
 	if err != nil {
 		t.Fatal(err)
@@ -233,7 +238,8 @@ func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings))
 	core, err := service.New(service.Options{Settings: s, Store: st, Blobs: bs, Audit: log,
 		Auth: service.NewTokens(accounts),
 		Feed: e2eFeed{}, Upstreams: map[string]service.Doer{"main": e.up.anyHost()},
-		Now: func() time.Time { return e2eNow }, Logger: slog.New(slog.DiscardHandler)})
+		Now:    func() time.Time { return e2eNow.Add(time.Duration(e.later.Load())) },
+		Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}

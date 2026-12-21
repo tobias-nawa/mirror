@@ -9,8 +9,9 @@ import (
 	"sync"
 )
 
-// sweeper runs the sweeps of the node: of the sessions that are over, and of the alerts, which writes the alerts
-// held in memory and deletes the ones past alerts.keep_ended. Started with the node, stopped before the database
+// sweeper runs the sweeps of the node: of the sessions that are over; of the serves of blobs, which writes the
+// serve times held in memory; and of the alerts, which writes the alerts held in memory and deletes the ones past
+// alerts.keep_ended. Started with the node, stopped before the database
 // closes.
 type sweeper struct {
 	cancel context.CancelFunc
@@ -27,6 +28,12 @@ func (n *node) startSweeps() {
 		// The error comes from the database, never from a request.
 		n.accounts.RunSweeps(ctx, func(err error) { n.log.Error("the sweep of sessions failed", "error", err) })
 	})
+	if n.core != nil {
+		wg.Go(func() {
+			// The error comes from the database, never from a request.
+			n.core.RunUses(ctx, func(err error) { n.log.Error("the record of served blobs failed", "error", err) })
+		})
+	}
 	if n.alerts != nil {
 		wg.Go(func() {
 			// The error comes from the database, never from a request.

@@ -87,9 +87,23 @@ func (r *request) download(ctx context.Context, vf *versionFacts, ff *fileFacts)
 		return fail(codeStorageFull, msgStorage)
 	}
 	if ff.record == nil {
-		return r.writeRecord(ctx, rec, vf, ff)
+		if out := r.writeRecord(ctx, rec, vf, ff); out.fail != nil {
+			return out
+		}
 	}
+	r.stored(ctx, d, n)
 	return outcome{digest: d}
+}
+
+// stored records the blob and its use by this mirror, after the hash record (step 8 of the write path). A failed
+// write is logged and does not fail the request: the blob is verified, and the serve that follows queues the use
+// again.
+//
+// TODO(#240): record the size on disk, Temp.DiskSize, once the blobs of private upstreams are encrypted.
+func (r *request) stored(ctx context.Context, d blob.Digest, n int64) {
+	if err := r.c.uses.Stored(ctx, r.m.name, d.String(), n); err != nil {
+		r.c.logger.Error("a stored blob cannot be recorded", "mirror", r.m.name, "error", logErr(err))
+	}
 }
 
 // algorithms returns the hashes to compute: every stated one the core knows, or for a first download the one its

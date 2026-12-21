@@ -230,6 +230,12 @@ mirror requires one, and the policy decided to serve (`docs/concepts/04-policy-m
 The read path writes no files, so a crash leaves nothing on disk. A crash in step 6 cuts the response short, and the
 audit log entry of step 5 stays. A serve time that was not stored only makes the blob a candidate for eviction earlier.
 
+Step 6 does not write the database for each request. A serve less than an hour after the time stored or queued for
+the same mirror and blob is not recorded; any other serve waits in memory, and the node writes the waiting serves
+once a minute in batches, and once more when it stops. The last serve that eviction sees is at most an hour early,
+which is 1/24 of the shortest `cache.max_unused`. A crash loses the serves of at most one minute. A serve of a blob
+that the database does not know yet records the blob, since its hash was checked before the bytes went out.
+
 ## Eviction
 
 A blob is used when a client is served from it. A cleanup run evicts in this order:

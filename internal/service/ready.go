@@ -5,7 +5,10 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
+
+	"github.com/tobias-nawa/mirror/internal/service/cache"
 )
 
 // readyTimeout bounds the database check of one /readyz request. A load balancer checks every few seconds and waits
@@ -43,10 +46,16 @@ func (c *Core) Ready() bool {
 	return age >= 0 && age <= c.state.Load().feedMaxAge
 }
 
-// Close stops new downloads and waits for the running ones until ctx ends; then it cancels them. Call it after the
-// ports stopped and before the database and the storage folder close, so no download writes into a closed store.
-// After Close the core starts no download.
+// Close stops new downloads and waits for the running ones until ctx ends; then it cancels them, and writes the
+// serves that wait. Call it after the ports stopped and before the database and the storage folder close, so no
+// download writes into a closed store. After Close the core starts no download.
 func (c *Core) Close(ctx context.Context) error {
 	c.closed.Store(true)
-	return c.flights.close(ctx)
+	return errors.Join(c.flights.close(ctx), c.uses.Final(ctx))
+}
+
+// RunUses writes the serves of blobs every cache.FlushInterval until ctx ends (docs/concepts/09-storage-and-cache.md,
+// "Read path", step 6). The node runs it next to its other sweeps; onErr gets each failed write.
+func (c *Core) RunUses(ctx context.Context, onErr func(error)) {
+	c.uses.Run(ctx, cache.FlushInterval, onErr)
 }

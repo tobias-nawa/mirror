@@ -25,6 +25,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/policy"
+	"github.com/tobias-nawa/mirror/internal/service/cache"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -104,6 +105,8 @@ type Core struct {
 	// state holds the mirrors and feed.max_age; a reload replaces it as a whole. A request reads it once.
 	state   atomic.Pointer[coreState]
 	flights *flights
+	// uses records which mirror stores and serves which blob.
+	uses    *cache.Uses
 	changes reportedTimes
 	closed  atomic.Bool
 }
@@ -143,6 +146,8 @@ func New(opts Options) (*Core, error) {
 	}
 	c.state.Store(st)
 	c.flights = newFlights(c.lim)
+	// Through c.now, so a test that sets the clock of the core sets that of the uses too.
+	c.uses = cache.New(c.st, func() time.Time { return c.now() })
 	return c, nil
 }
 
