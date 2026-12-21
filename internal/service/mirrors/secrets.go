@@ -28,7 +28,7 @@ var errSecretReference = service.NewProblem(service.ProblemSecretReference, "ups
 // it would be readable in every backup. A mirror with credentials is set in the config file, with a reference. The
 // value is never repeated.
 //
-// TODO(#240): store a literal secret encrypted in the node once its storage exists.
+// TODO(#309): store a literal secret encrypted in the node once its storage exists.
 func checkSecret(v *string) error {
 	switch {
 	case v == nil:
