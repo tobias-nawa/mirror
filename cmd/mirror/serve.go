@@ -48,6 +48,8 @@ type startOptions struct {
 	localCalls map[string]hostapi.Call
 	// started is called once every port listens.
 	started func(*node)
+	// updatedDir replaces the data folder of the installation, where the start reads the file updated.
+	updatedDir string
 	// updateSource and updateCheck replace the release page and the release keys of the daily update check.
 	updateSource releasefiles.Source
 	updateCheck  updatecheck.CheckFunc

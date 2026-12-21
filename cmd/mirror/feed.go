@@ -15,6 +15,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/feed"
 	"github.com/tobias-nawa/mirror/internal/hostcall"
+	"github.com/tobias-nawa/mirror/internal/installer"
 	"github.com/tobias-nawa/mirror/internal/releasefiles"
 	"github.com/tobias-nawa/mirror/internal/service"
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -105,15 +106,27 @@ type jobRunner struct {
 }
 
 // openUpdateCheck builds the daily check for a new release of mirror (docs/concepts/15-updates.md, The daily
-// check) and writes the audit log entry of an update that `mirror update` left in the file updated. It runs after
+// check) and writes the audit log entry of an update that `mirror update` left in the file updated, in the data
+// folder of the installation. It runs after
 // the audit log and the alerts are open. opts.updateSource and opts.updateCheck replace the release page and the
 // keys in tests.
 func (n *node) openUpdateCheck(opts startOptions) error {
 	ctx := context.Background()
-	if e, err := updatecheck.RecordInstall(ctx, filepath.Dir(n.paths.database), n.st, n.audit, time.Now()); err != nil {
-		return err
-	} else if e != nil {
-		n.log.Info("recorded the update of mirror", "version", e.Version, "audit_id", e.ID)
+	dir := opts.updatedDir
+	if dir == "" {
+		var err error
+		if dir, err = installedData(); err != nil {
+			return err
+		}
+	}
+	if dir != "" {
+		e, err := updatecheck.RecordInstall(ctx, dir, n.st, n.audit, time.Now())
+		if err != nil {
+			return err
+		}
+		if e != nil {
+			n.log.Info("recorded the update of mirror", "version", e.Version, "audit_id", e.ID)
+		}
 	}
 	src := opts.updateSource
 	if src == nil {
@@ -198,4 +211,19 @@ func (n *node) updateCheckCall(ctx context.Context, now bool) (hostcall.UpdateCh
 		out.Next = c.NextCheck()
 	}
 	return out, nil
+}
+
+// installedData returns the data folder of the installation of mirror install that runs this program, where mirror
+// update leaves the file updated, or "" for a program that mirror install did not place, which mirror update does
+// not update.
+func installedData() (string, error) {
+	m, err := installer.CurrentMachine()
+	if err != nil {
+		return "", fmt.Errorf("cannot find the installation of this program: %w", err)
+	}
+	l, err := installer.FindInstallation(m.GOOS, m.Paths, m.Exe)
+	if errors.Is(err, installer.ErrNotInstalled) {
+		return "", nil
+	}
+	return l.Data, err
 }

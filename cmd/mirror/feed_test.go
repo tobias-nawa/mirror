@@ -198,26 +198,35 @@ func serveWithRelease(t *testing.T) (string, *running) {
 	page := releasePage(t, signer, time.Now().Add(-4*24*time.Hour))
 	root := t.TempDir()
 	path := testConfig(t, root, fmt.Sprintf("\n[host]\nsocket_dir = %q\n", filepath.ToSlash(socketDir(t))))
-	db := filepath.Join(root, "data", "db")
-	if err := os.MkdirAll(db, 0o700); err != nil {
-		t.Fatal(err)
+	// The file updated counts only in the data folder of the installation; one next to the database is not read.
+	db, inst := filepath.Join(root, "data", "db"), filepath.Join(root, "installation")
+	for _, d := range []string{db, inst} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	updated, err := release.Updated{From: "v0.4.0", To: "v0.4.1", Time: time.Now(), Account: "root"}.Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(db, release.UpdatedFile), updated, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(inst, release.UpdatedFile), updated, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(db, release.UpdatedFile), []byte("not read\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	keys := signer.Keys()
 	r := startServe(t, path, newFakeRegistry(t), func(o *startOptions) {
-		o.noLocal = false
+		o.noLocal, o.updatedDir = false, inst
 		o.updateSource = releasefiles.Online{Client: page.Client(), Base: page.URL + "/releases"}
 		o.updateCheck = func(in release.Input, st release.State, req release.Request) (release.Result, error) {
 			return release.CheckWith(keys, in, st, req)
 		}
 	})
-	if _, err := os.Stat(filepath.Join(db, release.UpdatedFile)); !os.IsNotExist(err) ||
+	if _, err := os.Stat(filepath.Join(db, release.UpdatedFile)); err != nil {
+		t.Errorf("the file next to the database: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(inst, release.UpdatedFile)); !os.IsNotExist(err) ||
 		!strings.Contains(r.stderr.String(), "recorded the update of mirror") {
 		t.Errorf("the file updated: %v\n%s", err, r.stderr)
 	}
@@ -252,9 +261,21 @@ func TestServeRefusesABrokenUpdatedFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(db, release.UpdatedFile), []byte("broken\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, stderr := serveOnce(t, path); code != exitFail || !strings.Contains(stderr, "updated") ||
-		!strings.Contains(stderr, "is not valid") {
-		t.Errorf("serve = %d:\n%s", code, stderr)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var stderr syncBuffer
+	code := serve(ctx, path, &stderr, startOptions{anyPort: true, feedClient: offline{}, noLocal: true,
+		updatedDir: db})
+	if code != exitFail || !strings.Contains(stderr.String(), "updated") ||
+		!strings.Contains(stderr.String(), "is not valid") {
+		t.Errorf("serve = %d:\n%s", code, stderr.String())
+	}
+}
+
+// TestInstalledData checks that a program that mirror install did not place reads no file updated.
+func TestInstalledData(t *testing.T) {
+	if dir, err := installedData(); dir != "" || err != nil {
+		t.Errorf("the test program: %q, %v", dir, err)
 	}
 }
 

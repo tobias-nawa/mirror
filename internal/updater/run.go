@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"runtime"
 	"time"
 
@@ -50,8 +51,13 @@ func (u *run) main(ctx context.Context) int {
 	return u.locked(ctx)
 }
 
-// locked takes the steps after find while this run holds the lock.
+// locked takes the steps after find while this run holds the lock. It reads release-state only now, so a run that
+// waited for another one never writes back an older number or drops a revocation.
 func (u *run) locked(ctx context.Context) int {
+	var err error
+	if u.state, err = readState(u.m.Host.Real(u.statePath()), u.c.Sequence); err != nil {
+		return u.failf("%v", err)
+	}
 	if code := u.fetch(ctx); code >= 0 {
 		return code
 	}
@@ -104,8 +110,8 @@ func (u *run) find() int {
 	if u.schema, err = u.c.Schema(); err != nil {
 		return u.failf("%v", err)
 	}
-	if u.state, err = readState(m.Host.Real(u.statePath()), u.c.Sequence); err != nil {
-		return u.failf("%v", err)
+	if info, err := os.Lstat(m.Host.Real(l.Data)); err != nil || !info.IsDir() {
+		return u.failf("the data folder %s is not a folder: %v. Nothing was changed.", l.Data, err)
 	}
 	return -1
 }

@@ -270,7 +270,8 @@ version will migrate the database. With `--apply` it asks before it changes anyt
 terminal, as `mirror install` does; only the question about an unknown newest release needs a person.
 
 One run at a time: after step 2 the command creates the file `update.lock` next to the config file, with its
-process id and start time, and removes it when it ends. While the file exists, another run stops and names it. A
+process id and start time, and removes it when it ends. It reads `release-state` only after that. While the file
+exists, another run stops and names it. A
 lock left by a run that was killed is never taken over: a person checks that no `mirror update` runs and removes
 the file.
 
@@ -284,9 +285,11 @@ the file.
    the mode of the program, 0755. On Windows it inherits the access list of the program folder, which only SYSTEM,
    Administrators, and TrustedInstaller may change.
 5. Rename the installed program to `mirror.previous` (`mirror.previous.exe`) and move the new file into its place.
-   Write the file `updated` in the folder of the database file that the config file names, where the new version
-   reads it: the old and the new version, the flags, the time, and the account of the caller. A database path
-   that is not a full path stops the command in step 2. Rewrite the service definition when the new release writes another one (not built yet: every
+   Write the file `updated` in the data folder of the installation, where the new version reads it at its start:
+   the old and the new version, the flags, the time, and the account of the caller. Only there: a folder below the
+   data folder, such as the one of the database file, may be a link that the service placed. A data folder that is
+   a link stops the command in step 2, and the file is created new, never through a link (`O_EXCL`). A database
+   path that is not a full path stops the command in step 2, because the way back looks for a backup next to it. Rewrite the service definition when the new release writes another one (not built yet: every
    release so far writes the same one). Restart the service.
 6. Wait up to `--wait` (default 5 minutes; a migration of a large database takes time) until the local socket
    answers with the new version and ready: the command runs `mirror status --ready` of the program in place every
@@ -298,8 +301,9 @@ the file.
 revocation. The command writes it through a new file and a rename. A file that does not parse stops the command; a
 missing file starts from the number inside the binary.
 
-At its start the new version reads `updated`, writes the audit log entry `update.install` with that account, and
-removes the file, as `mirror serve` does with `restored` ([restore](11-host-operation.md#restore)).
+At its start the new version finds the installation that runs it, reads `updated` from its data folder, writes the
+audit log entry `update.install` with that account, and removes the file, as `mirror serve` does with `restored`
+([restore](11-host-operation.md#restore)). A program that `mirror install` did not place reads no such file.
 
 A failure in steps 1 to 4 changes nothing. A failed swap in step 5 removes `mirror.new` and leaves the service
 alone; the old program is still in place. A failure after the swap, in steps 5 and 6, takes

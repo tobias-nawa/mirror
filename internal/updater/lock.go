@@ -62,8 +62,8 @@ func lockOwner(p string) string {
 	return printable(strings.TrimSpace(string(b)))
 }
 
-// dbFolder returns the folder of the database file in the path form of the installed system. The service reads the
-// file updated there at its start.
+// dbFolder returns the folder of the database file in the path form of the installed system, where the way back
+// looks for a backup.
 func (u *run) dbFolder() (string, error) {
 	db := u.settings.Database
 	if u.m.GOOS == "windows" {
@@ -78,10 +78,10 @@ func (u *run) dbFolder() (string, error) {
 	return path.Dir(db), nil
 }
 
-// updatedPath is the file updated next to the database file, in the folder that find checked.
+// updatedPath is the file updated in the data folder of the installation, where the new version reads it. Only
+// there: the folder of the database file may lie below the data folder, where the service could put a link in its
+// place. The data folder itself has a parent that only root changes, find refuses it as a link, and the write
+// creates the file with O_EXCL, which never follows a link in the last part.
 func (u *run) updatedPath() string {
-	if u.m.GOOS == "windows" {
-		return filepath.Join(u.dbDir, release.UpdatedFile)
-	}
-	return path.Join(u.dbDir, release.UpdatedFile)
+	return u.l.DataFile(release.UpdatedFile)
 }

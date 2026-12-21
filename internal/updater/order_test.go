@@ -97,9 +97,9 @@ func TestWayBackStopsFirst(t *testing.T) {
 	}
 }
 
-// TestUpdatedNextToTheDatabase checks that the file updated goes to the folder of the database file that the
-// config file names, which the new version reads.
-func TestUpdatedNextToTheDatabase(t *testing.T) {
+// TestUpdatedInTheDataFolder checks that the file updated goes only to the data folder of the installation, also
+// when the database file lies elsewhere: a folder below the data folder may be a link that the service placed.
+func TestUpdatedInTheDataFolder(t *testing.T) {
 	e := newEnv(t)
 	e.publish(rel("v0.4.2", 17))
 	e.mkdir("/srv/db")
@@ -109,11 +109,40 @@ func TestUpdatedNextToTheDatabase(t *testing.T) {
 	if code, _, errw := e.run("--apply", "--yes"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, errw)
 	}
-	if _, err := release.ParseUpdated([]byte(e.read("/srv/db/" + release.UpdatedFile))); err != nil {
+	if _, err := release.ParseUpdated([]byte(e.read(e.l.DataFile(release.UpdatedFile)))); err != nil {
 		t.Error(err)
 	}
-	if e.read(e.l.DataFile(release.UpdatedFile)) != "(missing)" {
-		t.Error("updated in the data folder")
+	if e.read("/srv/db/"+release.UpdatedFile) != "(missing)" {
+		t.Error("updated next to the database")
+	}
+}
+
+// TestDataFolderLink checks that a data folder that is a link stops the command before it changes anything.
+func TestDataFolderLink(t *testing.T) {
+	e := newEnv(t)
+	e.publish(rel("v0.4.2", 17))
+	data := e.real(e.l.Data)
+	if err := os.Rename(data, data+".real"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(data+".real", data); err != nil {
+		t.Skipf("cannot create a link: %v", err)
+	}
+	code, _, errw := e.run("--apply", "--yes")
+	if code != exitFail || !strings.Contains(errw, "is not a folder") || e.read(e.l.Binary) != "old program" {
+		t.Fatalf("exit %d: %s", code, errw)
+	}
+}
+
+// TestStateReadUnderTheLock checks that release-state is read only after the lock is taken: a run that finds the
+// lock held never reads it, so it cannot write back what it read before another run changed it.
+func TestStateReadUnderTheLock(t *testing.T) {
+	e := newEnv(t)
+	e.publish(rel("v0.4.2", 17))
+	e.write(e.l.ConfigFolderFile(stateName), "broken\n")
+	e.write(e.l.ConfigFolderFile(lockName), "pid 7, started 2026-12-21T11:00:00Z\n")
+	if code, _, errw := e.run("--apply", "--yes"); code != exitFail || !strings.Contains(errw, "the lock") {
+		t.Fatalf("exit %d: %s", code, errw)
 	}
 }
 
