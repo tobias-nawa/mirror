@@ -343,7 +343,7 @@ func TestCompareOncePerCheck(t *testing.T) {
 		{"wrong password", "dev", "wrong password, long enough"},
 		{"right password", "dev", strongPassword},
 	} {
-		check(c.name, func() { _, _ = f.m.Login(f.ctx, Origin{Port: UserPort}, c.user, c.pw) })
+		check(c.name, func() { _, _ = f.login(UserPort, c.user, c.pw) })
 	}
 	f.clock.advance(day)
 	check("expired token", func() { _, _ = f.m.Authenticate(f.ctx, raw) })

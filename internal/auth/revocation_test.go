@@ -42,7 +42,7 @@ func TestBreakGlassCreatesNoToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := f.m.Login(f.ctx, Origin{Port: AdminPort}, breakGlassName, secret.Reveal())
+	p, err := f.login(AdminPort, breakGlassName, secret.Reveal())
 	if err != nil {
 		t.Fatal(err)
 	}

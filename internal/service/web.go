@@ -1,0 +1,254 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tobias-nawa/mirror/internal/auth"
+)
+
+// The paths of the login page and of the logout of both web UIs (docs/screens/login.md).
+const (
+	LoginPath  = "/login"
+	LogoutPath = "/logout"
+)
+
+// maxLoginForm bounds the body of a login: a name of 64 bytes and a password of 128 code points, each encoded as
+// up to 12 bytes in a form, fit with room to spare.
+const maxLoginForm = 8 << 10
+
+// The cookie names of the two web UIs (docs/concepts/05-roles-and-auth.md, "Sessions"). A port in plain HTTP mode
+// uses the names without the prefix, which a browser accepts only from a secure origin.
+const (
+	userCookie  = "mirror_user"
+	adminCookie = "mirror_admin"
+	hostPrefix  = "__Host-"
+)
+
+// WebOptions are what the session handlers of one port need.
+type WebOptions struct {
+	// Port is auth.UserPort or auth.AdminPort.
+	Port auth.Port
+	// PlainHTTP is <port>.tls = "off". Only then the cookie has no Secure flag and no __Host- prefix; behind a
+	// reverse proxy that ends TLS it keeps both.
+	PlainHTTP bool
+	// API holds the lockout of client addresses whose credential failed: one table of the node serves the API and
+	// the logins of both web UIs (docs/concepts/08-api.md, "Limits").
+	API    *API
+	Logger *slog.Logger
+}
+
+// Web holds the login, the logout, and the session check of the web UI of one port. The pages of the web UI mount
+// its handlers (docs/concepts/06-architecture.md: userweb and adminweb). It is safe for concurrent use.
+type Web struct {
+	m      *auth.Manager
+	port   auth.Port
+	plain  bool
+	cookie string
+	api    *API
+	log    *slog.Logger
+	alert  *alertLimit
+}
+
+// NewWeb returns the session handlers of the port of opt on the accounts of m.
+func NewWeb(m *auth.Manager, opt WebOptions) (*Web, error) {
+	var name string
+	switch opt.Port {
+	case auth.UserPort:
+		name = userCookie
+	case auth.AdminPort:
+		name = adminCookie
+	default:
+		return nil, fmt.Errorf("service: the %q port has no web UI", opt.Port)
+	}
+	switch {
+	case m == nil:
+		return nil, errors.New("service: the accounts are missing")
+	case opt.API == nil:
+		return nil, errors.New("service: the API with the lockout of client addresses is missing")
+	}
+	if !opt.PlainHTTP {
+		name = hostPrefix + name
+	}
+	log := opt.Logger
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &Web{m: m, port: opt.Port, plain: opt.PlainHTTP, cookie: name, api: opt.API, log: log,
+		alert: newAlertLimit(alertEvery)}, nil
+}
+
+// CookieName returns the name of the session cookie of the port; the port reads no other name.
+func (w *Web) CookieName() string { return w.cookie }
+
+type actorKey struct{}
+
+// SessionActor returns the person that RequireSession checked for the request of ctx.
+func SessionActor(ctx context.Context) (auth.Actor, bool) {
+	a, ok := ctx.Value(actorKey{}).(auth.Actor)
+	return a, ok
+}
+
+// origin is where a request came from, for the audit log.
+func (w *Web) origin(r *http.Request) auth.Origin {
+	return auth.Origin{Port: w.port, Address: clientAddress(r.Context())}
+}
+
+// sessionID returns the value of the session cookie of the port when r carries exactly one. Two cookies of one
+// name mean that someone else set one, which the __Host- prefix prevents and plain HTTP does not; neither is used.
+func (w *Web) sessionID(r *http.Request) (string, bool) {
+	return cookieValue(r.Header.Values("Cookie"), w.cookie)
+}
+
+// cookiePart is one part of a Cookie header line: a name and a value, or a part that cannot be read.
+type cookiePart struct {
+	name, value string
+	ok          bool
+}
+
+// cookieParts splits the Cookie header lines into their parts. It splits them itself: http.Request.Cookies stops
+// after a fixed number of parts and skips a part it cannot parse, so a second cookie of a name could hide behind
+// them. A part without "=" or with an empty name has no name, and ok is false.
+func cookieParts(lines []string) []cookiePart {
+	var out []cookiePart
+	for _, line := range lines {
+		for part := range strings.SplitSeq(line, ";") {
+			part = strings.Trim(part, " \t")
+			if part == "" {
+				continue
+			}
+			k, v, ok := strings.Cut(part, "=")
+			k = strings.Trim(k, " \t")
+			out = append(out, cookiePart{name: k, value: strings.Trim(v, " \t"), ok: ok && k != ""})
+		}
+	}
+	return out
+}
+
+// cookieValue returns the value of the cookie name in the Cookie header lines when they hold it exactly once;
+// otherwise the lines name no session. A part without "=" or with an empty name is a cookie without a name
+// (RFC 6265bis, section 5.6), which a browser may send for another site of the host; it is skipped.
+func cookieValue(lines []string, name string) (string, bool) {
+	var value string
+	n := 0
+	for _, p := range cookieParts(lines) {
+		if p.ok && p.name == name {
+			value, n = p.value, n+1
+		}
+	}
+	if n != 1 {
+		return "", false
+	}
+	return value, true
+}
+
+// mayHoldSession reports whether the Cookie header lines carry a session cookie of mirror under any of its names,
+// or a part without a name, which a client might take for one.
+func mayHoldSession(lines []string) bool {
+	for _, p := range cookieParts(lines) {
+		if !p.ok || hasSessionCookie([]string{p.name}) {
+			return true
+		}
+	}
+	return false
+}
+
+// setCookie sends the session id as the cookie of the port: HttpOnly, SameSite=Strict, Path=/, no Domain, and no
+// Max-Age, and Secure unless the port speaks plain HTTP.
+func (w *Web) setCookie(rw http.ResponseWriter, id auth.SessionID) {
+	http.SetCookie(rw, &http.Cookie{Name: w.cookie, Value: id.Reveal(), Path: "/", Secure: !w.plain, HttpOnly: true,
+		SameSite: http.SameSiteStrictMode})
+}
+
+// clearCookie deletes the cookie of the port in the browser.
+func (w *Web) clearCookie(rw http.ResponseWriter) {
+	http.SetCookie(rw, &http.Cookie{Name: w.cookie, Value: "", Path: "/", MaxAge: -1, Secure: !w.plain,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode})
+}
+
+// RequireSession lets a request through to next only with a valid session of this port, and puts its person in the
+// context (SessionActor). A request with an Authorization header is refused: a web UI route takes no API token. A
+// request without a session, or with one that is unknown, of the other port, or ended, has its cookie cleared; a GET
+// or HEAD goes to the login page of the port, where an ended session names its reason in the query, and every other
+// method gets 401, so a form sent after the end never looks like a success.
+func (w *Web) RequireSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if refuseToken(rw, r) {
+			return
+		}
+		raw, ok := w.sessionID(r)
+		if !ok {
+			noSession(rw, r, "")
+			return
+		}
+		a, err := w.m.CheckSession(r.Context(), w.origin(r), raw)
+		var ended *auth.SessionEndedError
+		switch {
+		case err == nil:
+			next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), actorKey{}, a)))
+		case errors.Is(err, auth.ErrUnavailable):
+			w.log.Error("the session check failed", "port", string(w.port), "cause", authFailure(err))
+			plain(rw, http.StatusServiceUnavailable, "mirror cannot check the session now; retry later")
+		case errors.As(err, &ended):
+			w.clearCookie(rw)
+			noSession(rw, r, string(ended.Reason))
+		default:
+			w.clearCookie(rw)
+			noSession(rw, r, "")
+		}
+	})
+}
+
+// noSession answers a request without a valid session: a GET or HEAD goes to the login page, with the reason of an
+// end, and every other method gets 401.
+func noSession(rw http.ResponseWriter, r *http.Request, ended string) {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		toLogin(rw, r, ended)
+		return
+	}
+	plain(rw, http.StatusUnauthorized, "no valid session; log in again")
+}
+
+// refuseToken answers 401 to a request with an Authorization header and reports whether it did.
+func refuseToken(rw http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get("Authorization") == "" {
+		return false
+	}
+	plain(rw, http.StatusUnauthorized, "the web UI takes no API token; send it to the API under /api/v1")
+	return true
+}
+
+// toLogin sends the browser to the login page with 303 See Other, so the next request is a GET.
+func toLogin(rw http.ResponseWriter, r *http.Request, ended string) {
+	target := LoginPath
+	if ended != "" {
+		target += "?ended=" + ended
+	}
+	rw.Header().Set("Cache-Control", "no-store")
+	http.Redirect(rw, r, target, http.StatusSeeOther)
+}
+
+// plain answers status with a fixed text. The text names nothing that came with the request.
+func plain(rw http.ResponseWriter, status int, text string) {
+	h := rw.Header()
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	rw.WriteHeader(status)
+	_, _ = rw.Write([]byte(text + "\n"))
+}
+
+// retryAfter sets Retry-After to d in whole seconds, rounded up (RFC 9110, section 10.2.3).
+func retryAfter(rw http.ResponseWriter, d time.Duration) {
+	s := int64((d + time.Second - 1) / time.Second)
+	rw.Header().Set("Retry-After", strconv.FormatInt(max(s, 1), 10))
+}

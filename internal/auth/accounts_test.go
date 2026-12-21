@@ -77,7 +77,7 @@ func TestMustChangePassword(t *testing.T) {
 		name string
 		want bool
 	}{{"first", false}, {"dev", true}} {
-		p, err := f.m.Login(f.ctx, Origin{Port: UserPort}, c.name, strongPassword)
+		p, err := f.login(UserPort, c.name, strongPassword)
 		if err != nil || p.MustChangePassword != c.want {
 			t.Errorf("login of %s: must change %v, %v; want %v", c.name, p.MustChangePassword, err, c.want)
 		}
@@ -86,16 +86,16 @@ func TestMustChangePassword(t *testing.T) {
 	if err := f.m.ChangePassword(f.ctx, PersonActor(dev), strongPassword, next); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := f.m.Login(f.ctx, Origin{Port: UserPort}, "dev", next); err != nil || p.MustChangePassword {
+	if p, err := f.login(UserPort, "dev", next); err != nil || p.MustChangePassword {
 		t.Errorf("login after the own change: must change %v, %v", p.MustChangePassword, err)
 	}
 	if err := f.m.ResetPassword(f.ctx, PersonActor(first), dev.ID, strongPassword); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := f.m.Login(f.ctx, Origin{Port: UserPort}, "dev", strongPassword); err != nil || !p.MustChangePassword {
+	if p, err := f.login(UserPort, "dev", strongPassword); err != nil || !p.MustChangePassword {
 		t.Errorf("login after a reset: must change %v, %v", p.MustChangePassword, err)
 	}
-	if _, err := f.m.Login(f.ctx, Origin{Port: UserPort}, "dev", next); !errors.Is(err, ErrUnauthenticated) {
+	if _, err := f.login(UserPort, "dev", next); !errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("the password before the reset: %v", err)
 	}
 }

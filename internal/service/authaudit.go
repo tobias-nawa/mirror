@@ -22,7 +22,7 @@ type authAudit struct {
 	log *audit.Log
 }
 
-func (a authAudit) Record(ctx context.Context, ag *store.Agreed, r auth.Record) error {
+func (a authAudit) Record(ctx context.Context, w *store.AuditWriter, r auth.Record) error {
 	actor, err := audit.ParseActor(r.Actor.Name())
 	if err != nil {
 		return fmt.Errorf("write the audit log: %s: %w", r.Kind, err)
@@ -39,7 +39,7 @@ func (a authAudit) Record(ctx context.Context, ag *store.Agreed, r auth.Record) 
 	for _, c := range r.Changes {
 		e.Changes = append(e.Changes, audit.Change{Key: c.Key, Old: c.Old, New: c.New})
 	}
-	_, err = a.log.Append(ctx, ag.AuditLog(), e)
+	_, err = a.log.Append(ctx, w, e)
 	return err
 }
 
@@ -47,10 +47,16 @@ func (a authAudit) Record(ctx context.Context, ag *store.Agreed, r auth.Record) 
 // audit log needs it; otherwise the entry and so the change are refused. A change comes through one of three places:
 //   - the local socket: no client address, and the notes pid and exactly one of uid and sid, which the server reads
 //     from the kernel (decision 0047, docs/concepts/11-host-operation.md, "What goes to the audit log");
-//   - the user port or the admin port, for a person or a token: with the client address.
+//   - the user port or the admin port, for a person, a token, or the client of a failed login: with the client
+//     address;
+//   - mirror itself, which ends a session after its time: on the port and with the address of the request that
+//     found the session over, or with neither for a sweep.
 func changePort(by auth.Actor, o auth.Origin) (audit.Port, error) {
 	if by.IsLocal() {
 		return audit.LocalSocket, localOrigin(o)
+	}
+	if by.IsSystem() && o.Port == "" && !o.Address.IsValid() {
+		return audit.NoPort, nil
 	}
 	if !o.Address.IsValid() {
 		return "", errors.New("the call names no client address; a change on the user or admin port needs one")

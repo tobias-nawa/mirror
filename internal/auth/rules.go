@@ -45,7 +45,7 @@ func invalidf(format string, args ...any) error {
 // counts as one character, valid UTF-8 without control characters, and not the user name. The bytes are compared as
 // they are: Unicode is not normalized.
 //
-// TODO(#27): compare the whole password with a list of common and leaked passwords built into the binary.
+// TODO(#214): compare the whole password with a list of common and leaked passwords built into the binary.
 func checkPassword(pw, name string, minLen int) error {
 	if !utf8.ValidString(pw) {
 		return fmt.Errorf("%w: it is not valid UTF-8", ErrPasswordRule)

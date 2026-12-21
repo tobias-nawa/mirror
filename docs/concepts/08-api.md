@@ -418,6 +418,10 @@ The four new kinds come with the migration that adds them to the table `audit_ki
   and a stale local job cannot lock out every admin script of its address. A request without a credential, a refused
   scope, and a 404 do not count either, so a client that probes routes cannot lock out an address it shares with
   others.
+- A failed login on the login page of the user web UI or the admin web UI counts toward the same lockout, in the one
+  table of the node: a wrong name or password, and a try refused during the wait after failed logins
+  ([local accounts](05-roles-and-auth.md#local-accounts)). A locked address gets 429 on the login page without a
+  check, also for the right password. The waits of each account stay apart from it.
 - The client address is the one of [the three servers](../use/config-reference.md#the-three-servers): behind a proxy
   in `trusted_proxies` it comes from `X-Forwarded-For`, never from a client that is not in that list. IPv6 addresses
   count per /64 prefix, because one host can use every address of its prefix. A request without a client address is

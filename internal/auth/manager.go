@@ -4,10 +4,12 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"sync"
 	"time"
 
@@ -28,6 +30,10 @@ type Settings struct {
 	TokenRotationOverlap time.Duration
 	// PasswordMinLength is auth.password_min_length.
 	PasswordMinLength int
+	// MaxSessionAge is auth.max_session_age: a session ends this long after its login, whatever its use.
+	MaxSessionAge time.Duration
+	// IdleTimeout is auth.idle_timeout: a session ends after this long without a request.
+	IdleTimeout time.Duration
 }
 
 // DefaultSettings returns the defaults of the config reference.
@@ -38,6 +44,8 @@ func DefaultSettings() Settings {
 		TokenMaxExpiry:       365 * day,
 		TokenRotationOverlap: 24 * time.Hour,
 		PasswordMinLength:    minPasswordFloor,
+		MaxSessionAge:        12 * time.Hour,
+		IdleTimeout:          30 * time.Minute,
 	}
 }
 
@@ -54,6 +62,10 @@ func (s Settings) check() error {
 	case s.PasswordMinLength < minPasswordFloor || s.PasswordMinLength > maxPassword:
 		return fmt.Errorf("auth.password_min_length is %d; it must be %d to %d", s.PasswordMinLength,
 			minPasswordFloor, maxPassword)
+	case s.MaxSessionAge < 15*time.Minute || s.MaxSessionAge > 12*time.Hour:
+		return fmt.Errorf("auth.max_session_age is %s; it must be 15 minutes to 12 hours", s.MaxSessionAge)
+	case s.IdleTimeout < 5*time.Minute || s.IdleTimeout > 30*time.Minute:
+		return fmt.Errorf("auth.idle_timeout is %s; it must be 5 to 30 minutes", s.IdleTimeout)
 	}
 	return nil
 }
@@ -61,7 +73,9 @@ func (s Settings) check() error {
 // Manager creates and checks accounts and tokens in the store. Every write appends its audit log entry through the
 // Auditor in the transaction of the write (decision 0027).
 type Manager struct {
-	st    *store.Store
+	st *store.Store
+	// set is the settings, which Reload replaces; read it with settings.
+	setMu sync.RWMutex
 	set   Settings
 	audit Auditor
 	// params are the values of new hashes, and floor the lowest values a stored hash may have; both are the values
@@ -71,6 +85,13 @@ type Manager struct {
 	// now and random are the clock and crypto/rand; tests replace them.
 	now    func() time.Time
 	random io.Reader
+	// waits holds the failed logins in a row of each account, node state in memory (decision 0061).
+	waits *loginWaits
+	// hashing holds one slot for each password check that runs: a check uses one thread and the memory of
+	// decision 0024, so checks beyond the threads of the process only wait for a CPU while each holds its memory.
+	hashing chan struct{}
+	// checked is the seam of tests between the check of a password and its write; nil outside tests.
+	checked func()
 
 	dummyOnce sync.Once
 	dummy     string
@@ -89,8 +110,47 @@ func NewManager(st *store.Store, set Settings, audit Auditor) (*Manager, error) 
 	if err := set.check(); err != nil {
 		return nil, err
 	}
+	waits, err := newLoginWaits(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
 	return &Manager{st: st, set: set, audit: audit, params: defaultParams, floor: defaultParams, now: time.Now,
-		random: rand.Reader}, nil
+		random: rand.Reader, waits: waits, hashing: make(chan struct{}, runtime.GOMAXPROCS(0))}, nil
+}
+
+// settings returns the settings in force.
+func (m *Manager) settings() Settings {
+	m.setMu.RLock()
+	defer m.setMu.RUnlock()
+	return m.set
+}
+
+// Reload puts the settings set in force, after the same check as NewManager; settings that fail it change nothing.
+// When auth.local_accounts is off, it ends the open sessions of local accounts, with a session.end entry by mirror
+// itself.
+func (m *Manager) Reload(ctx context.Context, set Settings) error {
+	if err := set.check(); err != nil {
+		return err
+	}
+	m.setMu.Lock()
+	m.set = set
+	m.setMu.Unlock()
+	if set.LocalAccounts {
+		return nil
+	}
+	_, err := m.endLocalSessions(ctx)
+	return err
+}
+
+// hashSlot waits for a free slot of hashing and returns the function that frees it. A context that ends first
+// gives ErrUnavailable, so a crowd of logins waits in line and is never let through.
+func (m *Manager) hashSlot(ctx context.Context) (func(), error) {
+	select {
+	case m.hashing <- struct{}{}:
+		return func() { <-m.hashing }, nil
+	case <-ctx.Done():
+		return nil, unavailable(ctx.Err())
+	}
 }
 
 // burn runs one password check against a hash of no account, so that a login for an unknown user or a user who
@@ -108,4 +168,10 @@ func (m *Manager) burn(pw string) {
 // through.
 func unavailable(err error) error {
 	return fmt.Errorf("%w: %v", ErrUnavailable, err)
+}
+
+// unwritten wraps the error of a write whose audit log entry failed, so a server answers 503 and the cause stays
+// open to errors.Is.
+func unwritten(err error) error {
+	return fmt.Errorf("%w: %w", ErrUnavailable, err)
 }

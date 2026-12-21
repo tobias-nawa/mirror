@@ -60,7 +60,9 @@ type User struct {
 	Disabled     bool
 	// MustChangePassword is set when an admin set the password; the user changes it at the next login.
 	MustChangePassword bool
-	CreatedAt          time.Time
+	// PasswordDisabled is set after 100 failed logins in a row; a new password hash clears it.
+	PasswordDisabled bool
+	CreatedAt        time.Time
 }
 
 func (u User) check() error {
@@ -125,8 +127,8 @@ func (a *Agreed) SetUserDisabled(ctx context.Context, id int64, disabled bool) e
 	return a.updateUser(ctx, id, "state", "UPDATE users SET disabled = ? WHERE id = ?", v)
 }
 
-// SetPasswordHash stores a new password hash for user id, a local or break-glass user. mustChange is true when an
-// admin set the password, and false when the user did.
+// SetPasswordHash stores a new password hash for user id, a local or break-glass user, and clears the mark of a
+// disabled password. mustChange is true when an admin set the password, and false when the user did.
 func (a *Agreed) SetPasswordHash(ctx context.Context, id int64, hash PasswordHash, mustChange bool) error {
 	if hash == "" {
 		return fmt.Errorf("user %d: the new password hash is empty", id)
@@ -140,7 +142,13 @@ func (a *Agreed) SetPasswordHash(ctx context.Context, id int64, hash PasswordHas
 	}
 	sealed := sealField(a.seal, []byte(hash), passwordField(id))
 	return a.updateUser(ctx, id, "password",
-		"UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?", sealed, mustChange)
+		"UPDATE users SET password_hash = ?, must_change_password = ?, password_disabled = 0 WHERE id = ?", sealed,
+		mustChange)
+}
+
+// DisablePassword marks the password of user id, a local or break-glass user, as disabled until a new hash is set.
+func (a *Agreed) DisablePassword(ctx context.Context, id int64) error {
+	return a.updateUser(ctx, id, "password state", "UPDATE users SET password_disabled = 1 WHERE id = ?")
 }
 
 // updateUser runs query with args and then id, and reports a missing user.
@@ -186,31 +194,33 @@ func (a *Agreed) EnabledAdmins(ctx context.Context) (int, error) {
 
 // User returns user id as this transaction sees it, or an error that wraps ErrNotFound.
 func (a *Agreed) User(ctx context.Context, id int64) (User, error) {
-	return readUser(ctx, a.tx, a.seal, "id = ?", id)
+	return readUser(ctx, a.tx, a.seal, "id = ?", id, fmt.Sprintf("user %d", id))
 }
 
 // User returns user id, or an error that wraps ErrNotFound.
 func (s *Store) User(ctx context.Context, id int64) (User, error) {
-	return readUser(ctx, s.db, s.seal, "id = ?", id)
+	return readUser(ctx, s.db, s.seal, "id = ?", id, fmt.Sprintf("user %d", id))
 }
 
 // UserByName returns the user with name, compared without ASCII case as the schema does, or an error that wraps
 // ErrNotFound.
 func (s *Store) UserByName(ctx context.Context, name string) (User, error) {
-	return readUser(ctx, s.db, s.seal, "name = ?", name)
+	// The name is what someone typed into a login form, which may be a password, so the errors leave it out.
+	return readUser(ctx, s.db, s.seal, "name = ?", name, "the user of a name")
 }
 
 const userColumns = `id, name, role, kind, password_hash, oidc_issuer, oidc_subject, disabled, must_change_password,
-	created_at`
+	password_disabled, created_at`
 
-func readUser(ctx context.Context, q querier, seal cipher.AEAD, where string, key any) (User, error) {
+// readUser reads the user that where finds with key. what names the user in errors, never by the key itself.
+func readUser(ctx context.Context, q querier, seal cipher.AEAD, where string, key any, what string) (User, error) {
 	row := q.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users WHERE "+where, key)
 	u, err := scanUser(row, seal)
 	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, fmt.Errorf("user %v: %w", key, ErrNotFound)
+		return User{}, fmt.Errorf("%s: %w", what, ErrNotFound)
 	}
 	if err != nil {
-		return User{}, fmt.Errorf("read user %v: %w", key, err)
+		return User{}, fmt.Errorf("read %s: %w", what, err)
 	}
 	return u, nil
 }
@@ -240,9 +250,10 @@ func scanUser(row interface{ Scan(...any) error }, seal cipher.AEAD) (User, erro
 	var u User
 	var hash []byte
 	var issuer, subject sql.NullString
-	var disabled, mustChange int
+	var disabled, mustChange, pwDisabled int
 	var created int64
-	err := row.Scan(&u.ID, &u.Name, &u.Role, &u.Kind, &hash, &issuer, &subject, &disabled, &mustChange, &created)
+	err := row.Scan(&u.ID, &u.Name, &u.Role, &u.Kind, &hash, &issuer, &subject, &disabled, &mustChange, &pwDisabled,
+		&created)
 	if err != nil {
 		return User{}, err
 	}
@@ -256,6 +267,7 @@ func scanUser(row interface{ Scan(...any) error }, seal cipher.AEAD) (User, erro
 	u.OIDCIssuer, u.OIDCSubject = issuer.String, subject.String
 	u.Disabled = disabled != 0
 	u.MustChangePassword = mustChange != 0
+	u.PasswordDisabled = pwDisabled != 0
 	u.CreatedAt = fromMicros(created)
 	return u, nil
 }
