@@ -40,18 +40,21 @@ tree, and binds every served byte to a checksum mirror fetched itself from the c
 | Path | `/rpm/<mirror>/<path below the upstream URL>`; a path is at most 1,024 bytes and 32 segments, printable ASCII without spaces, `\`, `?`, `#`, and without empty, `.`, or `..` segments |
 | Metadata | `repodata/repomd.xml`, `repomd.xml.asc`, and `repomd.xml.key` go out byte for byte; `repomd.xml` must parse and is at most 1 MiB |
 | Files in `repodata/` | the package `repodata`, the checksum from `repomd.xml` of the same folder as its version; a file that `repomd.xml` does not list is blocked with `hash-missing` |
-| Package files | a path that ends in `.rpm`; mirror looks for `repodata/repomd.xml` in the folder of the file and up to 3 folders above it, nearest first. A folder whose upstream answers 404 is skipped and remembered for 10 minutes; any other failure ends the search with its code |
+| Package files | a path that ends in `.rpm`; mirror looks for `repodata/repomd.xml` in the folder of the file and up to 3 folders above it, nearest first. A folder whose upstream answers 404 is skipped; after its second 404 within 10 minutes it is not asked for 10 minutes, unless mirror fetched its `repomd.xml` before. Any other failure ends the search with its code |
 | Package list | the one `repomd.xml` names as `primary`; its unpacked content must match the `open-checksum`, or for an uncompressed list the `checksum` |
 | Name and version | the name of the package, and `epoch:version-release` with epoch 0 when the list has none; the policy rules of the RPM type check both |
-| Not listed | a package that no package list names, that two entries name, or whose location has `xml:base`, gets no hash and is blocked with `hash-missing`; mirror does not fetch it |
+| Not listed | a package that no package list names, that two entries name, or whose entry the rules refuse, gets no hash and is blocked with `hash-missing`; mirror does not fetch it, takes no name or version from its path, and records no sight of it |
 | Cooldown | none ([decision 0005](0005-default-cooldown.md)) |
 | Compression | gzip and uncompressed lists are read. zstd, xz, bzip2, and zchunk are refused with `format-unsupported` until the decoder decision |
 
 Limits on the package list, all starting values: 1 GiB unpacked, 300,000 packages, 1 MiB between two `<` (one
-text or one tag), and the metadata time limit of the core. mirror reads each package list once per checksum and
-keeps the parsed lists in memory up to 600,000 packages in total, the least recently used first out. It also keeps
-the last 4 lists of each repository, so a client that read `repomd.xml` just before the upstream changed it still
-gets its packages.
+text or one tag), 64 nested elements, 4 MiB of text in one package, and the metadata time limit of the core. A list
+with a comment, a CDATA section, a document type, or a processing instruction after the XML declaration is refused.
+mirror reads each package list once per checksum, at most 2 at once over all mirrors with 16 more waiting, and keeps
+the parsed lists in memory up to 600,000 packages in total, the least recently used first out. It also keeps the
+last 4 lists of each repository, so a client that read `repomd.xml` just before the upstream changed it still gets
+its packages. What mirror remembers about the folders and lists of a repository is kept per mirror and upstream
+URL.
 
 What the client still checks: the checksum of every file against the metadata it read, the size of each package, and
 with `pkg_gpgcheck` the signature of each package; with `repo_gpgcheck` the signature of `repomd.xml`.

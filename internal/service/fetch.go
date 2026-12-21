@@ -38,6 +38,8 @@ const userAgent = "mirror"
 type fetcher struct {
 	base *url.URL
 	doer Doer
+	// timeout bounds the decompression of GetDecoded; zero means DefaultMetadataTimeout.
+	timeout time.Duration
 }
 
 // Get fetches source and returns the body of a 200 answer. 404 and 410 are ecosystem.ErrNotFound; every other
@@ -82,7 +84,10 @@ func (f fetcher) GetDecoded(ctx context.Context, source, encoding string, maxOut
 	}
 	lim := archive.Limits{MaxEntries: 1, MaxEntrySize: maxOutput, MaxTotalSize: maxOutput,
 		// A compressed stream is shorter than its content, except for a tiny one; 1 MiB covers the overhead.
-		MaxInputSize: maxOutput + 1<<20, MaxDuration: DefaultMetadataTimeout}
+		MaxInputSize: maxOutput + 1<<20, MaxDuration: f.timeout}
+	if lim.MaxDuration <= 0 {
+		lim.MaxDuration = DefaultMetadataTimeout
+	}
 	r := io.Reader(io.LimitReader(body, maxOutput+1))
 	if encoding == "gzip" {
 		if r, err = archive.NewGzipReader(ctx, body, lim); err != nil {

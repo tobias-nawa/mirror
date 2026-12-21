@@ -174,8 +174,14 @@ func versionKey(v string) (string, error) {
 	return v, nil
 }
 
+// fileReq is a request for path on the mirror "m", as the core sets it.
 func fileReq(path string) ecosystem.Request {
-	return ecosystem.Request{Kind: ecosystem.KindFile, Path: path}
+	return fileReqOn("m", path)
+}
+
+func fileReqOn(mirror, path string) ecosystem.Request {
+	return ecosystem.Request{Kind: ecosystem.KindFile, Path: path, Mirror: mirror,
+		Upstream: "https://" + mirror + ".example/"}
 }
 
 func wantCode(t *testing.T, err error, code string) {

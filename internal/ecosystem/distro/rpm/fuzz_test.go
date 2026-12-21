@@ -69,14 +69,15 @@ func FuzzRepomd(f *testing.F) {
 	})
 }
 
-// FuzzPrimary checks that an index holds only packages with a name and version the rules take, and only checksums
-// the core can check.
+// FuzzPrimary checks that an index entry has a name and version the rules take or neither and no checksum, and only
+// checksums the core can check.
 func FuzzPrimary(f *testing.F) {
 	h := strings.Repeat("1", 64)
 	f.Add(primaryXML(pkg{name: "demo", ver: "1", rel: "1", href: "a.rpm", sum: h},
 		pkg{name: "x", epoch: "1", ver: "2", rel: "3", href: "b.rpm", alg: HashSHA512, sum: h + h}))
 	f.Add(primaryXML(pkg{name: "far", ver: "1", rel: "1", href: "c.rpm", sum: h, base: "http://x/"}))
 	f.Add([]byte(`<metadata><package type="rpm"><name>a</name><version ver="1" rel="1"/></package></metadata>`))
+	f.Add([]byte(`<metadata><!-- <x> --><package type="rpm"><name><![CDATA[a]]></name></package></metadata>`))
 	a, err := New(Options{Normalize: normalize, VersionKey: versionKey})
 	if err != nil {
 		f.Fatal(err)
@@ -87,7 +88,7 @@ func FuzzPrimary(f *testing.F) {
 			return
 		}
 		for href, p := range idx.files {
-			if href == "" || p.name == "" || p.version == "" {
+			if href == "" || (p.name == "") != (p.version == "") || p.name == "" && p.sum != "" {
 				t.Fatalf("index entry %q: %+v", href, p)
 			}
 			if p.sum != "" {

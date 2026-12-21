@@ -16,20 +16,16 @@ import (
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 )
 
-// maxRun bounds the bytes between two "<" of a package list, and so the size of one text or one tag that the XML
-// decoder holds in memory. A description of Fedora 44 has at most a few KB (read on 2026-12-21). Starting value.
-const maxRun = 1 << 20
-
 var (
-	errPrimary = errors.New("the package list is not an RPM package list")
-	errTooMany = ecosystem.Errorf(ecosystem.CodeSizeLimit, "the package list names more than %d packages", maxPackages)
-	errRun     = ecosystem.Errorf(ecosystem.CodeSizeLimit, "the package list has a text or a tag longer than %d bytes",
-		maxRun)
+	errPrimary     = errors.New("the package list is not an RPM package list")
+	errTooMany     = ecosystem.Errorf(ecosystem.CodeSizeLimit, "the package list names more than %d packages", maxPackages)
 	errOpenSum     = errors.New("the unpacked package list does not match the checksum in repomd.xml")
 	errPackageType = errors.New("the package list names a package entry of an unknown type")
 )
 
-// pkgFile is a package of a package list: its name and version for the policy, and its checksum.
+// pkgFile is a package of a package list: its name and version for the policy, and its checksum. An entry whose
+// name, version, or location the adapter refuses has an empty name: the location is listed, and nothing is served
+// from it.
 type pkgFile struct {
 	name, version string
 	alg, sum      string // empty when the list states no checksum the core checks
@@ -55,9 +51,9 @@ type primaryPackage struct {
 }
 
 // parsePrimary reads an unpacked package list from r and checks it against sum, the open-checksum of repomd.xml,
-// of the algorithm alg, HashSHA256 or HashSHA512. It returns the index of the packages that the rules accept: a name the normalizer takes, a
-// version the version rule takes, and a location without xml:base. A location that two packages name is in the
-// index without a checksum, so the core blocks it.
+// of the algorithm alg, HashSHA256 or HashSHA512. The index holds every location the list names. A package whose
+// name the normalizer refuses, whose version the version rule refuses, or whose location has xml:base is in it
+// without a name; a location that two packages name is in it without a checksum. The core blocks both.
 func (a *Adapter) parsePrimary(r io.Reader, alg, sum string) (*index, error) {
 	h := sha256.New()
 	if alg == HashSHA512 {
@@ -76,7 +72,7 @@ func (a *Adapter) parsePrimary(r io.Reader, alg, sum string) (*index, error) {
 
 // decodePrimary reads the package elements of a package list.
 func (a *Adapter) decodePrimary(r io.Reader) (*index, error) {
-	d := xml.NewDecoder(r)
+	d := xml.NewTokenDecoder(&tokenLimiter{d: xml.NewDecoder(r)})
 	idx := &index{files: map[string]pkgFile{}}
 	seen := 0
 	for {
@@ -107,9 +103,12 @@ func (a *Adapter) decodePrimary(r io.Reader) (*index, error) {
 	}
 }
 
+// primaryError keeps a limit error of the guards and wraps any other error of the decoder.
 func primaryError(err error) error {
-	if errors.Is(err, errRun) {
-		return errRun
+	for _, limit := range []error{errRun, errMarkup, errDepth, errPackageText} {
+		if errors.Is(err, limit) {
+			return limit
+		}
 	}
 	return fmt.Errorf("%w: %w", errPrimary, err)
 }
@@ -124,20 +123,21 @@ func (a *Adapter) addPackage(d *xml.Decoder, start xml.StartElement, idx *index)
 		return errPackageType
 	}
 	href := p.Location.Href
-	if href == "" || p.Location.based() {
+	if href == "" {
 		return nil
 	}
-	if _, dup := idx.files[href]; dup {
-		idx.files[href] = pkgFile{name: idx.files[href].name, version: idx.files[href].version}
+	if prev, dup := idx.files[href]; dup {
+		idx.files[href] = pkgFile{name: prev.name, version: prev.version}
 		return nil
 	}
 	if len(idx.files) >= a.maxPackages {
 		return errTooMany
 	}
 	f, ok := a.packageOf(p)
-	if ok {
-		idx.files[href] = f
+	if !ok || p.Location.based() {
+		f = pkgFile{}
 	}
+	idx.files[href] = f
 	return nil
 }
 
@@ -159,27 +159,6 @@ func (a *Adapter) packageOf(p primaryPackage) (pkgFile, bool) {
 	f := pkgFile{name: name, version: v}
 	f.alg, f.sum, _ = p.Checksum.hash()
 	return f, true
-}
-
-// runGuard fails a read when more than maxRun bytes follow each other without a "<".
-type runGuard struct {
-	r   io.Reader
-	run int
-}
-
-func (g *runGuard) Read(p []byte) (int, error) {
-	n, err := g.r.Read(p)
-	for _, c := range p[:n] {
-		if c == '<' {
-			g.run = 0
-			continue
-		}
-		g.run++
-		if g.run > maxRun {
-			return 0, errRun
-		}
-	}
-	return n, err
 }
 
 // lookup returns the package of a location of the index.

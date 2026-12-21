@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -77,15 +78,16 @@ func TestDirs(t *testing.T) {
 	}
 }
 
+func testCache[V any](weight int64) *Cache[V] {
+	return NewCache[V](CacheOptions{MaxWeight: weight, MaxBuilds: 2, MaxQueued: 1, Timeout: time.Minute})
+}
+
 func TestCacheBuildsOnce(t *testing.T) {
-	c := NewCache[string](10)
-	var builds int
-	var mu sync.Mutex
+	c := testCache[string](10)
+	var builds atomic.Int32
 	release := make(chan struct{})
-	build := func() (string, int64, error) {
-		mu.Lock()
-		builds++
-		mu.Unlock()
+	build := func(context.Context) (string, int64, error) {
+		builds.Add(1)
 		<-release
 		return "v", 1, nil
 	}
@@ -103,8 +105,8 @@ func TestCacheBuildsOnce(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	close(release)
 	wg.Wait()
-	if builds != 1 || !slices.Equal(got, []string{"v", "v", "v", "v"}) {
-		t.Errorf("builds = %d, values %q", builds, got)
+	if builds.Load() != 1 || !slices.Equal(got, []string{"v", "v", "v", "v"}) {
+		t.Errorf("builds = %d, values %q", builds.Load(), got)
 	}
 	if v, ok := c.Peek("k"); !ok || v != "v" {
 		t.Errorf("Peek = %q, %v", v, ok)
@@ -115,25 +117,29 @@ func TestCacheBuildsOnce(t *testing.T) {
 }
 
 func TestCacheKeepsNoError(t *testing.T) {
-	c := NewCache[int](10)
+	c := testCache[int](10)
 	boom := errors.New("boom")
-	if _, err := c.Get(context.Background(), "k", func() (int, int64, error) { return 0, 0, boom }); err != boom {
+	if _, err := c.Get(context.Background(), "k", func(context.Context) (int, int64, error) {
+		return 0, 0, boom
+	}); err != boom {
 		t.Fatalf("err = %v", err)
 	}
 	if _, ok := c.Peek("k"); ok {
 		t.Error("a failed build is kept")
 	}
-	v, err := c.Get(context.Background(), "k", func() (int, int64, error) { return 7, 1, nil })
+	v, err := c.Get(context.Background(), "k", func(context.Context) (int, int64, error) { return 7, 1, nil })
 	if err != nil || v != 7 {
 		t.Errorf("second build = %d, %v", v, err)
 	}
 }
 
 func TestCacheEvicts(t *testing.T) {
-	c := NewCache[int](3)
+	c := testCache[int](3)
 	get := func(k string, w int64) {
 		t.Helper()
-		if _, err := c.Get(context.Background(), k, func() (int, int64, error) { return 1, w, nil }); err != nil {
+		if _, err := c.Get(context.Background(), k, func(context.Context) (int, int64, error) {
+			return 1, w, nil
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -158,25 +164,33 @@ func TestCacheEvicts(t *testing.T) {
 	}
 }
 
-func TestCacheWaiterLeaves(t *testing.T) {
-	c := NewCache[int](10)
+// A caller that leaves does not end the build: the callers that wait get its value.
+func TestCacheCallerLeaves(t *testing.T) {
+	c := testCache[int](10)
 	release := make(chan struct{})
 	started := make(chan struct{})
+	var buildCtx context.Context
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan error)
 	go func() {
-		_, _ = c.Get(context.Background(), "k", func() (int, int64, error) {
+		_, err := c.Get(ctx, "k", func(bctx context.Context) (int, int64, error) {
+			buildCtx = bctx
 			close(started)
 			<-release
-			return 1, 1, nil
+			return 1, 1, bctx.Err()
 		})
+		first <- err
 	}()
 	<-started
 	if _, ok := c.Peek("k"); ok {
 		t.Error("Peek returned a value that is still being built")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := c.Get(ctx, "k", nil); !errors.Is(err, context.Canceled) {
-		t.Errorf("err = %v, want the error of ctx", err)
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Errorf("the caller that left got %v", err)
+	}
+	if _, ok := buildCtx.Deadline(); !ok {
+		t.Error("the build has no deadline")
 	}
 	// A value in the making is never evicted.
 	c.mu.Lock()
@@ -184,22 +198,94 @@ func TestCacheWaiterLeaves(t *testing.T) {
 	c.evict("none")
 	c.mu.Unlock()
 	close(release)
+	v, err := c.Get(context.Background(), "k", nil)
+	if err != nil || v != 1 {
+		t.Errorf("a waiting caller got %d, %v", v, err)
+	}
+}
+
+// The builds run at most MaxBuilds at once, at most MaxQueued wait, and any more fail with ErrBusy.
+func TestCacheBoundsBuilds(t *testing.T) {
+	c := testCache[int](100)
+	release := make(chan struct{})
+	var running, most atomic.Int32
+	slow := func(context.Context) (int, int64, error) {
+		n := running.Add(1)
+		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+		}
+		<-release
+		running.Add(-1)
+		return 1, 1, nil
+	}
+	var wg sync.WaitGroup
+	for _, k := range []string{"a", "b", "c"} {
+		wg.Go(func() {
+			if _, err := c.Get(context.Background(), k, slow); err != nil {
+				t.Errorf("%s: %v", k, err)
+			}
+		})
+	}
+	for c.queuedNow() != 1 {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := c.Get(context.Background(), "d", slow); err != ErrBusy {
+		t.Errorf("a build beyond the queue: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel()
+	c.opts.MaxQueued = 2
+	if _, err := c.Get(ctx, "e", slow); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a queued build whose deadline passed: %v", err)
+	}
+	close(release)
+	wg.Wait()
+	if most.Load() != 2 {
+		t.Errorf("%d builds ran at once, want 2", most.Load())
+	}
+}
+
+func (c *Cache[V]) queuedNow() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.queued
 }
 
 func TestAbsent(t *testing.T) {
 	now := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
 	a := NewAbsent(time.Minute, 2)
-	a.Add("x/", now)
-	if !a.Has("x/", now.Add(59*time.Second)) || a.Has("y/", now) {
-		t.Error("Has does not see an added key, or sees one never added")
+	a.Miss("x/", now)
+	if a.Has("x/", now) {
+		t.Error("one miss counts as absent")
 	}
-	if a.Has("x/", now.Add(time.Minute)) || a.Has("x/", now) {
+	a.Miss("x/", now.Add(time.Second))
+	if !a.Has("x/", now.Add(59*time.Second)) || a.Has("y/", now) {
+		t.Error("Has does not see two misses, or sees a key never missed")
+	}
+	if a.Has("x/", now.Add(time.Minute+time.Second)) {
 		t.Error("an expired key is still there")
 	}
-	a.Add("a/", now)
-	a.Add("b/", now)
-	a.Add("c/", now)
-	if a.Has("a/", now) || !a.Has("c/", now) {
-		t.Error("a full set is not cleared before a new key")
+	// A miss after the lifetime starts over.
+	a.Miss("x/", now)
+	a.Miss("x/", now.Add(2*time.Minute))
+	if a.Has("x/", now.Add(2*time.Minute)) {
+		t.Error("two misses further apart than the lifetime count as absent")
+	}
+	// A key that was present never counts as absent.
+	a.Present("r/")
+	a.Miss("r/", now)
+	a.Miss("r/", now)
+	if a.Has("r/", now) {
+		t.Error("a present key counts as absent")
+	}
+	// Full maps are cleared before a new key.
+	a.Miss("a/", now)
+	a.Miss("b/", now)
+	if _, ok := a.misses["x/"]; ok || len(a.misses) != 1 {
+		t.Errorf("a full map is not cleared before a new key: %v", a.misses)
+	}
+	a.Present("s/")
+	a.Present("t/")
+	if len(a.present) != 1 {
+		t.Errorf("present holds %d keys after a new key in a full map", len(a.present))
 	}
 }

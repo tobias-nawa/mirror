@@ -4,11 +4,13 @@
 package internal_test
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/config"
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 )
 
@@ -86,6 +88,7 @@ func TestServiceWithRPM(t *testing.T) {
 		rpmRepo(e.up, "", []rpmPackage{{name: "demo", version: "1.0.0", release: "1", content: []byte("a")},
 			{name: "far", version: "1", release: "1", content: []byte("b"), base: "https://elsewhere.example/"}},
 			rpmRepoOptions{})
+		e.want(w.file("demo", "1.0.0"), http.StatusOK, "a")
 		e.up.set("/Packages/other-1.0-1.noarch.rpm", []byte("x"), old)
 		e.up.set("/repodata/extra.xml.gz", []byte("x"), old)
 		e.want("Packages/other-1.0-1.noarch.rpm", http.StatusForbidden, "hash-missing")
@@ -97,8 +100,27 @@ func TestServiceWithRPM(t *testing.T) {
 				t.Errorf("the unlisted file %s was fetched %d times", p, n)
 			}
 		}
-		if !e.auditHas(audit.PackageBlock, "hash-missing", "other") {
-			t.Error("the audit log has no block for the unlisted package")
+		// No name or version of the client's path reaches the audit log or the sights.
+		if !e.auditHas(audit.PackageBlock, "hash-missing", "repodata") || e.auditHas(audit.PackageBlock,
+			"hash-missing", "other") {
+			t.Error("the block of the unlisted package is not logged under the fixed name")
+		}
+		for _, s := range [][2]string{{"other", "0:1.0-1"}, {"repodata", "0:0"}, {"demo", "0:1.0.0-1"}} {
+			seen, err := e.st.VersionSighted(context.Background(), "rpm", s[1], s[0])
+			if err != nil || seen != (s[0] == "demo") {
+				t.Errorf("sight of %s %s = %v, %v", s[0], s[1], seen, err)
+			}
+		}
+	})
+	t.Run("private namespace", func(t *testing.T) {
+		e := newE2E(t, "rpm", w, func(s *config.Settings) {
+			s.Types["rpm"] = &config.TypeSettings{PrivateNamespaces: []string{"corp-*"}}
+		})
+		rpmRepo(e.up, "", []rpmPackage{{name: "corp-tools", version: "1", release: "1", content: []byte("c")}},
+			rpmRepoOptions{})
+		e.want("Packages/corp-tools-1-1.noarch.rpm", http.StatusForbidden, "private-namespace")
+		if n := e.up.count("/Packages/corp-tools-1-1.noarch.rpm"); n != 0 {
+			t.Errorf("the private package was fetched %d times", n)
 		}
 	})
 	t.Run("repository below the top", func(t *testing.T) { rpmNested(t, newE2E(t, "rpm", w, nil)) })
@@ -114,9 +136,11 @@ func rpmNested(t *testing.T, e *e2e) {
 	}, rpmRepoOptions{})
 	e.want(root+"Packages/d/demo-1.0.0-1.noarch.rpm", http.StatusOK, "a")
 	e.want(root+"Packages/d/dash-2-1.noarch.rpm", http.StatusOK, "b")
+	// A folder without repomd.xml is passed over after its second 404.
+	e.want(root+"Packages/d/demo-1.0.0-1.noarch.rpm", http.StatusOK, "a")
 	for _, dir := range []string{root + "Packages/d/", root + "Packages/"} {
-		if n := e.up.count("/" + dir + "repodata/repomd.xml"); n != 1 {
-			t.Errorf("%s was asked %d times for repomd.xml, want 1", dir, n)
+		if n := e.up.count("/" + dir + "repodata/repomd.xml"); n != 2 {
+			t.Errorf("%s was asked %d times for repomd.xml, want 2", dir, n)
 		}
 	}
 	// The package list is read once; the second request finds it in memory.

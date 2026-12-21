@@ -166,6 +166,9 @@ type Request struct {
 	Package string // empty when the metadata covers a whole repository
 	Path    string // what the client asked for, after /<type>/<name>/
 	Form    string // the variant of the metadata the client asked for
+	// Set by the core after Parse: the mirror and its upstream URL. One adapter serves every mirror of its
+	// type, so state it keeps between requests is keyed by both.
+	Mirror, Upstream string
 }
 type Metadata struct {
 	Raw      []byte    // the upstream document, byte for byte

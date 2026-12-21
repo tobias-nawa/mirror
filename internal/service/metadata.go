@@ -16,7 +16,7 @@ const msgFacts = "mirror cannot read the hash records or publish times it needs 
 
 // fetcher returns the fetcher of the mirror of r.
 func (r *request) fetcher() fetcher {
-	return fetcher{base: r.m.upstream, doer: r.m.doer}
+	return fetcher{base: r.m.upstream, doer: r.m.doer, timeout: r.c.lim.MetadataTimeout}
 }
 
 // fetchMetadata asks the adapter for the metadata of the request, within the metadata time limit.

@@ -8,8 +8,10 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"errors"
+	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 )
@@ -52,16 +54,15 @@ func TestPackageListed(t *testing.T) {
 	if n := f.count(primary); n != 1 {
 		t.Errorf("the package list was read %d times, want 1", n)
 	}
+	// A folder is passed over after its second 404; a third request does not ask it.
+	want(t, a, f, "f/44/Packages/d/demo-1.0-1.noarch.rpm", entry{"demo", "0:1.0-1", h1})
 	for _, dir := range []string{"f/44/Packages/d/", "f/44/Packages/"} {
-		if n := f.count(dir + "repodata/repomd.xml"); n != 1 {
-			t.Errorf("%s was asked %d times, want 1", dir, n)
+		if n := f.count(dir + "repodata/repomd.xml"); n != 2 {
+			t.Errorf("%s was asked %d times, want 2", dir, n)
 		}
 	}
-	// Not listed: the name and version come from the file name; a file name without them names "repodata".
-	want(t, a, f, "f/44/Packages/n/new-2.0-1.fc44.x86_64.rpm", entry{"new", "0:2.0-1.fc44", ""})
-	want(t, a, f, "f/44/Packages/n/x.rpm", entry{RepodataPackage, "0", ""})
-	want(t, a, f, "f/44/Packages/n/a:b-1-1.x.rpm", entry{RepodataPackage, "0", ""})
-	want(t, a, f, "f/44/Packages/n/a-1--1.x.rpm", entry{RepodataPackage, "0", ""})
+	// Not listed: no name or version is taken from the file name.
+	want(t, a, f, "f/44/Packages/n/new-2.0-1.fc44.x86_64.rpm", entry{RepodataPackage, "0", ""})
 	// No repository within reach.
 	want(t, a, f, "a/b/c/d/e/f.rpm", entry{RepodataPackage, "0", ""})
 }
@@ -75,12 +76,59 @@ func TestPackageSkipped(t *testing.T) {
 		pkg{name: "far", ver: "1", rel: "1", href: "far.rpm", sum: h, base: "https://x.example/"},
 		pkg{name: "twice", ver: "1", rel: "1", href: "twice.rpm", sum: h},
 		pkg{name: "twice", ver: "1", rel: "1", href: "twice.rpm", sum: strings.Repeat("2", 64)},
+		pkg{name: "a b", ver: "1", rel: "1", href: "refusedfirst.rpm", sum: h},
+		pkg{name: "good", ver: "1", rel: "1", href: "refusedfirst.rpm", sum: h},
 		pkg{name: "nohref", ver: "1", rel: "1", href: "", sum: h},
 	)
-	for _, p := range []string{"badname.rpm", "badversion.rpm", "far.rpm"} {
+	for _, p := range []string{"badname.rpm", "badversion.rpm", "far.rpm", "refusedfirst.rpm"} {
 		want(t, a, f, p, entry{RepodataPackage, "0", ""})
 	}
 	want(t, a, f, "twice.rpm", entry{"twice", "0:1-1", ""})
+}
+
+// A location the current list names but refuses never falls back to a list read before.
+func TestRefusedNoFallback(t *testing.T) {
+	a, f := testAdapter(t), newFake()
+	h := strings.Repeat("1", 64)
+	repo(f, "", pkg{name: "demo", ver: "1", rel: "1", href: "demo.rpm", sum: h})
+	want(t, a, f, "demo.rpm", entry{"demo", "0:1-1", h})
+	repo(f, "", pkg{name: "demo", ver: "1", rel: "1", href: "demo.rpm", sum: h, base: "https://x.example/"})
+	want(t, a, f, "demo.rpm", entry{RepodataPackage, "0", ""})
+}
+
+// What the adapter remembers for one mirror never changes the answers of another, even for the same folder.
+func TestMirrorsApart(t *testing.T) {
+	a := testAdapter(t)
+	h := strings.Repeat("1", 64)
+	fa, fb := newFake(), newFake()
+	repo(fb, "x/", pkg{name: "demo", ver: "1", rel: "1", href: "demo.rpm", sum: h})
+	// The client of mirror a makes x/ absent there.
+	for range 3 {
+		if _, err := a.Metadata(context.Background(), fa, fileReqOn("a", "x/demo.rpm")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	md, err := a.Metadata(context.Background(), fb, fileReqOn("b", "x/demo.rpm"))
+	if err != nil || md.Versions[0].Package != "demo" {
+		t.Fatalf("mirror b after mirror a missed x/: %+v, %v", md, err)
+	}
+	// The list mirror b read is not a list of the same folder on mirror a.
+	repo(fa, "x/", pkg{name: "other", ver: "1", rel: "1", href: "other.rpm", sum: h})
+	md, err = a.Metadata(context.Background(), fa, fileReqOn("a", "x/demo.rpm"))
+	if err != nil || md.Versions[0].Package != RepodataPackage {
+		t.Fatalf("mirror a found a package of mirror b's list: %+v, %v", md, err)
+	}
+	// Mirror b's own list read before still answers.
+	repo(fb, "x/", pkg{name: "other", ver: "1", rel: "1", href: "other.rpm", sum: h})
+	md, err = a.Metadata(context.Background(), fb, fileReqOn("b", "x/demo.rpm"))
+	if err != nil || md.Versions[0].Package != "demo" {
+		t.Fatalf("mirror b lost its own list: %+v, %v", md, err)
+	}
+	// A request without its mirror is refused.
+	if _, err := a.Metadata(context.Background(), fb, ecosystem.Request{Kind: ecosystem.KindFile,
+		Path: "x/demo.rpm"}); err == nil {
+		t.Error("a request without a mirror passed")
+	}
 }
 
 func TestPackageWalkStops(t *testing.T) {
@@ -167,6 +215,12 @@ func TestPrimaryBroken(t *testing.T) {
 		"not xml":       {[]byte("<metadata>&bogus;</metadata>"), ecosystem.CodeUpstreamUnavailable},
 		"source rpm":    {[]byte(`<metadata><package type="src"></package></metadata>`), ecosystem.CodeUpstreamUnavailable},
 		"long text":     {[]byte("<metadata>" + strings.Repeat("x", maxRun+1) + "</metadata>"), ecosystem.CodeSizeLimit},
+		"comment":       {[]byte("<metadata><!-- x --></metadata>"), ecosystem.CodeUpstreamUnavailable},
+		"cdata":         {[]byte("<metadata><package type=\"rpm\"><name><![CDATA[a]]></name></package></metadata>"), ecosystem.CodeUpstreamUnavailable},
+		"doctype":       {[]byte("<!DOCTYPE metadata><metadata/>"), ecosystem.CodeUpstreamUnavailable},
+		"late pi":       {[]byte("<metadata><?x y?></metadata>"), ecosystem.CodeUpstreamUnavailable},
+		"deep":          {[]byte("<metadata>" + strings.Repeat("<a>", maxDepth) + strings.Repeat("</a>", maxDepth) + "</metadata>"), ecosystem.CodeSizeLimit},
+		"package text":  {[]byte(`<metadata><package type="rpm"><checksum>` + strings.Repeat(strings.Repeat("a", maxRun-16)+"<x/>", maxPackageText/(maxRun-16)+1) + "</checksum></package></metadata>"), ecosystem.CodeSizeLimit},
 		"long in a tag": {[]byte(`<metadata><package type="rpm"><name>` + strings.Repeat("x", maxRun+1)), ecosystem.CodeSizeLimit},
 	}
 	for name, tt := range tests {
@@ -211,26 +265,6 @@ func TestRecentList(t *testing.T) {
 		t.Errorf("a full table is not cleared: %d", n)
 	}
 }
-
-func TestNameFromFile(t *testing.T) {
-	tests := map[string][3]string{
-		"bash-5.2.37-1.fc44.x86_64.rpm":      {"bash", "5.2.37-1.fc44", "true"},
-		"python3-pip-25.1-2.fc44.noarch.rpm": {"python3-pip", "25.1-2.fc44", "true"},
-		"x.rpm":                              {"", "", "false"},
-		"a-1.noarch.rpm":                     {"", "", "false"},
-		"-1-1.noarch.rpm":                    {"", "", "false"},
-		"demo-1-1.rpm.gz":                    {"", "", "false"},
-		"noarch-only.rpm":                    {"", "", "false"},
-		"a.noarch.rpm":                       {"", "", "false"},
-	}
-	for in, w := range tests {
-		n, v, ok := nameFromFile(in)
-		if n != w[0] || v != w[1] || (ok != (w[2] == "true")) {
-			t.Errorf("nameFromFile(%q) = %q, %q, %v", in, n, v, ok)
-		}
-	}
-}
-
 func TestRefuse(t *testing.T) {
 	a := testAdapter(t)
 	r := a.Refuse(ecosystem.Request{}, "hash-missing", "line\x1b[31m\ttwo\n"+strings.Repeat("x", 2*maxMessageBytes))
@@ -249,4 +283,20 @@ func TestRefuse(t *testing.T) {
 func sha512Sum(b []byte) []byte {
 	s := sha512.Sum512(b)
 	return s[:]
+}
+
+// The guard sees "<!" and "<?" also when a read ends between the two bytes.
+func TestRunGuardSplit(t *testing.T) {
+	read := func(s string) error {
+		_, err := io.ReadAll(&runGuard{r: iotest.OneByteReader(strings.NewReader(s))})
+		return err
+	}
+	if err := read(`<?xml version="1.0"?><a b="c>d"/>`); err != nil {
+		t.Errorf("a declaration at the start: %v", err)
+	}
+	for _, s := range []string{"<a><!-- x --></a>", "<a><?pi?></a>", " <?xml?>"} {
+		if err := read(s); err != errMarkup {
+			t.Errorf("%q: %v", s, err)
+		}
+	}
 }

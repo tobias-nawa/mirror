@@ -413,6 +413,11 @@ func TestFetcherDecoded(t *testing.T) {
 	if err := readDecoded(f, "missing.gz", "gzip", 10); !errors.Is(err, ecosystem.ErrNotFound) {
 		t.Errorf("missing: %v", err)
 	}
+	// The time limit of the decompression is the metadata timeout of the core.
+	short := fetcher{base: base, doer: up.Client(), timeout: time.Nanosecond}
+	if err := readDecoded(short, "list.gz", "gzip", 100); err == nil {
+		t.Error("a decompression past the metadata timeout passed")
+	}
 	// A failure of the upstream while the body is read keeps its code.
 	for read, code := range map[error]string{&upstream.TooLargeError{Limit: 1}: ecosystem.CodeSizeLimit,
 		errors.New("reset"): ecosystem.CodeUpstreamUnavailable} {

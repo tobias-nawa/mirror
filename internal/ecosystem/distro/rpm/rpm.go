@@ -62,6 +62,13 @@ const (
 	// absentTTL is how long a folder without repodata/repomd.xml is not asked again.
 	absentTTL = 10 * time.Minute
 	maxAbsent = 4096
+	// maxBuilds bounds the package lists read at once, over all mirrors. One read streams up to maxPrimaryBytes
+	// through the decompressor and builds an index of up to maxPackages entries, about 100 MB; two at once bound
+	// that memory and the load on the upstreams, and a third request waits. maxQueued bounds the reads that wait.
+	maxBuilds = 2
+	maxQueued = 16
+	// buildTimeout bounds a read whose request has no deadline; the core gives every request one.
+	buildTimeout = 2 * time.Minute
 )
 
 // The media types of the metadata answers, in ecosystem.Request.Form.
@@ -112,7 +119,9 @@ func New(opts Options) (*Adapter, error) {
 		now = time.Now
 	}
 	return &Adapter{normalize: opts.Normalize, versionKey: opts.VersionKey, now: now,
-		indexes: distro.NewCache[*index](maxIndexedPackages), absent: distro.NewAbsent(absentTTL, maxAbsent),
+		indexes: distro.NewCache[*index](distro.CacheOptions{MaxWeight: maxIndexedPackages, MaxBuilds: maxBuilds,
+			MaxQueued: maxQueued, Timeout: buildTimeout}),
+		absent: distro.NewAbsent(absentTTL, maxAbsent),
 		recent: newRecentIndexes(), maxPackages: maxPackages}, nil
 }
 
