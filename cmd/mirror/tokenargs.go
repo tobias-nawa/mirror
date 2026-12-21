@@ -82,8 +82,11 @@ func checkArgs(args hostcall.TokenCreateArgs) *hostcall.Error {
 
 // checkArg refuses a value that the audit log would refuse, without the value in the message: it may be a token
 // that was pasted by mistake, or text that changes the look of a terminal.
-func checkArg(flag, v string) *hostcall.Error {
-	err := safetext.Check(v, maxTokenArg)
+func checkArg(flag, v string) *hostcall.Error { return checkArgUpTo(flag, v, maxTokenArg) }
+
+// checkArgUpTo is checkArg with a limit of most bytes.
+func checkArgUpTo(flag, v string, most int) *hostcall.Error {
+	err := safetext.Check(v, most)
 	switch {
 	case err == nil:
 		return nil
@@ -91,7 +94,7 @@ func checkArg(flag, v string) *hostcall.Error {
 		return invalid(flag + ": the value has the form of a token (mirror_pull_ or mirror_api_). A token never " +
 			"goes on the command line; name a token by its id")
 	case errors.Is(err, safetext.ErrTooLong):
-		return invalid(fmt.Sprintf("%s: the value has more than %d bytes", flag, maxTokenArg))
+		return invalid(fmt.Sprintf("%s: the value has more than %d bytes", flag, most))
 	}
 	return invalid(flag + ": the value is not UTF-8 or holds a control character")
 }

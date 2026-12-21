@@ -305,7 +305,7 @@ A command talks to the running mirror through a local socket on the same machine
 ([decision 0034](../decisions/0034-local-socket-for-commands.md)). No command opens the database next to the server,
 and no command needs a port or a stored token. Who may open the socket may act as an operator of the host.
 `mirror config init`, `mirror config check`, and `mirror config ca` read only files and work without a running
-mirror; every other `config`, `token`, and `user` command says so when mirror is not running. The terminal UI uses
+mirror; every other `config`, `token`, `user`, `audit`, and `session` command says so when mirror is not running. The terminal UI uses
 the same socket ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)). Operation on the host is defined in
 [operation on the host](11-host-operation.md).
 
@@ -334,12 +334,15 @@ the same socket ([decision 0035](../decisions/0035-terminal-ui-with-own-code.md)
 | `mirror token rotate <id>` | Creates the successor of a machine token. The old one works for `auth.token_rotation_overlap` more. Exit 1 for a personal token: only its owner rotates it. | the new token on stdout | the old token |
 | `mirror token list` | Lists the tokens, also expired, revoked, and rotated ones. | ID, name, kind, owner (`machine` or the user name), created by, scopes, mirrors, created, expires, last used, state (`active`, `expired`, `revoked`, `rotated`) | a token or its hash |
 | `mirror token revoke <id> [--yes]` | Revokes a token from the next request on, after a question on the terminal or with `--yes`. Exit 1 if the ID is unknown, or without a terminal and without `--yes`. | `revoked <id>` | |
+| `mirror audit export [--since <time>] [--until <time>] [--mirror <name>] [--package <name>] [--version <version>] [--user <name> \| --token <id>] [--kind pull\|change\|<kind>] [--json]` | Reads the audit log, filtered, as [audit export](11-host-operation.md#audit-export) says. Writes no entry. | one line per entry: time, actor with the name of a user or token, action, mirror, package, version, result; with `--json` the JSON Lines export with the heads of the nodes | a token or a session; a token appears by its id and name |
+| `mirror session list [--user <name>] [--json]` | Lists the login sessions of the web UIs, of every user or of one. | reference, user, port, created, expires, last seen | the value of a session |
+| `mirror session end <ref> [--yes] [--json]` | Ends one session after a question on the terminal or with `--yes`; its person is logged out at the next request. Exit 1 if the reference is unknown, or without a terminal and without `--yes`. | `ended <ref>` | the value of a session |
 | `mirror user add <name> --role <role>` | Creates a local account. Asks for the password twice on the terminal without echo, or reads it from stdin with `--password-stdin`. Exit 1 if the name exists or the role is unknown. | `added <name>` | the password; no flag takes one, because the process list and the shell history would show it |
 | `mirror user list` | Lists the users. | name, role, state, kind of login, last login | a password hash |
 | `mirror user set-role <name> <role>`, `set-password <name>`, `disable <name>`, `enable <name>`, `remove <name>` | Changes one user. `set-password` sets a one-time password that the user changes at the next login. Exit 1 if the name is unknown. | one line that says what changed | the password |
 | `mirror user break-glass` | Creates the break-glass admin, or replaces its secret if the account exists. | the new secret on stdout, once | the secret a second time |
 
-Every `mirror token` and `mirror user` command that changes something writes an audit log entry. The entry names the
+Every `mirror token`, `mirror user`, and `mirror session` command that changes something writes an audit log entry. The entry names the
 operating system user of the caller where the system reports it.
 
 ## Open decisions

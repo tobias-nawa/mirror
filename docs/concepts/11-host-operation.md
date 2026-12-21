@@ -360,7 +360,7 @@ something write an audit log entry.
 | `mirror cache evict <mirror> <package> [<version>]` | evicts the blobs of a package or a version; the hash records stay |
 | `mirror alert list`, `mirror alert ack <id>... --note <text>` | the active alerts; acknowledges alerts of events with a note ([decision 0051](../decisions/0051-alerts-are-acknowledged-by-a-person.md), [alerts](12-alerts-and-metrics.md#how-an-alert-ends)) |
 | `mirror quarantine list`, `mirror quarantine delete <id>` | the quarantined files; deletes one, after confirmation |
-| `mirror session list [--user <name>]`, `mirror session end <id>` | the sessions; ends one |
+| `mirror session list [--user <name>]`, `mirror session end <ref> [--yes]` | the login sessions by reference, never by value; ends one after confirmation, which logs its person out and writes `session.end` |
 
 A deny entry needs no command: the file and `mirror config reload` put it in force.
 
@@ -535,14 +535,19 @@ the admin web UI and the admin API (issue #100).
 |---|---|
 | `--since <time>`, `--until <time>` | time range; `<time>` is RFC 3339 or a duration back from now, such as `24h` |
 | `--mirror <name>`, `--package <name>`, `--version <version>` | one mirror, package, or version |
-| `--user <name>`, `--token <id>` | one actor |
-| `--kind pull`, `--kind change` | served files, or changes of state |
+| `--user <name>`, `--token <id>` | one actor: a user with the personal tokens of the user, or one token; not both |
+| `--kind pull`, `--kind change`, `--kind <kind>` | served files (`package.serve`, `package.first-download`), changes of state (every kind except a pull, a block, a login or logout, and a download from quarantine), or one kind |
 
-- The output for a person is one line per entry: time, actor, action, mirror, package, version, result.
-- `--json` prints one entry per line in the form of the JSON Lines export of the audit log
-  (`internal/audit`, `docs/screens/audit-log.md`).
+- The output for a person is one line per entry, the oldest first: time, actor, action, mirror, package, version,
+  result. The result is the reason code, or the code that a dry run did not apply. The number of entries goes to
+  stderr.
+- `--json` prints one entry per line in the form of the JSON Lines export of the audit log, then the head of every
+  node, so `mirror audit export --json` is an export that a chain check takes (`internal/audit`,
+  `docs/screens/audit-log.md`).
+- A wrong flag or a time that is neither RFC 3339 nor a duration ends with 2. A filter that the server refuses, such
+  as an unknown user or a version pattern, ends with 1; the message never repeats the value.
 - The export streams: one item frame per entry, so it needs no memory for the whole range.
-- A token appears by its id and name, never by value.
+- A token appears by its id and name, never by value. Reading writes no audit log entry.
 
 ## The terminal UI
 

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -374,5 +376,96 @@ func TestVerifyAuditTimeLimit(t *testing.T) {
 	got, err := x.api.AuditVerificationOf(context.Background(), x.who, v.ID)
 	if err != nil || got.State != JobFailed || got.Reason != JobTimeLimit || got.Report != nil {
 		t.Errorf("%+v, %v", got, err)
+	}
+}
+
+// exportAll runs ExportAudit with x and returns the lines, or the error.
+func exportAll(t *testing.T, a *API, by auth.Actor, x AuditExport) ([]ExportLine, error) {
+	t.Helper()
+	var out []ExportLine
+	n, err := a.ExportAudit(context.Background(), by, x, func(l ExportLine) error {
+		out = append(out, ExportLine{Line: bytes.Clone(l.Line), ActorName: l.ActorName, ActorOwner: l.ActorOwner})
+		return nil
+	})
+	if err == nil && n != len(out)-1 {
+		t.Errorf("ExportAudit counted %d entries for %d lines with one head", n, len(out))
+	}
+	return out, err
+}
+
+func TestExportAudit(t *testing.T) {
+	x := newAccountsTest(t)
+	ctx := context.Background()
+	err := x.st.WriteAudit(ctx, func(w *store.AuditWriter) error {
+		_, err := x.api.log.Append(ctx, w, audit.Event{Time: time.Now(), Kind: audit.PackageServe,
+			Actor: audit.Token(x.personal),
+			Port:  audit.RepositoryPort, Address: netip.MustParseAddr("192.0.2.9"), Mirror: "npm", Package: "a",
+			Version: "1.0.0", File: "a-1.0.0.tgz", Code: "ok"})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := operator("root")
+	for _, c := range []struct {
+		name string
+		x    AuditExport
+		want int
+	}{
+		{"all", AuditExport{}, 6},
+		{"a user and the tokens of the user", AuditExport{User: "alice"}, 2},
+		{"pulls", AuditExport{Filter: audit.Filter{Kinds: audit.PullKinds()}}, 1},
+		{"a user who did nothing", AuditExport{User: "carol"}, 0},
+	} {
+		lines, err := exportAll(t, x.api, root, c.x)
+		if err != nil || len(lines) != c.want+1 || !bytes.Contains(lines[len(lines)-1].Line, []byte(`"head"`)) {
+			t.Errorf("%s: %d lines, %v", c.name, len(lines), err)
+		}
+	}
+	lines, _ := exportAll(t, x.api, root, AuditExport{User: "alice"})
+	if l := lines[1]; l.ActorName != "laptop" || l.ActorOwner != "alice" || lines[0].ActorName != "alice" {
+		t.Errorf("names: %+v", lines)
+	}
+}
+
+func TestExportAuditRefuses(t *testing.T) {
+	x := newAccountsTest(t)
+	for _, c := range []struct {
+		name string
+		by   auth.Actor
+		x    AuditExport
+		want string
+	}{
+		{"no audit.read", x.wrongScope(t).actor, AuditExport{}, ProblemForbidden},
+		{"unknown user", operator("root"), AuditExport{User: "nobody"}, ProblemInvalidRequest},
+		{"a version pattern", operator("root"), AuditExport{Filter: audit.Filter{Version: "1.*"}},
+			ProblemInvalidRequest},
+	} {
+		if _, err := exportAll(t, x.api, c.by, c.x); codeOf(err) != c.want {
+			t.Errorf("%s: %v, want %s", c.name, err, c.want)
+		}
+	}
+	stop := errors.New("the client left")
+	if _, err := x.api.ExportAudit(context.Background(), operator("root"), AuditExport{}, func(ExportLine) error {
+		return stop
+	}); !errors.Is(err, stop) {
+		t.Errorf("an error of emit: %v", err)
+	}
+	// A small cache is cleared and read again; a name read that fails after the first line ends the export.
+	old := maxNameCache
+	maxNameCache = 1
+	t.Cleanup(func() { maxNameCache = old })
+	if _, err := exportAll(t, x.api, operator("root"), AuditExport{}); err != nil {
+		t.Errorf("with a cache of one name: %v", err)
+	}
+	if _, err := x.api.ExportAudit(context.Background(), operator("root"), AuditExport{}, func(ExportLine) error {
+		return x.st.Close()
+	}); codeOf(err) != ProblemInternal {
+		t.Errorf("names on a closed database: %v", err)
+	}
+	for _, u := range []string{"", "alice"} {
+		if _, err := exportAll(t, x.api, operator("root"), AuditExport{User: u}); codeOf(err) != ProblemInternal {
+			t.Errorf("user %q on a closed database: %v", u, err)
+		}
 	}
 }
