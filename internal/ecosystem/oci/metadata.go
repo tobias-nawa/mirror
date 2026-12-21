@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io"
 	"slices"
 	"strings"
 
@@ -37,7 +36,7 @@ func (a *Adapter) Metadata(ctx context.Context, f ecosystem.Fetcher, req ecosyst
 	case t.end == endTags:
 		return tagList(ctx, f, t, req.Query)
 	case t.end == endReferrers:
-		return referrers(ctx, f, t)
+		return referrers(ctx, f, t, req.Query)
 	}
 	digest, err := tagDigest(ctx, f, t)
 	if err != nil {
@@ -103,41 +102,43 @@ func tagDigest(ctx context.Context, f ecosystem.Fetcher, t target) (string, erro
 // and a tag is decided when it is pulled. The next page the upstream names goes to the client as a query of the
 // path of mirror.
 func tagList(ctx context.Context, f ecosystem.Fetcher, t target, query string) (ecosystem.Metadata, error) {
-	src := source(t)
-	if query != "" {
-		src += "?" + query
-	}
-	var rc io.ReadCloser
-	var link string
-	var err error
-	if lf, ok := f.(ecosystem.LinkFetcher); ok {
-		rc, link, err = lf.GetLink(ctx, src, "application/json")
-	} else {
-		rc, err = f.Get(ctx, src, "application/json")
-	}
+	raw, link, err := readPage(ctx, f, t, query, tagListPage)
 	if err != nil {
 		return ecosystem.Metadata{}, err
 	}
-	defer rc.Close()
-	raw, err := ecosystem.ReadAll(rc, maxTagList, "the tag list")
-	if err != nil {
-		return ecosystem.Metadata{}, err
-	}
-	var list struct {
-		Name string   `json:"name"`
-		Tags []string `json:"tags"`
-	}
-	if err := json.Unmarshal(raw, &list); err != nil {
+	if !isTagList(raw, t.repo) {
 		return ecosystem.Metadata{}, ecosystem.Errorf(ecosystem.CodeUpstreamUnavailable, "the upstream sent a tag "+
-			"list that is not valid JSON")
+			"list that is not one of this repository")
 	}
 	return ecosystem.Metadata{Raw: raw, Next: nextPage(link, t)}, nil
 }
 
-// referrers reads the referrers of a digest. The core sends them as an OCI image index, so a body that is not one
-// is refused.
-func referrers(ctx context.Context, f ecosystem.Fetcher, t target) (ecosystem.Metadata, error) {
-	raw, err := read(ctx, f, source(t), MediaOCIIndex, maxReferrers, "the referrers")
+// isTagList reports whether raw is the tag list of repo: one JSON object with name and tags, each once and in its
+// own spelling, the name of repo, and a list of tags that are all valid (OCI distribution specification, "Listing
+// Tags"). A client reads the list, so a second spelling of a key could show it other tags than mirror checked.
+func isTagList(raw []byte, repo string) bool {
+	if !singleKeys(raw, "name", "tags") {
+		return false
+	}
+	var list struct {
+		Name *string   `json:"name"`
+		Tags *[]string `json:"tags"`
+	}
+	if json.Unmarshal(raw, &list) != nil || list.Name == nil || *list.Name != repo || list.Tags == nil {
+		return false
+	}
+	for _, tag := range *list.Tags {
+		if !tagPattern.MatchString(tag) {
+			return false
+		}
+	}
+	return true
+}
+
+// referrers reads a page of the referrers of a digest. The core sends them as an OCI image index, so a body that is
+// not one is refused. The next page the upstream names goes to the client like the one of a tag list.
+func referrers(ctx context.Context, f ecosystem.Fetcher, t target, query string) (ecosystem.Metadata, error) {
+	raw, link, err := readPage(ctx, f, t, query, referrersPage)
 	if err != nil {
 		return ecosystem.Metadata{}, err
 	}
@@ -145,7 +146,41 @@ func referrers(ctx context.Context, f ecosystem.Fetcher, t target) (ecosystem.Me
 		return ecosystem.Metadata{}, ecosystem.Errorf(ecosystem.CodeUpstreamUnavailable, "the upstream sent "+
 			"referrers that are no OCI image index")
 	}
-	return ecosystem.Metadata{Raw: raw}, nil
+	return ecosystem.Metadata{Raw: raw, Next: nextPage(link, t)}, nil
+}
+
+// pageKind is what a route that pages asks for and reads: its Accept header, its size limit, and its name in an
+// error.
+type pageKind struct {
+	accept string
+	limit  int64
+	what   string
+}
+
+var (
+	tagListPage   = pageKind{"application/json", maxTagList, "the tag list"}
+	referrersPage = pageKind{MediaOCIIndex, maxReferrers, "the referrers"}
+)
+
+// readPage fetches one page of t with the checked query and returns it with the Link header of the answer, which is
+// empty when the fetcher cannot read headers.
+func readPage(ctx context.Context, f ecosystem.Fetcher, t target, query string, k pageKind) ([]byte, string, error) {
+	src := source(t)
+	if query != "" {
+		src += "?" + query
+	}
+	lf, ok := f.(ecosystem.LinkFetcher)
+	if !ok {
+		raw, err := read(ctx, f, src, k.accept, k.limit, k.what)
+		return raw, "", err
+	}
+	rc, link, err := lf.GetLink(ctx, src, k.accept)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rc.Close()
+	raw, err := ecosystem.ReadAll(rc, k.limit, k.what)
+	return raw, link, err
 }
 
 // read fetches one document within limit.

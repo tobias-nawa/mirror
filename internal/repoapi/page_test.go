@@ -15,10 +15,11 @@ import (
 // that could break out of the header is left out.
 func TestOCINextPage(t *testing.T) {
 	for next, want := range map[string]string{
-		"n=2&last=v1.0_rc-1": `</v2/hub/library/alpine/tags/list?n=2&last=v1.0_rc-1>; rel="next"`,
-		"":                   "",
-		"n=2>; rel=x":        "",
-		"n=2\r\nX: y":        "",
+		"n=2&last=v1.0_rc-1":        `</v2/hub/library/alpine/tags/list?n=2&last=v1.0_rc-1>; rel="next"`,
+		"artifactType=a%2Fb%2Bjson": `</v2/hub/library/alpine/tags/list?artifactType=a%2Fb%2Bjson>; rel="next"`,
+		"":                          "",
+		"n=2>; rel=x":               "",
+		"n=2\r\nX: y":               "",
 	} {
 		core := &fakeCore{answer: func(Request) Answer {
 			return Answer{Outcome: OutcomeServe, Body: io.NopCloser(strings.NewReader("{}")), Length: 2, Next: next}

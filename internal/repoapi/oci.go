@@ -137,9 +137,10 @@ func writeOCIUnauthenticated(w http.ResponseWriter, r *http.Request) {
 }
 
 // validNext reports whether next is a query of the next page that goes into a Link header as it is: not empty, and
-// only letters, digits, and the characters "._-=&", which need no escaping in a URL or a header.
+// only letters, digits, and the characters "._-=&%", which a URL or a header carries unchanged; "%" starts an
+// escape that the adapter wrote.
 func validNext(next string) bool {
-	const safe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-=&"
+	const safe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-=&%"
 	return next != "" && strings.Trim(next, safe) == ""
 }
 

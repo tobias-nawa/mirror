@@ -4,6 +4,7 @@
 package oci
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -48,6 +49,31 @@ func FuzzMediaType(f *testing.F) {
 		mt, err := a.MediaType(manifest)
 		if err == nil && !slices.Contains(mediaTypes, mt) {
 			t.Fatalf("MediaType(%q) = %q", manifest, mt)
+		}
+	})
+}
+
+// FuzzPageQueries feeds queries and tag lists to the checks of a page. A rebuilt query passes its check again
+// unchanged, and an accepted tag list names only valid tags.
+func FuzzPageQueries(f *testing.F) {
+	f.Add("n=2&last=a", []byte(`{"name":"a","tags":["1"]}`))
+	f.Add("artifactType=a%2Fb&page=2", []byte(`{"name":"a","Tags":["1"],"tags":[]}`))
+	f.Fuzz(func(t *testing.T, query string, list []byte) {
+		for _, check := range []func(string) (string, bool){pageQuery, referrerQuery} {
+			if q, ok := check(query); ok {
+				if again, ok := check(q); !ok || again != q {
+					t.Fatalf("%q rebuilt as %q, then %q, %v", query, q, again, ok)
+				}
+			}
+		}
+		if isTagList(list, "a") {
+			var l struct{ Tags []string }
+			_ = json.Unmarshal(list, &l)
+			for _, tag := range l.Tags {
+				if !tagPattern.MatchString(tag) {
+					t.Fatalf("accepted the tag %q in %q", tag, list)
+				}
+			}
 		}
 	})
 }

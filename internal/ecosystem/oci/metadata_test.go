@@ -119,7 +119,7 @@ func TestMetadataTagByGet(t *testing.T) {
 }
 
 func TestMetadataLists(t *testing.T) {
-	tags := `{"name":"a","tags":["1","latest","-bad"]}`
+	tags := `{"name":"a","tags":["1","latest","v1.0_rc-1"]}`
 	index := `{"schemaVersion":2,"mediaType":"` + MediaOCIIndex + `","manifests":[]}`
 	f := &fakeFetcher{docs: map[string]string{"v2/a/tags/list": tags, "v2/b/tags/list": "[",
 		"v2/a/referrers/" + digestA: index, "v2/b/referrers/" + digestA: `{"schemaVersion":2,"mediaType":"` +
@@ -142,6 +142,19 @@ func TestMetadataLists(t *testing.T) {
 		if _, err := metadataOf(t, f, repo+"/referrers/"+digestA); err == nil {
 			t.Errorf("referrers of %s passed", repo)
 		}
+	}
+	for _, bad := range []string{`{"name":"a","tags":["1","-bad"]}`, `{"name":"b","tags":["1"]}`,
+		`{"name":"a","tags":["1"],"tags":["2"]}`, `{"name":"a","Tags":["1"]}`, `{"Name":"a","tags":["1"]}`,
+		`{"name":"a","tags":null}`, `{"name":"a"}`, `{"tags":["1"]}`, `null`, `["1"]`, `{"name":"a","tags":[null]}`,
+		`{"name":null,"tags":["1"]}`} {
+		f.docs["v2/a/tags/list"] = bad
+		if _, err := metadataOf(t, f, "a/tags/list"); err == nil {
+			t.Errorf("the tag list %s passed", bad)
+		}
+	}
+	f.docs["v2/a/tags/list"] = `{"name":"a","tags":[]}`
+	if _, err := metadataOf(t, f, "a/tags/list"); err != nil {
+		t.Errorf("an empty tag list: %v", err)
 	}
 	f.docs["v2/a/tags/list"] = `{"tags":["` + strings.Repeat("a", maxTagList) + `"]}`
 	if _, err := metadataOf(t, f, "a/tags/list"); err == nil {

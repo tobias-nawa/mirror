@@ -57,9 +57,9 @@ type head struct {
 	mediaType     string
 }
 
-// doubled reports whether key is a second spelling of schemaVersion or mediaType after seen.
-func doubled(key string, seen map[string]bool) bool {
-	for _, name := range []string{"schemaVersion", "mediaType"} {
+// doubled reports whether key is a second spelling of one of names after seen.
+func doubled(key string, seen map[string]bool, names []string) bool {
+	for _, name := range names {
 		if strings.EqualFold(key, name) && (key != name || seen[name]) {
 			return true
 		}
@@ -70,14 +70,15 @@ func doubled(key string, seen map[string]bool) bool {
 // errHead refuses a document whose top-level fields cannot be read without doubt.
 var errHead = errors.New("oci: the document is no JSON object with one schemaVersion and one mediaType")
 
-// headOf reads schemaVersion and mediaType from the top level of doc. encoding/json matches a key without regard to
-// case and keeps the last of two equal keys, while a client may take the first or match case: a document with a
-// second spelling of either key is refused, so mirror and the client cannot read two types from the same bytes.
-func headOf(doc []byte) (head, error) {
+// singleKeys reports whether doc is one JSON object in which each of names appears at most once, and only in its
+// own spelling. encoding/json matches a key without regard to case and keeps the last of two equal keys, while a
+// client may take the first or match case: a document with a second spelling of a key is refused, so mirror and the
+// client cannot read two values from the same bytes.
+func singleKeys(doc []byte, names ...string) bool {
 	// Unmarshal checks that doc is one JSON object, so the scan below reads well-formed tokens.
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(doc, &top); err != nil || top == nil {
-		return head{}, errHead
+		return false
 	}
 	dec := json.NewDecoder(bytes.NewReader(doc))
 	_, err := dec.Token()
@@ -87,10 +88,18 @@ func headOf(doc []byte) (head, error) {
 		tok, err = dec.Token()
 		key, ok := tok.(string)
 		var skip json.RawMessage
-		if err != nil || !ok || dec.Decode(&skip) != nil || doubled(key, seen) {
-			return head{}, errHead
+		if err != nil || !ok || dec.Decode(&skip) != nil || doubled(key, seen, names) {
+			return false
 		}
 		seen[key] = true
+	}
+	return err == nil
+}
+
+// headOf reads schemaVersion and mediaType from the top level of doc, which singleKeys checks first.
+func headOf(doc []byte) (head, error) {
+	if !singleKeys(doc, "schemaVersion", "mediaType") {
+		return head{}, errHead
 	}
 	var h struct {
 		SchemaVersion int    `json:"schemaVersion"`
