@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"regexp"
 	"slices"
 	"strconv"
@@ -299,9 +300,14 @@ type sortable[T any] struct {
 	item    T
 }
 
-// pageOf sorts all by key, then by id, descending when desc, and returns the page after p.After. A key or an id
-// over the bound of a cursor is a bug of the caller, which builds both from fixed-width texts.
-func pageOf[T any](all []sortable[T], desc bool, p PageRequest) Page[T] {
+// errSortKey is the error of a page whose last entry has a sort key or an id longer than a cursor holds. The names
+// that internal/auth accepts have at most 64 bytes, well under maxCursorPart; only a row written outside it can be
+// longer, and the page then fails with a clear error instead of a cursor that the next request refuses.
+var errSortKey = errors.New("a sort key is longer than a cursor holds")
+
+// pageOf sorts all by key, then by id, descending when desc, and returns the page after p.After. It fails with
+// errSortKey when the cursor of the next page cannot hold the key or the id of the last entry.
+func pageOf[T any](all []sortable[T], desc bool, p PageRequest) (Page[T], error) {
 	cmp := func(a, b sortable[T]) int {
 		c := strings.Compare(a.key, b.key)
 		if c == 0 {
@@ -331,9 +337,23 @@ func pageOf[T any](all []sortable[T], desc bool, p PageRequest) Page[T] {
 	}
 	if end < len(all) && end > start {
 		last := all[end-1]
+		if len(last.key) > maxCursorPart || len(last.id) > maxCursorPart {
+			return Page[T]{}, errSortKey
+		}
 		out.Next = encodeCursor(p.binding, last.key, last.id)
 	}
-	return out
+	return out, nil
+}
+
+// listPage is pageOf for an operation: errSortKey becomes an internal problem with a fixed log line.
+func listPage[T any](a *API, all []sortable[T], desc bool, p PageRequest) (Page[T], error) {
+	out, err := pageOf(all, desc, p)
+	if err != nil {
+		a.logger.Error("an API list cannot make the cursor of its next page", "cause", "sort key too long")
+		return Page[T]{}, NewProblem(ProblemInternal, "an entry of this list has a name longer than a cursor holds; "+
+			"sort by another field")
+	}
+	return out, nil
 }
 
 // sortKeyInt returns n as a text that sorts like the number: 20 digits, zero-padded. n is never negative.

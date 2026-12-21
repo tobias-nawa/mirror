@@ -5,7 +5,8 @@ lists, changes, and limits. The schema of both APIs is [`api/openapi.yaml`](../.
 ([decision 0010](../decisions/0010-admin-api-versioning.md)).
 
 Built: the steps every route shares (authentication, scopes, problem details, limits, the checks of the query and the
-cursor, jobs) and the operations `getMe`, `getCaCertificate`, and `getStatus`. The contract tests 1 to 6, 11, and 14
+cursor, jobs) and the operations `getMe`, `getCaCertificate`, `getStatus`, `listUsers`, `getUser`, `listTokens`,
+`getToken`, `listAuditEntries`, and `getAuditEntry`. The contract tests 1 to 6, 11, and 14
 run against the routes that exist and list the operations of the schema that are not built yet. Every other operation
 is planned. The terms are defined in `docs/concepts/01-overview.md`, roles and scopes in
 `docs/concepts/05-roles-and-auth.md`, reason codes in `docs/concepts/04-policy-model.md`, and config keys in
@@ -177,7 +178,7 @@ Every error is a problem details object, `application/problem+json`
 | `secret-reference-refused` | 400 | a secret field holds a value that starts with `file:` or `env:` |
 | `unauthenticated` | 401 | no token, an unknown, expired, or revoked token, or a pull token; with `WWW-Authenticate: Bearer realm="mirror"` ([RFC 6750](https://www.rfc-editor.org/rfc/rfc6750#section-3)) |
 | `forbidden` | 403 | the token lacks a scope the route needs; `detail` names the scope |
-| `session-on-api` | 403 | the request carries a session cookie of mirror, or a `Cookie` header without a cookie name |
+| `session-on-api` | 403 | the request carries a session cookie of mirror, or a `Cookie` header with a part without a name or without any part |
 | `own-request` | 403 | the approver made the request, and `policy.approve_own_request` is off |
 | `cross-origin` | 403 | `http.CrossOriginProtection` refused the request; its deny handler answers with this problem |
 | `not-found` | 404 | no route, or no object with that name or id; the same code as in `docs/concepts/04-policy-model.md` |
@@ -226,9 +227,9 @@ holds the code.
 - A token does what its scopes say and no more, on both ports. A personal token never does more than its owner may
   do at that moment.
 - The API reads no cookie. A request on an API route that carries a session cookie of mirror is refused with
-  `session-on-api`: a browser sent it, and the API is for scripts. The API splits the `Cookie` headers itself and
-  refuses a header without a cookie name the same way, so a header that a parser skips cannot hide a session
-  cookie. A web UI route refuses an API token.
+  `session-on-api`: a browser sent it, and the API is for scripts. The API splits the `Cookie` headers itself, as
+  the web UI does, and refuses a part without a name and a header without any part the same way, so a header that a
+  parser skips cannot hide a session cookie. A web UI route refuses an API token.
 - The admin web UI shows the status after a login; the status endpoint of the API takes only a token.
 - While no user exists, every API route answers `setup-mode`. Setup runs in the setup wizard or with
   `mirror user add` ([flow 1](02-user-flows.md#1-first-start-and-setup)).
@@ -240,9 +241,10 @@ holds the code.
 | Route | Scope | Holds |
 |---|---|---|
 | `getMe`, `GET /api/v1/me` | none: any valid API token | the token of the request with its scopes, mirrors, and expiry, and the role of its owner now |
-| `listUsers`, `getUser` | `users.read` | id, name, role, kind of login, state, whether a password change is due, the count of open sessions, the last login on this node |
-| `listTokens`, `getToken` | `tokens.read` | id, name, kind, owner, scopes, mirrors, expiry, revocation, rotation, the last use on this node |
+| `listUsers`, `getUser` | `users.read` | id, name, role, kind of login, state, whether a password change is due, whether failed logins disabled the password (not for an OIDC user), creation time, the count of open sessions |
+| `listTokens`, `getToken` | `tokens.read` | id, name, kind, owner, scopes, mirrors, creator, creation time, expiry, revocation, rotation, state |
 
+- The answers hold no last login of a user and no last use of a token: the node does not record them yet.
 - `users.read` and `tokens.read` belong to the role admin, like `users.write` and `tokens.write`. A machine token can
   hold them, so an inventory script needs no person.
 - No route creates, rotates, or revokes a token, changes a user or a password, lists or ends a session, or changes

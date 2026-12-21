@@ -51,6 +51,7 @@ const (
 	AlertsWrite       Scope = "alerts.write"
 	AuditRead         Scope = "audit.read"
 	StatusRead        Scope = "status.read"
+	SettingsRead      Scope = "settings.read"
 	MetricsRead       Scope = "metrics.read"
 	QuarantineRead    Scope = "quarantine.read"
 	QuarantineWrite   Scope = "quarantine.write"
@@ -59,6 +60,8 @@ const (
 	UsersWrite        Scope = "users.write"
 	TokensWrite       Scope = "tokens.write"
 	AuthWrite         Scope = "auth.write"
+	UsersRead         Scope = "users.read"
+	TokensRead        Scope = "tokens.read"
 )
 
 // minRole is the lowest role that has each scope.
@@ -73,6 +76,7 @@ var minRole = map[Scope]Role{
 	AlertsWrite:       SecurityAdmin,
 	AuditRead:         SecurityAdmin,
 	StatusRead:        SecurityAdmin,
+	SettingsRead:      SecurityAdmin,
 	MetricsRead:       SecurityAdmin,
 	QuarantineRead:    SecurityAdmin,
 	QuarantineWrite:   SecurityAdmin,
@@ -81,13 +85,15 @@ var minRole = map[Scope]Role{
 	UsersWrite:        Admin,
 	TokensWrite:       Admin,
 	AuthWrite:         Admin,
+	UsersRead:         Admin,
+	TokensRead:        Admin,
 }
 
 // Scopes returns every scope, in the order of the table of roles and permissions.
 func Scopes() []Scope {
 	return []Scope{PackagesRead, Pull, ExemptionsRequest, ExemptionsApprove, PackagesBlock, PackagesRelease,
-		PolicyWrite, AlertsWrite, AuditRead, StatusRead, MetricsRead, QuarantineRead, QuarantineWrite, MirrorsWrite,
-		CacheWrite, UsersWrite, TokensWrite, AuthWrite}
+		PolicyWrite, AlertsWrite, AuditRead, StatusRead, SettingsRead, MetricsRead, QuarantineRead, QuarantineWrite,
+		MirrorsWrite, CacheWrite, UsersWrite, TokensWrite, AuthWrite, UsersRead, TokensRead}
 }
 
 // ParseScope returns the scope named s, or an error for a scope this version does not know.
