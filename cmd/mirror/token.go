@@ -117,16 +117,9 @@ func tokenRotate(args []string, stdout, stderr io.Writer) int {
 // tokenIDCommand reads the arguments of a command that takes one token id, before, between, or after the flags.
 func tokenIDCommand(name string, set *flag.FlagSet, path *string, args []string, stderr io.Writer) (id, file string,
 	code int) {
-	var ids []string
-	for {
-		if code := tokenParse(set, args); code >= 0 {
-			return "", "", code
-		}
-		// The flag package stops at the first argument that is not a flag; the flags after it are parsed again.
-		if args = set.Args(); len(args) == 0 {
-			break
-		}
-		ids, args = append(ids, args[0]), args[1:]
+	ids, code := parseMixed(set, args)
+	if code >= 0 {
+		return "", "", code
 	}
 	if len(ids) != 1 {
 		// The arguments are not repeated: one of them may be a token pasted by mistake.
@@ -134,6 +127,22 @@ func tokenIDCommand(name string, set *flag.FlagSet, path *string, args []string,
 		return "", "", exitUsage
 	}
 	return ids[0], *path, -1
+}
+
+// parseMixed parses flags before, between, and after the arguments, and returns the arguments, and the exit code
+// when the command ends here or -1.
+func parseMixed(set *flag.FlagSet, args []string) ([]string, int) {
+	var out []string
+	for {
+		if code := tokenParse(set, args); code >= 0 {
+			return nil, code
+		}
+		// The flag package stops at the first argument that is not a flag; the flags after it are parsed again.
+		if args = set.Args(); len(args) == 0 {
+			return out, -1
+		}
+		out, args = append(out, args[0]), args[1:]
+	}
 }
 
 // tokenParse parses the flags and returns the exit code when the command ends here, or -1. The flag package has

@@ -30,6 +30,7 @@ func (n *node) openLocal(extra map[string]hostapi.Call) error {
 	calls := hostapi.TokenCalls(n.tokenOps())
 	calls[hostcall.CallStatus] = hostapi.StatusCall(n.status)
 	calls[hostcall.CallConfigReload] = hostapi.ReloadCall(n)
+	maps.Copy(calls, hostapi.HostCalls(n.hostOps()))
 	maps.Copy(calls, extra)
 	h := &hostapi.Handler{Version: versionText(), Log: n.log, Calls: calls}
 	n.local, err = server.OpenLocal(server.LocalConfig{Dir: abs, Group: n.settings().Host.Group,

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -21,13 +22,22 @@ type AuditFilter struct {
 	// From is the first time, To the time after the last: From <= time < To.
 	From, To time.Time
 	Kind     string
-	Code     string
-	Mirror   string
-	Package  string
-	Version  string
-	Actor    string
-	Address  string
+	// Kinds selects the entries of any of these kinds, as well as Kind; empty selects every kind.
+	Kinds   []string
+	Code    string
+	Mirror  string
+	Package string
+	Version string
+	Actor   string
+	// UserAndTokens selects the entries of the user with this id and of every personal token of the user, as well as
+	// Actor; 0 selects every actor. The tokens come from the table tokens in the same statement, so a user with many
+	// tokens needs no list of arguments.
+	UserAndTokens int64
+	Address       string
 }
+
+// MaxAuditList is the most values of Kinds, far below the limit of SQLite on the arguments of a statement.
+const MaxAuditList = 1000
 
 // AuditPage is one page of a read by id. A zero field does not limit the read.
 type AuditPage struct {
@@ -64,6 +74,16 @@ func (f AuditFilter) where(p AuditPage) (string, []any) {
 			add(c.col+" = ?", c.v)
 		}
 	}
+	if len(f.Kinds) > 0 {
+		conds = append(conds, "kind IN (?"+strings.Repeat(", ?", len(f.Kinds)-1)+")")
+		for _, k := range f.Kinds {
+			args = append(args, k)
+		}
+	}
+	if f.UserAndTokens > 0 {
+		conds = append(conds, "(actor = ? OR actor IN (SELECT 'token:' || id FROM tokens WHERE owner_id = ?))")
+		args = append(args, "user:"+strconv.FormatInt(f.UserAndTokens, 10), f.UserAndTokens)
+	}
 	for _, c := range []struct {
 		cond string
 		v    int64
@@ -81,6 +101,12 @@ func (f AuditFilter) where(p AuditPage) (string, []any) {
 func (f AuditFilter) check() error {
 	if !f.From.IsZero() && !f.To.IsZero() && f.From.After(f.To) {
 		return errors.New("the start of the time range is after its end")
+	}
+	if len(f.Kinds) > MaxAuditList {
+		return fmt.Errorf("a filter has more than %d kinds", MaxAuditList)
+	}
+	if f.UserAndTokens < 0 {
+		return fmt.Errorf("a filter names user %d; an id starts at 1", f.UserAndTokens)
 	}
 	for _, t := range []time.Time{f.From, f.To} {
 		if !t.IsZero() {
