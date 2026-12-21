@@ -12,11 +12,6 @@ import (
 	"time"
 )
 
-// retryGap is the shortest time between two discoveries after a failed one, and between two fetches of the key set
-// for an ID token whose key is not in the set. Anyone can start a login, so without it every start would send a
-// request to a provider that is down; the gap bounds that to one request per gap.
-const retryGap = 10 * time.Second
-
 // ErrProviderDown is the refusal of a login while the provider does not answer, or answered with a document that
 // failed its checks (docs/concepts/05-roles-and-auth.md, "Provider down: new OIDC login").
 var ErrProviderDown = errors.New("oidc: the provider did not answer")
@@ -48,10 +43,19 @@ type Options struct {
 type Client struct {
 	opts Options
 
-	mu       sync.Mutex
-	conn     *connection
+	mu sync.Mutex
+	// conn is the provider of the last discovery that succeeded, fetched at fetchedAt.
+	conn      *connection
+	fetchedAt time.Time
+	// failedAt and failure are the time and the cause of the last discovery that failed.
 	failedAt time.Time
-	keysAt   time.Time
+	failure  error
+	// keysAt is the time of the last fetch of the key set, and keysErr the error of the last refetch.
+	keysAt  time.Time
+	keysErr error
+	// discovering and refetching are closed when the discovery or the refetch in flight ends.
+	discovering chan struct{}
+	refetching  chan struct{}
 }
 
 // connection is a discovered provider with the client for its endpoints and the key set last fetched.
@@ -116,47 +120,6 @@ func (c *Client) Finish(ctx context.Context, rawQuery string, l Login, redirectU
 	return u, nil
 }
 
-// connect returns the discovered provider, and discovers it when no discovery succeeded yet. A discovery that
-// failed less than retryGap ago is not tried again.
-func (c *Client) connect(ctx context.Context) (*connection, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.conn != nil {
-		return c.conn, nil
-	}
-	now := c.opts.Now()
-	if !c.failedAt.IsZero() && now.Sub(c.failedAt) < retryGap {
-		return nil, ErrProviderDown
-	}
-	conn, err := c.discover(ctx)
-	if err != nil {
-		c.failedAt = now
-		return nil, fmt.Errorf("%w: %w", ErrProviderDown, err)
-	}
-	c.conn, c.keysAt = conn, now
-	return conn, nil
-}
-
-func (c *Client) discover(ctx context.Context) (*connection, error) {
-	p, err := Discover(ctx, c.opts.Discovery, c.opts.Config)
-	if err != nil {
-		return nil, err
-	}
-	h, err := c.opts.Endpoints(p)
-	if err != nil {
-		return nil, fmt.Errorf("oidc: the client for the endpoints: %w", err)
-	}
-	keys, err := FetchKeySet(ctx, h, p)
-	if err != nil {
-		return nil, err
-	}
-	v, err := NewVerifier(c.opts.Config, p, keys, c.opts.Now)
-	if err != nil {
-		return nil, err
-	}
-	return &connection{provider: p, http: h, verifier: v}, nil
-}
-
 // exchange sends the token request (RFC 6749 section 4.1.3) and reads its answer.
 func (c *Client) exchange(ctx context.Context, conn *connection, ex Exchange) (*TokenResponse, error) {
 	req, err := NewTokenRequest(ctx, conn.provider, c.opts.Config, ex)
@@ -169,48 +132,6 @@ func (c *Client) exchange(ctx context.Context, conn *connection, ex Exchange) (*
 	}
 	defer func() { _ = resp.Body.Close() }()
 	return ReadTokenResponse(resp)
-}
-
-// verify checks the ID token. A token signed with a key that the set does not hold makes the client fetch the key
-// set again once, because the provider may have rotated its keys (OpenID Connect Core 1.0, section 10.1.1); the
-// fetch happens at most once per retryGap.
-func (c *Client) verify(ctx context.Context, conn *connection, tokens *TokenResponse, nonce Secret) (*User, error) {
-	u, err := c.verifier(conn).Verify(tokens.IDToken, nonce, tokens.AccessToken)
-	if !errors.Is(err, ErrUnknownKey) {
-		return u, err
-	}
-	v, ferr := c.refetchKeys(ctx, conn)
-	if ferr != nil {
-		return nil, errors.Join(err, ferr)
-	}
-	return v.Verify(tokens.IDToken, nonce, tokens.AccessToken)
-}
-
-func (c *Client) verifier(conn *connection) *Verifier {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return conn.verifier
-}
-
-// refetchKeys fetches the key set again and puts it in force, unless the last fetch is less than retryGap ago.
-func (c *Client) refetchKeys(ctx context.Context, conn *connection) (*Verifier, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := c.opts.Now()
-	if now.Sub(c.keysAt) < retryGap {
-		return nil, errors.New("oidc: the key set was fetched less than 10 seconds ago")
-	}
-	c.keysAt = now
-	keys, err := FetchKeySet(ctx, conn.http, conn.provider)
-	if err != nil {
-		return nil, err
-	}
-	v, err := NewVerifier(c.opts.Config, conn.provider, keys, c.opts.Now)
-	if err != nil {
-		return nil, err
-	}
-	conn.verifier = v
-	return v, nil
 }
 
 // userInfo reads the groups of u from the UserInfo endpoint (OpenID Connect Core 1.0, section 5.3).

@@ -13,6 +13,8 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -85,6 +87,10 @@ type mockProvider struct {
 	// down makes the discovery endpoint answer 503; discoveries counts its requests.
 	down        bool
 	discoveries int
+	// gate, when set, holds every discovery request until it is closed or the request is cancelled.
+	gate chan struct{}
+	// noKID leaves the kid out of the ID token header.
+	noKID bool
 }
 
 func newMock(t testing.TB) *mockProvider {
@@ -99,12 +105,19 @@ func newMock(t testing.TB) *mockProvider {
 	mux.HandleFunc("GET /authorize", m.serveAuthorize)
 	mux.HandleFunc("POST /token", m.serveToken)
 	mux.HandleFunc("GET /userinfo", m.serveUserInfo)
-	m.srv = httptest.NewTLSServer(m.redirector(mux))
-	t.Cleanup(m.srv.Close)
-	m.other = httptest.NewTLSServer(mux)
-	t.Cleanup(m.other.Close)
+	m.srv = quietTLSServer(t, m.redirector(mux))
+	m.other = quietTLSServer(t, mux)
 	m.issuer = m.srv.URL + "/"
 	return m
+}
+
+// quietTLSServer starts a TLS test server that does not log the handshakes that its Close cuts off.
+func quietTLSServer(t testing.TB, h http.Handler) *httptest.Server {
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv
 }
 
 func (m *mockProvider) set(f func(m *mockProvider)) {
@@ -141,10 +154,20 @@ func (m *mockProvider) writeJSON(w http.ResponseWriter, status int, v any) {
 	_, _ = w.Write(b)
 }
 
-func (m *mockProvider) serveDiscovery(w http.ResponseWriter, _ *http.Request) {
+func (m *mockProvider) serveDiscovery(w http.ResponseWriter, r *http.Request) {
+	m.mu.Lock()
+	gate := m.gate
+	m.discoveries++
+	m.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-r.Context().Done():
+			return
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.discoveries++
 	if m.down {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
@@ -234,6 +257,9 @@ func (m *mockProvider) idToken(nonce string) string {
 		claims["groups"] = []string{"engineering"}
 	}
 	tok := &idToken{header: map[string]any{"alg": "RS256", "kid": m.kid}, claims: claims, key: m.key}
+	if m.noKID {
+		delete(tok.header, "kid")
+	}
 	if m.token != nil {
 		m.token(tok)
 	}
@@ -257,6 +283,12 @@ func (m *mockProvider) serveUserInfo(w http.ResponseWriter, r *http.Request) {
 		sub = m.userInfoSub
 	}
 	m.writeJSON(w, http.StatusOK, map[string]any{"sub": sub, "groups": []string{"mirror-admins"}})
+}
+
+func (m *mockProvider) discoveryCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.discoveries
 }
 
 // rotate makes the provider sign with a new key and publish only that one.

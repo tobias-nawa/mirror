@@ -10,6 +10,8 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -158,7 +160,12 @@ func dialProvider(s OIDCSettings, dial dialer, addresses ...string) (oidc.HTTP, 
 		if err != nil {
 			return nil, err
 		}
-		key := t.Host + ":" + strconv.Itoa(int(t.Port))
+		// Port 0 is 443 to upstream: "idp" and "idp:443" are one origin, which upstream refuses to be named twice.
+		port := t.Port
+		if port == 0 {
+			port = 443
+		}
+		key := net.JoinHostPort(t.Host, strconv.Itoa(int(port)))
 		if !seen[key] {
 			seen[key] = true
 			targets = append(targets, t)
@@ -186,12 +193,18 @@ func providerTarget(s OIDCSettings, address string) (upstream.Target, error) {
 	return t, nil
 }
 
-// Start begins an OIDC login on port, the user or the admin port. callback is the fixed callback address of that
-// port, built from its configured public address and never from a request. It returns the value of the login
-// cookie and the address to send the browser to.
-func (o *OIDC) Start(ctx context.Context, port Port, callback string) (oidc.Secret, string, error) {
-	if port != UserPort && port != AdminPort {
-		return oidc.Secret{}, "", fmt.Errorf("oidc: no OIDC login on the %s port", port)
+// Start begins an OIDC login on from.Port, the user or the admin port, for the client at from.Address. callback is
+// the fixed callback address of that port, built from its configured public address and never from a request. It
+// returns the value of the login cookie and the address to send the browser to. Room for the record is made before
+// the provider is asked, so a full table costs the provider nothing.
+//
+// TODO(#96): the start route limits the starts of one client address, so that one client cannot fill the table.
+func (o *OIDC) Start(ctx context.Context, from Origin, callback string) (oidc.Secret, string, error) {
+	if from.Port != UserPort && from.Port != AdminPort {
+		return oidc.Secret{}, "", fmt.Errorf("oidc: no OIDC login on the %s port", from.Port)
+	}
+	if err := o.logins.room(from.Address, o.now()); err != nil {
+		return oidc.Secret{}, "", err
 	}
 	l, authURL, err := o.flow.Begin(ctx, callback)
 	if err != nil {
@@ -199,7 +212,8 @@ func (o *OIDC) Start(ctx context.Context, port Port, callback string) (oidc.Secr
 	}
 	// rand.Text holds 128 random bits from crypto/rand.
 	id := oidc.NewSecret(rand.Text())
-	rec := pendingLogin{login: l, port: port, callback: callback, expires: o.now().Add(oidcLoginLife)}
+	rec := pendingLogin{login: l, port: from.Port, client: from.Address, callback: callback,
+		expires: o.now().Add(oidcLoginLife)}
 	if err := o.logins.add(id.Reveal(), rec, o.now()); err != nil {
 		return oidc.Secret{}, "", err
 	}
@@ -265,6 +279,7 @@ func (m *Manager) CheckOIDCOnly(ctx context.Context, localAccounts bool) error {
 type pendingLogin struct {
 	login    oidc.Login
 	port     Port
+	client   netip.Addr
 	callback string
 	expires  time.Time
 }
@@ -275,18 +290,43 @@ type pendingLogins struct {
 	m  map[[32]byte]pendingLogin
 }
 
-func (p *pendingLogins) add(cookie string, rec pendingLogin, now time.Time) error {
+// room makes room for one more login of client, see makeRoom.
+func (p *pendingLogins) room(client netip.Addr, now time.Time) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.m) >= maxPendingLogins {
-		for k, r := range p.m {
-			if !now.Before(r.expires) {
-				delete(p.m, k)
-			}
+	return p.makeRoom(client, now)
+}
+
+// makeRoom drops the expired records when the table is full, then the oldest record of client. A client that fills
+// the table so pushes out its own logins, not those of others. The caller holds p.mu.
+func (p *pendingLogins) makeRoom(client netip.Addr, now time.Time) error {
+	if len(p.m) < maxPendingLogins {
+		return nil
+	}
+	var oldest [32]byte
+	var oldestAt time.Time
+	for k, r := range p.m {
+		switch {
+		case !now.Before(r.expires):
+			delete(p.m, k)
+		case r.client == client && (oldestAt.IsZero() || r.expires.Before(oldestAt)):
+			oldest, oldestAt = k, r.expires
 		}
+	}
+	if len(p.m) >= maxPendingLogins && !oldestAt.IsZero() {
+		delete(p.m, oldest)
 	}
 	if len(p.m) >= maxPendingLogins {
 		return errTooManyLogins
+	}
+	return nil
+}
+
+func (p *pendingLogins) add(cookie string, rec pendingLogin, now time.Time) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.makeRoom(rec.client, now); err != nil {
+		return err
 	}
 	p.m[sha256.Sum256([]byte(cookie))] = rec
 	return nil

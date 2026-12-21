@@ -237,8 +237,8 @@ func TestFlowProviderDown(t *testing.T) {
 			t.Fatalf("error %v, want ErrProviderDown", err)
 		}
 	}
-	if m.discoveries != 1 {
-		t.Errorf("%d discoveries within the gap, want 1", m.discoveries)
+	if m.discoveryCount() != 1 {
+		t.Errorf("%d discoveries within the gap, want 1", m.discoveryCount())
 	}
 	m.set(func(m *mockProvider) { m.down = false })
 	m.clock.add(retryGap)
