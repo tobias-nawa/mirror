@@ -107,8 +107,9 @@ Both files carry an SSH signature (SSHSIG) as `ssh-keygen -Y sign -n <namespace>
 ([PROTOCOL.sshsig](https://github.com/openssh/openssh-portable/blob/master/PROTOCOL.sshsig)). The install scripts
 check it with `ssh-keygen -Y verify`. mirror checks it with the standard library of Go only:
 
-1. Read the armor: the line `-----BEGIN SSH SIGNATURE-----`, base64 lines, the line `-----END SSH SIGNATURE-----`.
-   Decode with `encoding/base64`.
+1. Read the armor: the line `-----BEGIN SSH SIGNATURE-----`, base64 lines of at most 76 characters, the line
+   `-----END SSH SIGNATURE-----`, each line ending in LF. A line with any other character, a CR included, ends the
+   check, because `encoding/base64` skips CR and LF. Then decode with `encoding/base64`.
 2. Read the blob, each `string` a 4-byte big-endian length and its bytes
    ([RFC 4251, section 5](https://www.rfc-editor.org/rfc/rfc4251#section-5)): the 6 bytes `SSHSIG`, a `uint32`
    version that must be 1, `string` public key, `string` namespace that must be the namespace of the file,
@@ -150,12 +151,18 @@ The key type decides two details of steps 2 to 5; the files do not depend on it.
 - A manifest signed by the spare key with `revoke <key id of the main key>` revokes the main key. A binary that
   accepts it records the revocation in the state of [Which manifest counts](#which-manifest-counts) and refuses the
   main key from then on.
-- That manifest is accepted even when its sequence number is lower than the highest one seen, because a stolen main
-  key could have signed a manifest with any number. Accepting it installs nothing: the person runs `mirror update`
-  after it.
-- Accepting it also sets the stored highest sequence number to the sequence number of that manifest. The higher
-  numbers seen before may come from the revoked key, and keeping them would refuse every later manifest of the spare
-  key.
+- A `revoke` line that names any other key of the binary, or one in a manifest signed by the main key, refuses the
+  whole manifest. A stolen main key therefore cannot revoke the spare key, the way back.
+- A `revoke` line that names no key of the binary has no effect: it revokes nothing and changes no sequence number.
+  It names a key of an older release. The manifest of a rotation carries such a line for the binaries it updates,
+  and it stays the newest manifest after the rotation, so refusing the line would refuse that manifest in every
+  updated installation. A replayed old rotation manifest then meets the normal sequence check and fails it.
+- A manifest with a new revocation of the main key is accepted even when its sequence number is lower than the
+  highest one seen, because a stolen main key could have signed a manifest with any number. Accepting it below that
+  number installs nothing: the person runs `mirror update` after it.
+- Accepting a new revocation, with or without `--version`, also sets the stored highest sequence number to the
+  sequence number of that manifest. The higher numbers seen before may come from the revoked key, and keeping them
+  would refuse every later manifest of the spare key.
 
 Rotation of a release key, when it is lost or stolen:
 

@@ -32,6 +32,12 @@ func TestParseSignatureRefuses(t *testing.T) {
 		return armor(b)
 	}
 	sigField := putString(putString(nil, []byte(typeEd25519)), make([]byte, 64))
+	// row changes the first base64 line of the good signature; the decoder of encoding/base64 skips CR and LF.
+	row := func(change func(string) string) []byte {
+		rows := strings.Split(string(good), "\n")
+		rows[1] = change(rows[1])
+		return []byte(strings.Join(rows, "\n"))
+	}
 	for name, data := range map[string][]byte{
 		"empty":          nil,
 		"no end line":    []byte(armorBegin + "\nAAAA\n"),
@@ -39,6 +45,10 @@ func TestParseSignatureRefuses(t *testing.T) {
 		"empty row":      bytes.Replace(good, []byte("\n"), []byte("\n\n"), 1),
 		"long row":       []byte(armorBegin + "\n" + strings.Repeat("A", 80) + "\n" + armorEnd + "\n"),
 		"not base64":     []byte(armorBegin + "\n!!!!\n" + armorEnd + "\n"),
+		"bad length":     []byte(armorBegin + "\nAAAAA\n" + armorEnd + "\n"),
+		"CR in a row":    row(func(r string) string { return r + "\r" }),
+		"CR inside":      row(func(r string) string { return r[:4] + "\r" + r[4:] }),
+		"space in a row": row(func(r string) string { return r[:4] + " " + r[4:] }),
 		"too large":      append(bytes.Repeat([]byte("A"), MaxSignature), good...),
 		"wrong magic":    k.signParts(sigParts{namespace: NamespaceRelease, magic: "SSHSIX"}, msg),
 		"version 2":      k.signParts(sigParts{namespace: NamespaceRelease, version: 2}, msg),
@@ -92,26 +102,31 @@ func TestPrintable(t *testing.T) {
 }
 
 func TestCheckFile(t *testing.T) {
-	m, err := ParseManifest(manifestText("v0.4.2", 17))
+	m, err := parseManifest(manifestText("v0.4.2", 17))
 	if err != nil {
 		t.Fatal(err)
 	}
+	res := Result{manifest: m}
 	name := BinaryName("v0.4.2", "linux", "amd64")
-	if err := CheckFile(m, name, strings.NewReader("program")); err != nil {
+	if err := res.CheckFile(name, strings.NewReader("program")); err != nil {
 		t.Error(err)
 	}
 	for in, want := range map[string]string{"progra": "has 6 bytes", "program!": "more than the 7 bytes",
 		"PROGRAM": "SHA-256"} {
-		if err := CheckFile(m, name, strings.NewReader(in)); err == nil || !strings.Contains(err.Error(), want) {
+		if err := res.CheckFile(name, strings.NewReader(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", in, err, want)
 		}
 	}
-	if err := CheckFile(m, "other", strings.NewReader("program")); err == nil {
+	if err := res.CheckFile("other", strings.NewReader("program")); err == nil {
 		t.Error("a file the manifest does not list")
 	}
 	failing := errors.New("read failed")
-	if err := CheckFile(m, name, errReader{failing}); !errors.Is(err, failing) {
+	if err := res.CheckFile(name, errReader{failing}); !errors.Is(err, failing) {
 		t.Errorf("read error: %v", err)
+	}
+	// A Result that Check did not make holds no manifest and passes no file.
+	if err := (Result{}).CheckFile(name, strings.NewReader("program")); err == nil {
+		t.Error("a file passed without a checked manifest")
 	}
 	if BinaryName("v1.0.0", "windows", "arm64") != "mirror_v1.0.0_windows_arm64.exe" {
 		t.Error("BinaryName")
@@ -123,29 +138,30 @@ type errReader struct{ err error }
 func (e errReader) Read([]byte) (int, error) { return 0, e.err }
 
 func TestRules(t *testing.T) {
-	m, err := ParseManifest(manifestText("v0.4.2", 17))
+	m, err := parseManifest(manifestText("v0.4.2", 17))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := Newer(m, "v0.4.1"); !ok || err != nil {
+	res := Result{manifest: m}
+	if ok, err := res.Newer("v0.4.1"); !ok || err != nil {
 		t.Errorf("Newer: %v %v", ok, err)
 	}
-	if ok, err := Newer(m, "v0.4.2"); ok || err != nil {
+	if ok, err := res.Newer("v0.4.2"); ok || err != nil {
 		t.Errorf("Newer of the same: %v %v", ok, err)
 	}
-	if _, err := Newer(m, "dev"); err == nil {
+	if _, err := res.Newer("dev"); err == nil {
 		t.Error("Newer than dev")
 	}
-	if got := Offered(m, 72*time.Hour); !got.Equal(published.Add(72 * time.Hour)) {
+	if got := res.Offered(72 * time.Hour); !got.Equal(published.Add(72 * time.Hour)) {
 		t.Errorf("Offered %v", got)
 	}
-	if err := CheckSchema(m, 23, false); err != nil {
+	if err := res.CheckSchema(23, false); err != nil {
 		t.Error(err)
 	}
-	if err := CheckSchema(m, 24, false); !errors.Is(err, errSchema) {
+	if err := res.CheckSchema(24, false); !errors.Is(err, errSchema) {
 		t.Errorf("older schema: %v", err)
 	}
-	if err := CheckSchema(m, 24, true); err != nil {
+	if err := res.CheckSchema(24, true); err != nil {
 		t.Errorf("older schema with a restore: %v", err)
 	}
 }

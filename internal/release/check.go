@@ -28,29 +28,38 @@ type Input struct {
 type Request struct {
 	// Version is empty for the newest release, or the tag that a person named with --version.
 	Version string
-	// Now is the clock of the machine, for the expiry of the timestamp.
+	// Now is the clock of the machine, for the expiry of the timestamp. A zero Now is refused.
 	Now time.Time
 }
 
-// Result is a manifest that passed the checks.
+// Result is a manifest that passed the checks. Only Check makes one with a manifest, so a manifest read from
+// unsigned bytes never reaches CheckFile.
 type Result struct {
-	Manifest Manifest
+	manifest Manifest
 	// Signer is the key id of the release key that signed the manifest.
 	Signer string
 	// Fresh is nil when the timestamp names this manifest as the newest one and has not expired; otherwise it is
 	// the reason that the newest release is unknown. It is always nil for a named version, which skips the check.
 	Fresh error
-	// RevokeOnly marks a manifest below the highest sequence number that revokes a key: it is accepted for its
-	// revocation, and nothing is installed from it.
+	// RevokeOnly marks a manifest below the highest sequence number that revokes the main key: it is accepted for
+	// its revocation, and nothing is installed from it.
 	RevokeOnly bool
 	// State is the state to keep after this manifest.
 	State State
+}
+
+// Manifest returns a copy of the checked manifest.
+func (r Result) Manifest() Manifest {
+	m := r.manifest
+	m.Revoke, m.Files = slices.Clone(m.Revoke), slices.Clone(m.Files)
+	return m
 }
 
 var (
 	errLower     = errors.New("lower sequence number")
 	errNoFresh   = errors.New("there is no release timestamp")
 	errCandidate = errors.New("the newest release names a release candidate")
+	errRevoke    = errors.New("release manifest: only the spare key revokes a key, and only the main key")
 )
 
 // Check runs the checks of a manifest in the order of the concept: sizes, the signature against the release keys
@@ -60,6 +69,9 @@ func Check(in Input, st State, req Request) (Result, error) {
 }
 
 func check(keys keyring, in Input, st State, req Request) (Result, error) {
+	if req.Now.IsZero() {
+		return Result{}, errors.New("the check of a release manifest needs the time of the machine")
+	}
 	if len(in.Manifest) > MaxManifest || len(in.ManifestSig) > MaxSignature {
 		return Result{}, errors.New("the release manifest or its signature is too large")
 	}
@@ -67,14 +79,15 @@ func check(keys keyring, in Input, st State, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("release manifest: %w", err)
 	}
-	m, err := ParseManifest(in.Manifest)
+	m, err := parseManifest(in.Manifest)
 	if err != nil {
 		return Result{}, err
 	}
-	if slices.Contains(m.Revoke, signer) {
-		return Result{}, errors.New("release manifest: it revokes the key that signed it")
+	revoked, err := revocation(keys, m, signer, st)
+	if err != nil {
+		return Result{}, err
 	}
-	res := Result{Manifest: m, Signer: signer, State: nextState(st, m)}
+	res := Result{manifest: m, Signer: signer, State: nextState(st, m, revoked)}
 	if req.Version != "" {
 		if m.Version != req.Version {
 			return Result{}, fmt.Errorf("release manifest: it is for %s, not %s", m.Version, printable(req.Version))
@@ -82,12 +95,11 @@ func check(keys keyring, in Input, st State, req Request) (Result, error) {
 		return res, nil
 	}
 	if m.Sequence < st.Sequence {
-		if len(res.State.Revoked) == len(st.Revoked) {
+		if revoked == "" {
 			return Result{}, fmt.Errorf("release manifest: %w: the manifest has sequence %d, but this installation "+
 				"saw %d", errLower, m.Sequence, st.Sequence)
 		}
-		// Higher numbers may come from the key that is revoked now, so the count starts again here.
-		res.RevokeOnly, res.State.Sequence = true, m.Sequence
+		res.RevokeOnly = true
 		return res, nil
 	}
 	if m.Candidate {
@@ -97,15 +109,38 @@ func check(keys keyring, in Input, st State, req Request) (Result, error) {
 	return res, nil
 }
 
-// nextState is the state after an accepted manifest: the higher sequence number and its new revocations.
-func nextState(st State, m Manifest) State {
-	next := State{Sequence: max(st.Sequence, m.Sequence), Revoked: slices.Clone(st.Revoked)}
+// revocation checks the revoke lines (docs/concepts/15-updates.md, Keys) and returns the key id that the manifest
+// revokes now, or "". A line that names a key of this program is allowed only as the spare key revoking the main
+// key; any other one refuses the manifest. A line that names no key of this program has no effect: it revokes a key
+// of an older release, and the manifest that carried it is still the newest one after a rotation.
+func revocation(keys keyring, m Manifest, signer string, st State) (string, error) {
+	var own []string
+	for _, k := range slices.Concat(keys.release, keys.timestamp) {
+		own = append(own, KeyID(k))
+	}
+	now := ""
 	for _, id := range m.Revoke {
-		if !slices.Contains(next.Revoked, id) {
-			next.Revoked = append(next.Revoked, id)
+		if !slices.Contains(own, id) {
+			continue
+		}
+		if len(keys.release) < 2 || signer != KeyID(keys.release[1]) || id != KeyID(keys.release[0]) {
+			return "", errRevoke
+		}
+		if !slices.Contains(st.Revoked, id) {
+			now = id
 		}
 	}
-	return next
+	return now, nil
+}
+
+// nextState is the state after an accepted manifest. Without a new revocation it keeps the higher sequence number.
+// A new revocation adds the key and sets the number to the one of this manifest: higher numbers may come from the
+// key that is revoked now, and keeping them would refuse every later manifest of the spare key.
+func nextState(st State, m Manifest, revoked string) State {
+	if revoked == "" {
+		return State{Sequence: max(st.Sequence, m.Sequence), Revoked: slices.Clone(st.Revoked)}
+	}
+	return State{Sequence: m.Sequence, Revoked: append(slices.Clone(st.Revoked), revoked)}
 }
 
 // fresh checks the timestamp: its size, its signature by a timestamp key, its parse, its expiry, and that it names
@@ -120,7 +155,7 @@ func fresh(keys keyring, in Input, m Manifest, now time.Time) error {
 	if _, err := checkSigned(in.Timestamp, in.TimestampSig, NamespaceTimestamp, keys.timestamp, nil); err != nil {
 		return fmt.Errorf("release timestamp: %w", err)
 	}
-	t, err := ParseTimestamp(in.Timestamp)
+	t, err := parseTimestamp(in.Timestamp)
 	if err != nil {
 		return err
 	}

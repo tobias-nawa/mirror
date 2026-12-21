@@ -4,6 +4,7 @@
 package release
 
 import (
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"strings"
@@ -22,7 +23,7 @@ func TestCheckNewest(t *testing.T) {
 			t.Fatal(err)
 		}
 		if res.Fresh != nil || res.RevokeOnly || res.Signer != KeyID(signer.blob) || res.State.Sequence != 17 ||
-			res.Manifest.Version != "v0.4.2" {
+			res.Manifest().Version != "v0.4.2" {
 			t.Errorf("result %+v", res)
 		}
 	}
@@ -157,11 +158,12 @@ func TestCheckPinned(t *testing.T) {
 		t.Fatalf("pinned: %+v %v", res, err)
 	}
 	c := manifestText("v0.5.0-rc.1", 18)
-	if _, err := check(r.keys, r.input(r.main, c, 18, now), State{}, Request{Version: "v0.5.0-rc.1"}); err != nil {
+	if _, err := check(r.keys, r.input(r.main, c, 18, now), State{},
+		Request{Version: "v0.5.0-rc.1", Now: now}); err != nil {
 		t.Errorf("a named release candidate: %v", err)
 	}
 	if _, err := check(r.keys, in, State{Revoked: []string{KeyID(r.main.blob)}},
-		Request{Version: "v0.4.1"}); err == nil {
+		Request{Version: "v0.4.1", Now: now}); err == nil {
 		t.Error("a named version passed with a revoked key")
 	}
 }
@@ -191,10 +193,108 @@ func TestCheckRevocation(t *testing.T) {
 		Request{Now: now}); !errors.Is(err, errLower) {
 		t.Errorf("a known revocation below the number: %v", err)
 	}
-	self := manifestText("v0.4.3", 20, "revoke "+KeyID(r.spare.blob))
-	if _, err := check(r.keys, r.input(r.spare, self, 20, now), State{}, Request{Now: now}); err == nil ||
-		!strings.Contains(err.Error(), "revokes the key that signed it") {
-		t.Errorf("a manifest that revokes its own key: %v", err)
+}
+
+// TestCheckRevokeRules checks that a revoke line naming a key of this program passes only as the spare key revoking
+// the main key, so a thief with the main key cannot remove the spare key.
+func TestCheckRevokeRules(t *testing.T) {
+	r := newRelease(t)
+	mainID, spareID, stampID := KeyID(r.main.blob), KeyID(r.spare.blob), KeyID(r.stamp.blob)
+	for name, c := range map[string]struct {
+		signer testKey
+		revoke string
+	}{
+		"main revokes the spare key": {r.main, spareID},
+		"main revokes itself":        {r.main, mainID},
+		"spare revokes itself":       {r.spare, spareID},
+		"spare revokes a stamp key":  {r.spare, stampID},
+	} {
+		m := manifestText("v0.4.3", 20, "revoke "+c.revoke)
+		for _, st := range []State{{}, {Sequence: 900}} {
+			if _, err := check(r.keys, r.input(c.signer, m, 20, now), st, Request{Now: now}); !errors.Is(err,
+				errRevoke) {
+				t.Errorf("%s at %d: %v", name, st.Sequence, err)
+			}
+			_, err := check(r.keys, r.input(c.signer, m, 20, now), st, Request{Version: "v0.4.3", Now: now})
+			if !errors.Is(err, errRevoke) {
+				t.Errorf("%s at %d, pinned: %v", name, st.Sequence, err)
+			}
+		}
+	}
+	// With a single release key there is no spare key, so no revoke line of its own passes.
+	one := keyring{release: r.keys.release[:1], timestamp: r.keys.timestamp}
+	m := manifestText("v0.4.3", 20, "revoke "+mainID)
+	if _, err := check(one, r.input(r.main, m, 20, now), State{}, Request{Now: now}); !errors.Is(err, errRevoke) {
+		t.Errorf("a revocation without a spare key: %v", err)
+	}
+}
+
+// TestCheckRevokeUnknownKey checks that a revoke line for a key that is not in this program has no effect: it
+// neither lowers the sequence number nor lands in the state, so a replayed rotation manifest reopens no rollback.
+func TestCheckRevokeUnknownKey(t *testing.T) {
+	r := newRelease(t)
+	old := newKey(t, false)
+	m := manifestText("v0.4.3", 20, "revoke "+KeyID(old.blob))
+	if _, err := check(r.keys, r.input(r.spare, m, 20, now), State{Sequence: 900}, Request{Now: now}); !errors.Is(
+		err, errLower) {
+		t.Errorf("a replayed revocation below the number: %v", err)
+	}
+	res, err := check(r.keys, r.input(r.spare, m, 20, now), State{Sequence: 12}, Request{Now: now})
+	if err != nil || res.RevokeOnly || res.State.Sequence != 20 || len(res.State.Revoked) != 0 {
+		t.Errorf("an unknown revocation above the number: %+v %v", res, err)
+	}
+	pinned, err := check(r.keys, r.input(r.spare, m, 20, now), State{Sequence: 900},
+		Request{Version: "v0.4.3", Now: now})
+	if err != nil || pinned.State.Sequence != 900 || len(pinned.State.Revoked) != 0 {
+		t.Errorf("an unknown revocation, pinned: %+v %v", pinned, err)
+	}
+	// After a rotation the binary holds the old spare key as its main key, and the rotation manifest, signed by
+	// that key, is still the newest one: it passes.
+	rotated := keyring{release: [][]byte{r.spare.blob, newKey(t, true).blob}, timestamp: r.keys.timestamp}
+	rot := manifestText("v0.5.0", 30, "revoke "+KeyID(r.main.blob))
+	if _, err := check(rotated, r.input(r.spare, rot, 30, now), State{Sequence: 30, Revoked: []string{
+		KeyID(r.main.blob)}}, Request{Now: now}); err != nil {
+		t.Errorf("the rotation manifest after the rotation: %v", err)
+	}
+}
+
+// TestCheckPinnedRevocation checks that a named version that revokes the main key resets the number as the daily
+// check does.
+func TestCheckPinnedRevocation(t *testing.T) {
+	r := newRelease(t)
+	mainID := KeyID(r.main.blob)
+	m := manifestText("v0.4.3", 20, "revoke "+mainID)
+	res, err := check(r.keys, r.input(r.spare, m, 20, now), State{Sequence: 900}, Request{Version: "v0.4.3",
+		Now: now})
+	if err != nil || res.State.Sequence != 20 || !slices.Equal(res.State.Revoked, []string{mainID}) {
+		t.Errorf("pinned revocation: %+v %v", res, err)
+	}
+}
+
+// TestCheckNeedsTime checks that a zero clock is refused: with it no timestamp would ever expire.
+func TestCheckNeedsTime(t *testing.T) {
+	r := newRelease(t)
+	m := manifestText("v0.4.2", 17)
+	for _, req := range []Request{{}, {Version: "v0.4.2"}} {
+		if _, err := check(r.keys, r.input(r.main, m, 17, now), State{}, req); err == nil ||
+			!strings.Contains(err.Error(), "time of the machine") {
+			t.Errorf("%+v: %v", req, err)
+		}
+	}
+}
+
+// TestResultManifestIsACopy checks that a change to the returned manifest does not reach CheckFile.
+func TestResultManifestIsACopy(t *testing.T) {
+	r := newRelease(t)
+	res, err := check(r.keys, r.input(r.main, manifestText("v0.4.2", 17), 17, now), State{}, Request{Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := BinaryName("v0.4.2", "linux", "amd64")
+	m := res.Manifest()
+	m.Files[0].SHA256 = sha256.Sum256([]byte("other"))
+	if err := res.CheckFile(name, strings.NewReader("program")); err != nil {
+		t.Errorf("the change reached the result: %v", err)
 	}
 }
 

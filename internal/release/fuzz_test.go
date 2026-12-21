@@ -12,7 +12,7 @@ func FuzzParseManifest(f *testing.F) {
 	f.Add(manifestText("v0.4.2", 17))
 	f.Add(manifestText("v1.0.0-rc.1", 3, "revoke "+KeyID(nil)))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		m, err := ParseManifest(data)
+		m, err := parseManifest(data)
 		if err != nil {
 			return
 		}
@@ -30,7 +30,7 @@ func FuzzParseManifest(f *testing.F) {
 func FuzzParseTimestamp(f *testing.F) {
 	f.Add(timestampText(17, []byte("m"), time.Date(2026, 12, 21, 4, 0, 0, 0, time.UTC), time.Hour))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		ts, err := ParseTimestamp(data)
+		ts, err := parseTimestamp(data)
 		if err == nil && (!ts.Expires.After(ts.Issued) || ts.Expires.Sub(ts.Issued) > maxValidity) {
 			t.Errorf("accepted %+v", ts)
 		}

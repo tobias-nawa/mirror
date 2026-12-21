@@ -56,7 +56,7 @@ func TestSSHKeygen(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys := keyring{release: [][]byte{blob}}
-	res, err := check(keys, Input{Manifest: m, ManifestSig: sig}, State{}, Request{Version: "v0.4.2"})
+	res, err := check(keys, Input{Manifest: m, ManifestSig: sig}, State{}, Request{Version: "v0.4.2", Now: now})
 	if err != nil {
 		t.Fatalf("a signature of ssh-keygen: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestSSHKeygen(t *testing.T) {
 		t.Errorf("key id %s, ssh-keygen -l: %s", res.Signer, fp)
 	}
 	if _, err := check(keys, Input{Manifest: append(m, 'x'), ManifestSig: sig}, State{},
-		Request{Version: "v0.4.2"}); err == nil {
+		Request{Version: "v0.4.2", Now: now}); err == nil {
 		t.Error("a changed manifest passed")
 	}
 

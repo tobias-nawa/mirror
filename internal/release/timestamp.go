@@ -23,8 +23,8 @@ type Timestamp struct {
 	Expires  time.Time
 }
 
-// ParseTimestamp reads a release timestamp by every rule of the format.
-func ParseTimestamp(data []byte) (Timestamp, error) {
+// parseTimestamp reads a release timestamp by every rule of the format.
+func parseTimestamp(data []byte) (Timestamp, error) {
 	lines, err := splitLines(data, MaxTimestamp)
 	if err != nil {
 		return Timestamp{}, fmt.Errorf("release timestamp: %w", err)

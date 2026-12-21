@@ -14,7 +14,7 @@ import (
 )
 
 func TestParseManifest(t *testing.T) {
-	m, err := ParseManifest(manifestText("v0.4.2", 17))
+	m, err := parseManifest(manifestText("v0.4.2", 17))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +22,7 @@ func TestParseManifest(t *testing.T) {
 		len(m.Files) != 1 || m.Files[0].Size != 7 {
 		t.Errorf("manifest %+v", m)
 	}
-	c, err := ParseManifest(manifestText("v1.0.0-rc.2", 3, "revoke "+KeyID([]byte("a")), "revoke "+KeyID([]byte("b"))))
+	c, err := parseManifest(manifestText("v1.0.0-rc.2", 3, "revoke "+KeyID([]byte("a")), "revoke "+KeyID([]byte("b"))))
 	if err != nil || !c.Candidate || len(c.Revoke) != 2 {
 		t.Errorf("candidate: %+v %v", c, err)
 	}
@@ -96,7 +96,7 @@ func TestParseManifestRefuses(t *testing.T) {
 		"too large":        append(bytes.Repeat([]byte("x"), MaxManifest), '\n'),
 	}
 	for name, data := range cases {
-		if _, err := ParseManifest(data); err == nil {
+		if _, err := parseManifest(data); err == nil {
 			t.Errorf("%s: passed", name)
 		}
 	}
@@ -105,7 +105,7 @@ func TestParseManifestRefuses(t *testing.T) {
 func TestParseTimestamp(t *testing.T) {
 	issued := time.Date(2026, 12, 21, 4, 0, 0, 0, time.UTC)
 	m := manifestText("v0.4.2", 17)
-	ts, err := ParseTimestamp(timestampText(17, m, issued, 7*24*time.Hour))
+	ts, err := parseTimestamp(timestampText(17, m, issued, 7*24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestParseTimestamp(t *testing.T) {
 		"manifest file":  m,
 		"too large":      append(bytes.Repeat([]byte("x"), MaxTimestamp), '\n'),
 	} {
-		if _, err := ParseTimestamp(data); err == nil {
+		if _, err := parseTimestamp(data); err == nil {
 			t.Errorf("%s: passed", name)
 		}
 	}

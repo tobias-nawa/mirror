@@ -46,6 +46,9 @@ can only hold an installation on an old release, never make it install a file.
   scripts. A manifest signed by the spare key may revoke the main key; it is accepted below the highest sequence
   number seen, and it installs nothing. Accepting it sets the stored highest sequence number to its own, because the
   higher numbers seen before may come from the revoked key and would refuse every later manifest of the spare key.
+- Any other `revoke` line naming a key of the binary refuses the manifest, so the main key cannot revoke the spare
+  key. A `revoke` line naming no key of the binary has no effect, because the rotation manifest that carries it
+  stays the newest one after the rotation; a replayed one fails the sequence check.
 
 ## Consequences
 

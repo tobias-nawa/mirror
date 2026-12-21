@@ -41,9 +41,9 @@ type File struct {
 	SHA256 [32]byte
 }
 
-// ParseManifest reads a release manifest by every rule of the format and refuses the whole file on the first
+// parseManifest reads a release manifest by every rule of the format and refuses the whole file on the first
 // break.
-func ParseManifest(data []byte) (Manifest, error) {
+func parseManifest(data []byte) (Manifest, error) {
 	lines, err := splitLines(data, MaxManifest)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("release manifest: %w", err)

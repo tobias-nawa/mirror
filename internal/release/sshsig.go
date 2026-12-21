@@ -128,8 +128,8 @@ func decodeArmor(data []byte) ([]byte, error) {
 	}
 	var body strings.Builder
 	for _, r := range rows[1 : len(rows)-1] {
-		if r == "" || len(r) > maxArmorRow {
-			return nil, errors.New("the signature has an empty or long line")
+		if r == "" || len(r) > maxArmorRow || !isBase64(r) {
+			return nil, errors.New("the signature has an empty or long line, or a character outside base64")
 		}
 		body.WriteString(r)
 	}
@@ -138,6 +138,18 @@ func decodeArmor(data []byte) ([]byte, error) {
 		return nil, errors.New("the signature is not valid base64")
 	}
 	return blob, nil
+}
+
+// isBase64 reports whether a line holds only the characters of standard base64 (RFC 4648, section 4). The decoder
+// skips CR and LF, so a line with a CR would pass it.
+func isBase64(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '+' && c != '/' && c != '=' {
+			return false
+		}
+	}
+	return true
 }
 
 // parseSignature reads an armored SSHSIG. It checks the form only; verify checks the signature.
