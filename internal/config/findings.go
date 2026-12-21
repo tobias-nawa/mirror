@@ -25,25 +25,36 @@ func (s *Settings) EntryFinding(mirror, value string, version bool, msg string) 
 	if m == nil || value == "" {
 		return f
 	}
+	if pos, ok := s.entryPos(mirror, m, value, version); ok {
+		f.Pos = pos
+	}
+	return f
+}
+
+// entryPos returns the position of the first entry of EntryFinding.
+func (s *Settings) entryPos(mirror string, m *Mirror, value string, version bool) (Pos, bool) {
 	matches := func(pkg, ver string) bool { return !version && pkg == value || version && ver == value }
 	for _, r := range s.rulesOf(m) {
 		if r.pos.Line > 0 && matches(r.Package, r.Version) {
-			f.Pos = r.pos
-			return f
+			return r.pos, true
 		}
 	}
 	for _, e := range slices.Concat(s.Exemptions, s.MalwareReleases) {
 		if e.Mirror == mirror && e.pos.Line > 0 && matches(e.Package, e.Version) {
-			f.Pos = e.pos
-			return f
+			return e.pos, true
 		}
 	}
 	if version {
-		return f
+		return Pos{}, false
 	}
+	return s.namePos(mirror, m, value)
+}
+
+// namePos returns the position of the policy table of the package value, or of a private namespace list that holds
+// value.
+func (s *Settings) namePos(mirror string, m *Mirror, value string) (Pos, bool) {
 	if pos, ok := s.firstUnder("mirrors." + mirror + ".packages." + quoteKey(value) + "."); ok {
-		f.Pos = pos
-		return f
+		return pos, true
 	}
 	lists := []struct {
 		key  string
@@ -54,11 +65,10 @@ func (s *Settings) EntryFinding(mirror, value string, version bool, msg string) 
 	}
 	for _, l := range lists {
 		if pos, ok := s.origin[l.key]; ok && slices.Contains(l.list, value) {
-			f.Pos = pos
-			return f
+			return pos, true
 		}
 	}
-	return f
+	return Pos{}, false
 }
 
 // typeLevel holds what the table [types.<type>] adds to a mirror of the type.

@@ -308,14 +308,7 @@ func TestDefaultsAreTheStartWithoutAFile(t *testing.T) {
 	}
 	s := Defaults()
 	for i, ln := range []Listener{s.Repository.Listener, s.User.Listener, s.Admin.Listener} {
-		if strconv.Itoa(ln.Port) != m[i+1] || ln.TLS != TLSMirrorCA || len(ln.Addresses) == 0 {
-			t.Errorf("port %d: %+v, the concept says port %s with TLS from the CA of mirror", i+1, ln, m[i+1])
-		}
-		for _, a := range ln.Addresses {
-			if !a.IsLoopback() {
-				t.Errorf("port %d listens on %v, not on loopback", i+1, a)
-			}
-		}
+		checkLoopbackPort(t, ln, m[i+1])
 	}
 	if !s.User.WebUI || !s.User.API || !s.Admin.WebUI || !s.Admin.API {
 		t.Errorf("a web UI or an API is off without a file: %+v %+v", s.User, s.Admin)
@@ -331,5 +324,18 @@ func TestDefaultsAreTheStartWithoutAFile(t *testing.T) {
 	}
 	if len(s.Mirrors) != 0 || len(s.Exemptions)+len(s.MalwareReleases)+len(s.Pins) != 0 {
 		t.Errorf("without a file nothing is served: %+v", s)
+	}
+}
+
+// checkLoopbackPort checks one port of the start without a file: on loopback, on port, with TLS from the CA of mirror.
+func checkLoopbackPort(t *testing.T, ln Listener, port string) {
+	t.Helper()
+	if strconv.Itoa(ln.Port) != port || ln.TLS != TLSMirrorCA || len(ln.Addresses) == 0 {
+		t.Errorf("%+v, the concept says port %s with TLS from the CA of mirror", ln, port)
+	}
+	for _, a := range ln.Addresses {
+		if !a.IsLoopback() {
+			t.Errorf("port %s listens on %v, not on loopback", port, a)
+		}
 	}
 }

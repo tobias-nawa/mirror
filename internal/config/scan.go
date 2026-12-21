@@ -159,6 +159,12 @@ func (p *parser) skipValue() bool {
 	case !p.peekIs('[') && !p.peekIs('{'):
 		return false
 	}
+	return p.skipBrackets()
+}
+
+// skipBrackets moves past the brackets and braces that open at off, or to a line in the form of a header, and reports
+// whether it stopped at such a line.
+func (p *parser) skipBrackets() bool {
 	depth := 0
 	for !p.eof() {
 		switch c := p.data[p.off]; {
