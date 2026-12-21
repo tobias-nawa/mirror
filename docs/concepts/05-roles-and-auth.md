@@ -210,7 +210,7 @@ and the method `S256` ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), `sta
 |---|---|
 | `iss` and `sub` together | the identity of the user; the only pair the specification calls stable (Core, section 5.7) |
 | `email`, `name` | display only, never to find a user: both can change or be given to another person |
-| the groups claim, `groups` unless `oidc.role_claim` names another | the role, through the mapping `oidc.role_map`, such as `mirror-admins` to `admin`, `mirror-security` to `security-admin`, `engineering` to `developer`. It is not a standard claim (Core, section 5.1), so its name is a setting. mirror takes it from the ID token, or, when it is not there, from the UserInfo endpoint |
+| the groups claim, `groups` unless `oidc.role_claim` names another | the role, through the mapping `oidc.role_map`, such as `mirror-admins` to `admin`, `mirror-security` to `security-admin`, `engineering` to `developer`. It is not a standard claim (Core, section 5.1), so its name is a setting. Its value is a list of strings, or one string that is one group, as some providers write a claim with a single value. mirror takes it from the ID token, or, when it is not there, from the UserInfo endpoint |
 | UserInfo endpoint | read only with the access token of this login, sent as a bearer token over TLS. The answer counts only when its `sub` equals the `sub` of the ID token (Core, sections 5.3 and 5.3.2) | the groups of another user, or an answer to another login, become the role of this user |
 
 | Case | Behavior |
@@ -219,7 +219,9 @@ and the method `S256` ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), `sta
 | No group matches | the login is refused: `no role for this account; ask an admin to map one of your groups`. There is no default role, so a new account at the provider gets no access until someone maps a group |
 | The groups change at the provider | the role is worked out at every login and cannot be edited in mirror; a change takes effect at the next login, at most 12 hours later (the session lifetime) |
 | The user is removed at the provider | mirror learns it only at that user's next login, and personal tokens work until they expire. When a person leaves, disable the user in mirror: that ends the sessions and the tokens at once |
-| Provider down: new OIDC login | refused: `OIDC login failed: the provider did not answer. Try again, or use the break-glass admin.` |
+| Provider down: new OIDC login | refused: `OIDC login failed: the provider did not answer. Try again, or use the break-glass admin.` After a failed discovery, mirror asks the provider again at the next login at the earliest 10 seconds later, so a flood of logins does not flood the provider |
+| The provider rotates its keys | an ID token signed with a key that mirror does not know makes mirror fetch the key set again, at most once in 10 seconds ([Core](https://openid.net/specs/openid-connect-core-1_0.html), section 10.1.1). A token without `kid` whose signature fails against the one key of the set counts the same. The next login after a rotation works without a restart. mirror fetches the discovery document and the key set again at the first login a day after the last fetch, so a key that the provider withdrew checks tokens for at most a day |
+| Many logins at once | mirror keeps at most 10000 open logins of 10 minutes each; past that a new login pushes out the oldest open login of the same client address, or is refused until older ones expire, before the provider is asked. The record holds only a hash of the login cookie |
 | Provider down: sessions that exist, tokens, local accounts, and the break-glass admin | keep working; mirror checks them without the provider |
 | Provider down: start of mirror | mirror starts and serves packages; only the OIDC login stays closed until the provider answers |
 
