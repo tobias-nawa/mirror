@@ -11,6 +11,7 @@ package ecosystem
 import (
 	"context"
 	"io"
+	"net/http"
 	"time"
 )
 
@@ -52,6 +53,15 @@ type FileHoster interface {
 	FileHosts(host string) []string
 }
 
+// TokenRealmer is an Adapter whose known public upstream asks for a Bearer token from a token server on another
+// host. The upstream client asks only these hosts and the hosts the mirror lists in upstream_token_servers for a
+// token (decision 0079).
+type TokenRealmer interface {
+	// TokenRealms returns the hosts, in lower case, of the token servers of the public upstream on host, reached
+	// over https. It returns nil for any other upstream. Each host has a source in the adapter.
+	TokenRealms(host string) []string
+}
+
 // Kind says whether a request asks for metadata or for a package file.
 type Kind int
 
@@ -69,7 +79,7 @@ type Request struct {
 	Path    string // what the client asked for, after /<type>/<name>/
 	// Form is the variant of the metadata the client asked for; empty when the type has one form. An adapter
 	// that serves several media types sets it to the media type of the answer, which the core sends as the
-	// Content-Type.
+	// Content-Type, for a file as well as for metadata.
 	Form string
 	// AnonymousPull is true when the mirror serves pulls without a token (mirrors.<name>.pull_without_token). The
 	// core sets it after Parse; Parse leaves it false. An adapter whose client must be told to send a token reads
@@ -144,3 +154,19 @@ type Reply struct {
 type Fetcher interface {
 	Get(ctx context.Context, source, accept string) (io.ReadCloser, error)
 }
+
+// HeadFetcher is a Fetcher that also sends a HEAD request, through the same client, limits, and token flow. The
+// OCI adapter reads the digest of a tag this way: Docker Hub counts a GET of a manifest as a pull, a HEAD not.
+type HeadFetcher interface {
+	Fetcher
+	// Head returns the headers of a 200 answer to a HEAD request for source, only those of HeadHeaders, each with
+	// one value of at most MaxHeadValue bytes. Errors are those of Get.
+	Head(ctx context.Context, source, accept string) (http.Header, error)
+}
+
+// HeadHeaders are the headers Head returns. Every other header of the upstream is dropped.
+var HeadHeaders = []string{"Content-Type", "Content-Length", "Docker-Content-Digest", "Etag", "Last-Modified"}
+
+// MaxHeadValue bounds a header value Head returns. Starting value: a media type with parameters or a digest of
+// SHA-512 in hex (135 bytes) fits many times.
+const MaxHeadValue = 1024

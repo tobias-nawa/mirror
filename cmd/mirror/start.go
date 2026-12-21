@@ -298,7 +298,7 @@ func (n *node) openCore(opts startOptions) error {
 	if err != nil {
 		return err
 	}
-	n.repository = repositoryHandler(n.core, n.adapters, n.log)
+	n.repository = repositoryHandler(n.core, n.adapters, n.log, n.live)
 	return n.openAPI(log)
 }
 

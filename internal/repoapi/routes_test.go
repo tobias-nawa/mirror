@@ -6,6 +6,7 @@ package repoapi
 import (
 	"go/parser"
 	"go/token"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -29,26 +30,38 @@ func newAllTypes() (*fakeCore, Options) {
 	return &fakeCore{}, Options{Adapters: ads}
 }
 
-// TestRouteList is the list of every route of the port: GET and HEAD on /<type>/<mirror>/<path> for each type.
-// Every other method on such a path is 405.
+// TestRouteList is the list of every route of the port: GET and HEAD on /<type>/<mirror>/<path> for each type but
+// oci, and on /v2/<mirror>/<path> for oci (decision 0079). Every other method on such a path is 405; /oci/ is no
+// route.
 func TestRouteList(t *testing.T) {
 	core, opts := newAllTypes()
 	h := New(core, opts)
 	for _, typ := range allTypes {
+		prefix := "/" + typ
+		if typ == ociType {
+			prefix = "/v2"
+			checkRoute(t, h, core, "GET", "/oci/main/some/path", 404)
+		}
 		for _, m := range allMethods {
 			want := 405
 			if m == "GET" || m == "HEAD" {
 				want = 200
 			}
-			before := core.count()
-			w := do(h, m, "/"+typ+"/main/some/path")
-			if w.Code != want {
-				t.Errorf("%s /%s/main/some/path: %d, want %d", m, typ, w.Code, want)
-			}
-			if called := core.count() > before; called != (want == 200) {
-				t.Errorf("%s /%s/main/some/path: core called %v", m, typ, called)
-			}
+			checkRoute(t, h, core, m, prefix+"/main/some/path", want)
 		}
+	}
+}
+
+// checkRoute sends one request and checks the status, and that the core was called exactly for 200.
+func checkRoute(t *testing.T, h http.Handler, core *fakeCore, method, target string, want int) {
+	t.Helper()
+	before := core.count()
+	w := do(h, method, target)
+	if w.Code != want {
+		t.Errorf("%s %s: %d, want %d", method, target, w.Code, want)
+	}
+	if called := core.count() > before; called != (want == 200) {
+		t.Errorf("%s %s: core called %v", method, target, called)
 	}
 }
 

@@ -141,9 +141,26 @@ func readLimited(path string, limit int64, private bool) ([]byte, error) {
 	return data, nil
 }
 
-// repositoryHandler is the router of the repository port: the routes of repoapi for every package type.
-func repositoryHandler(core *service.Core, ads []ecosystem.Adapter, log *slog.Logger) http.Handler {
-	return withClientAddress(repoapi.New(core, repoapi.Options{Adapters: ads, Logger: log}))
+// repositoryHandler is the router of the repository port: the routes of repoapi for every package type, with the
+// OCI mirrors of the settings in live.
+func repositoryHandler(core *service.Core, ads []ecosystem.Adapter, log *slog.Logger, live *config.Live) http.Handler {
+	return withClientAddress(repoapi.New(core, repoapi.Options{Adapters: ads, Logger: log, OCI: ociRoutes{live}}))
+}
+
+// ociRoutes are the OCI mirrors and types.oci.default_mirror of the settings in force, read at each request, so a
+// reload or a mirror added through the admin API changes them at once.
+type ociRoutes struct{ live *config.Live }
+
+func (o ociRoutes) IsOCIMirror(name string) bool {
+	m := o.live.Load().Mirrors[name]
+	return m != nil && m.Type == "oci"
+}
+
+func (o ociRoutes) DefaultOCIMirror() string {
+	if t := o.live.Load().Types["oci"]; t != nil {
+		return t.DefaultMirror
+	}
+	return ""
 }
 
 // withClientAddress hands the client address that server took from the connection or from a trusted proxy to the

@@ -192,7 +192,8 @@ func (r *request) send(ctx context.Context, f *blob.File, d decision) ecosystem.
 		r.c.logger.Error("the audit log entry of a serve cannot be written", "mirror", r.m.name, "error", logErr(err))
 		return refuse(r.req, codeAuditUnavailable, msgAuditUnavailable)
 	}
-	return ecosystem.Answer{Outcome: ecosystem.OutcomeServe, Body: f, Length: f.Size()}
+	return ecosystem.Answer{Outcome: ecosystem.OutcomeServe, Body: f, Length: f.Size(),
+		ContentType: contentType(r.req), Digest: "sha256:" + f.Digest().String()}
 }
 
 // quarantine moves the cached copy of a version the feed reports to quarantine (rule 8 of

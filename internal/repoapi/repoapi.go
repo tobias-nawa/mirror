@@ -5,8 +5,9 @@
 // (docs/concepts/06-architecture.md, "Three servers in one binary"). It imports only ecosystem: no operation of a
 // user or an admin, no token check, and no database call is linked into the repository port.
 //
-// The only routes are GET and HEAD on /<type>/<mirror>/<rest>, one <type> per adapter. /livez and /readyz are
-// answered by internal/server before a request reaches this handler (decision 0040).
+// The only routes are GET and HEAD on /<type>/<mirror>/<rest>, one <type> per adapter, and for the adapter of the
+// type oci the routes below /v2/ (decision 0079). /livez and /readyz are answered by internal/server before a
+// request reaches this handler (decision 0040).
 package repoapi
 
 import (
@@ -51,6 +52,8 @@ type Options struct {
 	Adapters []ecosystem.Adapter
 	// Logger gets one line with the stack when a request panics. Nil means slog.Default().
 	Logger *slog.Logger
+	// OCI names the mirror of a path below /v2/. Nil: the first segment is the mirror.
+	OCI OCIRoutes
 }
 
 // handler routes the requests of the repository port.
@@ -58,6 +61,9 @@ type handler struct {
 	core     Core
 	adapters map[string]ecosystem.Adapter
 	log      *slog.Logger
+	// oci is the adapter of the type oci, nil without one; routes names its mirrors.
+	oci    ecosystem.Adapter
+	routes OCIRoutes
 }
 
 // New returns the handler of the repository port. It panics when core is nil or an adapter is nil, has a type
@@ -67,7 +73,8 @@ func New(core Core, opts Options) http.Handler {
 	if core == nil {
 		panic("repoapi: the core is nil")
 	}
-	h := &handler{core: core, adapters: make(map[string]ecosystem.Adapter, len(opts.Adapters)), log: opts.Logger}
+	h := &handler{core: core, adapters: make(map[string]ecosystem.Adapter, len(opts.Adapters)), log: opts.Logger,
+		routes: opts.OCI}
 	if h.log == nil {
 		h.log = slog.Default()
 	}
@@ -84,6 +91,7 @@ func New(core Core, opts Options) http.Handler {
 		}
 		h.adapters[typ] = a
 	}
+	h.oci = h.adapters[ociType]
 	return h
 }
 
@@ -96,13 +104,18 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // serve routes one request. Type and mirror come from the escaped path, so that an encoded slash cannot move the
 // border between them and the rest; a "%" in either is refused, as no type and no mirror name has one.
 func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
-	typ, mirror, _, ok := splitPath(r.URL.EscapedPath())
+	escaped := r.URL.EscapedPath()
+	if h.oci != nil && isOCIPath(escaped) {
+		h.serveOCI(w, r, escaped)
+		return
+	}
+	typ, mirror, _, ok := splitPath(escaped)
 	if !ok {
 		writeText(w, r, http.StatusNotFound, msgNotFound)
 		return
 	}
 	adapter, ok := h.adapters[typ]
-	if !ok {
+	if !ok || typ == ociType {
 		writeText(w, r, http.StatusNotFound, msgNotFound)
 		return
 	}

@@ -64,6 +64,23 @@ func (f fetcher) ModTime(ctx context.Context, source string) (time.Time, error) 
 	return t.UTC(), nil
 }
 
+// Head returns the headers of HeadHeaders of a 200 answer to a HEAD request for source. A header with more than one
+// value or a value longer than MaxHeadValue is left out: the upstream is hostile, and the adapter checks the rest.
+func (f fetcher) Head(ctx context.Context, source, accept string) (http.Header, error) {
+	resp, err := f.do(ctx, http.MethodHead, source, accept)
+	if err != nil {
+		return nil, err
+	}
+	_ = resp.Body.Close()
+	out := http.Header{}
+	for _, name := range ecosystem.HeadHeaders {
+		if v := resp.Header.Values(name); len(v) == 1 && len(v[0]) <= ecosystem.MaxHeadValue {
+			out.Set(name, v[0])
+		}
+	}
+	return out, nil
+}
+
 func (f fetcher) do(ctx context.Context, method, source, accept string) (*http.Response, error) {
 	u, err := resolve(f.base, source)
 	if err != nil {

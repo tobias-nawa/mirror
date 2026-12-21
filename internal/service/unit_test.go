@@ -5,6 +5,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/netip"
@@ -376,5 +378,53 @@ func TestReason(t *testing.T) {
 		if got := span(d); got != want {
 			t.Errorf("span(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+// TestPingAndDigest: a ping passes for a pull token that works and for no other, also on a mirror that serves pulls
+// without a token, and a served file names the digest the core checked.
+func TestPingAndDigest(t *testing.T) {
+	e := newEnv(t, "pypi", func(s *config.Settings) { s.Mirrors["main"].PullWithoutToken = true })
+	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "a.tar.gz", content: "a"}}})
+	for token, want := range map[string]ecosystem.Outcome{goodToken: ecosystem.OutcomeServe, denyToken: ecosystem.OutcomeServe,
+		"": ecosystem.OutcomeUnauthenticated, "unknown": ecosystem.OutcomeUnauthenticated} {
+		p := ecosystem.Pull{Adapter: e.adapter, Method: http.MethodGet, Ping: true}
+		if token != "" {
+			p.Token = ecosystem.NewToken(token)
+		}
+		ctx := WithClientAddress(context.Background(), netip.MustParseAddr("127.0.0.1"))
+		if ans := e.core.Serve(ctx, p); ans.Outcome != want || want == ecosystem.OutcomeServe && ans.Length != 0 {
+			t.Errorf("ping with %q: %+v", token, ans)
+		}
+	}
+	ctx := WithClientAddress(context.Background(), netip.MustParseAddr("127.0.0.1"))
+	ans := e.core.Serve(ctx, ecosystem.Pull{Adapter: e.adapter, Mirror: "main", Method: http.MethodGet,
+		Path: "file/demo@1.0/a.tar.gz", Token: ecosystem.NewToken(goodToken)})
+	if ans.Body != nil {
+		_ = ans.Body.Close()
+	}
+	if sum := sha256.Sum256([]byte("a")); ans.Digest != "sha256:"+hex.EncodeToString(sum[:]) {
+		t.Errorf("digest %q", ans.Digest)
+	}
+}
+
+// TestFetcherHead: Head keeps the headers of HeadHeaders with one bounded value and drops every other.
+func TestFetcherHead(t *testing.T) {
+	long := strings.Repeat("a", ecosystem.MaxHeadValue+1)
+	f := fetcher{base: &url.URL{Scheme: "https", Host: "up.example", Path: "/"}, doer: doerFunc(
+		func(r *http.Request) (*http.Response, error) {
+			if r.Method != http.MethodHead || r.Header.Get("Accept") != "application/x" {
+				t.Errorf("request %s with Accept %q", r.Method, r.Header.Get("Accept"))
+			}
+			h := http.Header{"Content-Type": {"application/x"}, "Docker-Content-Digest": {"sha256:1", "sha256:2"},
+				"Etag": {long}, "Set-Cookie": {"a=b"}}
+			return &http.Response{StatusCode: http.StatusOK, Header: h, Body: http.NoBody}, nil
+		})}
+	h, err := f.Head(context.Background(), "v2/x/manifests/1", "application/x")
+	if err != nil || len(h) != 1 || h.Get("Content-Type") != "application/x" {
+		t.Errorf("Head = %v, %v", h, err)
+	}
+	if _, err := f.Head(context.Background(), "ftp://x/", ""); err == nil {
+		t.Error("Head of an ftp URL passed")
 	}
 }

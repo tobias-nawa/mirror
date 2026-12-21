@@ -14,7 +14,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -188,6 +190,11 @@ func (c *Core) Serve(ctx context.Context, req ecosystem.Pull) ecosystem.Answer {
 	who, ans, ok := c.identify(ctx, req, m)
 	if !ok {
 		return ans
+	}
+	if req.Ping {
+		// identify passed: a pull token that works, since no mirror serves an empty token here.
+		return ecosystem.Answer{Outcome: ecosystem.OutcomeServe, Body: io.NopCloser(strings.NewReader("")),
+			Length: 0}
 	}
 	if m == nil || req.Adapter == nil || m.typ != req.Adapter.Type() {
 		return refuse(ecosystem.Request{}, ecosystem.CodeNotFound, fmt.Sprintf("no mirror %s of this package type "+
