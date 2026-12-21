@@ -186,10 +186,10 @@ type MirrorRemoval struct {
 
 // RemoveMirror removes, in the transaction of a, what belongs to the mirror name and to no other (docs/concepts/
 // 09-storage-and-cache.md, "A removed mirror"): its deny and allow entries, exemptions, malware releases, pins, blob
-// uses, and the rows that limit pull tokens to it. An open request for an exemption on it is closed, decided by by
-// at at; a request is never deleted. A pull token limited to this mirror alone is revoked at at, so that no token
-// loses its last limit and works on every mirror. The settings of the mirror, its hash records, and the audit log
-// stay; the caller removes the settings.
+// uses, index paths, and the rows that limit pull tokens to it. An open request for an exemption on it is closed,
+// decided by by at at; a request is never deleted. A pull token limited to this mirror alone is revoked at at, so
+// that no token loses its last limit and works on every mirror. The settings of the mirror, its hash records, and
+// the audit log stay; the caller removes the settings.
 func (a *Agreed) RemoveMirror(ctx context.Context, name, by string, at time.Time) (MirrorRemoval, error) {
 	if err := checkTime("the removal of mirror "+name, at); err != nil {
 		return MirrorRemoval{}, err
@@ -226,6 +226,11 @@ func (a *Agreed) RemoveMirror(ctx context.Context, name, by string, at time.Time
 		return MirrorRemoval{}, fmt.Errorf("remove mirror %s: %w", name, err)
 	}
 	if r.TokenLimits, err = a.deleted(ctx, "DELETE FROM token_mirrors WHERE mirror = ?", name); err != nil {
+		return MirrorRemoval{}, fmt.Errorf("remove mirror %s: %w", name, err)
+	}
+	// The index paths are node state that only the adapter of the mirror reads; a mirror of the same name later
+	// starts without them.
+	if _, err = a.deleted(ctx, "DELETE FROM distro_index_paths WHERE mirror = ?", name); err != nil {
 		return MirrorRemoval{}, fmt.Errorf("remove mirror %s: %w", name, err)
 	}
 	if len(r.DenyEntries)+len(r.AllowEntries)+len(r.Exemptions) > 0 {

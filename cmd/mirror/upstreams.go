@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -31,6 +32,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/gosumdb"
 	"github.com/tobias-nawa/mirror/internal/policy"
 	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/store"
 	"github.com/tobias-nawa/mirror/internal/upstream"
 	versions "github.com/tobias-nawa/mirror/internal/version"
 )
@@ -53,8 +55,9 @@ const (
 
 // newAdapters returns one adapter of every package type that the core has rules for, each with the name and version
 // rules of the policy, so a policy entry and a request meet one rule. sums is the reader of the Go checksum database;
-// without it no Go module file has a hash, and the core blocks it with hash-missing.
-func newAdapters(sums gomod.Sums) ([]ecosystem.Adapter, error) {
+// without it no Go module file has a hash, and the core blocks it with hash-missing. aptIndexes keeps the indexes
+// that clients of an APT mirror fetched across restarts; nil keeps them in memory only.
+func newAdapters(sums gomod.Sums, aptIndexes apt.IndexLog) ([]ecosystem.Adapter, error) {
 	// Each New fails only for a missing rule, so one check covers all of them.
 	py, errPy := pypi.New(pypi.Options{Normalize: policy.NormalizePyPI, VersionKey: versions.PEP440Key,
 		VersionNormal: versions.PEP440Normal})
@@ -63,12 +66,33 @@ func newAdapters(sums gomod.Sums) ([]ecosystem.Adapter, error) {
 		Compare: versions.MavenCompare})
 	ng, errNuGet := nuget.New(nuget.Options{Normalize: policy.NormalizeNuGet, VersionKey: versions.NuGetKey})
 	rp, errRPM := rpm.New(rpm.Options{Normalize: policy.NormalizeRPM, VersionKey: versions.RPMKey})
-	ap, errAPT := apt.New(apt.Options{Normalize: policy.NormalizeAPT, VersionKey: versions.DebKey})
+	ap, errAPT := apt.New(apt.Options{Normalize: policy.NormalizeAPT, VersionKey: versions.DebKey,
+		Indexes: aptIndexes})
 	if err := errors.Join(errPy, errCargo, errMaven, errNuGet, errRPM, errAPT); err != nil {
 		return nil, err
 	}
 	gm := gomod.New(gomod.Options{Sums: sums})
 	return []ecosystem.Adapter{gm, npm.New(), py, cg, mv, ng, rp, ap}, nil
+}
+
+// aptIndexLog keeps the index paths of the APT adapter in the database of the node (decision 0084).
+type aptIndexLog struct {
+	st  *store.Store
+	log *slog.Logger
+}
+
+// Record stores the path. A failure costs only the restore after a restart, so it is logged and the request goes
+// on; the error names no path.
+func (l aptIndexLog) Record(ctx context.Context, mirror, upstreamURL, dir, path string) {
+	err := l.st.RecordIndexPath(ctx, store.IndexScope{Type: apt.Type, Mirror: mirror, Upstream: upstreamURL}, dir,
+		path)
+	if err != nil {
+		l.log.Error("an index path of an APT mirror was not stored", "error", err)
+	}
+}
+
+func (l aptIndexLog) Paths(ctx context.Context, mirror, upstreamURL string) ([]string, error) {
+	return l.st.IndexPaths(ctx, store.IndexScope{Type: apt.Type, Mirror: mirror, Upstream: upstreamURL})
 }
 
 // newSums returns the reader of the Go checksum database on the database of the node (decision 0042); alert raises

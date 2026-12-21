@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -80,5 +81,27 @@ func TestFirstStartErrors(t *testing.T) {
 	}
 	if err := n.firstStart(); err == nil {
 		t.Error("a closed database gives no error")
+	}
+}
+
+// The index log of the APT adapter keeps the paths per mirror and upstream in the database, and a failed write is
+// logged, not returned.
+func TestAPTIndexLog(t *testing.T) {
+	n := openNode(t)
+	var logged bytes.Buffer
+	l := aptIndexLog{st: n.st, log: slog.New(slog.NewTextHandler(&logged, nil))}
+	ctx := t.Context()
+	l.Record(ctx, "debian", "https://deb.example/", "dists/trixie/main/binary-amd64/",
+		"dists/trixie/main/binary-amd64/Packages.gz")
+	got, err := l.Paths(ctx, "debian", "https://deb.example/")
+	if err != nil || len(got) != 1 || got[0] != "dists/trixie/main/binary-amd64/Packages.gz" {
+		t.Errorf("Paths = %q, %v", got, err)
+	}
+	if got, err := l.Paths(ctx, "debian", "https://other.example/"); err != nil || len(got) != 0 {
+		t.Errorf("Paths of another upstream = %q, %v", got, err)
+	}
+	l.Record(ctx, "debian", "", "", "Packages")
+	if !strings.Contains(logged.String(), "was not stored") {
+		t.Errorf("a failed write was not logged: %q", logged.String())
 	}
 }

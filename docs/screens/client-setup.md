@@ -299,8 +299,8 @@ chmod 600 /etc/apt/auth.conf.d/mirror.conf
 apt-get update
 ```
 
-Run `apt-get update` once after mirror starts, before the first install: mirror serves a package only from a
-`Packages` index that a client fetched through it.
+Run `apt-get update` once after the mirror is added, before the first install: mirror serves a package only from a
+`Packages` index that a client fetched through it. mirror keeps the paths of those indexes across restarts.
 
 ## Sources of the snippets
 
@@ -319,8 +319,8 @@ Run `apt-get update` once after mirror starts, before the first install: mirror 
 - The `cert` of pip, `http.cainfo` of cargo, `javax.net.ssl.trustStore` of Maven, and `sslcacert` of dnf replace the
   CA list of the client. That is enough while the client talks to mirror only.
 - The NuGet snippet was checked against the documentation and not yet against the real client with a token.
-- The APT snippet was checked against the documentation; the test with the real apt-get runs where apt is
-  installed.
+- The sources and auth.conf.d parts of the APT snippet were tested with apt 3.0.4 against a mirror without TLS;
+  the `CAInfo` line was checked against the documentation only.
 
 ## Elements
 

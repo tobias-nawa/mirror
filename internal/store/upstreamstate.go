@@ -80,3 +80,55 @@ func (s *Store) PutSumDBCache(ctx context.Context, file string, data []byte) err
 	}
 	return nil
 }
+
+// MaxIndexPaths bounds the index paths kept for one package type, mirror, and upstream; the oldest go first. A
+// mirror of Debian with three suites, four components, and two architectures has 24 Packages indexes.
+const MaxIndexPaths = 64
+
+// IndexScope names the index paths of one package type, mirror, and upstream URL.
+type IndexScope struct {
+	Type, Mirror, Upstream string
+}
+
+// RecordIndexPath stores path as the latest index that a client of the scope fetched in the folder dir, and drops
+// the oldest paths of the scope beyond MaxIndexPaths. It is node state (decision 0084).
+func (s *Store) RecordIndexPath(ctx context.Context, sc IndexScope, dir, path string) error {
+	return s.inTx(ctx, "an index path", func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO distro_index_paths (type, mirror, upstream, dir, path, seq)
+			VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM distro_index_paths))
+			ON CONFLICT (type, mirror, upstream, dir) DO UPDATE SET path = excluded.path, seq = excluded.seq`,
+			sc.Type, sc.Mirror, sc.Upstream, dir, path)
+		if err != nil {
+			return fmt.Errorf("store an index path: %w", err)
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM distro_index_paths WHERE type = ? AND mirror = ? AND upstream = ?
+			AND seq NOT IN (SELECT seq FROM distro_index_paths WHERE type = ? AND mirror = ? AND upstream = ?
+			ORDER BY seq DESC LIMIT ?)`, sc.Type, sc.Mirror, sc.Upstream, sc.Type, sc.Mirror, sc.Upstream, MaxIndexPaths)
+		if err != nil {
+			return fmt.Errorf("drop old index paths: %w", err)
+		}
+		return nil
+	})
+}
+
+// IndexPaths returns the index paths of the scope, newest first.
+func (s *Store) IndexPaths(ctx context.Context, sc IndexScope) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT path FROM distro_index_paths WHERE type = ? AND mirror = ? AND
+		upstream = ? ORDER BY seq DESC LIMIT ?`, sc.Type, sc.Mirror, sc.Upstream, MaxIndexPaths)
+	if err != nil {
+		return nil, fmt.Errorf("read the index paths: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, fmt.Errorf("read the index paths: %w", err)
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the index paths: %w", err)
+	}
+	return out, nil
+}

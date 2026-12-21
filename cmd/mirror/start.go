@@ -278,7 +278,7 @@ func (n *node) openCore(opts startOptions) error {
 	if err != nil {
 		return err
 	}
-	if n.adapters, err = newAdapters(sums); err != nil {
+	if n.adapters, err = newAdapters(sums, aptIndexLog{st: n.st, log: n.log}); err != nil {
 		return err
 	}
 	doers, err := n.upstreams(n.settings())

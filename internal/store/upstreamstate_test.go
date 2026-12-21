@@ -6,6 +6,7 @@ package store
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -112,5 +113,51 @@ func TestSumDBClosed(t *testing.T) {
 	}
 	if err := s.PutSumDBCache(ctx, "x", []byte("d")); err == nil {
 		t.Error("PutSumDBCache on a closed store succeeded")
+	}
+}
+
+// The index paths of a scope come newest first, one per folder, at most MaxIndexPaths of them; other scopes keep
+// their own, and a removed mirror loses its paths.
+func TestIndexPaths(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	a := IndexScope{Type: "apt", Mirror: "debian", Upstream: "https://deb.example/debian/"}
+	b := IndexScope{Type: "apt", Mirror: "debian", Upstream: "https://other.example/"}
+	if got, err := s.IndexPaths(ctx, a); err != nil || len(got) != 0 {
+		t.Fatalf("IndexPaths before the first = %q, %v", got, err)
+	}
+	fillIndexPaths(t, s, a, b)
+	got, err := s.IndexPaths(ctx, a)
+	if err != nil || len(got) != MaxIndexPaths || got[0] != "dists/scb/Packages.xz" || got[1] != "dists/snc/Packages.gz" {
+		t.Fatalf("IndexPaths = %d %q, %v", len(got), got[:min(3, len(got))], err)
+	}
+	if slices.Contains(got, "dists/saa/Packages.gz") || slices.Contains(got, "dists/sba/Packages.gz") {
+		t.Errorf("an oldest path is kept: %q", got)
+	}
+	if got, err := s.IndexPaths(ctx, b); err != nil || len(got) != 1 || got[0] != "Packages" {
+		t.Errorf("the other upstream = %q, %v", got, err)
+	}
+	if err := s.RecordIndexPath(ctx, IndexScope{Type: "apt", Mirror: "debian"}, "", "x"); err == nil {
+		t.Error("a path without an upstream was stored")
+	}
+}
+
+// fillIndexPaths records MaxIndexPaths + 2 folders in a, the folder "dists/scb/" again, and one path in b.
+func fillIndexPaths(t *testing.T, s *Store, a, b IndexScope) {
+	t.Helper()
+	type rec struct {
+		sc        IndexScope
+		dir, path string
+	}
+	var recs []rec
+	for i := range MaxIndexPaths + 2 {
+		dir := "dists/s" + string(rune('a'+i%26)) + string(rune('a'+i/26)) + "/"
+		recs = append(recs, rec{a, dir, dir + "Packages.gz"})
+	}
+	recs = append(recs, rec{a, "dists/scb/", "dists/scb/Packages.xz"}, rec{b, "", "Packages"})
+	for _, r := range recs {
+		if err := s.RecordIndexPath(t.Context(), r.sc, r.dir, r.path); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

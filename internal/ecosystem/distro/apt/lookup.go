@@ -4,8 +4,10 @@
 package apt
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/distro"
@@ -13,37 +15,96 @@ import (
 
 // packageFile returns the version of a package file from the Packages indexes that clients of this mirror fetched,
 // newest folder first. The newest index of a folder is read when the cache does not hold it; an older one is used
-// only while the cache still holds it, for a client that read its list shortly before the upstream changed it. A
-// file no index names gets no hash, so the core blocks it with hash-missing. When an index cannot be read and no
-// other names the file, its error is the answer.
-func (a *Adapter) packageFile(ctx context.Context, f ecosystem.Fetcher, scope, path string) (ecosystem.Metadata,
+// only while the cache still holds it, for a client that read its list shortly before the upstream changed it. When
+// no index in memory names the file, the indexes of the index log that are not in memory are checked against their
+// Release file and read, so a client with lists from before a restart gets its packages. A file no index names
+// gets no hash, so the core blocks it with hash-missing. When an index cannot be read and no other names the file,
+// its error is the answer.
+func (a *Adapter) packageFile(ctx context.Context, f ecosystem.Fetcher, sc scope, path string) (ecosystem.Metadata,
 	error) {
 	df, ok := f.(distro.DecodingFetcher)
 	if !ok {
 		return ecosystem.Metadata{}, errors.New("apt: the fetcher cannot decompress a Packages index")
 	}
-	var firstErr error
-	for _, d := range a.served.dirs(scope) {
-		idx, err := a.packagesIndex(ctx, df, d.refs[0])
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-		} else if p, ok := idx.lookup(path); ok {
-			return found(path, p), nil
-		}
-		for _, ref := range d.refs[1:] {
-			if old, ok := a.indexes.Peek(ref.key()); ok {
-				if p, ok := old.lookup(path); ok {
-					return found(path, p), nil
-				}
-			}
-		}
+	p, ok, firstErr := a.inMemory(ctx, df, sc, path)
+	if ok {
+		return found(path, p), nil
+	}
+	p, ok, err := a.restored(ctx, df, sc, path)
+	if ok {
+		return found(path, p), nil
+	}
+	if firstErr == nil {
+		firstErr = err
 	}
 	if firstErr != nil {
 		return ecosystem.Metadata{}, firstErr
 	}
 	return unlisted(path), nil
+}
+
+// inMemory looks path up in the indexes the adapter holds for sc. It returns the first error of an index that
+// cannot be read.
+func (a *Adapter) inMemory(ctx context.Context, f distro.DecodingFetcher, sc scope, path string) (pkgFile, bool,
+	error) {
+	var firstErr error
+	for _, d := range a.served.dirs(sc.key()) {
+		idx, err := a.packagesIndex(ctx, f, d.refs[0])
+		if err != nil {
+			firstErr = cmp.Or(firstErr, err)
+		} else if p, ok := idx.lookup(path); ok {
+			return p, true, nil
+		}
+		for _, ref := range d.refs[1:] {
+			if old, ok := a.indexes.Peek(ref.key()); ok {
+				if p, ok := old.lookup(path); ok {
+					return p, true, nil
+				}
+			}
+		}
+	}
+	return pkgFile{}, false, firstErr
+}
+
+// restored reads the indexes of the index log whose folders the adapter does not hold, each through its Release
+// file as a client request would, and looks path up in them. A stored path is checked at most once in absentTTL,
+// so a package that no index names does not read the Release files again on every request.
+func (a *Adapter) restored(ctx context.Context, f distro.DecodingFetcher, sc scope, path string) (pkgFile, bool,
+	error) {
+	if a.log == nil {
+		return pkgFile{}, false, nil
+	}
+	paths, err := a.log.Paths(ctx, sc.mirror, sc.upstream)
+	if err != nil {
+		return pkgFile{}, false, fmt.Errorf("apt: read the index log: %w", err)
+	}
+	var firstErr error
+	for _, stored := range paths {
+		folder, _ := splitPath(stored)
+		if distro.CheckPath(stored) != nil || a.served.has(sc.key(), folder) ||
+			!a.served.tryRestore(sc.key()+stored, a.now()) {
+			continue
+		}
+		l, ok, err := a.findListing(ctx, f, sc, stored)
+		if err != nil {
+			firstErr = cmp.Or(firstErr, err)
+			continue
+		}
+		dir, ref, isPackages := packagesRef(l)
+		if !ok || !isPackages {
+			continue
+		}
+		a.served.add(sc.key(), l.dir+dir, ref)
+		idx, err := a.packagesIndex(ctx, f, ref)
+		if err != nil {
+			firstErr = cmp.Or(firstErr, err)
+			continue
+		}
+		if p, ok := idx.lookup(path); ok {
+			return p, true, nil
+		}
+	}
+	return pkgFile{}, false, firstErr
 }
 
 // found returns the version of a package file that an index names.

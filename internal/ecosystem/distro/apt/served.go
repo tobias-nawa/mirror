@@ -3,7 +3,10 @@
 
 package apt
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
 // Limits of servedIndexes. Starting values: a mirror of Debian with three suites, four components, and two
 // architectures serves 24 Packages indexes.
@@ -25,6 +28,8 @@ type indexRef struct {
 type servedIndexes struct {
 	mu     sync.Mutex
 	scopes map[string][]servedDir
+	// tried holds when a stored path was last checked against its Release file, by scope and path.
+	tried map[string]time.Time
 }
 
 // servedDir is one index folder, such as dists/trixie/main/binary-amd64/, with its last indexes, newest first.
@@ -33,10 +38,13 @@ type servedDir struct {
 	refs []indexRef
 }
 
-func newServedIndexes() *servedIndexes { return &servedIndexes{scopes: map[string][]servedDir{}} }
+func newServedIndexes() *servedIndexes {
+	return &servedIndexes{scopes: map[string][]servedDir{}, tried: map[string]time.Time{}}
+}
 
-// add puts ref first, both in its folder and among the folders of scope.
-func (s *servedIndexes) add(scope, dir string, ref indexRef) {
+// add puts ref first, both in its folder and among the folders of scope. It reports whether ref is new as the
+// latest index of its folder.
+func (s *servedIndexes) add(scope, dir string, ref indexRef) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.scopes[scope]; !ok && len(s.scopes) >= maxServedScopes {
@@ -44,6 +52,7 @@ func (s *servedIndexes) add(scope, dir string, ref indexRef) {
 	}
 	d := servedDir{dir: dir, refs: []indexRef{ref}}
 	dirs := []servedDir{d}
+	changed := true
 	for _, old := range s.scopes[scope] {
 		if old.dir != dir {
 			if len(dirs) < maxServedDirs {
@@ -51,6 +60,7 @@ func (s *servedIndexes) add(scope, dir string, ref indexRef) {
 			}
 			continue
 		}
+		changed = old.refs[0] != ref
 		for _, r := range old.refs {
 			if r != ref && len(dirs[0].refs) < servedPerDir {
 				dirs[0].refs = append(dirs[0].refs, r)
@@ -58,6 +68,34 @@ func (s *servedIndexes) add(scope, dir string, ref indexRef) {
 		}
 	}
 	s.scopes[scope] = dirs
+	return changed
+}
+
+// has reports whether scope has an index in the folder dir.
+func (s *servedIndexes) has(scope, dir string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range s.scopes[scope] {
+		if d.dir == dir {
+			return true
+		}
+	}
+	return false
+}
+
+// tryRestore reports whether the stored path key may be checked again at now, and if so marks it, so that a
+// package that no index names does not make the adapter read the same Release file on every request.
+func (s *servedIndexes) tryRestore(key string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if at, ok := s.tried[key]; ok && now.Sub(at) < absentTTL {
+		return false
+	}
+	if len(s.tried) >= maxServedScopes*maxServedDirs {
+		clear(s.tried)
+	}
+	s.tried[key] = now
+	return true
 }
 
 // dirs returns a copy of the folders of scope.

@@ -186,7 +186,7 @@ when no standby has caught up, or when the node answered within the last electio
 | Audit log entries of served files and other requests | no | written on the node before the first byte is sent ([decision 0027](../decisions/0027-audit-log-in-the-database.md)), then copied to every voting node ([decision 0057](../decisions/0057-audit-log-copied-to-the-voting-nodes.md)) |
 | Last use of a session and of a token | no | node state, written per request; the nodes share it every minute ([decision 0061](../decisions/0061-logins-and-sessions-in-a-cluster.md)) |
 | Failed-login counts | no | kept by the leader, which every login reaches; the 100th failure disables the password by a command ([decision 0061](../decisions/0061-logins-and-sessions-in-a-cluster.md)) |
-| Blobs, the list of blobs, metadata cache, feed copy, state of the Go checksum database, scrub progress, list of often requested files, metrics | no | node state; it can be rebuilt or belongs to one node |
+| Blobs, the list of blobs, metadata cache, feed copy, state of the Go checksum database, index paths of APT mirrors, scrub progress, list of often requested files, metrics | no | node state; it can be rebuilt or belongs to one node |
 | Address and port of the cluster listener | no | node state |
 
 The rules of [agreed state and node state](06-architecture.md#agreed-state-and-node-state) hold: one apply function,

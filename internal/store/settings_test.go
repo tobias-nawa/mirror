@@ -236,6 +236,7 @@ func TestRemoveMirror(t *testing.T) {
 	only, both, done := sampleToken("only", 0, "pull", "pull"), sampleToken("both", 0, "pull", "pull"),
 		sampleToken("done", 0, "pull", "pull")
 	only.Mirrors, both.Mirrors, done.Mirrors = []string{"gone"}, []string{"gone", "kept"}, []string{"gone"}
+	recordIndexPaths(t, s, "gone", "kept")
 	before := s.EntryChanges()
 	var r MirrorRemoval
 	err := write(s, func(ctx context.Context, a *Agreed) error {
@@ -265,6 +266,16 @@ func TestRemoveMirror(t *testing.T) {
 	checkRemoved(t, s, ctx)
 }
 
+// recordIndexPaths stores one index path for each mirror.
+func recordIndexPaths(t *testing.T, s *Store, mirrors ...string) {
+	t.Helper()
+	for _, m := range mirrors {
+		if err := s.RecordIndexPath(t.Context(), IndexScope{"apt", m, "https://x.example/"}, "", "Packages"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestRemoveMirrorRefusesABadTime(t *testing.T) {
 	err := write(newStore(t), func(ctx context.Context, a *Agreed) error {
 		_, err := a.RemoveMirror(ctx, "kept", "token:t", time.Time{}.AddDate(-1, 0, 0))
@@ -291,6 +302,8 @@ func checkRemoved(t *testing.T, s *Store, ctx context.Context) {
 		{"SELECT count(*) FROM pins", 1},
 		{"SELECT count(*) FROM blob_uses", 1},
 		{"SELECT count(*) FROM token_mirrors", 1},
+		{"SELECT count(*) FROM distro_index_paths WHERE mirror = 'kept'", 1},
+		{"SELECT count(*) FROM distro_index_paths WHERE mirror = 'gone'", 0},
 	} {
 		var n int
 		if err := s.db.writable.QueryRowContext(ctx, c.query).Scan(&n); err != nil || n != c.want {

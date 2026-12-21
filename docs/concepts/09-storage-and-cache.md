@@ -256,7 +256,8 @@ Pins:
 ### A removed mirror
 
 Removing a mirror is one operation and one transaction. It removes the settings of the mirror, the allow and deny
-entries on the mirror, exemptions, releases, pins, and the limits of pull tokens to it, and closes each open request
+entries on the mirror, exemptions, releases, pins, the index paths of an APT mirror, and the limits of pull tokens
+to it, and closes each open request
 for an exemption on it (a request is never deleted). A pull token limited to that mirror alone is revoked
 ([tokens](05-roles-and-auth.md#tokens)). The removal of entries and exemptions counts as a change of the policy.
 The entry `mirror.remove` of the audit log counts each kind of removed row and names up to 50 ids of each. Its uses
@@ -315,6 +316,12 @@ The same steps apply when the scrub or step 4 of the read path finds a blob whos
 mirror stores metadata as received and applies the policy each time it answers. A cooldown that ends or a new feed
 report takes effect without a new fetch. Which responses of a package type count as metadata is in the concept of that
 package type (planned).
+
+An APT mirror also keeps, in the database of the node, the paths of the `Packages` indexes that its clients
+fetched: one per index folder, the newest 64 per mirror and upstream URL. A client with lists from before a restart
+then gets its packages: on a package that no index in memory names, mirror checks each stored path against the
+`Release` file of the upstream again and reads the index ([decision 0084](../decisions/0084-apt-repositories.md)).
+The paths are node state; the parsed indexes are kept in memory only.
 
 ### Stale metadata when an upstream is down
 

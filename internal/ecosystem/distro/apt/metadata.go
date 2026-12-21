@@ -31,12 +31,18 @@ func (a *Adapter) Metadata(ctx context.Context, f ecosystem.Fetcher, req ecosyst
 	if req.Mirror == "" || req.Upstream == "" {
 		return ecosystem.Metadata{}, errors.New("apt: the request names no mirror and upstream")
 	}
-	scope := req.Mirror + "\x00" + req.Upstream + "\x00"
+	sc := scope{mirror: req.Mirror, upstream: req.Upstream}
 	if req.Package == IndexPackage {
-		return a.indexFile(ctx, f, scope, req.Path)
+		return a.indexFile(ctx, f, sc, req.Path)
 	}
-	return a.packageFile(ctx, f, scope, req.Path)
+	return a.packageFile(ctx, f, sc, req.Path)
 }
+
+// scope is the mirror and the upstream URL of a request. What the adapter remembers is kept per scope, so the
+// requests of one mirror never change the answers of another.
+type scope struct{ mirror, upstream string }
+
+func (sc scope) key() string { return sc.mirror + "\x00" + sc.upstream + "\x00" }
 
 // fetchAll fetches the document at path, at most limit bytes.
 func fetchAll(ctx context.Context, f ecosystem.Fetcher, path string, limit int64) ([]byte, error) {
@@ -58,9 +64,9 @@ type listing struct {
 // indexFile returns the version of an index file: the IndexPackage at its checksum from the Release file. A file
 // that the Release file does not list gets no hash, so the core blocks it with hash-missing. A Packages index is
 // remembered for the packages of the mirror.
-func (a *Adapter) indexFile(ctx context.Context, f ecosystem.Fetcher, scope, path string) (ecosystem.Metadata,
+func (a *Adapter) indexFile(ctx context.Context, f ecosystem.Fetcher, sc scope, path string) (ecosystem.Metadata,
 	error) {
-	l, ok, err := a.findListing(ctx, f, scope, path)
+	l, ok, err := a.findListing(ctx, f, sc, path)
 	if err != nil {
 		return ecosystem.Metadata{}, err
 	}
@@ -72,8 +78,11 @@ func (a *Adapter) indexFile(ctx context.Context, f ecosystem.Fetcher, scope, pat
 	if version == "" {
 		version = l.entry.sha512
 	}
-	if dir, ref, ok := packagesRef(l); ok {
-		a.served.add(scope, l.dir+dir, ref)
+	if dir, ref, ok := packagesRef(l); ok && a.served.add(sc.key(), l.dir+dir, ref) && a.log != nil {
+		// The record outlives the request: a client that leaves must not undo it.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+		a.log.Record(rctx, sc.mirror, sc.upstream, l.dir+dir, l.dir+l.path)
+		cancel()
 	}
 	return oneFile(IndexPackage, version, file), nil
 }
@@ -83,9 +92,9 @@ func (a *Adapter) indexFile(ctx context.Context, f ecosystem.Fetcher, scope, pat
 // file with a sha256 or sha512, such as the per-component Release files of Debian; any other failure ends the
 // search, so that an upstream error never makes a Release file further up decide. The first Release file with
 // checksums decides: when it does not list the path, the path is not listed.
-func (a *Adapter) findListing(ctx context.Context, f ecosystem.Fetcher, scope, path string) (listing, bool, error) {
+func (a *Adapter) findListing(ctx context.Context, f ecosystem.Fetcher, sc scope, path string) (listing, bool, error) {
 	for _, dir := range releaseDirs(path) {
-		rel, found, err := a.releaseIn(ctx, f, scope, dir)
+		rel, found, err := a.releaseIn(ctx, f, sc, dir)
 		if err != nil {
 			return listing{}, false, err
 		}
@@ -107,9 +116,9 @@ func (a *Adapter) findListing(ctx context.Context, f ecosystem.Fetcher, scope, p
 // releaseIn fetches and parses InRelease, or else Release, of the folder dir. It reports false when the folder has
 // neither with checksums. What the adapter remembers about folders is kept per mirror and upstream, so the
 // requests of one mirror never change the answers of another.
-func (a *Adapter) releaseIn(ctx context.Context, f ecosystem.Fetcher, scope, dir string) (release, bool, error) {
+func (a *Adapter) releaseIn(ctx context.Context, f ecosystem.Fetcher, sc scope, dir string) (release, bool, error) {
 	for _, name := range []string{inReleaseName, releaseName} {
-		key := scope + dir + name
+		key := sc.key() + dir + name
 		if a.absent.Has(key, a.now()) {
 			continue
 		}

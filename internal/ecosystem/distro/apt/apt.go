@@ -22,6 +22,7 @@
 package apt
 
 import (
+	"context"
 	"errors"
 	"io"
 	"time"
@@ -73,6 +74,8 @@ const (
 	maxQueued = 16
 	// buildTimeout bounds a read whose request has no deadline; the core gives every request one.
 	buildTimeout = 2 * time.Minute
+	// recordTimeout bounds the write of an index path to the index log.
+	recordTimeout = 10 * time.Second
 )
 
 // The media types of the metadata answers, in ecosystem.Request.Form.
@@ -88,11 +91,24 @@ type Normalizer func(name string) (string, error)
 // version.DebKey.
 type VersionRule func(version string) (string, error)
 
+// IndexLog keeps, across restarts, the Packages indexes that clients of a mirror fetched: one path per index
+// folder, per mirror and upstream. The adapter writes only a path that a Release file of the upstream listed, and
+// checks a path it reads against the Release file again before it reads the index.
+type IndexLog interface {
+	// Record stores path as the latest index of its folder dir. A failure does not stop the request; the
+	// implementation reports it.
+	Record(ctx context.Context, mirror, upstream, dir, path string)
+	// Paths returns the stored paths, newest first.
+	Paths(ctx context.Context, mirror, upstream string) ([]string, error)
+}
+
 // Options configure an Adapter. The layer rules forbid this package to import the policy package and the version
 // package, so the core passes their rules.
 type Options struct {
 	Normalize  Normalizer  // policy.NormalizeAPT
 	VersionKey VersionRule // version.DebKey
+	// Indexes keeps the fetched indexes across restarts; nil keeps them in memory only.
+	Indexes IndexLog
 	// Now is the clock of the Valid-Until check and of the cache of folders without a Release file; nil means
 	// time.Now.
 	Now func() time.Time
@@ -106,6 +122,7 @@ type Adapter struct {
 	indexes    *distro.Cache[*index]
 	absent     *distro.Absent
 	served     *servedIndexes
+	log        IndexLog
 	// maxPackages is maxPackages; a test lowers it.
 	maxPackages int
 }
@@ -125,7 +142,7 @@ func New(opts Options) (*Adapter, error) {
 		indexes: distro.NewCache[*index](distro.CacheOptions{MaxWeight: maxIndexedPackages, MaxBuilds: maxBuilds,
 			MaxQueued: maxQueued, Timeout: buildTimeout}),
 		absent: distro.NewAbsent(absentTTL, maxAbsent),
-		served: newServedIndexes(), maxPackages: maxPackages}, nil
+		served: newServedIndexes(), log: opts.Indexes, maxPackages: maxPackages}, nil
 }
 
 // Type returns "apt".
