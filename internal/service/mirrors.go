@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/tobias-nawa/mirror/internal/config"
@@ -62,10 +63,46 @@ func buildMirrors(s *config.Settings, doers map[string]Doer) (map[string]*mirror
 	return out, errors.Join(errs...)
 }
 
-func buildMirror(s *config.Settings, name string, mc *config.Mirror, doer Doer) (*mirror, error) {
+// CheckPolicies merges the policy of every mirror of s as the start does, without upstream clients, so `mirror
+// config check` finds what would stop the start: a package type without an adapter, and an entry, a namespace, or
+// a name that the rules of the package type refuse. It reads no database.
+func CheckPolicies(s *config.Settings) error {
+	names := make([]string, 0, len(s.Mirrors))
+	for name := range s.Mirrors {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	var errs []error
+	for _, name := range names {
+		if _, _, _, err := mirrorPolicy(s, name, s.Mirrors[name]); err != nil {
+			errs = append(errs, fmt.Errorf("mirror %s: %w", name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// mirrorPolicy merges the policy of the mirror name from the layers of s.
+func mirrorPolicy(s *config.Settings, name string, mc *config.Mirror) (*policy.Policy, entries.Rules,
+	*config.TypeSettings, error) {
 	rules, ok := entries.RulesOf(mc.Type)
 	if !ok {
-		return nil, fmt.Errorf("mirror has no adapter for package type %q", mc.Type)
+		return nil, rules, nil, fmt.Errorf("mirror has no adapter for package type %q", mc.Type)
+	}
+	ts := s.Types[mc.Type]
+	if ts == nil {
+		ts = &config.TypeSettings{}
+	}
+	p, err := policy.Merge(layers(s, name, mc, ts, rules))
+	if err != nil {
+		return nil, rules, nil, fmt.Errorf("the policy does not merge: %w", err)
+	}
+	return p, rules, ts, nil
+}
+
+func buildMirror(s *config.Settings, name string, mc *config.Mirror, doer Doer) (*mirror, error) {
+	p, rules, ts, err := mirrorPolicy(s, name, mc)
+	if err != nil {
+		return nil, err
 	}
 	if doer == nil {
 		return nil, errors.New("no upstream client")
@@ -76,14 +113,6 @@ func buildMirror(s *config.Settings, name string, mc *config.Mirror, doer Doer) 
 	}
 	u.Path = strings.TrimSuffix(u.Path, "/") + "/"
 	u.RawPath, u.RawQuery, u.Fragment = "", "", ""
-	ts := s.Types[mc.Type]
-	if ts == nil {
-		ts = &config.TypeSettings{}
-	}
-	p, err := policy.Merge(layers(s, name, mc, ts, rules))
-	if err != nil {
-		return nil, fmt.Errorf("the policy does not merge: %w", err)
-	}
 	return &mirror{
 		name: name, typ: mc.Type, upstream: u, doer: doer, policy: p, entries: entries.NewMirror(name, mc.Type, p),
 		anonymous:   mc.PullWithoutToken,
