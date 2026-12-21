@@ -59,6 +59,11 @@ func (h *handler) serveOCI(w http.ResponseWriter, r *http.Request, escaped strin
 	}
 	mirror, path, ok := h.ociRoute(rest)
 	if !ok || strings.Contains(rest, "%") {
+		// Only a caller with a valid token learns that a path names no mirror, so the answer lists no mirror
+		// names to anyone else.
+		if !h.authorized(w, r, token) {
+			return
+		}
 		const code = ecosystem.CodeNotFound
 		writeReply(w, r, h.oci.Refuse(ecosystem.Request{}, code, msgOCIName), code)
 		return
@@ -101,17 +106,27 @@ func (h *handler) ociRoute(rest string) (mirror, path string, ok bool) {
 // ping answers /v2/: 200 with an empty JSON object for a pull token that works, and 401 with only a Basic challenge
 // otherwise, since the pull token is the password and no token server exists (decision 0079).
 func (h *handler) ping(w http.ResponseWriter, r *http.Request, token Token) {
+	if h.authorized(w, r, token) {
+		writeBody(w, r, http.StatusOK, "application/json", []byte("{}\n"))
+	}
+}
+
+// authorized asks the core whether token may pull at all. When it may not, it writes the answer: 401 with the
+// Basic challenge, or the refusal of the core, such as auth-unavailable.
+func (h *handler) authorized(w http.ResponseWriter, r *http.Request, token Token) bool {
 	req := Request{Adapter: h.oci, Method: r.Method, Token: token, Ping: true}
 	ans := h.core.Serve(r.Context(), req)
-	closeBody(ans)
 	switch ans.Outcome {
 	case OutcomeServe:
-		writeBody(w, r, http.StatusOK, "application/json", []byte("{}\n"))
+		closeBody(ans)
+		return true
 	case OutcomeUnauthenticated:
+		closeBody(ans)
 		writeOCIUnauthenticated(w, r)
 	default:
 		h.write(w, r, req, ans)
 	}
+	return false
 }
 
 // writeOCIUnauthenticated sends 401 with the one challenge an OCI client of mirror answers: Basic. A Bearer

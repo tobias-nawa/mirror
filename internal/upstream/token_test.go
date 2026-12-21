@@ -31,7 +31,8 @@ type registry struct {
 	realm    string // the realm of the challenge, the token server when empty
 	asked    int    // requests to the token server
 	authSeen map[string]string
-	plain401 bool // the registry answers 401 without a challenge
+	plain401 bool   // the registry answers 401 without a challenge
+	scope    string // the scope of the challenge, the pull of lib/x when empty
 }
 
 func newRegistry(t *testing.T) *registry {
@@ -48,9 +49,10 @@ func (r *registry) serve(w http.ResponseWriter, req *http.Request) {
 	host := strings.Split(req.Host, ":")[0]
 	r.authSeen[host+req.URL.Path] = req.Header.Get("Authorization")
 	switch {
-	case host == authHost:
+	case host == authHost || req.URL.Path == "/token":
 		r.asked++
-		if req.URL.Query().Get("service") != "reg" || req.URL.Query().Get("scope") != "repository:lib/x:pull" {
+		// The token server hands out a token for any scope, so only the client can refuse a wrong one.
+		if req.URL.Query().Get("service") != "reg" {
 			http.Error(w, "query", http.StatusBadRequest)
 			return
 		}
@@ -67,7 +69,11 @@ func (r *registry) serve(w http.ResponseWriter, req *http.Request) {
 		if realm == "" {
 			realm = urlFor(r.srv, authHost, "/token")
 		}
-		w.Header().Set("WWW-Authenticate", `Bearer realm="`+realm+`",service="reg",scope="repository:lib/x:pull"`)
+		scope := r.scope
+		if scope == "" {
+			scope = "repository:lib/x:pull"
+		}
+		w.Header().Set("WWW-Authenticate", `Bearer realm="`+realm+`",service="reg",scope="`+scope+`"`)
 		w.WriteHeader(http.StatusUnauthorized)
 	case strings.HasSuffix(req.URL.Path, "/redirect"):
 		http.Redirect(w, req, urlFor(r.srv, otherHost, "/blob"), http.StatusTemporaryRedirect)
@@ -196,6 +202,10 @@ func TestTokenFlowRefused(t *testing.T) {
 		{"no JSON", []string{authHost}, func(r *registry) { r.answer = "<html>" }},
 		{"no token", []string{authHost}, func(r *registry) { r.answer = `{"expires_in":60}` }},
 		{"token that breaks the header", []string{authHost}, func(r *registry) { r.answer = `{"token":"a\r\nX: b"}` }},
+		{"scope with push", []string{authHost}, func(r *registry) { r.scope = "repository:lib/x:pull,push" }},
+		{"scope of another repository", []string{authHost}, func(r *registry) { r.scope = "repository:lib/y:pull" }},
+		{"several scopes", []string{authHost},
+			func(r *registry) { r.scope = "repository:lib/x:pull repository:lib/y:pull" }},
 		{"token too long", []string{authHost},
 			func(r *registry) { r.answer = `{"token":"` + strings.Repeat("a", maxTokenLen+1) + `"}` }},
 	}
@@ -277,18 +287,17 @@ func TestTokenLifeAndKey(t *testing.T) {
 			t.Errorf("tokenLife(%d) = %v", in, got)
 		}
 	}
-	o := origin{scheme: "https", host: "r.example", port: 443}
 	for path, want := range map[string]string{
-		"/v2/lib/x/manifests/1":          o.String() + "\x00lib/x",
-		"/v2/a/blobs/b/blobs/sha256:1":   o.String() + "\x00a/blobs/b",
-		"/v2/lib/x/tags/list":            o.String() + "\x00lib/x",
-		"/v2/":                           o.String(),
-		"/v2/manifests/1":                o.String(),
-		"/simple/":                       o.String(),
-		"/v2/lib/x/referrers/sha256:abc": o.String() + "\x00lib/x",
+		"/v2/lib/x/manifests/1":          "lib/x",
+		"/v2/a/blobs/b/blobs/sha256:1":   "a/blobs/b",
+		"/v2/lib/x/tags/list":            "lib/x",
+		"/v2/":                           "",
+		"/v2/manifests/1":                "",
+		"/simple/":                       "",
+		"/v2/lib/x/referrers/sha256:abc": "lib/x",
 	} {
-		if got := tokenCacheKey(o, path); got != want {
-			t.Errorf("tokenCacheKey(%q) = %q, want %q", path, got, want)
+		if got := repositoryOf(path); got != want {
+			t.Errorf("repositoryOf(%q) = %q, want %q", path, got, want)
 		}
 	}
 }
@@ -296,11 +305,29 @@ func TestTokenLifeAndKey(t *testing.T) {
 func TestTokenFlowEdges(t *testing.T) {
 	r := newRegistry(t)
 	c := tokenClient(t, r, &clock{t: time.Now()}, authHost)
-	for _, scope := range []string{"repository:x\x80:pull", strings.Repeat("a", maxTokenParam+1)} {
-		if _, err := c.realmURL(bearerChallenge{realm: "https://" + authHost + "/t", scope: scope}); !errors.Is(err,
-			ErrTokenServer) {
-			t.Errorf("scope %.20q: %v", scope, err)
+	for _, repo := range []string{"x\x80", strings.Repeat("a", maxTokenParam)} {
+		ch := bearerChallenge{realm: "https://" + authHost + "/t", scope: "repository:" + repo + ":pull"}
+		if _, err := c.realmURL(ch, repo); !errors.Is(err, ErrTokenServer) {
+			t.Errorf("repository %.20q: %v", repo, err)
 		}
+	}
+	// A request outside a repository gets no token, with or without a scope.
+	for _, scope := range []string{"", "registry:catalog:*"} {
+		ch := bearerChallenge{realm: urlFor(r.srv, authHost, "/t") + "?scope=registry:catalog:*", scope: scope}
+		if _, err := c.realmURL(ch, ""); !errors.Is(err, ErrTokenServer) {
+			t.Errorf("scope %q without a repository: %v", scope, err)
+		}
+	}
+	// A scope or service in the query of the realm does not reach the token server.
+	ch := bearerChallenge{realm: urlFor(r.srv, authHost, "/t") + "?scope=registry:catalog:*&service=evil&x=1",
+		scope: "repository:lib/x:pull"}
+	u, err := c.realmURL(ch, "lib/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := u.Query(); len(q["scope"]) != 1 || q.Get("scope") != "repository:lib/x:pull" || q.Has("service") ||
+		q.Get("x") != "1" {
+		t.Errorf("realm query: %v", u)
 	}
 	// A 401 without a Bearer challenge is the answer.
 	req, _ := http.NewRequest(http.MethodGet, urlFor(r.srv, regHost, "/v2/lib/x/manifests/1"), nil)
@@ -314,5 +341,22 @@ func TestTokenFlowEdges(t *testing.T) {
 	req.URL.Host = ""
 	if _, err := c.Do(req); !isRefused(err) {
 		t.Errorf("no host: %v", err)
+	}
+}
+
+// TestTokenServerOnUpstreamHost: a token server on the host of the upstream gets no credential of the upstream:
+// the config names none for it (docs/concepts/14-oci-images.md).
+func TestTokenServerOnUpstreamHost(t *testing.T) {
+	r := newRegistry(t)
+	r.set(func(r *registry) { r.realm = urlFor(r.srv, regHost, "/token") })
+	c := tokenClient(t, r, &clock{t: time.Now()}, regHost)
+	if status, _, err := get(c, urlFor(r.srv, regHost, "/v2/lib/x/manifests/1")); err != nil || status != 200 {
+		t.Fatalf("get: %d %v", status, err)
+	}
+	if got := r.seen(regHost + "/token"); got != "" {
+		t.Errorf("the token server on the upstream host got Authorization %q", got)
+	}
+	if got := r.seen(regHost + "/v2/lib/x/manifests/1"); got != "Bearer tok1" {
+		t.Errorf("the registry got Authorization %q", got)
 	}
 }

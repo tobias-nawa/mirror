@@ -182,6 +182,7 @@ type File struct {
 	Path   string // where a client asks for the file
 	Source string // where the core fetches it: relative to the upstream URL, or absolute
 	Hashes []Hash // algorithm and value, as the upstream metadata states them
+	Accept string // the Accept header of the fetch; empty sends none
 }
 
 // Fetcher is the only way an adapter reaches an upstream. The core implements it on
@@ -195,7 +196,7 @@ type Fetcher interface {
 // such as Docker-Content-Digest; the OCI adapter reads the digest of a tag this way.
 type HeadFetcher interface {
 	Fetcher
-	Head(ctx context.Context, source, accept string) (http.Header, error)
+	Head(ctx context.Context, source, accept string) (HeadAnswer, error)
 }
 ```
 

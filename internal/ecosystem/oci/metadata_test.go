@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -36,11 +35,11 @@ func (f *fakeFetcher) Get(_ context.Context, source, accept string) (io.ReadClos
 // headFake is a fakeFetcher that also answers HEAD with the digest header.
 type headFake struct {
 	fakeFetcher
-	header http.Header
+	header ecosystem.HeadAnswer
 	err    error
 }
 
-func (f *headFake) Head(_ context.Context, source, accept string) (http.Header, error) {
+func (f *headFake) Head(_ context.Context, source, accept string) (ecosystem.HeadAnswer, error) {
 	f.asked, f.accept = append(f.asked, "HEAD "+source), append(f.accept, accept)
 	return f.header, f.err
 }
@@ -77,7 +76,7 @@ func TestMetadataByDigest(t *testing.T) {
 }
 
 func TestMetadataTagByHead(t *testing.T) {
-	ok := http.Header{headerDigest: {digestA}, "Content-Type": {MediaOCIIndex + "; charset=utf-8"}}
+	ok := ecosystem.HeadAnswer{Digest: digestA, ContentType: MediaOCIIndex + "; charset=utf-8"}
 	f := &headFake{header: ok}
 	md, err := metadataOf(t, f, "library/alpine/manifests/3")
 	if err != nil || len(md.Versions) != 1 || md.Versions[0].Version != "3" ||
@@ -88,8 +87,8 @@ func TestMetadataTagByHead(t *testing.T) {
 	if len(f.asked) != 1 || f.asked[0] != "HEAD v2/library/alpine/manifests/3" || f.accept[0] != ManifestAccept {
 		t.Errorf("asked %v with %v", f.asked, f.accept)
 	}
-	for _, h := range []http.Header{{}, {headerDigest: {"sha512:x"}}, {headerDigest: {digestA, digestA}},
-		{headerDigest: {digestA}}, {headerDigest: {digestA}, "Content-Type": {"text/html"}}} {
+	for _, h := range []ecosystem.HeadAnswer{{}, {Digest: "sha512:x", ContentType: MediaOCIIndex},
+		{Digest: digestA}, {Digest: digestA, ContentType: "text/html"}} {
 		f := &headFake{header: h}
 		if _, err := metadataOf(t, f, "a/manifests/3"); err == nil {
 			t.Errorf("header %v passed", h)

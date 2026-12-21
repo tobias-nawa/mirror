@@ -15,9 +15,6 @@ import (
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 )
 
-// headerDigest is the header that names the digest of a manifest or blob (the specification, "Pulling manifests").
-const headerDigest = "Docker-Content-Digest"
-
 // The limits of the documents this adapter reads. Starting values: a tag list of 10,000 tags of 128 characters is
 // below 2 MiB, and a referrers index holds descriptors of about 300 bytes each.
 const (
@@ -75,17 +72,16 @@ func tagDigest(ctx context.Context, f ecosystem.Fetcher, t target) (string, erro
 		if err != nil {
 			return "", err
 		}
-		values := header.Values(headerDigest)
-		if len(values) != 1 || !isDigest(values[0]) {
+		if !isDigest(header.Digest) {
 			return "", ecosystem.Errorf(ecosystem.CodeUpstreamUnavailable, "the upstream named no sha256 digest "+
 				"for the tag")
 		}
-		ct, _, _ := strings.Cut(header.Get("Content-Type"), ";")
+		ct, _, _ := strings.Cut(header.ContentType, ";")
 		if !slices.Contains(mediaTypes, strings.TrimSpace(ct)) {
 			return "", ecosystem.Errorf(ecosystem.CodeUpstreamUnavailable, "the upstream named no manifest type "+
 				"that mirror serves for the tag")
 		}
-		return values[0], nil
+		return header.Digest, nil
 	}
 	body, err := read(ctx, f, source(t), ManifestAccept, ecosystem.MaxManifestSize, "the manifest")
 	if err != nil {

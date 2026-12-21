@@ -417,12 +417,21 @@ func TestFetcherHead(t *testing.T) {
 				t.Errorf("request %s with Accept %q", r.Method, r.Header.Get("Accept"))
 			}
 			h := http.Header{"Content-Type": {"application/x"}, "Docker-Content-Digest": {"sha256:1", "sha256:2"},
-				"Etag": {long}, "Set-Cookie": {"a=b"}}
-			return &http.Response{StatusCode: http.StatusOK, Header: h, Body: http.NoBody}, nil
+				"Etag": {long}, "Last-Modified": {"Mon, 02 Jan 2026 03:04:05 GMT"}, "Set-Cookie": {"a=b"}}
+			length := int64(7)
+			if r.URL.Path == "/nolength" {
+				length = -1
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: h, Body: http.NoBody, ContentLength: length}, nil
 		})}
 	h, err := f.Head(context.Background(), "v2/x/manifests/1", "application/x")
-	if err != nil || len(h) != 1 || h.Get("Content-Type") != "application/x" {
-		t.Errorf("Head = %v, %v", h, err)
+	want := ecosystem.HeadAnswer{ContentType: "application/x", LastModified: "Mon, 02 Jan 2026 03:04:05 GMT",
+		ContentLength: 7}
+	if err != nil || h != want {
+		t.Errorf("Head = %+v, %v", h, err)
+	}
+	if h, err := f.Head(context.Background(), "nolength", "application/x"); err != nil || h.ContentLength != -1 {
+		t.Errorf("Head without a length = %+v, %v", h, err)
 	}
 	if _, err := f.Head(context.Background(), "ftp://x/", ""); err == nil {
 		t.Error("Head of an ftp URL passed")
@@ -446,7 +455,8 @@ func TestManifestType(t *testing.T) {
 	e := newEnv(t, "pypi", nil)
 	const media = "application/vnd.oci.image.manifest.v1+json"
 	e.publish("demo", ver{v: "1.0", published: old, files: []upFile{{name: "m", content: media},
-		{name: "bad", content: "{}"}, {name: "big", content: strings.Repeat("a", ecosystem.MaxManifestSize+1)}}})
+		{name: "bad", content: "{}"}, {name: "json", content: "application/json"},
+		{name: "big", content: strings.Repeat("a", ecosystem.MaxManifestSize+1)}}})
 	ctx := WithClientAddress(context.Background(), netip.MustParseAddr("127.0.0.1"))
 	tests := []struct {
 		file    string
@@ -456,6 +466,7 @@ func TestManifestType(t *testing.T) {
 		{"m", e.adapter, ""},
 		{"bad", e.adapter, codeDownloadInvalid},
 		{"big", e.adapter, ecosystem.CodeSizeLimit},
+		{"json", e.adapter, codeDownloadInvalid},
 		{"m", plainAdapter{e.adapter}, codeDownloadInvalid},
 	}
 	for _, tt := range tests {
@@ -467,5 +478,20 @@ func TestManifestType(t *testing.T) {
 		if ans.Code != tt.code || tt.code == "" && ans.ContentType != media {
 			t.Errorf("%s with %T: code %q, Content-Type %q", tt.file, tt.adapter, ans.Code, ans.ContentType)
 		}
+	}
+	// With every read slot taken, a request waits, and one whose context ends gets no manifest.
+	for range cap(e.core.manifestReads) {
+		e.core.manifestReads <- struct{}{}
+	}
+	// The file is in the cache already, so the request reaches the bound well within the time.
+	done, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	ans := e.core.Serve(done, ecosystem.Pull{Adapter: e.adapter, Mirror: "main", Method: http.MethodHead,
+		Path: "file/demo@1.0/m", Accept: ecosystem.FormManifest, Token: ecosystem.NewToken(goodToken)})
+	if ans.Body != nil {
+		_ = ans.Body.Close()
+	}
+	if ans.Outcome == ecosystem.OutcomeServe || !strings.Contains(ans.Message, "busy") {
+		t.Errorf("a read past the bound: %+v", ans)
 	}
 }

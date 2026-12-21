@@ -11,7 +11,6 @@ package ecosystem
 import (
 	"context"
 	"io"
-	"net/http"
 	"time"
 )
 
@@ -123,6 +122,9 @@ type File struct {
 	Path   string // where a client asks for the file
 	Source string // where the core fetches it: relative to the upstream URL, or absolute
 	Hashes []Hash // algorithm and value, as the upstream metadata or a trusted log states them
+	// Accept is the Accept header of the fetch of the file; empty sends none. A registry may refuse an OCI image
+	// index or a manifest list that it is asked for by digest without its media type in Accept.
+	Accept string
 	// Published is the publish time of this file, where the package type states one per file, as PyPI does with
 	// upload-time. The core then decides the age checks for each file and hides a blocked file by its Path
 	// (docs/concepts/04-policy-model.md). Zero means Version.Published decides.
@@ -170,6 +172,17 @@ const FormManifest = "manifest"
 // refuse a larger one, and mirror does too.
 const MaxManifestSize = 4 << 20
 
+// ManifestMediaTypes are the media types of the manifests mirror serves: the OCI image manifest and index (OCI image
+// specification, media-types.md) and the Docker image manifest and manifest list, schema 2
+// (https://distribution.github.io/distribution/spec/manifest-v2-2/). The core refuses a manifest whose adapter names
+// any other.
+var ManifestMediaTypes = []string{
+	"application/vnd.oci.image.manifest.v1+json",
+	"application/vnd.oci.image.index.v1+json",
+	"application/vnd.docker.distribution.manifest.v2+json",
+	"application/vnd.docker.distribution.manifest.list.v2+json",
+}
+
 // ManifestTyper is an Adapter that serves files of the form FormManifest.
 type ManifestTyper interface {
 	// MediaType returns the media type of manifest, the verified bytes of an OCI manifest. An error means the
@@ -181,13 +194,22 @@ type ManifestTyper interface {
 // OCI adapter reads the digest of a tag this way: Docker Hub counts a GET of a manifest as a pull, a HEAD not.
 type HeadFetcher interface {
 	Fetcher
-	// Head returns the headers of a 200 answer to a HEAD request for source, only those of HeadHeaders, each with
-	// one value of at most MaxHeadValue bytes. Errors are those of Get.
-	Head(ctx context.Context, source, accept string) (http.Header, error)
+	// Head returns the headers of a 200 answer to a HEAD request for source that HeadAnswer names. Errors are those of
+	// Get.
+	Head(ctx context.Context, source, accept string) (HeadAnswer, error)
 }
 
-// HeadHeaders are the headers Head returns. Every other header of the upstream is dropped.
-var HeadHeaders = []string{"Content-Type", "Content-Length", "Docker-Content-Digest", "Etag", "Last-Modified"}
+// HeadAnswer holds the headers of an answer to a HEAD request. Every other header of the upstream is dropped. A header
+// that the answer sends more than once, or with a value longer than MaxHeadValue bytes, is left empty: the upstream
+// is hostile, and the adapter checks the rest.
+type HeadAnswer struct {
+	ContentType  string // Content-Type
+	Digest       string // Docker-Content-Digest
+	ETag         string // ETag
+	LastModified string // Last-Modified
+	// ContentLength is Content-Length, or -1 when the answer has none that parses.
+	ContentLength int64
+}
 
 // MaxHeadValue bounds a header value Head returns. Starting value: a media type with parameters or a digest of
 // SHA-512 in hex (135 bytes) fits many times.

@@ -72,14 +72,17 @@ func (a *tagAdapter) ByDigest(req ecosystem.Request, digest string) (ecosystem.R
 	return a.Parse(http.MethodGet, "digest/"+req.Package+"@"+digest, "")
 }
 
-// tagEnv is an OCI mirror with the tag adapter and the manifests "application/a" and "application/b".
+// tagEnv is an OCI mirror with the tag adapter and the manifests manifestA and manifestB.
 func tagEnv(t *testing.T, configure func(*config.Settings)) (*env, *tagAdapter) {
 	e := newEnv(t, "oci", configure)
-	for _, m := range []string{"application/a", "application/b"} {
+	for _, m := range []string{manifestA, manifestB} {
 		e.up.set("/manifests/"+digestOf(m), upDoc{body: []byte(m)})
 	}
 	return e, &tagAdapter{fakeAdapter: e.adapter}
 }
+
+// manifestA and manifestB are manifests of the fake adapter, whose bytes are their media type.
+var manifestA, manifestB = ecosystem.ManifestMediaTypes[0], ecosystem.ManifestMediaTypes[1]
 
 func digestOf(s string) string {
 	sum := sha256.Sum256([]byte(s))
@@ -111,13 +114,13 @@ func TestTagMoves(t *testing.T) {
 		s.Exemptions = []config.Exemption{{Mirror: "main", Package: "pkg", Version: "free", Owner: "alice",
 			Reason: "r", Expires: testNow.Add(time.Hour)}}
 	})
-	da, db := digestOf("application/a"), digestOf("application/b")
+	da, db := digestOf(manifestA), digestOf(manifestB)
 	for _, tag := range []string{"held", "free"} {
-		pointTag(e, tag, "application/a")
+		pointTag(e, tag, manifestA)
 		if got := pullTag(t, e, a, tag); got != da {
 			t.Fatalf("%s at first sight: %s", tag, got)
 		}
-		pointTag(e, tag, "application/b")
+		pointTag(e, tag, manifestB)
 	}
 	for i := 0; i < 2; i++ {
 		if got := pullTag(t, e, a, "held"); got != da {
@@ -136,7 +139,7 @@ func TestTagMoves(t *testing.T) {
 	if moves != 2 {
 		t.Errorf("%d tag.move entries, want one per move: %v", moves, e.kinds())
 	}
-	pointTag(e, "held", "application/a")
+	pointTag(e, "held", manifestA)
 	pullTag(t, e, a, "held")
 	stored, err := e.st.TagDigest(context.Background(), "main", "pkg", "held")
 	if err != nil || stored.Served != da || stored.Moved != "" {
@@ -150,8 +153,8 @@ func TestTagRefusals(t *testing.T) {
 	e, a := tagEnv(t, func(s *config.Settings) {
 		s.Mirrors["main"].Policy.Deny = []config.Rule{{Package: "pkg", Version: "bad", Reason: "r"}}
 	})
-	pointTag(e, "bad", "application/a")
-	pointTag(e, "two", "application/a")
+	pointTag(e, "bad", manifestA)
+	pointTag(e, "two", manifestA)
 	e.up.set("/tags/pkg/short", upDoc{body: []byte("sha256:abc")})
 	if got := pullTag(t, e, a, "bad"); got != "deny-list" {
 		t.Errorf("denied tag: %s", got)
@@ -209,7 +212,7 @@ func (a *tagAdapter) PageQuery(_ ecosystem.Request, rawQuery string) (string, er
 // TestPageQuery: the query of the URL reaches a Pager, which can refuse it before the upstream is asked.
 func TestPageQuery(t *testing.T) {
 	e, a := tagEnv(t, nil)
-	pointTag(e, "1", "application/a")
+	pointTag(e, "1", manifestA)
 	ctx := WithClientAddress(context.Background(), netip.MustParseAddr("127.0.0.1"))
 	for query, want := range map[string]string{"n=1": "", "n=2": ecosystem.CodeNotFound} {
 		ans := e.core.Serve(ctx, ecosystem.Pull{Adapter: a, Mirror: "main", Method: http.MethodGet,
