@@ -134,19 +134,28 @@ func TestConfigReloadTLSNames(t *testing.T) {
 	pool.AppendCertsFromPEM(r.n.ca.CertificatePEM())
 	addr := strings.TrimPrefix(r.url("repository", ""), "https://")
 	dial := func() error {
-		c, err := tls.Dial("tcp", addr, &tls.Config{RootCAs: pool, ServerName: "mirror.test"})
+		c, err := tls.Dial("tcp", addr, &tls.Config{RootCAs: pool, ServerName: "mirror.localhost"})
 		if err == nil {
 			_ = c.Close()
 		}
 		return err
 	}
 	if dial() == nil {
-		t.Fatal("the certificate names mirror.test before the reload")
+		t.Fatal("the certificate names mirror.localhost before the reload")
 	}
-	next := strings.Replace(string(text), "[tls]\n", "[tls]\nnames = [\"localhost\", \"mirror.test\"]\n", 1)
-	if err := os.WriteFile(path, []byte(next), 0o600); err != nil {
-		t.Fatal(err)
+	setNames := func(names string) {
+		next := strings.Replace(string(text), "[tls]\n", "[tls]\nnames = ["+names+"]\n", 1)
+		if err := os.WriteFile(path, []byte(next), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
+	// The CA was created for the default names, so it may sign for names below localhost and for nothing else.
+	setNames(`"localhost", "mirror.test"`)
+	code, out, errOut := cli("config", "reload", "--yes", "--config", path)
+	if code != exitFail || out != "" || !strings.Contains(errOut, `"mirror.test" is outside the names this CA`) {
+		t.Errorf("reload with a name outside the CA = %d, %q, %q", code, out, errOut)
+	}
+	setNames(`"localhost", "mirror.localhost"`)
 	mustReload(t, path)
 	if err := dial(); err != nil {
 		t.Errorf("after the reload: %v", err)

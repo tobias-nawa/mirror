@@ -33,6 +33,9 @@ type Core interface {
 	GetVersion(ctx context.Context, who user.Caller, mirror string, q user.Query) (user.VersionDetail, error)
 	CheckVersions(ctx context.Context, who user.Caller, mirror string, body func(*[]user.VersionRef) error) (
 		[]user.VersionCheck, error)
+	ListMirrors(ctx context.Context, who user.Caller, q user.Query) (user.MirrorPage, error)
+	GetMirror(ctx context.Context, who user.Caller, name string) (user.MirrorView, error)
+	ClientSetup(ctx context.Context, who user.Caller, name string) (user.ClientSetup, error)
 }
 
 // Options configure the routes.
@@ -56,7 +59,7 @@ func Routes(core Core, opts Options) []apihttp.Route {
 	if a.log == nil {
 		a.log = slog.Default()
 	}
-	return []apihttp.Route{
+	routes := []apihttp.Route{
 		a.route(http.MethodGet, "/api/v1/me", "getMe", nil, a.me),
 		a.public(http.MethodGet, "/api/v1/ca-certificate", "getCaCertificate", nil, a.caCertificate),
 		a.route(http.MethodGet, myRequests, "listMyExemptionRequests", user.MyRequestParams, a.listMyRequests),
@@ -70,6 +73,7 @@ func Routes(core Core, opts Options) []apihttp.Route {
 		a.route(http.MethodGet, mirrorPath+"/version", "getVersion", user.VersionParams, a.getVersion),
 		a.route(http.MethodPost, mirrorPath+"/version-checks", "checkVersions", nil, a.checkVersions),
 	}
+	return append(routes, a.mirrorRoutes()...)
 }
 
 // call is one request after the checks of its route.

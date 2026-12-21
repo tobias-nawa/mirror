@@ -213,6 +213,9 @@ type apiEnv struct {
 	// reader is a token with every scope a machine token holds; samples counts the sample bodies sent.
 	reader  string
 	samples int
+	// scope is the scope of the token of the next call in TestScopesOfEveryOperation, which picks a sample body
+	// of scopedBodies.
+	scope string
 	// alice is the admin of an environment with a user; she creates the tokens of the tests.
 	alice *auth.Person
 }
@@ -256,17 +259,20 @@ func newAPIEnv(t *testing.T, withUser bool) *apiEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	applier := &testApplier{}
 	settings := contractSettings()
 	ev := cache.NewEvictor(cache.EvictorOptions{Store: st, Blobs: bs, Log: log, Uses: cache.New(st, time.Now),
 		Settings: func() *config.Settings { return settings }, Now: time.Now})
 	api, err := service.NewAPI(service.APIOptions{Store: st, Accounts: m, Audit: log, Settings: settings,
-		Decider: inCooldown{}, Blobs: bs, Evictor: ev, Ready: func() bool { return true }, NodeID: "node-1", Version: "1.0.0",
-		Alerts:        al,
+		Decider: inCooldown{}, Blobs: bs, Evictor: ev, Applier: applier, Ready: func() bool { return true },
+		NodeID: "node-1", Version: "1.0.0",
+		Alerts: al, CheckUpstream: upstreamAnswers,
 		CACertificate: []byte("-----BEGIN CERTIFICATE-----\nMA==\n-----END CERTIFICATE-----\n"),
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
+	applier.api = api
 	t.Cleanup(func() { _ = api.Close(context.Background()) })
 	e := &apiEnv{st: st, blobs: bs, accounts: m, api: api, alerts: al}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -415,11 +421,17 @@ func (e *apiEnv) target(t *testing.T, pattern string) string {
 	if base, ok := strings.CutSuffix(pattern, "/{id}"); ok && strings.HasSuffix(base, "-entries") {
 		return base + "/" + e.entryID(t, base)
 	}
-	if id := e.exemptionTarget(t, pattern); id != "" {
+	if id := e.settingsTarget(t, pattern); id != "" {
 		return strings.Replace(pattern, "{id}", id, 1)
 	}
 	if target := e.inventoryTarget(t, pattern); target != "" {
 		return target
+	}
+	if name := e.mirrorTarget(t, pattern); name != "" {
+		return strings.Replace(pattern, "{mirror}", name, 1)
+	}
+	if id := e.exemptionTarget(t, pattern); id != "" {
+		return strings.Replace(pattern, "{id}", id, 1)
 	}
 	ctx := context.Background()
 	users, err := e.st.Users(ctx)

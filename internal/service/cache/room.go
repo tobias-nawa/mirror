@@ -77,7 +77,7 @@ func (e *Evictor) over(ctx context.Context, s *config.Settings, l Limits, mirror
 	if err != nil {
 		return nil, fmt.Errorf("read the free disk of the storage folder: %w", err)
 	}
-	all, per, _, err := e.o.Store.CacheUses(ctx)
+	all, per, _, err := e.o.Store.CacheSizes(ctx)
 	if err != nil {
 		return nil, err
 	}

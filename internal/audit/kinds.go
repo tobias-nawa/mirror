@@ -37,6 +37,8 @@ const (
 	MirrorAdd            Kind = "mirror.add"
 	MirrorChange         Kind = "mirror.change"
 	MirrorRemove         Kind = "mirror.remove"
+	NamespaceAdd         Kind = "namespace.add"
+	NamespaceRemove      Kind = "namespace.remove"
 	PackageBlock         Kind = "package.block"
 	PackageFirstDownload Kind = "package.first-download"
 	PackageServe         Kind = "package.serve"
@@ -68,7 +70,8 @@ var kinds = []Kind{
 	ExemptionApprove, ExemptionAsk, ExemptionGrant, ExemptionReject, ExemptionRevoke, ExemptionShorten,
 	ExemptionWithdraw, FeedUpdate,
 	Login, LoginFail, Logout, MalwareMark, MalwareRelease, MalwareReleaseRemove, MirrorAdd, MirrorChange, MirrorRemove,
-	PackageBlock, PackageFirstDownload, PackageServe, PolicyAllow, PolicyAllowRemove, PolicyDeny, PolicyDenyRemove,
+	NamespaceAdd, NamespaceRemove, PackageBlock, PackageFirstDownload, PackageServe, PolicyAllow, PolicyAllowRemove,
+	PolicyDeny, PolicyDenyRemove,
 	PublishTimeChange, QuarantineDelete, QuarantineDownload, SessionEnd, SettingChange, TokenCreate, TokenRevoke,
 	TokenRotate, UserChange, UserCreate, UserDisable, UserEnable, UserLanguage, UserPassword,
 }

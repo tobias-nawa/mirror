@@ -156,8 +156,8 @@ The CA of mirror, used by every port in the mode `"mirror-ca"`
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
-| `tls.names` | list of strings | `["localhost", "127.0.0.1", "::1"]` | the host names and IP addresses under which clients reach mirror; they go into the server certificate | `names = ["mirror.example.com", "192.0.2.10"]` |
-| `tls.ca_dir` | path | `"mirror-data/ca"` | a folder outside the storage folder that only the service user can read; it holds `ca.crt` and `ca.key` | `ca_dir = "/etc/mirror/ca"` |
+| `tls.names` | list of strings | `["localhost", "127.0.0.1", "::1"]` | the host names and IP addresses under which clients reach mirror; they go into the server certificate. The CA that the first start creates may sign only for these names and the names below them. | `names = ["mirror.example.com", "192.0.2.10"]` |
+| `tls.ca_dir` | path | `"mirror-data/ca"` | a folder outside the storage folder that only the service user can read; it holds `ca.crt`, `ca-issuer.crt`, and `ca.key`, and the lock `ca.lock` that a running mirror holds; two mirrors cannot share it | `ca_dir = "/etc/mirror/ca"` |
 
 ## How a change takes effect
 
@@ -183,8 +183,8 @@ A table of the file holds start settings of the node or agreed settings
 | `database.migrate_at_start` | reload | The key is read at the start only. A reload accepts the new value, and it counts from the next start. |
 | `<port>.addresses`, `<port>.port` | reload | mirror opens the new listener with every check of the start before it closes the old one. No check is dropped, and requests in progress finish. |
 | `<port>.tls`, `<port>.tls_cert_file`, `<port>.tls_key_file`, `<port>.trusted_proxies` | reload | A renewed certificate must not need a restart. New connections get the new settings. |
-| `tls.names` | reload | mirror issues a new server certificate from the same CA. Clients keep the CA certificate. |
-| `tls.ca_dir` | restart | The CA is loaded once, at start. Another CA cuts off every client that trusts the old one, so it is never replaced under a running mirror. |
+| `tls.names` | reload | mirror issues a new server certificate from the same CA. Clients keep the CA certificate. A name outside the names the CA may sign for is refused; it needs a new CA from `mirror certs new-ca` ([decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md)). |
+| `tls.ca_dir` | restart | The CA is loaded once, at start, and mirror holds the lock `ca.lock` in the folder until it stops. Another CA cuts off every client that trusts the old one, so it is never replaced under a running mirror: `mirror certs new-ca` refuses while a mirror holds the lock. |
 | `public_url`, `web_ui`, `api` | reload | The routes of a port are built again and replaced as a whole. |
 | `log.level`, `log.format` | reload | |
 | `metrics.enabled`, `metrics.port`, `metrics.addresses` | reload | The metrics listener is opened or closed like every other listener. |
@@ -661,7 +661,7 @@ Agreed settings.
 
 | Key | Type | Default | Allowed values | Example |
 |---|---|---|---|---|
-| `feed.max_age` | duration | `"24h"` ([security defaults](../concepts/03-security-defaults.md#defaults)) | longer than `"0"`; global only | `max_age = "12h"` |
+| `feed.max_age` | duration | `"24h"` ([security defaults](../concepts/03-security-defaults.md#defaults)) | `"1m"` to `"30d"`; global only; through the admin API, a longer value needs `policy.reason` ([decision 0076](../decisions/0076-feed-max-age-bound.md)) | `max_age = "12h"` |
 | `feed.max_archive_size` | size | `"1GiB"` | `"100MB"` or more; global only | `max_archive_size = "2GiB"` |
 | `feed.max_changed_records` | integer | `5000` | `1` to `1000000`; global only | `max_changed_records = 20000` |
 

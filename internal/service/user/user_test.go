@@ -57,13 +57,6 @@ func TestRequestOpsCheckTheCaller(t *testing.T) {
 	}
 }
 
-// TestSessionViewer: a context that passed no session check has no person.
-func TestSessionViewer(t *testing.T) {
-	if v, ok := SessionViewer(context.Background()); ok {
-		t.Errorf("SessionViewer = %+v", v)
-	}
-}
-
 // TestPackageOpsCheckTheCaller: the reads of packages and versions reach the API, which refuses a caller that it
 // did not check.
 func TestPackageOpsCheckTheCaller(t *testing.T) {
@@ -78,5 +71,12 @@ func TestPackageOpsCheckTheCaller(t *testing.T) {
 		if p := AsProblem(call()); p.Code != service.ProblemForbidden {
 			t.Errorf("%s: %+v", name, p)
 		}
+	}
+}
+
+// TestSessionViewer: a context that passed no session check has no person.
+func TestSessionViewer(t *testing.T) {
+	if v, ok := SessionViewer(context.Background()); ok {
+		t.Errorf("SessionViewer = %+v", v)
 	}
 }
