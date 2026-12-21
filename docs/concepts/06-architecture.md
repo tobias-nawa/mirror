@@ -472,11 +472,13 @@ The narrow forms:
 documents. `docs/concepts/07-configuration.md` defines the settings and the default paths.
 
 The database runs in a rollback journal mode, because the encrypting file layer of the driver has no write-ahead log
-([its documentation](https://pkg.go.dev/modernc.org/sqlite/vfs/xts)). `store` commits the writes of requests that run
-at the same time together, so the audit log entries of many pulls share one commit. No code opens the database file
-next to the driver, and no second process opens it while mirror runs: a command reaches the running mirror through
-the local socket ([decision 0034](../decisions/0034-local-socket-for-commands.md)). Each node of a cluster has its
-own database file and its own key ([decision 0032](../decisions/0032-built-in-database-only.md)).
+([its documentation](https://pkg.go.dev/modernc.org/sqlite/vfs/xts)). `store` commits the writes of requests that run at
+the same time together, so the audit log entries of many pulls share one commit. The writes of mirror take their turn in
+Go before they ask SQLite for the write lock, and a read that comes during a commit of mirror waits in Go and starts
+before the next commit, so a stream of writes cannot hold off a read until its busy timeout ends. No code opens the
+database file next to the driver, and no second process opens it while mirror runs: a command reaches the running mirror
+through the local socket ([decision 0034](../decisions/0034-local-socket-for-commands.md)). Each node of a cluster has
+its own database file and its own key ([decision 0032](../decisions/0032-built-in-database-only.md)).
 
 A secret has one type in the code. Its text form and its JSON form are always the redacted form, so no call site
 can print a secret by mistake.

@@ -11,13 +11,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-
-	"modernc.org/sqlite"
+	"time"
 )
-
-// sqliteBusy is the result code of SQLite for a lock that another connection holds
-// (https://www.sqlite.org/rescode.html#busy).
-const sqliteBusy = 5
 
 // TestReadThenWriteTransactions proves that a transaction of the pool takes the write lock at its begin. With a
 // deferred BEGIN, two transactions that read and then write can both hold the shared lock; the one that asks second
@@ -125,11 +120,6 @@ func tryWriteLock(ctx context.Context, db *sql.DB) (err error) {
 	return err
 }
 
-func isBusy(err error) bool {
-	var e *sqlite.Error
-	return errors.As(err, &e) && e.Code()&0xff == sqliteBusy
-}
-
 func TestPoolIsBounded(t *testing.T) {
 	dir := tempDir(t)
 	s := mustOpen(t, filepath.Join(dir, "mirror.db"), writeKey(t, dir, "database.key"))
@@ -196,9 +186,15 @@ func parallelWrite(s *Store, w, i int) error {
 
 // noBusyWait turns off the busy handler on every connection of the pool, so a statement that meets a lock fails at
 // once: a busy timeout of 0 or less turns off all busy handlers (https://www.sqlite.org/c3ref/busy_timeout.html,
-// https://www.sqlite.org/pragma.html#pragma_busy_timeout). It holds all connections at the same time, so that each
-// one gets the setting; the pool keeps them open afterward.
+// https://www.sqlite.org/pragma.html#pragma_busy_timeout).
 func noBusyWait(t *testing.T, db *sql.DB) {
+	t.Helper()
+	setBusyTimeout(t, db, 0)
+}
+
+// setBusyTimeout sets the busy timeout of every connection of the pool to ms milliseconds. It holds all connections
+// at the same time, so that each one gets the setting; the pool keeps them open afterward.
+func setBusyTimeout(t *testing.T, db *sql.DB, ms int) {
 	t.Helper()
 	ctx := context.Background()
 	conns := make([]*sql.Conn, 0, maxConns)
@@ -213,8 +209,173 @@ func noBusyWait(t *testing.T, db *sql.DB) {
 			t.Fatal(err)
 		}
 		conns = append(conns, c)
-		if _, err := c.ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil {
+		if _, err := c.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", ms)); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// TestReadsUnderAStreamOfCommits reads while two writers commit large transactions one after the other, with a busy
+// timeout of 50 ms, so that most of the time a commit holds the exclusive lock. A read that waited for that lock in
+// the busy handler of SQLite would often lose every try between two commits and fail with SQLITE_BUSY, as reads did
+// on the Windows runner with the busy timeout of 5 s (issue #303). A read that waits for the commit in Go never
+// meets it.
+func TestReadsUnderAStreamOfCommits(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	if err := s.execWrite(ctx, "CREATE TABLE t (b BLOB)"); err != nil {
+		t.Fatal(err)
+	}
+	setBusyTimeout(t, s.db.writable, 50)
+	stop := make(chan struct{})
+	var writers, readers sync.WaitGroup
+	errs := make(chan error, 100)
+	for range 2 {
+		writers.Go(func() {
+			for range 40 {
+				errs <- s.inTx(ctx, "a large row", func(tx *sql.Tx) error {
+					// A new row of 1 MB goes to new pages at the end of the file, which the journal does not hold: the
+					// commit writes them, while the statements only fill the page cache.
+					if _, err := tx.ExecContext(ctx, "INSERT INTO t (b) VALUES (zeroblob(1000000))"); err != nil {
+						return err
+					}
+					_, err := tx.ExecContext(ctx, "DELETE FROM t WHERE rowid < (SELECT max(rowid) FROM t)")
+					return err
+				})
+			}
+		})
+	}
+	for range 2 {
+		readers.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				var n int
+				if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM t").Scan(&n); err != nil {
+					errs <- err
+					return
+				}
+			}
+		})
+	}
+	go func() {
+		writers.Wait()
+		close(stop)
+		readers.Wait()
+		close(errs)
+	}()
+	for err := range errs {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// TestReadWaitsForACommit holds the gate as a commit does: a read that comes then waits in Go and starts when the
+// commit ends, instead of meeting the exclusive lock in SQLite (issue #303).
+func TestReadWaitsForACommit(t *testing.T) {
+	s := newStore(t)
+	done := make(chan error, 1)
+	s.write.commit.Lock()
+	go func() {
+		var n int
+		done <- s.db.QueryRowContext(context.Background(), "SELECT count(*) FROM settings").Scan(&n)
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the read ended during the commit: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	s.write.commit.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCommitWaitsForReadStarts holds the gate as a read does while it asks SQLite for its shared lock: the commit of
+// a transaction and a single write wait until the read has its lock.
+func TestCommitWaitsForReadStarts(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	if err := s.execWrite(ctx, "CREATE TABLE t (i INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	for name, write := range map[string]func() error{
+		"transaction": func() error {
+			return s.inTx(ctx, "a test row", func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, "INSERT INTO t (i) VALUES (1)")
+				return err
+			})
+		},
+		"statement": func() error { return s.execWrite(ctx, "DELETE FROM t") },
+	} {
+		done := make(chan error, 1)
+		s.write.commit.RLock()
+		go func() { done <- write() }()
+		select {
+		case err := <-done:
+			t.Fatalf("%s: the write ended while a read started: %v", name, err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		s.write.commit.RUnlock()
+		if err := <-done; err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestReadAfterSpillWaitsForTheWrite fills the page cache of a write transaction, so that SQLite writes pages to the
+// database file before the commit and holds the exclusive lock until the transaction ends
+// (https://www.sqlite.org/lockingv3.html#writing). With the busy handler off, a read meets that lock at once; it then
+// tries again in the turn of the writes and reads the committed rows.
+func TestReadAfterSpillWaitsForTheWrite(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	if err := s.execWrite(ctx, "CREATE TABLE t (b BLOB)"); err != nil {
+		t.Fatal(err)
+	}
+	noBusyWait(t, s.db.writable)
+	const rows = 100
+	read := make(chan error, 1)
+	err := s.inTx(ctx, "a large write", func(tx *sql.Tx) error {
+		// A cache of 10 pages; -2000 is the default of SQLite (https://www.sqlite.org/pragma.html#pragma_cache_size).
+		if _, err := tx.ExecContext(ctx, "PRAGMA cache_size = 10"); err != nil {
+			return err
+		}
+		for range rows {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO t (b) VALUES (zeroblob(4096))"); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "PRAGMA cache_size = -2000"); err != nil {
+			return err
+		}
+		var n int
+		if err := s.db.writable.QueryRowContext(ctx, "SELECT count(*) FROM t").Scan(&n); !isBusy(err) {
+			return fmt.Errorf("a read next to the full cache = %d, %v, want SQLITE_BUSY", n, err)
+		}
+		go func() {
+			var n int
+			err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM t").Scan(&n)
+			if err == nil && n != rows {
+				err = fmt.Errorf("the read found %d rows, want %d", n, rows)
+			}
+			read <- err
+		}()
+		select {
+		case err := <-read:
+			return fmt.Errorf("the read ended before the commit: %v", err)
+		case <-time.After(100 * time.Millisecond):
+			return nil
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-read; err != nil {
+		t.Fatal(err)
 	}
 }

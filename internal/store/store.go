@@ -57,11 +57,15 @@ const checkTimeout = 30 * time.Second
 // The encrypting VFS returns it for a database file that the key does not decrypt.
 const sqliteNotADB = 26
 
+// sqliteBusy is the result code of SQLite for a lock that another connection holds past the busy timeout
+// (https://www.sqlite.org/rescode.html#busy).
+const sqliteBusy = 5
+
 // Store is an open database. It is safe for use by several goroutines.
 type Store struct {
 	db pool
 	// write is the turn of the writes of this process: every write takes it before it begins (see takeWriteTurn).
-	write writeTurn
+	write *writeTurn
 	vfs   io.Closer
 	// seal encrypts secret fields (decision 0032).
 	seal cipher.AEAD
@@ -143,7 +147,9 @@ func open(path, keyFile string) (*Store, error) {
 	db.SetMaxOpenConns(maxConns)
 	db.SetMaxIdleConns(maxConns)
 	db.SetConnMaxIdleTime(connMaxIdleTime)
-	s := &Store{db: pool{writable: db}, write: newWriteTurn(), vfs: vfs, seal: seal, path: path, name: filepath.Base(path)}
+	turn := newWriteTurn()
+	s := &Store{db: pool{writable: db, turn: turn}, write: turn, vfs: vfs, seal: seal, path: path,
+		name: filepath.Base(path)}
 	if err := s.check(s.name); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}

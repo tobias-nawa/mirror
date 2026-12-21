@@ -66,6 +66,9 @@ func TestCoreReloadUnderLoad(t *testing.T) {
 	without := e.settings
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
+	// A failed reload ends the test with the requests still running; they stop before the cleanups run.
+	end := sync.OnceFunc(func() { close(stop); wg.Wait() })
+	defer end()
 	for range 4 {
 		wg.Go(func() {
 			for {
@@ -93,8 +96,7 @@ func TestCoreReloadUnderLoad(t *testing.T) {
 		}
 		commit()
 	}
-	close(stop)
-	wg.Wait()
+	end()
 }
 
 func TestAPIReload(t *testing.T) {

@@ -42,6 +42,9 @@ func TestConfigReloadUnderLoad(t *testing.T) {
 	demo := r.url("repository", "/npm/npmjs/demo")
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
+	// A failed reload ends the test with the requests still running; they stop before the cleanups run.
+	end := sync.OnceFunc(func() { close(stop); wg.Wait() })
+	defer end()
 	for range 4 {
 		wg.Go(func() {
 			for {
@@ -67,8 +70,7 @@ func TestConfigReloadUnderLoad(t *testing.T) {
 		write(map[bool]string{true: "", false: pullWithoutToken}[i%2 == 0])
 		mustReload(t, path)
 	}
-	close(stop)
-	wg.Wait()
+	end()
 	r.want(demo, "", http.StatusOK, `"1.0.0"`)
 	write("")
 	mustReload(t, path)
