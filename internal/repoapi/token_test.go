@@ -6,11 +6,15 @@ package repoapi
 import (
 	"encoding/base64"
 	"net/http"
+	"strings"
 	"testing"
 )
 
 func TestTokenFrom(t *testing.T) {
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	// The parts of a token are built here, so the test holds no value that a secret scanner flags.
+	id, secret := strings.Repeat("0a", 8), strings.Repeat("1b", 32)
+	bare := func(kind, id, secret string) string { return "mirror_" + kind + "_" + id + "_" + secret }
 	cases := []struct {
 		name   string
 		values []string
@@ -38,6 +42,15 @@ func TestTokenFrom(t *testing.T) {
 		{"basic control character", []string{"Basic " + b64("u:a\x00b")}, "", false},
 		{"basic delete character", []string{"Basic " + b64("u\x7f:ab")}, "", false},
 		{"basic empty", []string{"Basic "}, "", false},
+		{"bare pull token", []string{bare("pull", id, secret)}, bare("pull", id, secret), true},
+		{"bare api token", []string{bare("api", id, secret)}, bare("api", id, secret), true},
+		{"bare token with spaces around", []string{" " + bare("pull", id, secret) + " "}, "", false},
+		{"bare other kind", []string{bare("push", id, secret)}, "", false},
+		{"bare upper-case hex", []string{bare("pull", strings.ToUpper(id), secret)}, "", false},
+		{"bare short id", []string{bare("pull", id[1:], secret)}, "", false},
+		{"bare long secret", []string{bare("pull", id, secret+"0")}, "", false},
+		{"bare no secret", []string{"mirror_pull_" + id}, "", false},
+		{"bare other value", []string{"tok"}, "", false},
 		{"unknown scheme", []string{"Digest abc"}, "", false},
 		{"scheme only", []string{"Bearer"}, "", false},
 		{"empty value", []string{""}, "", false},
