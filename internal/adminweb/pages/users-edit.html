@@ -1,0 +1,33 @@
+{{define "content"}}{{with .Data}}
+<h1><a href="/users">{{t "users-roles.title"}}</a> &gt; <bdi>{{.User.Name}}</bdi></h1>
+{{template "refused" .Refused}}
+<p class="line"><span class="label">{{t "users-roles.name"}}</span><bdi>{{.User.Name}}</bdi> <span class="muted">{{.User.Kind}}</span></p>
+{{- if or .Own (ne .User.Kind "local")}}
+<p class="line"><span class="label">{{t "users-roles.role"}}</span>{{.User.Role}}</p>
+{{- else}}
+<form method="post" action="/users/{{.User.ID}}/role">
+<p class="field"><label class="label" for="role">{{t "users-roles.role"}}</label>
+<select id="role" name="role">
+{{- $role := .User.Role}}
+{{- range .Roles}}
+<option value="{{.}}"{{if eq . $role}} selected{{end}}>{{.}}</option>
+{{- end}}
+</select> <button type="submit">{{t "common.save"}}</button></p>
+</form>
+{{- end}}
+<p class="line"><span class="label">{{t "users-roles.state"}}</span><span{{if or .User.PasswordDisabled (eq .User.State "disabled")}} class="danger"{{end}}>{{template "edituserstate" .User}}</span>
+{{- if and (eq .User.Kind "local") (not .Own)}} <a class="button" href="/users/{{.User.ID}}/password">{{t "users-roles.set-password"}}</a>{{end}}</p>
+<p class="line"><span class="label">{{t "users-roles.sessions"}}</span>{{.User.Sessions}}</p>
+<p class="line"><span class="label">{{t "tokens.title"}}</span><a href="/tokens?user={{.User.ID}}">{{t "tokens.title"}}</a></p>
+{{- if not .Own}}
+<div class="actions">
+<form method="post" action="/users/{{.User.ID}}/sessions"><button type="submit">{{t "users-roles.end-sessions"}}</button></form>
+{{- if eq .User.State "disabled"}}
+<form method="post" action="/users/{{.User.ID}}/enable"><button type="submit">{{t "users-roles.enable"}}</button></form>
+{{- else}}
+<form method="post" action="/users/{{.User.ID}}/disable"><button type="submit">{{t "users-roles.disable"}}</button></form>
+{{- end}}
+</div>
+{{- end}}
+{{end}}{{end}}
+{{define "edituserstate"}}{{if .PasswordDisabled}}! {{t "users-roles.password-disabled"}}{{else if eq .State "disabled"}}! {{t "users-roles.disabled"}}{{else}}{{t "users-roles.enabled"}}{{end}}{{end}}

@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"time"
 )
@@ -88,8 +89,12 @@ type Page struct {
 //go:embed templates/*.html
 var ownTemplates embed.FS
 
-// layoutFile is the frame of every page; it executes the template "content" of the page.
-const layoutFile = "layout.html"
+// layoutFile is the frame of every page; it executes the template "content" of the page. partsFile holds the
+// templates that the pages of both web UIs share, such as the lines of a refused change.
+const (
+	layoutFile = "layout.html"
+	partsFile  = "parts.html"
+)
 
 // Renderer holds the parsed templates of one web UI: for each language, one template per page, each with the
 // layout. It is safe for concurrent use.
@@ -131,7 +136,7 @@ func parsePages(set map[string]*template.Template, fsys fs.FS, dir string, tx Te
 		return err
 	}
 	for _, file := range files {
-		if path.Base(file) == layoutFile {
+		if base := path.Base(file); base == layoutFile || base == partsFile {
 			continue
 		}
 		name := strings.TrimSuffix(path.Base(file), ".html")
@@ -139,7 +144,7 @@ func parsePages(set map[string]*template.Template, fsys fs.FS, dir string, tx Te
 			return fmt.Errorf("web: two pages are named %q", name)
 		}
 		t, err := template.New(layoutFile).Option("missingkey=error").Funcs(funcs(tx)).
-			ParseFS(ownTemplates, path.Join("templates", layoutFile))
+			ParseFS(ownTemplates, path.Join("templates", layoutFile), path.Join("templates", partsFile))
 		if err != nil {
 			return err
 		}
@@ -157,9 +162,16 @@ func funcs(tx Text) template.FuncMap {
 	return template.FuncMap{
 		"t":        func(key string, pairs ...string) string { return tx.T(key, argMap(pairs)) },
 		"msg":      func(m Message) []Part { return parts(tx, m) },
+		"m":        func(key string, pairs ...string) []Part { return parts(tx, Message{Key: key, Args: pairs}) },
 		"age":      func(d time.Duration) string { return Age(tx, d) },
 		"utc":      func(t time.Time) string { return UTC(tx, t) },
 		"datetime": func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+		"date":     func(t time.Time) string { return t.UTC().Format(time.DateOnly) },
+		"minute":   func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04") },
+		"second":   func(t time.Time) string { return t.UTC().Format(time.DateTime) },
+		"join":     func(s []string) string { return strings.Join(s, ", ") },
+		"has":      func(s []string, v string) bool { return slices.Contains(s, v) },
+		"days":     days,
 	}
 }
 

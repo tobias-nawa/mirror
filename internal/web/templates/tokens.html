@@ -1,0 +1,40 @@
+{{define "content"}}{{with .Data}}
+<h1>{{t "tokens.title"}}</h1>
+<section>
+<p class="line"><span class="label">{{template "msg" (m "tokens.mine" "count" (len .Own | print))}}</span>
+{{- if .CreatePerson}} <a class="button" href="/tokens/new">{{t "tokens.create"}}</a>{{end}}</p>
+{{template "tokenrows" .Own}}
+</section>
+{{- if .ShowMachine}}
+<section>
+<p class="line"><span class="label">{{template "msg" (m "tokens.machine" "count" (len .Machine | print))}}</span>
+{{- if .CreateMachine}} <a class="button" href="/tokens/new?machine=1">{{t "tokens.create-machine"}}</a>{{end}}</p>
+{{template "tokenrows" .Machine}}
+</section>
+{{- end}}
+{{- if .ShowUsers}}
+<section>
+<form class="filter" method="get" action="/tokens">
+<span class="label">{{t "tokens.of-users"}}</span>
+<label for="user">{{t "tokens.user"}}</label>
+<select id="user" name="user">
+<option value="">{{t "tokens.all"}}</option>
+{{- $user := .UserFilter}}
+{{- range .FilterUsers}}
+<option value="{{.Value}}"{{if eq .Value $user}} selected{{end}}>{{.Label}}</option>
+{{- end}}
+</select>
+<label for="state">{{t "tokens.state"}}</label>
+<select id="state" name="state">
+<option value="">{{t "tokens.all"}}</option>
+{{- $state := .StateFilter}}
+{{- range .FilterStates}}
+<option value="{{.}}"{{if eq . $state}} selected{{end}}>{{.}}</option>
+{{- end}}
+</select>
+<button type="submit">{{t "tokens.filter"}}</button>
+</form>
+{{template "tokenrows" .Users}}
+</section>
+{{- end}}
+{{end}}{{end}}

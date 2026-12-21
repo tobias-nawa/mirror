@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tobias-nawa/mirror/internal/auth"
 )
 
 func TestRetrySeconds(t *testing.T) {
@@ -307,5 +309,83 @@ func TestProblems(t *testing.T) {
 		if got := AsProblem(c.err).Code; got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
 		}
+	}
+}
+
+// TestWebAdminPortOnly: a person logged in on the user port gets only what the user port offers, so an admin there
+// changes no account, no break-glass secret, no machine token, and no token of another owner.
+func TestWebAdminPortOnly(t *testing.T) {
+	webs, ctx, alice := webChanges(t)
+	w, u := webs[auth.AdminPort], webs[auth.UserPort]
+	who, _ := w.Caller(ctx)
+	bob, err := w.AddUser(ctx, who, NewUser{Name: "bob", Role: "admin", Password: "a long password for bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine, err := w.CreateToken(ctx, who, TokenRequest{Kind: "pull", Name: "ci", Machine: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := w.CreateToken(ctx, who, TokenRequest{Kind: "pull", Name: "laptop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	userCtx := session(alice, auth.UserPort)
+	user, _ := u.Caller(userCtx)
+	bobCtx := session(auth.Person{ID: bob, Name: "bob", Role: auth.Admin}, auth.UserPort)
+	other, _ := u.Caller(bobCtx)
+	for name, err := range map[string]error{
+		"add":      func() error { _, err := u.AddUser(userCtx, user, NewUser{Name: "carol"}); return err }(),
+		"role":     u.SetUserRole(userCtx, user, bob, "reader"),
+		"disable":  u.SetUserDisabled(userCtx, user, bob, true),
+		"password": u.SetOneTimePassword(userCtx, user, bob, "another long password"),
+		"sessions": func() error { _, err := u.EndUserSessions(userCtx, user, bob); return err }(),
+		"secret":   func() error { _, err := u.NewBreakGlass(userCtx, user, false); return err }(),
+		"machine": func() error {
+			_, err := u.CreateToken(userCtx, user, TokenRequest{Kind: "pull", Name: "x", Machine: true})
+			return err
+		}(),
+		"rotate a machine token": func() error { _, err := u.RotateToken(userCtx, user, machine.ID); return err }(),
+		"revoke a machine token": u.RevokeToken(userCtx, user, machine.ID),
+		"rotate another's token": func() error { _, err := u.RotateToken(bobCtx, other, own.ID); return err }(),
+		"revoke another's token": u.RevokeToken(bobCtx, other, own.ID),
+	} {
+		if codeOf(err) != ProblemForbidden {
+			t.Errorf("%s on the user port: %v", name, err)
+		}
+	}
+	if err := u.RevokeToken(userCtx, user, own.ID); err != nil {
+		t.Errorf("the own token on the user port: %v", err)
+	}
+}
+
+// TestWebAddUserNeedsUsersWrite: a person without users.write learns nothing about the names that exist.
+func TestWebAddUserNeedsUsersWrite(t *testing.T) {
+	webs, _, _ := webChanges(t)
+	w := webs[auth.AdminPort]
+	ctx := session(auth.Person{ID: 7, Name: "sam", Role: auth.SecurityAdmin}, auth.AdminPort)
+	sam, _ := w.Caller(ctx)
+	for _, name := range []string{"alice", "nobody"} {
+		_, err := w.AddUser(ctx, sam, NewUser{Name: name, Role: "reader", Password: "a long password for x"})
+		if codeOf(err) != ProblemForbidden {
+			t.Errorf("a security admin adds %s: %v", name, err)
+		}
+	}
+}
+
+// TestStatusLimitOfAPerson: the rate limit of the status names a token or a login, since a person of a web UI
+// session counts as well.
+func TestStatusLimitOfAPerson(t *testing.T) {
+	webs, ctx, _ := webChanges(t)
+	w := webs[auth.AdminPort]
+	who, _ := w.Caller(ctx)
+	var err error
+	for range 13 {
+		if _, err = w.api.Status(ctx, who); err != nil {
+			break
+		}
+	}
+	if codeOf(err) != ProblemRateLimited || !strings.Contains(err.Error(), "token or login") {
+		t.Errorf("the 13th status: %v", err)
 	}
 }

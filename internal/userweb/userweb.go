@@ -35,7 +35,10 @@ type Sessions interface {
 // Options configure the pages of the user port.
 type Options struct {
 	Sessions Sessions
-	Text     *i18n.Catalog
+	// Account and Exemptions are the core of the token and exemption pages; without them those pages do not exist.
+	Account    Account
+	Exemptions Exemptions
+	Text       *i18n.Catalog
 	// Viewer returns the person of the session of a request; nil means user.SessionViewer.
 	Viewer func(ctx context.Context) (user.Viewer, bool)
 	// PlainHTTP is set when the user port speaks plain HTTP on an address that is not loopback.
@@ -68,7 +71,8 @@ func navOf(role string) []web.NavItem {
 	return out
 }
 
-// Handler returns the routes of the user web UI: the login page, the logout, the static files, and the start page.
+// Handler returns the routes of the user web UI: the login page, the logout, the static files, the start page, the
+// own tokens, and the own requests for an exemption.
 // Every other path answers 404. Every answer carries the security headers of internal/web.
 func Handler(o Options) (http.Handler, error) {
 	if o.Sessions == nil || o.Text == nil {
@@ -95,6 +99,12 @@ func Handler(o Options) (http.Handler, error) {
 	//
 	// TODO(#31): the content of mirrors-list.
 	mux.Handle("GET /{$}", site.Page("home", nil))
+	if o.Account != nil {
+		site.Tokens(mux, tokenCore(o.Account))
+		if o.Exemptions != nil {
+			exemptionPages{site: site, acc: o.Account, ops: o.Exemptions}.register(mux)
+		}
+	}
 	return site.Handler(mux), nil
 }
 

@@ -57,3 +57,21 @@ func SessionViewer(ctx context.Context) (Viewer, bool) { return service.SessionV
 
 // LocalPath reports whether p is a path of the same origin that a web UI may send the browser back to.
 func LocalPath(p string) (string, bool) { return service.LocalPath(p) }
+
+// The types of the changes that only the web UIs make: tokens, accounts, and the acknowledgment of alerts.
+type (
+	TokenRequest     = service.TokenRequest
+	TokenForm        = service.TokenForm
+	IssuedToken      = service.IssuedToken
+	NewUser          = service.NewUser
+	BreakGlassSecret = service.BreakGlassSecret
+	AckOutcome       = service.AckOutcome
+)
+
+// Refusal returns the status code and the message of an error of an operation, for the line of a page that names
+// why a change was refused. An error that is no problem of the core gets the message of an internal error, which
+// names nothing of the request.
+func Refusal(err error) (status int, detail string) {
+	p := service.AsProblem(err)
+	return p.Status(), p.Detail
+}
