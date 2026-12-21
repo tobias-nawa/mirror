@@ -199,6 +199,8 @@ func TestCheckField(t *testing.T) {
 		{"reason", "incident 7", true},
 		{"reason", "see mirror_api_0123", false},
 		{"reason", "a\nb", false},
+		{"owner", "team-web", true},
+		{"owner", strings.Repeat("o", maxReason+1), false},
 		{"file", "x", false},
 	} {
 		if err := CheckField(c.name, c.s); (err == nil) != c.ok || err != nil && strings.Contains(err.Error(), c.s) {

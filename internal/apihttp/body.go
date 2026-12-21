@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -50,7 +51,17 @@ func invalidBody(pointer, detail string) error {
 // value of another type. Nothing is converted. A refused body gives a *BodyError, whose detail holds no text of the
 // client.
 func ReadJSON(r *http.Request, dst any) error {
-	if err := checkMediaType(r.Header.Values("Content-Type")); err != nil {
+	return readBody(r, dst, "application/json")
+}
+
+// ReadMergePatch decodes a JSON merge patch (RFC 7396, section 1) by the rules of ReadJSON, with the type
+// application/merge-patch+json that a PATCH of the API takes (docs/concepts/08-api.md, "Requests and answers").
+func ReadMergePatch(r *http.Request, dst any) error {
+	return readBody(r, dst, "application/merge-patch+json")
+}
+
+func readBody(r *http.Request, dst any, mediaType string) error {
+	if err := checkMediaType(r.Header.Values("Content-Type"), mediaType); err != nil {
 		return err
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
@@ -64,15 +75,15 @@ func ReadJSON(r *http.Request, dst any) error {
 	return decodeJSON(body, dst)
 }
 
-// checkMediaType allows one Content-Type, application/json, with no parameter but charset=utf-8.
-func checkMediaType(values []string) error {
+// checkMediaType allows one Content-Type, want, with no parameter but charset=utf-8.
+func checkMediaType(values []string, want string) error {
 	refused := &BodyError{Code: CodeUnsupportedMediaType,
-		Detail: "the body must have the type application/json in UTF-8; set Content-Type: application/json"}
+		Detail: "the body must have the type " + want + " in UTF-8; set Content-Type: " + want}
 	if len(values) != 1 {
 		return refused
 	}
 	typ, params, err := mime.ParseMediaType(values[0])
-	if err != nil || typ != "application/json" {
+	if err != nil || typ != want {
 		return refused
 	}
 	for k, v := range params {
@@ -81,6 +92,20 @@ func checkMediaType(values []string) error {
 		}
 	}
 	return nil
+}
+
+// BodyTime reads the member at pointer of a body as a Time of the schema: RFC 3339 in UTC with Z. An empty value is
+// the zero time, for a member that the body left out; the operation decides whether it is required.
+func BodyTime(pointer, v string) (time.Time, error) {
+	if v == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, v)
+	if err != nil || !strings.HasSuffix(v, "Z") {
+		return time.Time{}, invalidBody(pointer, "the value must be a time in RFC 3339 in UTC with Z, such as "+
+			"2026-12-18T14:05:00Z")
+	}
+	return t.UTC(), nil
 }
 
 // decodeJSON checks the form of body and then decodes it into dst.

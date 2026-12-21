@@ -1,0 +1,92 @@
+// Copyright the mirror contributors.
+// SPDX-License-Identifier: MIT
+
+package policy
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+// TestWithExemptions: an exemption of the database lifts the cooldown of its exact version until its end and no
+// longer, covers no other version, and never lifts a deny entry.
+func TestWithExemptions(t *testing.T) {
+	l, in := baseCase()
+	p, err := Merge(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Grant{Package: "next", Version: "16.5.2", Owner: "carol", Reason: "release", Expires: in.Now.Add(time.Hour)}
+	exempt, err := p.WithExemptions([]Grant{g})
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied, err := exempt.WithEntries([]Entry{{Package: "next", Version: "16.5.2", Reason: "incident"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		p       *Policy
+		version string
+		at      time.Time
+		want    Code
+	}{
+		{"without", p, "16.5.2", in.Now, CodeCooldownActive},
+		{"with", exempt, "16.5.2", in.Now, CodeExemption},
+		{"another version", exempt, "16.5.3", in.Now, CodeCooldownActive},
+		{"at its end", exempt, "16.5.2", g.Expires, CodeCooldownActive},
+		{"deny entry", denied, "16.5.2", in.Now, CodeDenyList},
+	} {
+		x := in
+		x.Policy, x.Version.Version, x.Now = c.p, c.version, c.at
+		if d := Decide(x); d.Code != c.want {
+			t.Errorf("%s: %+v, want %s", c.name, d, c.want)
+		}
+	}
+	if len(p.exemptions) != 0 {
+		t.Error("WithExemptions changed the policy it copied")
+	}
+}
+
+func TestNormalizeGrant(t *testing.T) {
+	l, _ := baseCase()
+	p, err := Merge(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := Grant{Package: "next", Version: "16.5.2", Owner: "o", Reason: "r", Expires: time.Unix(9, 0)}
+	for _, c := range []struct {
+		name, field string
+		change      func(*Grant)
+	}{
+		{"no name", "package", func(g *Grant) { g.Package = "" }},
+		{"prefix", "package", func(g *Grant) { g.Package = "next*" }},
+		{"no version", "version", func(g *Grant) { g.Version = "" }},
+		{"no owner", "reason", func(g *Grant) { g.Owner = " " }},
+		{"no expiry", "expires", func(g *Grant) { g.Expires = time.Time{} }},
+		{"unreadable name", "package", func(g *Grant) { g.Package = "ne xt" }},
+		{"range", "version", func(g *Grant) { g.Version = "^16.5.2" }},
+		{"tag", "version", func(g *Grant) { g.Version = "latest" }},
+	} {
+		g := ok
+		c.change(&g)
+		_, err := NormalizeGrant(p.normalize, p.exactKey, g)
+		var ee *EntryError
+		if !errors.As(err, &ee) || ee.Field != c.field {
+			t.Errorf("%s: %v, want a finding on %s", c.name, err, c.field)
+		}
+	}
+	if _, err := NormalizeGrant(nil, nil, ok); !errors.Is(err, errNoRules) {
+		t.Errorf("without rules: %v", err)
+	}
+	_, err = p.WithExemptions([]Grant{ok, {Package: "x"}})
+	var at *EntryAtError
+	if !errors.As(err, &at) || at.Index != 1 {
+		t.Errorf("a bad exemption: %v", err)
+	}
+	if _, err := (*Policy)(nil).WithExemptions(nil); err == nil {
+		t.Error("a nil policy took exemptions")
+	}
+}

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/audit"
+	"github.com/tobias-nawa/mirror/internal/ecosystem"
+	"github.com/tobias-nawa/mirror/internal/service/entries"
 	"github.com/tobias-nawa/mirror/internal/store"
 )
 
@@ -142,4 +144,34 @@ func (rt *reportedTimes) seenMap() map[string]bool {
 		rt.m = make(map[string]bool)
 	}
 	return rt.m
+}
+
+// recordSight stores that the upstream metadata listed the version of a pulled file, whatever the decision, so that
+// a version without a publish time or a hash record can be asked for later (docs/concepts/04-policy-model.md). Only
+// the package type, the name in its normal form, the exact key of the version, and the time are kept; a name or
+// version that the rules of the type refuse is not stored. A failed write blocks nothing and serves nothing: the
+// decision stands, and the version can be pulled again.
+func (r *request) recordSight(ctx context.Context, v ecosystem.Version) {
+	rules, ok := entries.RulesOf(r.m.typ)
+	if !ok {
+		return
+	}
+	name, err := rules.Normalize(v.Package)
+	if err != nil {
+		return
+	}
+	version, err := rules.ExactKey(v.Version)
+	if err != nil {
+		return
+	}
+	if seen, err := r.c.st.VersionSighted(ctx, r.m.typ, version, name); err == nil && seen {
+		return
+	}
+	err = r.c.st.WriteAgreed(ctx, func(a *store.Agreed) error {
+		return a.PutVersionSight(ctx, store.VersionSight{Type: r.m.typ, Package: name, Version: version,
+			FirstSeen: r.now})
+	})
+	if err != nil {
+		r.c.logger.Error("the sight of a version cannot be stored", "mirror", r.m.name, "error", logErr(err))
+	}
 }

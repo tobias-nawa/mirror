@@ -24,6 +24,7 @@ const (
 	ExemptionGrant       Kind = "exemption.grant"
 	ExemptionReject      Kind = "exemption.reject"
 	ExemptionRevoke      Kind = "exemption.revoke"
+	ExemptionShorten     Kind = "exemption.shorten"
 	ExemptionWithdraw    Kind = "exemption.withdraw"
 	FeedUpdate           Kind = "feed.update"
 	Login                Kind = "login"
@@ -58,7 +59,8 @@ const (
 
 var kinds = []Kind{
 	AlertAcknowledge, CacheEvict, CachePin, CacheUnpin, ClusterPortClose, ClusterPortOpen, ConfigReload, ConfigStart,
-	ExemptionApprove, ExemptionAsk, ExemptionGrant, ExemptionReject, ExemptionRevoke, ExemptionWithdraw, FeedUpdate,
+	ExemptionApprove, ExemptionAsk, ExemptionGrant, ExemptionReject, ExemptionRevoke, ExemptionShorten,
+	ExemptionWithdraw, FeedUpdate,
 	Login, LoginFail, Logout, MalwareMark, MalwareRelease, MirrorAdd, MirrorChange, MirrorRemove, PackageBlock,
 	PackageFirstDownload, PackageServe, PolicyAllow, PolicyAllowRemove, PolicyDeny, PolicyDenyRemove,
 	PublishTimeChange, QuarantineDelete, QuarantineDownload, SessionEnd, SettingChange, TokenCreate, TokenRevoke,
@@ -77,7 +79,7 @@ func (k Kind) Known() bool {
 // packageKinds name a package on a mirror, so their entries need both.
 var packageKinds = []Kind{PackageBlock, PackageFirstDownload, PackageServe, PublishTimeChange, QuarantineDownload,
 	MalwareRelease, ExemptionApprove, ExemptionAsk, ExemptionGrant, ExemptionReject, ExemptionRevoke,
-	ExemptionWithdraw}
+	ExemptionShorten, ExemptionWithdraw}
 
 // Port is where a request came in.
 type Port string

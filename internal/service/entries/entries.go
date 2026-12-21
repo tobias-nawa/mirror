@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/policy"
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -57,10 +58,11 @@ func Key(r Rules, list store.EntryList, level, scope string, e policy.Entry) (st
 	return strings.Join([]string{level, scope, n.Package, n.Version}, "\x00"), n, nil
 }
 
-// Source is where the entries come from; a *store.Store is one.
+// Source is where the entries and the exemptions come from; a *store.Store is one.
 type Source interface {
 	EntryChanges() int64
 	PolicyEntries(ctx context.Context, list store.EntryList, ofType, mirror string) ([]store.PolicyEntry, error)
+	Exemptions(ctx context.Context, mirror string) ([]store.Exemption, error)
 }
 
 // BadEntry is an entry of the database that the policy of a mirror cannot take: the rules of the package type
@@ -68,11 +70,16 @@ type Source interface {
 // version until the entry is removed. The text names the list and the id, never the entry: the name is client text.
 type BadEntry struct {
 	List store.EntryList
-	ID   int64
-	Why  string
+	// Exemption marks an exemption of the database in place of an entry of List.
+	Exemption bool
+	ID        int64
+	Why       string
 }
 
 func (e *BadEntry) Error() string {
+	if e.Exemption {
+		return fmt.Sprintf("exemption %d %s", e.ID, e.Why)
+	}
 	return fmt.Sprintf("%s entry %d %s", listName(e.List), e.ID, e.Why)
 }
 
@@ -106,17 +113,19 @@ func NewMirror(name, typ string, file *policy.Policy) *Mirror {
 // File returns the policy of the config file alone, for database.ignore_settings.
 func (m *Mirror) File() *policy.Policy { return m.file }
 
-// Policy returns the policy of the mirror with the deny and allow entries of src added. It reads the entries only
-// when src counts a change since the last build, so a request reads nothing while no entry changed, and an entry is
-// in force from the request after its commit. A bad entry gives a nil policy, which blocks, and the *BadEntry; a new
-// build calls report with it once. An error is a read that failed: nothing is kept, and the next request reads again.
-func (m *Mirror) Policy(ctx context.Context, src Source, report func(*BadEntry)) (*policy.Policy, *BadEntry,
-	error) {
+// Policy returns the policy of the mirror with the deny and allow entries and the exemptions of src added. It reads
+// them only when src counts a change since the last build, so a request reads nothing while nothing changed, and a
+// change is in force from the request after its commit. An exemption that ended before now is left out: it never
+// starts again, and Decide compares the expiry of the others with the time of each request. A bad entry gives a nil
+// policy, which blocks, and the *BadEntry; a new build calls report with it once. An error is a read that failed:
+// nothing is kept, and the next request reads again.
+func (m *Mirror) Policy(ctx context.Context, src Source, now time.Time, report func(*BadEntry)) (*policy.Policy,
+	*BadEntry, error) {
 	changes := src.EntryChanges()
 	if b := m.last.Load(); b != nil && b.changes == changes {
 		return b.pol, b.bad, nil
 	}
-	b, err := m.build(ctx, src)
+	b, err := m.build(ctx, src, now)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -128,7 +137,7 @@ func (m *Mirror) Policy(ctx context.Context, src Source, report func(*BadEntry))
 	return b.pol, b.bad, nil
 }
 
-func (m *Mirror) build(ctx context.Context, src Source) (*built, error) {
+func (m *Mirror) build(ctx context.Context, src Source, now time.Time) (*built, error) {
 	var lists [2][]policy.Entry
 	var ids [2][]store.PolicyEntry
 	for i, list := range []store.EntryList{store.DenyEntries, store.AllowEntries} {
@@ -144,10 +153,25 @@ func (m *Mirror) build(ctx context.Context, src Source) (*built, error) {
 		}
 		ids[i] = rows
 	}
-	if len(lists[0])+len(lists[1]) == 0 {
+	grants, ex, err := m.exemptions(ctx, src, now)
+	if err != nil {
+		return nil, err
+	}
+	if len(lists[0])+len(lists[1])+len(grants) == 0 {
 		return &built{pol: m.file}, nil
 	}
 	p, err := m.file.WithEntries(lists[0], lists[1])
+	if err == nil && len(grants) != 0 {
+		var withGrants *policy.Policy
+		if withGrants, err = p.WithExemptions(grants); err != nil {
+			var at *policy.EntryAtError
+			if errors.As(err, &at) {
+				return &built{bad: &BadEntry{Exemption: true, ID: ex[at.Index].ID,
+					Why: "does not fit the rules of its package type"}}, nil
+			}
+		}
+		p = withGrants
+	}
 	var at *policy.EntryAtError
 	switch {
 	case err == nil:
@@ -162,6 +186,28 @@ func (m *Mirror) build(ctx context.Context, src Source) (*built, error) {
 	}
 	// The policy of the file is not valid: the start refuses such a mirror, so this is no fault of an entry.
 	return nil, fmt.Errorf("add the entries to the policy of mirror %s: %w", m.name, err)
+}
+
+// exemptions returns the exemptions of the mirror that are active at now, as grants and as rows. An exemption
+// granted when the mirror had another package type is left out: an exemption only lets more through, so leaving it
+// out blocks more, and the rules of another type never read it.
+func (m *Mirror) exemptions(ctx context.Context, src Source, now time.Time) ([]policy.Grant, []store.Exemption,
+	error) {
+	rows, err := src.Exemptions(ctx, m.name)
+	if err != nil {
+		return nil, nil, err
+	}
+	var grants []policy.Grant
+	var kept []store.Exemption
+	for _, e := range rows {
+		if e.Type != m.typ || !now.Before(e.Expires) {
+			continue
+		}
+		grants = append(grants, policy.Grant{Package: e.Package, Version: e.Version, Owner: e.Owner,
+			Reason: e.Reason, Expires: e.Expires})
+		kept = append(kept, e)
+	}
+	return grants, kept, nil
 }
 
 // CheckTypes refuses a config whose mirrors, by name and package type in mirrors, differ in type from the entries

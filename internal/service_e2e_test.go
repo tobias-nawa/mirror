@@ -159,6 +159,11 @@ type e2e struct {
 	st      *store.Store
 	blobDir string
 	token   string
+	// The parts an API on the same node needs.
+	core     *service.Core
+	accounts *auth.Manager
+	log      *audit.Log
+	settings *config.Settings
 }
 
 // e2eFeed lists no version, read an hour ago.
@@ -233,6 +238,7 @@ func newE2E(t *testing.T, typ string, w world, configure func(*config.Settings))
 		t.Fatal(err)
 	}
 	h = repoapi.New(core, repoapi.Options{Adapters: []ecosystem.Adapter{w.adapter(e.up)}})
+	e.core, e.accounts, e.log, e.settings = core, accounts, log, s
 	return e
 }
 
@@ -304,6 +310,7 @@ func runScenarios(t *testing.T, typ string, w world, private string) {
 	t.Run("changed upstream hash", func(t *testing.T) { scenarioChangedHash(t, newE2E(t, typ, w, nil)) })
 	t.Run("publish time pinned", func(t *testing.T) { scenarioPinned(t, newE2E(t, typ, w, nil)) })
 	t.Run("concurrent requests fetch once", func(t *testing.T) { scenarioConcurrent(t, newE2E(t, typ, w, nil)) })
+	t.Run("only a listed version is seen", func(t *testing.T) { scenarioSight(t, newE2E(t, typ, w, nil)) })
 	t.Run("private namespace", func(t *testing.T) {
 		e := newE2E(t, typ, w, func(s *config.Settings) {
 			s.Types[typ] = &config.TypeSettings{PrivateNamespaces: []string{private}}

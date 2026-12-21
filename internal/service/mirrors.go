@@ -260,7 +260,7 @@ func (c *Core) policyOf(ctx context.Context, m *mirror) (*policy.Policy, error) 
 	if m.fileOnly {
 		return m.policy, nil
 	}
-	p, _, err := m.entries.Policy(ctx, c.st, func(bad *entries.BadEntry) {
+	p, _, err := m.entries.Policy(ctx, c.st, c.now(), func(bad *entries.BadEntry) {
 		c.logger.Error("an entry of the database blocks every version of the mirror until it is removed",
 			"mirror", m.name, "entry", bad.Error())
 	})

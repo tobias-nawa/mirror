@@ -11,6 +11,7 @@ import (
 	"context"
 
 	"github.com/tobias-nawa/mirror/internal/service"
+	"github.com/tobias-nawa/mirror/internal/service/exemptions"
 )
 
 // The types of the core that the user API uses.
@@ -61,10 +62,11 @@ func NewProblem(code, detail string) *Problem { return service.NewProblem(code, 
 // Ops are the user operations on the API part of the core.
 type Ops struct {
 	api *service.API
+	ex  *exemptions.Ops
 }
 
 // New returns the user operations of api.
-func New(api *service.API) *Ops { return &Ops{api: api} }
+func New(api *service.API) *Ops { return &Ops{api: api, ex: exemptions.New(api)} }
 
 // Public runs the checks of a route without a token.
 func (o *Ops) Public(ctx context.Context, cred Credentials) error { return o.api.Public(ctx, cred) }

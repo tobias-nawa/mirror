@@ -217,3 +217,23 @@ func lineKeys(s *Settings) []string {
 	}
 	return keys
 }
+
+// TestExemptionMaxLifetime: the longest lifetime of an exemption is 30 days by default, 1 hour to 365 days, and set
+// for the whole installation only (decision 0071).
+func TestExemptionMaxLifetime(t *testing.T) {
+	if got := *Defaults().Policy.ExemptionMaxLifetime; got != 30*day {
+		t.Errorf("default %v", got)
+	}
+	for in, want := range map[string]time.Duration{"1h": time.Hour, "7d": 7 * day, "365d": 365 * day} {
+		s := mustLoad(t, "[policy]\nexemption_max_lifetime = \""+in+"\"")
+		if *s.Policy.ExemptionMaxLifetime != want {
+			t.Errorf("%s: %v", in, *s.Policy.ExemptionMaxLifetime)
+		}
+	}
+	runLoadCases(t, []loadCase{
+		{"too short", "[policy]\nexemption_max_lifetime = \"59m\"", "policy.exemption_max_lifetime"},
+		{"too long", "[policy]\nexemption_max_lifetime = \"366d\"", "policy.exemption_max_lifetime"},
+		{"on a mirror", npmMirror + "[mirrors.m.policy]\nexemption_max_lifetime = \"7d\"",
+			"policy.exemption_max_lifetime is not allowed at this level."},
+	})
+}
