@@ -29,7 +29,9 @@ type UserView struct {
 	Name, Role, Kind   string
 	State              string
 	MustChangePassword bool
-	CreatedAt          time.Time
+	// PasswordDisabled: 100 failed logins in a row disabled the password; an OIDC user has none.
+	PasswordDisabled bool
+	CreatedAt        time.Time
 	// Sessions counts the sessions of the user that have not expired, on both ports.
 	Sessions int
 }
@@ -40,7 +42,8 @@ func viewUser(u store.User, sessions map[int64]int) UserView {
 		state = UserDisabled
 	}
 	return UserView{ID: u.ID, Name: u.Name, Role: u.Role, Kind: u.Kind, State: state,
-		MustChangePassword: u.MustChangePassword, CreatedAt: u.CreatedAt, Sessions: sessions[u.ID]}
+		MustChangePassword: u.MustChangePassword, PasswordDisabled: u.PasswordDisabled, CreatedAt: u.CreatedAt,
+		Sessions: sessions[u.ID]}
 }
 
 // The query parameters of listUsers and listTokens, as api/openapi.yaml names them.

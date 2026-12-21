@@ -241,7 +241,7 @@ holds the code.
 | Route | Scope | Holds |
 |---|---|---|
 | `getMe`, `GET /api/v1/me` | none: any valid API token | the token of the request with its scopes, mirrors, and expiry, and the role of its owner now |
-| `listUsers`, `getUser` | `users.read` | id, name, role, kind of login, state, whether a password change is due, creation time, the count of open sessions |
+| `listUsers`, `getUser` | `users.read` | id, name, role, kind of login, state, whether a password change is due, whether failed logins disabled the password (not for an OIDC user), creation time, the count of open sessions |
 | `listTokens`, `getToken` | `tokens.read` | id, name, kind, owner, scopes, mirrors, creator, creation time, expiry, revocation, rotation, state |
 
 - The answers hold no last login of a user and no last use of a token: the node does not record them yet.

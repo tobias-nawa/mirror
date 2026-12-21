@@ -88,6 +88,7 @@ type userDTO struct {
 	Kind               string `json:"kind"`
 	State              string `json:"state"`
 	MustChangePassword bool   `json:"must_change_password"`
+	PasswordDisabled   *bool  `json:"password_disabled,omitempty"`
 	CreatedAt          string `json:"created_at"`
 	Sessions           int    `json:"sessions"`
 }
@@ -98,8 +99,13 @@ type userPageDTO struct {
 }
 
 func userOf(u admin.UserView) userDTO {
-	return userDTO{ID: u.ID, Name: u.Name, Role: u.Role, Kind: u.Kind, State: u.State,
+	out := userDTO{ID: u.ID, Name: u.Name, Role: u.Role, Kind: u.Kind, State: u.State,
 		MustChangePassword: u.MustChangePassword, CreatedAt: apihttp.TimeText(u.CreatedAt), Sessions: u.Sessions}
+	// The schema names password_disabled for the accounts with a password in mirror; an OIDC user has none.
+	if u.Kind != "oidc" {
+		out.PasswordDisabled = &u.PasswordDisabled
+	}
+	return out
 }
 
 // tokenDTO is the schema Token: never the value of the token or the hash of its secret. internal/userapi writes the

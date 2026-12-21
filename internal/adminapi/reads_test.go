@@ -25,14 +25,25 @@ func readsCore() *fakeCore {
 	}
 }
 
+// TestUserOfPasswordDisabled: password_disabled is there for an account with a password in mirror, and absent for
+// an OIDC user, who has none.
+func TestUserOfPasswordDisabled(t *testing.T) {
+	if d := userOf(admin.UserView{Kind: "local", PasswordDisabled: true}); d.PasswordDisabled == nil || !*d.PasswordDisabled {
+		t.Errorf("local: %+v", d)
+	}
+	if d := userOf(admin.UserView{Kind: "oidc"}); d.PasswordDisabled != nil {
+		t.Errorf("oidc: %+v", d)
+	}
+}
+
 func TestReads(t *testing.T) {
 	f := readsCore()
 	h := Handler(Routes(f, Options{}), nil)
 	for target, want := range map[string]string{
 		"/api/v1/users": `{"items":[{"id":1,"name":"alice","role":"admin","kind":"local","state":"enabled",` +
-			`"must_change_password":false,"created_at":"2026-12-18T14:05:00Z","sessions":2}],"next_cursor":"c1"}`,
+			`"must_change_password":false,"password_disabled":false,"created_at":"2026-12-18T14:05:00Z","sessions":2}],"next_cursor":"c1"}`,
 		"/api/v1/users/1": `{"id":1,"name":"alice","role":"admin","kind":"local","state":"enabled",` +
-			`"must_change_password":false,"created_at":"2026-12-18T14:05:00Z","sessions":2}`,
+			`"must_change_password":false,"password_disabled":false,"created_at":"2026-12-18T14:05:00Z","sessions":2}`,
 		"/api/v1/tokens": `{"items":[{"id":"0123456789abcdef","name":"ci","kind":"api","owner":{"id":1,` +
 			`"name":"alice"},"scopes":[],"created_by":"user:1","created_at":"2026-12-18T14:05:00Z",` +
 			`"expires_at":"2026-12-18T14:05:00Z","state":"active"}]}`,
