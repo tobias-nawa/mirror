@@ -8,7 +8,6 @@ package certs
 
 import (
 	"crypto/ecdsa"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -167,7 +166,7 @@ func checkFiles(dir string) error {
 func newSerial() (*big.Int, error) {
 	buf := make([]byte, 16)
 	for {
-		if _, err := io.ReadFull(rand.Reader, buf); err != nil {
+		if _, err := io.ReadFull(random, buf); err != nil {
 			return nil, fmt.Errorf("certs: create a serial number: %w", err)
 		}
 		// Zero is not a positive serial number. The chance is 2^-128, but the check costs nothing.

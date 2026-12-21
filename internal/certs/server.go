@@ -4,8 +4,6 @@
 package certs
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -115,10 +113,9 @@ func (c *CA) issue(names nameSet) (*issued, error) {
 	if err := c.checkPermits(names); err != nil {
 		return nil, err
 	}
-	// P-256 for the reason given in create.
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := newKey("server")
 	if err != nil {
-		return nil, fmt.Errorf("certs: create a server key: %w", err)
+		return nil, err
 	}
 	serial, err := newSerial()
 	if err != nil {
@@ -140,11 +137,11 @@ func (c *CA) issue(names nameSet) (*issued, error) {
 		DNSNames:    names.dns,
 		IPAddresses: names.ips,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, c.issuer, &key.PublicKey, c.key)
+	der, err := createCertificate(rand.Reader, tmpl, c.issuer, &key.PublicKey, c.key)
 	if err != nil {
 		return nil, fmt.Errorf("certs: sign the server certificate: %w", err)
 	}
-	leaf, err := x509.ParseCertificate(der)
+	leaf, err := parseCertificate(der)
 	if err != nil {
 		return nil, fmt.Errorf("certs: read the new server certificate: %w", err)
 	}

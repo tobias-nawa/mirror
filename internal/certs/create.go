@@ -11,8 +11,26 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"io/fs"
 	"time"
+)
+
+// defaultRandom is the source of the serial numbers.
+var defaultRandom io.Reader = rand.Reader
+
+// The functions that only fail when the system does, such as a source of random numbers that breaks, are variables,
+// so tests reach the paths that handle the failure.
+var (
+	generateKey = func() (*ecdsa.PrivateKey, error) {
+		// ECDSA with P-256: the TLS stacks of every planned package client and of the browsers accept it, and it is
+		// the curve that TLS 1.3 requires implementations to support (RFC 8446, section 9.1).
+		return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	}
+	random            = defaultRandom
+	createCertificate = x509.CreateCertificate
+	parseCertificate  = x509.ParseCertificate
+	encodePKCS8       = x509.MarshalPKCS8PrivateKey
 )
 
 // create writes a new CA for names to dir: the root certificate, the intermediate certificate, and the key of the
@@ -36,11 +54,11 @@ func create(dir string, names nameSet, now time.Time) error {
 	// The root signs the intermediate, and the intermediate signs only server certificates (RFC 5280, section
 	// 4.2.1.9).
 	root.MaxPathLen = 1
-	rootDER, err := x509.CreateCertificate(rand.Reader, root, root, &rootKey.PublicKey, rootKey)
+	rootDER, err := createCertificate(rand.Reader, root, root, &rootKey.PublicKey, rootKey)
 	if err != nil {
 		return fmt.Errorf("certs: create the CA certificate: %w", err)
 	}
-	rootCert, err := x509.ParseCertificate(rootDER)
+	rootCert, err := parseCertificate(rootDER)
 	if err != nil {
 		return fmt.Errorf("certs: read the new CA certificate: %w", err)
 	}
@@ -49,11 +67,11 @@ func create(dir string, names nameSet, now time.Time) error {
 		return err
 	}
 	issuer.MaxPathLenZero = true
-	issuerDER, err := x509.CreateCertificate(rand.Reader, issuer, rootCert, &issuerKey.PublicKey, rootKey)
+	issuerDER, err := createCertificate(rand.Reader, issuer, rootCert, &issuerKey.PublicKey, rootKey)
 	if err != nil {
 		return fmt.Errorf("certs: create the intermediate certificate: %w", err)
 	}
-	keyDER, err := x509.MarshalPKCS8PrivateKey(issuerKey)
+	keyDER, err := encodePKCS8(issuerKey)
 	if err != nil {
 		return fmt.Errorf("certs: encode the CA key: %w", err)
 	}
@@ -77,10 +95,9 @@ func create(dir string, names nameSet, now time.Time) error {
 	return nil
 }
 
-// newKey creates an ECDSA key with P-256: the TLS stacks of every planned package client and of the browsers accept
-// it, and it is the curve that TLS 1.3 requires implementations to support (RFC 8446, section 9.1).
+// newKey creates an ECDSA key with P-256.
 func newKey(what string) (*ecdsa.PrivateKey, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := generateKey()
 	if err != nil {
 		return nil, fmt.Errorf("certs: create the %s key: %w", what, err)
 	}
