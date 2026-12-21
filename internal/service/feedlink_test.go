@@ -4,18 +4,14 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"runtime"
 	"slices"
-	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -254,55 +250,11 @@ func TestPackIDs(t *testing.T) {
 	}
 }
 
-// faultCtx is a context that ends at the n-th check of Done on the goroutine that created it. A sweep over n fails
-// each database call of an operation once.
-type faultCtx struct {
-	context.Context
-	g      uint64
-	n      int64
-	calls  atomic.Int64
-	open   chan struct{}
-	closed chan struct{}
-}
-
-func newFaultCtx(n int) *faultCtx {
-	c := &faultCtx{Context: context.Background(), g: goroutineID(), n: int64(n), open: make(chan struct{}),
-		closed: make(chan struct{})}
-	close(c.closed)
-	return c
-}
-
-func (c *faultCtx) Done() <-chan struct{} {
-	if goroutineID() != c.g || c.calls.Add(1) <= c.n {
-		return c.open
-	}
-	return c.closed
-}
-
-func (c *faultCtx) Err() error {
-	if c.calls.Load() > c.n {
-		return context.Canceled
-	}
-	return nil
-}
-
-// goroutineID returns the id of the calling goroutine from the first line of its stack, "goroutine 7 [running]:".
-func goroutineID() uint64 {
-	buf := make([]byte, 64)
-	buf = buf[:runtime.Stack(buf, false)]
-	buf, _ = bytes.CutPrefix(buf, []byte("goroutine "))
-	if i := bytes.IndexByte(buf, ' '); i > 0 {
-		buf = buf[:i]
-	}
-	id, _ := strconv.ParseUint(string(buf), 10, 64)
-	return id
-}
-
 // sweepFaults runs op with a context that ends at the n-th check, for n = 0, 1, and on, until op succeeds.
 func sweepFaults(t *testing.T, name string, op func(context.Context) error) {
 	t.Helper()
 	for n := range 2000 {
-		if err := op(newFaultCtx(n)); err == nil {
+		if err := op(newFaultCtx(context.Background(), n)); err == nil {
 			if n == 0 {
 				t.Errorf("%s: succeeded with a context that ended at once", name)
 			}

@@ -377,24 +377,3 @@ func (r *recordNames) TokenNames(_ context.Context, ids []string) (map[string]st
 	}
 	return out, nil
 }
-
-// TestAccountReadFaults fails each database call of the reads of users and tokens once: each read then answers
-// with the error, and the next run reads.
-func TestAccountReadFaults(t *testing.T) {
-	x := newAccountsTest(t)
-	id := strconv.FormatInt(x.admin.ID, 10)
-	for name, op := range map[string]func(context.Context) error{
-		"ListUsers": func(c context.Context) error {
-			_, err := x.api.ListUsers(c, x.who, query(t, "", UserListParams))
-			return err
-		},
-		"GetUser": func(c context.Context) error { _, err := x.api.GetUser(c, x.who, id); return err },
-		"ListTokens": func(c context.Context) error {
-			_, err := x.api.ListTokens(c, x.who, query(t, "", TokenListParams))
-			return err
-		},
-		"GetToken": func(c context.Context) error { _, err := x.api.GetToken(c, x.who, x.personal); return err },
-	} {
-		sweepFaults(t, name, op)
-	}
-}
