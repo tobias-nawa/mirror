@@ -302,6 +302,64 @@ func PageOf[T any](a *API, items []Sorted[T], desc bool, p PageRequest) (Page[T]
 	return listPage(a, all, desc, p)
 }
 
+// AppendAuditParts appends ev as AppendAudit does, split into several entries when its changes do not fit one.
+func (a *API) AppendAuditParts(ctx context.Context, tx *store.Agreed, who APICaller, ev audit.Event) error {
+	ev.Time, ev.Actor, ev.Address = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx)
+	ev.Port = audit.AdminPort
+	if who.port == UserAPIPort {
+		ev.Port = audit.UserPort
+	}
+	return a.log.AppendParts(ctx, tx.AuditLog(), ev)
+}
+
+// MaxEntries is the most entries of one list on one scope; tests make it small.
+func (a *API) MaxEntries() int { return a.maxEntries }
+
+// OpenedNotes returns the notes of the audit log entry of a setting that opens a strict default: the key first, then
+// each fact that o has. A start, a reload, and a change through the admin API write the same notes.
+func OpenedNotes(o config.Opened) []audit.Note {
+	notes := []audit.Note{{Name: "key", Value: o.Key}}
+	for _, n := range []audit.Note{{Name: "value", Value: o.Value}, {Name: "owner", Value: o.Owner}} {
+		if n.Value != "" {
+			notes = append(notes, n)
+		}
+	}
+	if !o.Expires.IsZero() {
+		notes = append(notes, audit.Note{Name: "expires", Value: o.Expires.UTC().Format(time.RFC3339)})
+	}
+	return notes
+}
+
+// AlertDefaultOpened is the alert of a setting in force that opens a strict default
+// (docs/concepts/12-alerts-and-metrics.md).
+const AlertDefaultOpened = "default-opened"
+
+// OpenedSubject is the subject of the alert default-opened of o: the key, and the mirror, the package, and the
+// version that it opens, or the port of a key tls.
+func OpenedSubject(o config.Opened) alerts.Subject {
+	s := alerts.Subject{Setting: o.Key, Mirror: o.Mirror, Package: o.Package, Version: o.Version}
+	if port, ok := strings.CutSuffix(o.Key, ".tls"); ok && o.Mirror == "" {
+		s.Port = port
+	}
+	return s
+}
+
+// AppendOpened writes, in the transaction tx, the setting.change entry of a setting that a change of who opens
+// anew, with the notes that a reload writes for it, and raises the alert default-opened on that entry. The node logs
+// the alert once the change is in force.
+func (a *API) AppendOpened(ctx context.Context, tx *store.Agreed, who APICaller, o config.Opened) error {
+	ev := audit.Event{Kind: audit.SettingChange, Mirror: o.Mirror, Package: o.Package, Version: o.Version,
+		Reason: o.Reason, Notes: OpenedNotes(o)}
+	ev.Time, ev.Actor, ev.Address, ev.Port = a.now().UTC(), audit.Token(who.TokenID()), clientAddress(ctx), audit.AdminPort
+	e, err := a.log.Append(ctx, tx.AuditLog(), ev)
+	if err != nil || a.alerts == nil {
+		return err
+	}
+	_, err = a.alerts.RaiseIn(ctx, tx.AuditLog(), alerts.Event{Kind: AlertDefaultOpened, Subject: OpenedSubject(o),
+		Entry: &e})
+	return err
+}
+
 // ApplyMirrors runs a change of the mirrors of the database and puts it in force on this node, as one step that no
 // reload and no other change of a mirror runs into. next builds the settings that the change leaves from the
 // settings in force; when it fails, nothing changed. change writes the change with its audit log entry; when it

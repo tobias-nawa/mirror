@@ -118,16 +118,24 @@ func reasonOf(err error) string {
 }
 
 // groupRows groups the settings under "mirrors." by the name of their mirror. A key without a name after the prefix
-// belongs to no mirror and is left out.
+// belongs to no mirror and is left out, and so are the rows of a name without a row of its type: they are settings
+// of a mirror of the file, which updateSettings stores (service.StoredState).
 func groupRows(rows []store.Setting) map[string][]store.Setting {
 	out := map[string][]store.Setting{}
+	typed := map[string]bool{}
 	for _, r := range rows {
 		rest := strings.TrimPrefix(r.Key, "mirrors.")
-		name, _, ok := strings.Cut(rest, ".")
+		name, key, ok := strings.Cut(rest, ".")
 		if !ok || !validName(name) {
 			continue
 		}
+		typed[name] = typed[name] || key == "type"
 		out[name] = append(out[name], r)
+	}
+	for name := range out {
+		if !typed[name] {
+			delete(out, name)
+		}
 	}
 	return out
 }

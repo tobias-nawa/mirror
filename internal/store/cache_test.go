@@ -64,8 +64,8 @@ func cacheStore(t *testing.T) *Store {
 		sumC+"', 50, 'absent', 3), ('"+sumD+"', 7, 'present', 4)",
 		"INSERT INTO blob_uses VALUES ('npm-main', '"+sumA+"', 1, 40), ('npm-main', '"+sumB+"', 1, 10), "+
 			"('npm-other', '"+sumA+"', 1, 0), ('npm-main', '"+sumC+"', 1, 0)",
-		"INSERT INTO pins (mirror, package, version, pinned_by, pinned_at) VALUES ('npm-main', 'left-pad', "+
-			"'1.3.0', 'alice', 1)")
+		"INSERT INTO pins (mirror, type, package, version, pinned_by, pinned_at) VALUES ('npm-main', 'npm', "+
+			"'left-pad', '1.3.0', 'alice', 1)")
 	return s
 }
 
@@ -310,7 +310,7 @@ func TestCacheReadsFail(t *testing.T) {
 		"Blobs":              func() error { _, err := s.Blobs(ctx, BlobQuery{Limit: 1}); return err },
 		"BlobOf":             func() error { _, err := s.BlobOf(ctx, sumA); return err },
 		"BlobUses":           func() error { _, err := s.BlobUses(ctx, BlobUseQuery{SHA256: sumA, Limit: 1}); return err },
-		"CacheSizes":          func() error { _, _, _, err := s.CacheSizes(ctx); return err },
+		"CacheSizes":         func() error { _, _, _, err := s.CacheSizes(ctx); return err },
 		"mirrorUses":         func() error { _, err := s.mirrorUses(ctx); return err },
 		"QuarantinedFiles":   func() error { _, err := s.QuarantinedFiles(ctx); return err },
 		"quarantineMirrors": func() error {

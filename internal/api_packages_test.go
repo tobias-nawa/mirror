@@ -41,12 +41,13 @@ func withParam(target, param string) string {
 	return target + "?" + param
 }
 
-// inventoryTarget returns the path for a pattern of a mirror, a blob, a file in quarantine, or a release, and ""
+// inventoryTarget returns the path for a pattern of the packages of a mirror, a blob, a file in quarantine, or a release, and ""
 // for any other pattern.
 func (e *apiEnv) inventoryTarget(t *testing.T, pattern string) string {
 	t.Helper()
 	switch {
-	case strings.HasPrefix(pattern, "/api/v1/mirrors/{mirror}"):
+	case strings.HasPrefix(pattern, "/api/v1/mirrors/{mirror}/packages"), strings.HasPrefix(pattern,
+		"/api/v1/mirrors/{mirror}/version"), strings.HasSuffix(pattern, "/{mirror}/package"):
 		e.seedPackage(t)
 		target := strings.Replace(pattern, "{mirror}", "npm-main", 1)
 		switch {

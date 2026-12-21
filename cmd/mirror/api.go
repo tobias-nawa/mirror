@@ -39,7 +39,7 @@ func (n *node) openAPI(log *audit.Log) error {
 	}
 	api, err := service.NewAPI(service.APIOptions{Store: n.st, Accounts: n.accounts, Audit: log,
 		Settings: n.settings(), Ready: n.core.Ready, NodeID: n.nodeID, Version: version, CACertificate: caPEM,
-		Alerts: n.alerts, Decider: n.core, Blobs: n.blobs, Logger: n.log, ApplyMirrors: n.applyMirrors,
+		Alerts: n.alerts, Decider: n.core, Blobs: n.blobs, Applier: n, Logger: n.log, ApplyMirrors: n.applyMirrors,
 		CheckUpstream: n.checkUpstream, UpstreamHealth: n.health.get})
 	if err != nil {
 		return err

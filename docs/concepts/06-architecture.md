@@ -40,6 +40,8 @@ the running mirror, and the terminal UI, is a client of it through the local soc
 | `service/packages` | the reads of packages and versions for `service/user`: the lists, one package, one version with its decision, files, and feed result, and the check of many versions | change anything; read an upstream: it answers from the database |
 | `service/storage` | the reads of storage and quarantine for `service/admin`, the download of a file in quarantine, and its deletion | send a file in quarantine without its audit log entry or without the check of its hash; build a path from a request |
 | `service/malware` | the releases of reported versions for `service/admin`: list, read, create, and remove | create a release while `policy.allow_malware_release` is off or the feed does not list the version; change a release |
+| `service/pins` | the operations on pins for `service/admin`: list, add, and remove, in the frame of `service` | pin on a mirror whose `cache.mode` is `off`; write a pin of the config file |
+| `service/settings` | the operations on the settings and the private namespaces for `service/admin`, in the frame of `service`; a change takes effect through the reload path of the node | change a key that the config file sets, a start setting, a path, or a secret; put settings in force that a rule of the config reference refuses |
 | `service/mirrors` | the operations on mirrors for `service/user` and `service/admin`: list, read, add, change, and remove a mirror, its keys, and the client setup; a removal takes what belongs to the mirror alone. A mirror added through the API is stored in the settings of the database and checked by the rules of the config file; it runs in the frame of `service` | change a mirror of the config file; take a path on the host or a secret reference from a request |
 | `service/admin` | the admin operations: every change of policy, mirrors, users, login settings, or the tokens of other users; approving an exemption; detailed health and the status with the active alerts ([decision 0039](../decisions/0039-alerts-through-a-status-endpoint-and-metrics.md)) | run a change outside the steps of the core |
 | `certs` | the CA of mirror: the CA key, the CA certificate, and the server certificate it issues and renews, with the names the operator sets in `tls.names` ([decision 0019](../decisions/0019-tls-on-by-default.md)); the CA certificate may sign only for the names of `tls.names` at its creation ([decision 0073](../decisions/0073-ca-limited-to-the-names-it-serves.md)) | open a connection, hand the CA key to a caller |
@@ -123,9 +125,11 @@ row. Every row names only rows above it, so the table has no cycle.
 | `service/packages` | `config`, `store`, `policy`, `service`, `service/entries`, `service/exemptions` | the same, for a read of the packages |
 | `service/storage` | `config`, `store`, `blob`, `audit`, `service` | the same, for a read of the storage or the quarantine |
 | `service/malware` | `config`, `store`, `audit`, `alerts`, `policy`, `service`, `service/entries` | the same, for a release of a reported version |
+| `service/pins` | `config`, `store`, `audit`, `service`, `service/entries` | a pin that keeps the blob of a mirror that stores nothing |
+| `service/settings` | `config`, `store`, `audit`, `service` | a setting of the database in force without the checks of the config file |
 | `service/mirrors` | `config`, `store`, `audit`, `service` | the same, for a change of a mirror |
 | `service/user` | `store`, `service`, `service/exemptions`, `service/packages`, `service/mirrors` | a user operation that skips the permission check or the audit log entry of the core |
-| `service/admin` | `store`, `service`, `service/exemptions`, `service/storage`, `service/malware`, `service/mirrors` | the same, for an admin operation |
+| `service/admin` | `store`, `service`, `service/exemptions`, `service/storage`, `service/malware`, `service/mirrors`, `service/pins`, `service/settings` | the same, for an admin operation |
 | `userapi` | `service/user`, `apihttp` | an admin operation linked into the user port: a stolen admin password changes nothing there |
 | `userweb` | `web`, `i18n`, `service/user` | the same |
 | `adminapi` | `service/admin`, `apihttp` | a handler that changes something without the permission check and the audit log entry |

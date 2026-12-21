@@ -25,7 +25,8 @@ func TestEffective(t *testing.T) {
 	put := func(key, value string) {
 		t.Helper()
 		if err := f.st.WriteAgreed(f.ctx, func(a *store.Agreed) error {
-			return a.SetSetting(f.ctx, store.Setting{Key: key, Value: value, ChangedBy: "token:t", ChangedAt: at})
+			return a.SetSetting(f.ctx, store.Setting{Key: key, Value: value, ChangedBy: "token:t", ChangedAt: at,
+				MirrorType: "npm"})
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -36,7 +37,9 @@ func TestEffective(t *testing.T) {
 	put("mirrors.short.policy.cooldown", `"1d"`)             //
 	put("mirrors.number.type", `1`)                          // not a type
 	put("mirrors.Bad.type", `"npm"`)                         // not a name
-	put("mirrors.npm-main.upstream", `"https://a.example/"`) // the file wins
+	put("mirrors.npm-main.type", `"npm"`)                    // the file wins
+	put("mirrors.npm-main.upstream", `"https://a.example/"`) //
+	put("mirrors.pypi-file.cache.max_unused", `"3d"`)        // a setting of a mirror of the file, no mirror
 	put("mirrors.lone", `"npm"`)                             // no key
 	file, err := config.Load("mirror.toml", []byte(fileText))
 	if err != nil {
