@@ -239,7 +239,7 @@ func (r *request) failed(ctx context.Context, s subject, f *failure) ecosystem.A
 // with a fixed text and returned: the scrub stops its pass on it. It is the Visit of blob.ScrubOptions for the part
 // that the database holds.
 //
-// TODO(#248): run the scrub as a background job per cache.scrub_interval and cache.scrub_rate, with this as its Visit.
+// TODO(#261): run the scrub as a background job per cache.scrub_interval and cache.scrub_rate, with this as its Visit.
 func (c *Core) RecordScrubFinding(ctx context.Context, f blob.Finding) error {
 	if !f.Quarantined || f.Area != blob.AreaBlobs || f.Found.IsZero() {
 		return nil
