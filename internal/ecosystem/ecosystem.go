@@ -80,6 +80,10 @@ type Request struct {
 	// it false. An adapter sends nothing about a private package to a public service, such as the Go checksum
 	// database (decision 0042).
 	Private bool
+	// Mirror and Upstream are the name of the mirror and its upstream URL. The core sets them after Parse; Parse
+	// leaves them empty. One adapter serves every mirror of its type, so an adapter that keeps state about an
+	// upstream between requests keys it by both.
+	Mirror, Upstream string
 }
 
 // Metadata is what an adapter read from the upstream for one request.

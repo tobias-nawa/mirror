@@ -393,6 +393,18 @@ Agreed settings.
 | `types.<type>.private_namespaces` | list of strings | empty | an exact name, or a prefix that ends in `*` | `private_namespaces = ["@example-corp/*", "example-corp-billing"]` |
 | `types.<type>.policy` | table | see [Policy](#policy) | | `[types.npm.policy]` |
 | `types.<type>.cache` | table | see [Cache](#cache) | | `[types.oci.cache]` |
+| `types.rpm.max_list_bytes`, `types.apt.max_list_bytes`, `types.apk.max_list_bytes`, `types.pacman.max_list_bytes` | size | `"256MiB"` | `"16MiB"` to `"16GiB"`; only for these package types | `max_list_bytes = "1GiB"` |
+
+`max_list_bytes` bounds the memory of the package lists that a node keeps for one distribution type, over all its
+mirrors. mirror measures each list it reads: the bytes of its names, versions, paths, and checksums, and a fixed
+cost per package for the structure that holds them. A package of Fedora 44 takes about 400 bytes, so the default
+holds about 650,000 such packages; the package list of Fedora 44 updates has about 30,000. Set it from the memory
+of the node. Each mirror that holds lists has a fair share: the limit divided by the number of those mirrors. When
+a new list does not fit, mirror drops lists that were not used for 5 minutes, and for a mirror within its share
+also the lists of the mirror furthest over its share; a mirror over its share drops only its own unused lists. When
+that is not enough, the packages of that repository are refused with `size-limit`, the alert `index-full` is
+raised, and mirror does not read the list again for 5 minutes
+([decision 0082](../decisions/0082-rpm-repositories.md)).
 
 A name in a private namespace is never looked up at an upstream, in any mirror of that type. The one exception is the
 mirror whose `policy.serve_private_namespaces` names the entry: it serves the namespace from its upstream, and every
@@ -408,7 +420,7 @@ One table per mirror. The built-in defaults contain no mirror.
 |---|---|---|---|---|
 | `mirrors.<name>` | table name | | 1 to 63 characters: `a` to `z`, `0` to `9`, and `-`, not at the start or end; unique among all mirrors | `[mirrors.npmjs]` |
 | `mirrors.<name>.type` | string | required | a package type | `type = "npm"` |
-| `mirrors.<name>.upstream` | URL | required | the base address of the upstream. For `pypi` the simple index, the URL that pip takes as `--index-url` ([PEP 503](https://peps.python.org/pep-0503/)); the root of a host is refused | `upstream = "https://registry.npmjs.org/"`, `upstream = "https://pypi.org/simple/"` |
+| `mirrors.<name>.upstream` | URL | required | the base address of the upstream. For `pypi` the simple index, the URL that pip takes as `--index-url` ([PEP 503](https://peps.python.org/pep-0503/)); the root of a host is refused. For `rpm` a folder above one or more repositories; a client names the path of its repository below it ([decision 0082](../decisions/0082-rpm-repositories.md)) | `upstream = "https://registry.npmjs.org/"`, `upstream = "https://pypi.org/simple/"` |
 | `mirrors.<name>.upstream_auth` | string | `"none"` | `"none"`, `"basic"`, `"bearer"` | `upstream_auth = "basic"` |
 | `mirrors.<name>.upstream_user` | string | not set | required with `"basic"`, refused otherwise | `upstream_user = "mirror-reader"` |
 | `mirrors.<name>.upstream_secret` | secret reference | not set | required with `"basic"` (the password) and `"bearer"` (the token), refused with `"none"` | `upstream_secret = "file:/etc/mirror/secrets/npm-internal"` |

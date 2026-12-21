@@ -20,6 +20,7 @@ import (
 	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/config"
+	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/feed"
 	"github.com/tobias-nawa/mirror/internal/policy"
 	"github.com/tobias-nawa/mirror/internal/store"
@@ -97,6 +98,29 @@ func TestHashAlertWithoutTheEntry(t *testing.T) {
 	if hm := activeOf(t, al)[codeHashMismatch]; len(hm) != 1 || hm[0].EntrySeq != 0 || hm[0].Subject.File !=
 		"a.tar.gz" {
 		t.Errorf("hash-mismatch alerts %+v", hm)
+	}
+}
+
+// An adapter whose package lists do not fit in memory raises index-full, folded into one alert of the mirror; without
+// an alert state the core logs it.
+func TestIndexFullAlert(t *testing.T) {
+	e := newEnv(t, "rpm", nil)
+	logs := &logBuffer{}
+	e.core.logger = slog.New(slog.NewTextHandler(logs, nil))
+	status, body := e.get("meta/index-full", goodToken)
+	wantStatus(t, status, body, http.StatusForbidden, ecosystem.CodeSizeLimit)
+	if !strings.Contains(logs.String(), "alert="+alertIndexFull) {
+		t.Errorf("log: %s", logs.String())
+	}
+	al := withAlerts(t, e)
+	for range 2 {
+		status, body = e.get("meta/index-full", goodToken)
+		wantStatus(t, status, body, http.StatusForbidden, ecosystem.CodeSizeLimit)
+	}
+	got := activeOf(t, al)[alertIndexFull]
+	if len(got) != 1 || got[0].Count != 2 || got[0].Subject.Mirror != "main" || got[0].Subject.Type != "rpm" ||
+		!got[0].NeedsAck || got[0].Severity != alerts.Critical {
+		t.Errorf("index-full alerts %+v", got)
 	}
 }
 

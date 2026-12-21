@@ -202,6 +202,7 @@ func (c *Core) Serve(ctx context.Context, req ecosystem.Pull) ecosystem.Answer {
 	}
 	parsed.AnonymousPull = m.anonymous
 	parsed.Private = m.credentials || m.inPrivateNamespace(parsed.Package)
+	parsed.Mirror, parsed.Upstream = m.name, m.upstream.String()
 	r := &request{c: c, m: m, a: req.Adapter, req: parsed, caller: who, now: c.now().UTC()}
 	if r.pol, err = c.policyOf(ctx, m); err != nil {
 		c.logger.Error("the deny and allow entries of the database cannot be read", "mirror", m.name,

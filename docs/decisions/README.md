@@ -103,6 +103,7 @@ To change a decision, write a new record and mark the old one `superseded by NNN
 | [0079](0079-oci-mirrors-under-v2.md) | An OCI mirror is the first path segment after /v2/ on the repository port | accepted |
 | [0080](0080-install-scripts-check-a-signed-sha256sums.md) | The install scripts check a signed SHA256SUMS with ssh-keygen | accepted |
 | [0081](0081-oci-tag-moves-wait-for-the-cooldown.md) | A moved OCI tag serves its recorded digest for the length of the cooldown | accepted |
+| [0082](0082-rpm-repositories.md) | An RPM mirror serves the tree below its upstream and checks each package against its repository | accepted |
 | [0083](0083-one-signed-manifest-and-an-online-timestamp.md) | One release manifest signed offline, and a timestamp signed online | accepted |
 
 ## Open decisions
