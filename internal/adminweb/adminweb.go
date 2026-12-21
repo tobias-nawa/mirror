@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/i18n"
-	"github.com/tobias-nawa/mirror/internal/service/admin"
 	"github.com/tobias-nawa/mirror/internal/service/user"
 	"github.com/tobias-nawa/mirror/internal/web"
 )
@@ -37,7 +36,7 @@ type Options struct {
 	Sessions Sessions
 	// Account and Ops are the core of the pages after the login; without them only the dashboard exists.
 	Account Account
-	Ops     *admin.Ops
+	Ops     Ops
 	Text    *i18n.Catalog
 	// Viewer returns the person of the session of a request; nil means user.SessionViewer.
 	Viewer func(ctx context.Context) (user.Viewer, bool)
@@ -109,7 +108,7 @@ func Handler(o Options) (http.Handler, error) {
 	}
 	mux := http.NewServeMux()
 	if o.Account != nil && o.Ops != nil {
-		pages{site: site, acc: o.Account, ops: o.Ops, version: o.Version}.register(mux)
+		pages{site: site, acc: o.Account, ops: o.Ops, version: o.Version, view: o.Viewer}.register(mux)
 		return site.Handler(mux), nil
 	}
 	dashboard := Dashboard{Version: o.Version}

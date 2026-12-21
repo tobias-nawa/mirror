@@ -203,6 +203,7 @@ Each file lists the keys of its text under the mockups. The prefixes:
 | `common.back` | back |
 | `common.language-unknown` | not saved: unknown language. Choose one from the menu. |
 | `common.not-saved` | not saved: <code> |
+| `common.cannot-read` | cannot read: <reason> |
 | `common.cancel` | Cancel |
 | `common.edit` | Edit |
 | `common.add` | Add |

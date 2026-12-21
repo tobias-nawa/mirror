@@ -385,6 +385,16 @@ func (w *Web) MirrorNames() []string {
 	return slices.Sorted(maps.Keys(w.api.Settings().Mirrors))
 }
 
+// ApproveOwnRequest is policy.approve_own_request: while it is on, a person may approve the own request and grant
+// an exemption without a request.
+func (w *Web) ApproveOwnRequest() bool {
+	if w.api == nil {
+		return false
+	}
+	on := w.api.Settings().Policy.ApproveOwnRequest
+	return on != nil && *on
+}
+
 // AckOutcome is the result of the acknowledgment of one alert: Refused is empty when it was acknowledged, and
 // otherwise one of not-found, ended, measured, own-action, or refused.
 type AckOutcome struct {

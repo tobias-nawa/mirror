@@ -327,6 +327,20 @@ func (w *Web) AddUser(ctx context.Context, who APICaller, u NewUser) (int64, err
 	if err != nil {
 		return 0, NewProblem(ProblemInvalidRequest, "the role is not one of reader, developer, security-admin, admin")
 	}
+	// The name is checked here so that a taken name gets already-exists; the unique index of the store still
+	// refuses a name that another change takes in between.
+	users, err := w.api.st.Users(ctx)
+	if err != nil {
+		return 0, w.api.readFailed("the users", err)
+	}
+	for _, x := range users {
+		if strings.EqualFold(x.Name, u.Name) {
+			return 0, NewProblem(ProblemAlreadyExists, "name "+u.Name+" exists")
+		}
+	}
+	if strings.EqualFold(u.Name, "break-glass") {
+		return 0, NewProblem(ProblemInvalidRequest, "name break-glass is kept for the break-glass admin")
+	}
 	id, err := w.m.CreateUser(ctx, who.actor, auth.NewUser{Name: u.Name, Role: role, Password: u.Password})
 	return id, w.refused("add a user", err)
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/service/admin"
 	"github.com/tobias-nawa/mirror/internal/service/user"
@@ -18,6 +19,7 @@ import (
 type Account interface {
 	Caller(ctx context.Context) (user.Caller, bool)
 	MirrorNames() []string
+	ApproveOwnRequest() bool
 	TokenForm(who user.Caller, machine bool) user.TokenForm
 	OwnTokens(ctx context.Context, who user.Caller) ([]user.TokenView, error)
 	CreateToken(ctx context.Context, who user.Caller, req user.TokenRequest) (user.IssuedToken, error)
@@ -32,13 +34,48 @@ type Account interface {
 	AcknowledgeAlerts(ctx context.Context, who user.Caller, ids []string, note string) ([]user.AckOutcome, error)
 }
 
+// Ops are the operations of the core that the pages of the admin port read and change, each with the person of the
+// session as the caller. *admin.Ops implements them.
+type Ops interface {
+	GetAlert(ctx context.Context, who admin.Caller, id string) (admin.AlertView, error)
+	ListUsers(ctx context.Context, who admin.Caller, q admin.Query) (admin.UserPage, error)
+	GetUser(ctx context.Context, who admin.Caller, id string) (admin.UserView, error)
+	ListTokens(ctx context.Context, who admin.Caller, q admin.Query) (admin.TokenPage, error)
+	ListAudit(ctx context.Context, who admin.Caller, q admin.Query) (admin.AuditPage, error)
+	AuditEntry(ctx context.Context, who admin.Caller, node, seq string) (admin.AuditView, error)
+	VerifyAudit(ctx context.Context, who admin.Caller, body func(*admin.AuditVerifyRequest) error) (
+		admin.AuditVerification, error)
+	AuditVerification(ctx context.Context, who admin.Caller, id string) (admin.AuditVerification, error)
+	ListAlerts(ctx context.Context, who admin.Caller, q admin.Query) (admin.AlertPage, error)
+	ListEntries(ctx context.Context, who admin.Caller, list admin.EntryList, q admin.Query) (admin.EntryPage, error)
+	GetEntry(ctx context.Context, who admin.Caller, list admin.EntryList, id string) (admin.EntryView, error)
+	CreateEntry(ctx context.Context, who admin.Caller, list admin.EntryList, body func(*admin.EntryRequest) error) (
+		admin.EntryView, error)
+	DeleteEntry(ctx context.Context, who admin.Caller, list admin.EntryList, id string, ifMatch []string) error
+	ListRequests(ctx context.Context, who admin.Caller, q admin.Query) (admin.RequestPage, error)
+	GetRequest(ctx context.Context, who admin.Caller, id string) (admin.RequestView, error)
+	ApproveRequest(ctx context.Context, who admin.Caller, id string, ifMatch []string,
+		body func(*time.Time) error) (admin.RequestView, error)
+	RejectRequest(ctx context.Context, who admin.Caller, id string, ifMatch []string,
+		body func(*string) error) (admin.RequestView, error)
+	ListExemptions(ctx context.Context, who admin.Caller, q admin.Query) (admin.ExemptionPage, error)
+	GetExemption(ctx context.Context, who admin.Caller, id string) (admin.ExemptionView, error)
+	GrantExemption(ctx context.Context, who admin.Caller, body func(*admin.GrantRequest) error) (admin.ExemptionView,
+		error)
+	ShortenExemption(ctx context.Context, who admin.Caller, id string, ifMatch []string,
+		body func(*time.Time) error) (admin.ExemptionView, error)
+	RevokeExemption(ctx context.Context, who admin.Caller, id string, ifMatch []string) error
+}
+
 // pages are the pages of the admin port after the login. Each calls one operation of the core per change, with the
 // person of the session as the caller; the core checks the role again.
 type pages struct {
 	site    *web.Site
 	acc     Account
-	ops     *admin.Ops
+	ops     Ops
 	version string
+	// view returns the person of the session of a request.
+	view func(ctx context.Context) (user.Viewer, bool)
 }
 
 // errNoCaller answers a page whose request has no person: the session check runs first, so it does not happen.
