@@ -33,7 +33,8 @@ pinned file is the dependency of decision 0002 in its smallest form.
 
 - The layout sets the configuration of htmx in a `meta` element: `allowEval` and `allowScriptTags` off, so no
   attribute and no answer runs code; `includeIndicatorStyles` off, so htmx adds no style element;
-  `selfRequestsOnly` on; `historyCacheSize` 0, so no page is kept in the local storage of the browser.
+  `selfRequestsOnly` on; `historyCacheSize` 0, so htmx keeps no copy of a page in the `sessionStorage` of the
+  browser and removes the entry `htmx-history-cache` that an older page left there.
 - The file is served from the origin of the page, under `/static/`, with an entity tag and `Cache-Control: no-cache`.
 
 ## Consequences
