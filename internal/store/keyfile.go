@@ -12,8 +12,13 @@ import (
 	"path/filepath"
 
 	"github.com/tobias-nawa/mirror/internal/fileperm"
+	"github.com/tobias-nawa/mirror/internal/store/privatefile"
 	"modernc.org/sqlite/vfs/xts"
 )
+
+// ErrFileRights means that someone other than the user mirror runs as can read or change the key file or the
+// database file, or that it belongs to another user. On Windows, SYSTEM and Administrators may also have access.
+var ErrFileRights = fileperm.ErrNotPrivate
 
 // CreateKey writes a new key file of random bytes for a new database, which only the user mirror runs as can read.
 // It refuses a name that exists, also as a link, so it never replaces a key. Errors name the file, not its full
@@ -26,11 +31,11 @@ func CreateKey(keyFile string) error {
 	_, _ = rand.Read(key)
 	f, err := fileperm.Create(keyFile)
 	if err != nil {
-		return fmt.Errorf("create key file %s: %w", name, pathless(err))
+		return fmt.Errorf("create key file %s: %w", name, privatefile.Pathless(err))
 	}
 	_, err = f.Write(key)
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return errors.Join(fmt.Errorf("write key file %s: %w", name, pathless(err)), os.Remove(keyFile))
+		return errors.Join(fmt.Errorf("write key file %s: %w", name, privatefile.Pathless(err)), os.Remove(keyFile))
 	}
 	return nil
 }
@@ -38,7 +43,7 @@ func CreateKey(keyFile string) error {
 // readKey reads the key of the database: a regular file of exactly xts.KeySize bytes that only the user mirror runs
 // as can read. Errors name the file, not its full path.
 func readKey(keyFile string) ([]byte, error) {
-	f, info, err := openPrivate("key file", keyFile)
+	f, info, err := privatefile.Open("key file", keyFile)
 	if err != nil {
 		return nil, err
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/fileperm"
+	"github.com/tobias-nawa/mirror/internal/store/privatefile"
 )
 
 // backupTimeFormat names a backup by the UTC time it was written. Nanoseconds keep two attempts within one second
@@ -39,15 +40,15 @@ func (s *Store) backup(ctx context.Context, from int) (string, error) {
 	// (https://www.sqlite.org/lang_vacuum.html#vacuuminto).
 	f, err := fileperm.Create(target)
 	if err != nil {
-		return "", fmt.Errorf("backup %s before the migration: %w; no migration ran", name, pathless(err))
+		return "", fmt.Errorf("backup %s before the migration: %w; no migration ran", name, privatefile.Pathless(err))
 	}
 	if err := f.Close(); err != nil {
-		return "", fmt.Errorf("backup %s before the migration: %w; no migration ran", name, pathless(err))
+		return "", fmt.Errorf("backup %s before the migration: %w; no migration ran", name, privatefile.Pathless(err))
 	}
 	if err := s.writeBackup(ctx, target); err != nil {
 		// A partial copy is no backup; the next start writes a new one.
 		return "", errors.Join(fmt.Errorf("backup %s before the migration: %w; no migration ran", name, err),
-			pathless(os.Remove(target)))
+			privatefile.Pathless(os.Remove(target)))
 	}
 	return target, nil
 }
@@ -66,7 +67,7 @@ func pruneBackups(path, fresh string, keep int) error {
 	dir, base := filepath.Split(path)
 	entries, err := os.ReadDir(filepath.Clean(dir))
 	if err != nil {
-		return pathless(err)
+		return privatefile.Pathless(err)
 	}
 	var found []backupName
 	for _, e := range entries {
@@ -85,7 +86,7 @@ func pruneBackups(path, fresh string, keep int) error {
 	})
 	var errs []error
 	for _, b := range found[:len(found)-(keep-1)] {
-		errs = append(errs, pathless(os.Remove(filepath.Join(dir, b.name))))
+		errs = append(errs, privatefile.Pathless(os.Remove(filepath.Join(dir, b.name))))
 	}
 	return errors.Join(errs...)
 }
@@ -133,13 +134,13 @@ func (s *Store) writeBackup(ctx context.Context, target string) error {
 	// migrated database stays.
 	f, err := os.OpenFile(target, os.O_RDWR, 0)
 	if err != nil {
-		return pathless(err)
+		return privatefile.Pathless(err)
 	}
 	if err := f.Sync(); err != nil {
-		return errors.Join(pathless(err), f.Close())
+		return errors.Join(privatefile.Pathless(err), f.Close())
 	}
 	if err := f.Close(); err != nil {
-		return pathless(err)
+		return privatefile.Pathless(err)
 	}
-	return syncDir(filepath.Dir(target))
+	return privatefile.SyncDir(filepath.Dir(target))
 }

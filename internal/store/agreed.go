@@ -21,7 +21,7 @@ var ErrNotFound = errors.New("not found")
 // Agreed writes agreed state: the tables that change only through the apply function, the same way on every node
 // (docs/concepts/06-architecture.md). It exists only inside WriteAgreed, so every write of agreed state is one
 // transaction. Its methods use no clock: every time and every actor comes from the caller. The one random number is
-// the nonce of a sealed field, which is node state (see newFieldSealer).
+// the nonce of a sealed field, which is node state (see fieldseal.New).
 type Agreed struct {
 	tx   *sql.Tx
 	seal cipher.AEAD

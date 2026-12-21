@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/tobias-nawa/mirror/internal/fileperm"
+	"github.com/tobias-nawa/mirror/internal/store/fieldseal"
+	"github.com/tobias-nawa/mirror/internal/store/privatefile"
 	"modernc.org/sqlite"
 	"modernc.org/sqlite/vfs/xts"
 )
@@ -123,7 +125,7 @@ func open(path, keyFile string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	seal, err := newFieldSealer(key)
+	seal, err := fieldseal.New(key)
 	if err != nil {
 		clear(key)
 		return nil, err
@@ -179,14 +181,14 @@ func createFile(path string) error {
 	}
 	f, err := fileperm.Create(path)
 	if errors.Is(err, os.ErrExist) {
-		f, _, err := openPrivate("database file", path)
+		f, _, err := privatefile.Open("database file", path)
 		if err != nil {
 			return err
 		}
 		return f.Close()
 	}
 	if err != nil {
-		return fmt.Errorf("create database file %s: %w", filepath.Base(path), pathless(err))
+		return fmt.Errorf("create database file %s: %w", filepath.Base(path), privatefile.Pathless(err))
 	}
 	return f.Close()
 }
@@ -256,11 +258,11 @@ func privateDir(path string) error {
 	// The folder is named in full: the operator chose it, and the fix is a command on that folder. Its parents are
 	// not checked; a missing one is created private.
 	if err := fileperm.MkdirAll(dir); err != nil {
-		return fmt.Errorf("create the folder %s of database file %s: %w", dir, name, pathless(err))
+		return fmt.Errorf("create the folder %s of database file %s: %w", dir, name, privatefile.Pathless(err))
 	}
 	d, err := os.Open(dir)
 	if err != nil {
-		return fmt.Errorf("open the folder %s of database file %s: %w", dir, name, pathless(err))
+		return fmt.Errorf("open the folder %s of database file %s: %w", dir, name, privatefile.Pathless(err))
 	}
 	defer func() { _ = d.Close() }()
 	if err := fileperm.CheckDir(d); err != nil {

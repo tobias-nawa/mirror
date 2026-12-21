@@ -12,7 +12,13 @@ import (
 	"log/slog"
 	"strconv"
 	"time"
+
+	"github.com/tobias-nawa/mirror/internal/store/fieldseal"
 )
+
+// ErrSealedField means a sealed secret field does not open: it was changed, or it was copied from another row or
+// another database.
+var ErrSealedField = fieldseal.ErrOpen
 
 // The kinds of user (docs/concepts/05-roles-and-auth.md).
 const (
@@ -103,7 +109,7 @@ func (a *Agreed) CreateUser(ctx context.Context, u User) (int64, error) {
 	}
 	var hash []byte
 	if u.PasswordHash != "" {
-		hash = sealField(a.seal, []byte(u.PasswordHash), passwordField(id))
+		hash = fieldseal.Seal(a.seal, []byte(u.PasswordHash), passwordField(id))
 	}
 	_, err := a.tx.ExecContext(ctx, `INSERT INTO users
 		(id, name, role, kind, password_hash, oidc_issuer, oidc_subject, disabled, must_change_password, created_at)
@@ -143,7 +149,7 @@ func (a *Agreed) SetPasswordHash(ctx context.Context, id int64, hash PasswordHas
 	if u.Kind == UserOIDC {
 		return fmt.Errorf("user %s logs in with OIDC and has no password in mirror", u.Name)
 	}
-	sealed := sealField(a.seal, []byte(hash), passwordField(id))
+	sealed := fieldseal.Seal(a.seal, []byte(hash), passwordField(id))
 	return a.updateUser(ctx, id, "password",
 		"UPDATE users SET password_hash = ?, must_change_password = ?, password_disabled = 0 WHERE id = ?", sealed,
 		mustChange)
@@ -267,7 +273,7 @@ func scanUser(row interface{ Scan(...any) error }, seal cipher.AEAD) (User, erro
 		return User{}, err
 	}
 	if hash != nil {
-		plain, err := openField(seal, hash, passwordField(u.ID))
+		plain, err := fieldseal.Open(seal, hash, passwordField(u.ID))
 		if err != nil {
 			return User{}, err
 		}

@@ -1,7 +1,9 @@
 // Copyright the mirror contributors.
 // SPDX-License-Identifier: MIT
 
-package store
+// Package privatefile opens the files of the store that must be private to the user mirror runs as, the key file
+// and the files next to the database, and syncs their folder. Errors name a file, never its full path.
+package privatefile
 
 import (
 	"errors"
@@ -13,18 +15,14 @@ import (
 	"github.com/tobias-nawa/mirror/internal/fileperm"
 )
 
-// ErrFileRights means that someone other than the user mirror runs as can read or change the key file or the
-// database file, or that it belongs to another user. On Windows, SYSTEM and Administrators may also have access.
-var ErrFileRights = fileperm.ErrNotPrivate
-
-// openPrivate opens a file that must be a regular file that only the user mirror runs as can read or change. what
+// Open opens a file that must be a regular file that only the user mirror runs as can read or change. what
 // names the kind of file in errors, such as "key file"; errors name the file, not its full path. On success the
 // caller closes the file.
-func openPrivate(what, path string) (*os.File, fs.FileInfo, error) {
+func Open(what, path string) (*os.File, fs.FileInfo, error) {
 	name := filepath.Base(path)
 	link, err := os.Lstat(path)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s %s: %w", what, name, pathless(err))
+		return nil, nil, fmt.Errorf("%s %s: %w", what, name, Pathless(err))
 	}
 	switch {
 	case link.Mode()&fs.ModeSymlink != 0:
@@ -36,12 +34,12 @@ func openPrivate(what, path string) (*os.File, fs.FileInfo, error) {
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|openFlags, 0)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s %s: %w", what, name, pathless(err))
+		return nil, nil, fmt.Errorf("%s %s: %w", what, name, Pathless(err))
 	}
 	info, err := f.Stat()
 	switch {
 	case err != nil:
-		err = fmt.Errorf("%s %s: %w", what, name, pathless(err))
+		err = fmt.Errorf("%s %s: %w", what, name, Pathless(err))
 	case !os.SameFile(link, info):
 		err = fmt.Errorf("%s %s was replaced while it was read; start again", what, name)
 	default:
@@ -63,9 +61,9 @@ func checkRights(what, name string, f *os.File) error {
 	return nil
 }
 
-// pathless drops the path from an error of the os package, so that a message does not show where the key or the
+// Pathless drops the path from an error of the os package, so that a message does not show where the key or the
 // database is kept. errors.Is still sees the cause, such as fs.ErrNotExist.
-func pathless(err error) error {
+func Pathless(err error) error {
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
 		return pe.Err
