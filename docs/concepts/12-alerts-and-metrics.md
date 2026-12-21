@@ -7,7 +7,8 @@ Partly built. mirror stores the alerts of the kinds it raises today: `hash-misma
 `publish-time-changed`, `break-glass-login`, `own-approval`, the feed and checksum database kinds,
 `local-socket-unavailable`, and `default-opened`. Each one shows in the status endpoint and in `listAlerts` and
 `getAlert`. A check without an active alert reports `off`, never `ok`, until every kind of the check is raised. The
-acknowledgment exists in the core; the admin web UI and `mirror alert ack` that call it are not built. A kind
+operator of the host lists and acknowledges them with `mirror alert list` and `mirror alert ack`; the admin web UI
+that acknowledges is not built. A kind
 that no code raises yet stays a log line with the attribute `alert`. The metrics port is not built, and
 `metrics.enabled = true` stops the start.
 
