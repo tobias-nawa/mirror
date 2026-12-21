@@ -159,8 +159,12 @@ func TestRestoreErrors(t *testing.T) {
 		archive(f)
 		l.add(amd64, listedPath)
 		tt.setup(f)
-		_, err := adapterWithLog(t, l, &now).Metadata(ctx, f, fileReq("", "pool/x.deb"))
+		a := adapterWithLog(t, l, &now)
+		_, err := a.Metadata(ctx, f, fileReq("", "pool/x.deb"))
 		wantCode(t, err, tt.code)
+		if a.state.has(scope{mirror: "m", upstream: "https://m.example/"}.key(), amd64) {
+			t.Errorf("%s: a folder whose index was not read is held", tt.name)
+		}
 	}
 }
 

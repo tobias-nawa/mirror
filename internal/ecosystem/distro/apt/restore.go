@@ -71,29 +71,29 @@ func (a *Adapter) restoreOne(ctx context.Context, f distro.DecodingFetcher, rq *
 	return h, err
 }
 
-// restoreFolder finds the stored path p in its Release file, adds the index to the folders, and looks path up in
-// it. It ends the restore of the folder: a read Release file holds the folder back for absentTTL, an upstream
-// error for retryAfterError, and a request out of fetches not at all.
+// restoreFolder finds the stored path p in its Release file, reads the index, adds it to the folders, and looks
+// path up in it. It ends the restore of the folder: a read Release file holds the folder back for absentTTL, an
+// upstream error for retryAfterError, and a request out of fetches, reads, or its share of reads not at all.
 func (a *Adapter) restoreFolder(ctx context.Context, f distro.DecodingFetcher, rq *reqState, p IndexPath,
 	path string) (hit, error) {
 	key := rq.sc.key()
 	l, ok, err := a.findListing(ctx, f, rq, p.Path)
 	dir, ref, isPackages := packagesRef(l)
+	var h hit
+	if err == nil && ok && isPackages && dir == p.Dir {
+		if h, err = a.readFolder(ctx, f, rq, dir, ref, path); err == nil {
+			a.state.add(key, dir, ref)
+		}
+	}
 	switch {
-	case errors.Is(err, errBudget):
+	case errors.Is(err, errBudget) || errors.Is(err, errReadRate):
 		a.state.endRestore(key, p.Dir, tried{})
-		return hit{}, err
 	case err != nil:
 		a.state.endRestore(key, p.Dir, tried{until: a.now().Add(retryAfterError), failed: true})
-		return hit{}, err
-	case ok && isPackages && dir == p.Dir:
-		a.state.add(key, dir, ref)
+	default:
+		a.state.endRestore(key, p.Dir, tried{until: a.now().Add(absentTTL)})
 	}
-	a.state.endRestore(key, p.Dir, tried{until: a.now().Add(absentTTL)})
-	if !ok || !isPackages || dir != p.Dir {
-		return hit{}, nil
-	}
-	return a.readFolder(ctx, f, rq, dir, ref, path)
+	return h, err
 }
 
 // heldFolder looks path up in the folder dir when the adapter holds it. It reports whether it does.
@@ -122,7 +122,8 @@ func (a *Adapter) storedPaths(ctx context.Context, sc scope) ([]IndexPath, error
 
 // discovered looks path up in the Packages indexes that the Release files the adapter read for the scope list for
 // the component and architecture of the file, in folders it does not hold, within the fetches and reads rq may
-// still make. It finds the package of a client whose index folder was pushed out of memory and the index log.
+// still make. It finds the package of a client whose index folder was pushed out of memory and the index log. A
+// folder is added only when its index names the package, so a request for a made-up name pushes no folder out.
 func (a *Adapter) discovered(ctx context.Context, f distro.DecodingFetcher, rq *reqState, path string) (hit, error) {
 	comp, arch := componentOf(path)
 	if comp == "" {
@@ -141,9 +142,9 @@ func (a *Adapter) discovered(ctx context.Context, f distro.DecodingFetcher, rq *
 				continue
 			}
 			dir, ref, _ := packagesRef(listing{dir: relDir, path: sub + "Packages", entry: e, rel: rel})
-			a.state.add(rq.sc.key(), dir, ref)
 			h, err := a.readFolder(ctx, f, rq, dir, ref, path)
 			if h.ok {
+				a.state.add(rq.sc.key(), dir, ref)
 				return h, nil
 			}
 			firstErr = cmp.Or(firstErr, err)

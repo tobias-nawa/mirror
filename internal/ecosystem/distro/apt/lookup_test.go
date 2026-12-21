@@ -261,3 +261,71 @@ func TestRestoreWaitCanceled(t *testing.T) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 }
+
+// archs stores a suite with an index for each of n architectures of main, the last of them naming the package p,
+// and returns the folders.
+func archs(f *fake, n int, p deb) []string {
+	var files []file
+	var dirs []string
+	for i := range n {
+		sub := "main/binary-a" + itoa(i) + "/"
+		text := []byte("Package: n" + itoa(i) + "\n")
+		if i == n-1 {
+			text = packagesText(p)
+		}
+		f.set("dists/trixie/"+sub+"Packages.gz", text)
+		files = append(files, file{sub + "Packages", text}, file{sub + "Packages.gz", text})
+		dirs = append(dirs, "dists/trixie/"+sub)
+	}
+	f.set("dists/trixie/InRelease", releaseText("", files...))
+	return dirs
+}
+
+// A request for a made-up name adds no folder: the indexes it reads to look for the name do not push out the
+// folders that clients fetched.
+func TestDiscoveredAddsNoFolderOnMiss(t *testing.T) {
+	a, f, ctx := testAdapter(t), newFake(), context.Background()
+	dirs := archs(f, 3, deb{"demo", "1", "pool/main/d/demo/demo_1_a2.deb", sum(nil)})
+	a.SetMaxIndexPaths(2)
+	if _, err := a.Metadata(ctx, f, fileReq(IndexPackage, dirs[0]+"Packages.gz")); err != nil {
+		t.Fatal(err)
+	}
+	wantUnlisted(t, a, f, fileReq("", "pool/main/x/x/x_1_all.deb"))
+	key := scope{mirror: "m", upstream: "https://m.example/"}.key()
+	if got := a.state.folders(key); len(got) != 1 || got[0].dir != dirs[0] {
+		t.Errorf("folders after a made-up name: %+v", got)
+	}
+	md, err := a.Metadata(ctx, f, fileReq("", "pool/main/d/demo/demo_1_a2.deb"))
+	if v, _ := one(t, md); err != nil || v.Package != "demo" || !a.state.has(key, dirs[2]) {
+		t.Errorf("a package found by discovery: %+v, %v, folder held %v", md, err, a.state.has(key, dirs[2]))
+	}
+}
+
+// The index reads that package requests of a mirror start are bounded to readsPerMinute with a burst of
+// readBurst; past that a miss is refused without a read.
+func TestPackageFileReadRate(t *testing.T) {
+	now := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	f, ctx := newFake(), context.Background()
+	a := adapterWithLog(t, nil, &now)
+	archs(f, 8, deb{"demo", "1", "pool/demo.deb", sum(nil)})
+	if _, err := a.Metadata(ctx, f, fileReq(IndexPackage, "dists/trixie/main/binary-a0/Packages.gz")); err != nil {
+		t.Fatal(err)
+	}
+	reads := func() int { return f.reads("dists/trixie/main/") }
+	for i, want := range []int{readBurst, readBurst} {
+		_, err := a.Metadata(ctx, f, fileReq("", "pool/main/x/x/x"+itoa(i)+"_1_all.deb"))
+		wantCode(t, err, ecosystem.CodeUpstreamUnavailable)
+		if reads() != want {
+			t.Fatalf("request %d: %d reads, want %d", i, reads(), want)
+		}
+	}
+	now = now.Add(time.Minute / readsPerMinute)
+	_, err := a.Metadata(ctx, f, fileReq("", "pool/main/x/x/y_1_all.deb"))
+	wantCode(t, err, ecosystem.CodeUpstreamUnavailable)
+	if reads() != readBurst+1 {
+		t.Errorf("after one refill: %d reads, want %d", reads(), readBurst+1)
+	}
+	if !errors.Is(err, errReadRate) {
+		t.Errorf("err = %v, want the read rate", err)
+	}
+}

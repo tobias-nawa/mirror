@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/tobias-nawa/mirror/internal/ecosystem"
 )
 
 // Limits of state. Starting values.
@@ -304,4 +306,54 @@ func (m *missing) has(key string, now time.Time) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return now.Before(m.until[key])
+}
+
+// The rate of the index reads that package requests of one mirror start. A read downloads up to maxPackagesBytes
+// and parses it, and a request for a made-up name can start one, so without a bound a client could make mirror
+// download indexes without end. The burst is packageReads, so one request can read what it may, as after a
+// restart; one read per 10 seconds lets a mirror read its indexes again within minutes. Starting values.
+const (
+	readsPerMinute = 6
+	readBurst      = packageReads
+)
+
+// errReadRate is the answer when the package requests of a mirror started readsPerMinute index reads lately.
+var errReadRate = ecosystem.Errorf(ecosystem.CodeUpstreamUnavailable,
+	"mirror reads the indexes of this mirror at a bounded rate; retry in a minute")
+
+// readRate is a token bucket per mirror, holding up to readBurst reads and refilled at readsPerMinute.
+type readRate struct {
+	mu      sync.Mutex
+	buckets map[string]bucket
+}
+
+type bucket struct {
+	tokens float64
+	at     time.Time
+}
+
+func newReadRate() *readRate { return &readRate{buckets: map[string]bucket{}} }
+
+// allow takes one read of mirror and reports whether there was one.
+func (r *readRate) allow(mirror string, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b, ok := r.buckets[mirror]
+	if !ok {
+		if len(r.buckets) >= maxScopes {
+			clear(r.buckets)
+		}
+		b = bucket{tokens: readBurst, at: now}
+	}
+	if elapsed := now.Sub(b.at); elapsed > 0 {
+		b.tokens = min(readBurst, b.tokens+elapsed.Minutes()*readsPerMinute)
+	}
+	b.at = now
+	if b.tokens < 1 {
+		r.buckets[mirror] = b
+		return false
+	}
+	b.tokens--
+	r.buckets[mirror] = b
+	return true
 }

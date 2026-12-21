@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/tobias-nawa/mirror/internal/ecosystem"
 	"github.com/tobias-nawa/mirror/internal/ecosystem/distro"
@@ -189,8 +190,12 @@ func (a *Adapter) releaseIn(ctx context.Context, f ecosystem.Fetcher, rq *reqSta
 	return release{}, false, nil
 }
 
-// checkRelease parses a Release file and refuses one that is expired or dated in the future on the clock of mirror.
-// The Debian repository format names no tolerance for either, so mirror allows none.
+// maxFutureTime is how far the Date of a Release file may lie ahead of the clock of mirror: the default of
+// Acquire::Max-FutureTime in apt.conf(5), 10 seconds (https://manpages.debian.org/unstable/apt/apt.conf.5.en.html).
+const maxFutureTime = 10 * time.Second
+
+// checkRelease parses a Release file and refuses one that is expired, or dated more than maxFutureTime ahead, on
+// the clock of mirror. apt names no tolerance for Valid-Until, so mirror allows none.
 func (a *Adapter) checkRelease(raw []byte) (release, error) {
 	rel, err := parseRelease(raw)
 	if err != nil {
@@ -202,7 +207,7 @@ func (a *Adapter) checkRelease(raw []byte) (release, error) {
 		return release{}, ecosystem.Errorf(ecosystem.CodeUpstreamUnavailable,
 			"the upstream Release file expired at %s", rel.validUntil.Format("2006-01-02 15:04 UTC"))
 	}
-	if rel.date.After(now) {
+	if rel.date.After(now.Add(maxFutureTime)) {
 		return release{}, ecosystem.Errorf(ecosystem.CodeUpstreamUnavailable,
 			"the upstream Release file is dated %s, in the future", rel.date.Format("2006-01-02 15:04 UTC"))
 	}

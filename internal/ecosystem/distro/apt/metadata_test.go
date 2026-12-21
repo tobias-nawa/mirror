@@ -132,7 +132,7 @@ func TestIndexFileErrors(t *testing.T) {
 		{"broken Release", func(f *fake) { f.set("dists/trixie/InRelease", []byte("Suite: a\nSuite: b\n")) },
 			ecosystem.CodeUpstreamUnavailable},
 		{"dated in the future", func(f *fake) {
-			f.set("dists/trixie/InRelease", []byte("Date: Mon, 21 Dec 2026 00:00:01 UTC\nSHA256:\n "+sum(nil)+
+			f.set("dists/trixie/InRelease", []byte("Date: Mon, 21 Dec 2026 00:00:11 UTC\nSHA256:\n "+sum(nil)+
 				" 0 main/binary-amd64/Packages.gz\n"))
 		}, ecosystem.CodeUpstreamUnavailable},
 		{"expired", func(f *fake) {
@@ -147,8 +147,16 @@ func TestIndexFileErrors(t *testing.T) {
 		_, err := a.Metadata(ctx, f, fileReq(IndexPackage, gz))
 		wantCode(t, err, tt.code)
 	}
-	// Three folders may hold the Release file; each request asks indexFetches of the six names.
+	// A Date up to maxFutureTime ahead is accepted, as apt does.
 	a, f := testAdapter(t), newFake()
+	f.set("dists/trixie/InRelease", []byte("Date: Mon, 21 Dec 2026 00:00:10 UTC\nSHA256:\n "+sum(nil)+
+		" 0 main/binary-amd64/Packages.gz\n"))
+	if md, err := a.Metadata(ctx, f, fileReq(IndexPackage, gz)); err != nil ||
+		len(md.Versions[0].Files[0].Hashes) != 1 {
+		t.Errorf("a Date 10 seconds ahead: %+v, %v", md, err)
+	}
+	// Three folders may hold the Release file; each request asks indexFetches of the six names.
+	a, f = testAdapter(t), newFake()
 	for range 2 {
 		_, err := a.Metadata(ctx, f, fileReq(IndexPackage, gz))
 		wantCode(t, err, ecosystem.CodeUpstreamUnavailable)

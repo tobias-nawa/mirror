@@ -144,6 +144,7 @@ type Adapter struct {
 	// mismatched holds the indexes that did not match their Release file, also after it was read again.
 	mismatched *missing
 	state      *state
+	readRate   *readRate
 	log        IndexLog
 	// maxPackages is maxPackages; a test lowers it.
 	maxPackages int
@@ -167,7 +168,8 @@ func New(opts Options) (*Adapter, error) {
 		indexes: distro.NewCache[*index](distro.CacheOptions{MaxWeight: DefaultMaxListBytes, MaxBuilds: maxBuilds,
 			MaxQueued: maxQueued, Timeout: buildTimeout, MinIdle: minIdle, Now: now}),
 		absent: newMissing(absentTTL), mismatched: newMissing(minIdle), state: newState(DefaultMaxIndexPaths),
-		log: opts.Indexes, maxPackages: maxPackages}, nil
+		readRate: newReadRate(),
+		log:      opts.Indexes, maxPackages: maxPackages}, nil
 }
 
 // SetMaxIndexPaths sets types.apt.max_index_paths: the index folders kept per mirror and upstream, in memory and in

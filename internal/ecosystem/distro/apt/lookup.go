@@ -97,13 +97,16 @@ func (a *Adapter) inMemory(ctx context.Context, f distro.DecodingFetcher, rq *re
 }
 
 // readFolder looks path up in the index ref of the folder dir: in the cache, or else in a read within the reads rq
-// may still make.
+// may still make and the read rate of its mirror.
 func (a *Adapter) readFolder(ctx context.Context, f distro.DecodingFetcher, rq *reqState, dir string, ref indexRef,
 	path string) (hit, error) {
 	idx, ok := a.indexes.Peek(ref.key())
 	if !ok {
 		if rq.reads <= 0 {
 			return hit{}, errBudget
+		}
+		if !a.readRate.allow(rq.sc.mirror, a.now()) {
+			return hit{}, errReadRate
 		}
 		rq.reads--
 		var err error
@@ -147,11 +150,13 @@ func (a *Adapter) indexOf(ctx context.Context, f distro.DecodingFetcher, rq *req
 	if !ok || !isPackages || next == ref {
 		return nil, errMismatch
 	}
-	a.state.add(rq.sc.key(), dir, next)
 	idx, err = a.packagesIndex(ctx, f, rq.sc, next)
 	if errors.Is(err, errPackagesSum) {
 		a.mismatched.miss(rq.sc.key()+next.path+"\x00"+next.sum, a.now())
 		return nil, errMismatch
+	}
+	if err == nil {
+		a.state.add(rq.sc.key(), dir, next)
 	}
 	return idx, err
 }
