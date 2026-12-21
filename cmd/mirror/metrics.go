@@ -58,22 +58,27 @@ func (n *node) checkScrape(r *http.Request) (func(), *metrics.Refusal) {
 	}
 	release, err := n.api.CheckMetrics(ctx, service.Credentials{Authorization: r.Header.Values("Authorization"),
 		Cookie: r.Header.Values("Cookie")})
-	if err == nil {
-		return release, nil
+	if err != nil {
+		return nil, refusalOf(err)
 	}
+	return release, nil
+}
+
+// refusalOf is the answer to a scrape that the API refused. An error that is no problem answers with a fixed text,
+// since its text can name a value of the database.
+func refusalOf(err error) *metrics.Refusal {
 	var p *service.Problem
 	if !errors.As(err, &p) {
 		p = service.NewProblem(service.ProblemInternal, "mirror cannot check the token now")
 	}
-	return nil, &metrics.Refusal{Status: p.Status(), RetryAfter: p.RetryAfter, Message: p.Detail}
+	return &metrics.Refusal{Status: p.Status(), RetryAfter: p.RetryAfter, Message: p.Detail}
 }
 
-// collectMetrics returns the families of one scrape.
+// collectMetrics returns the families of one scrape: first those that read the database, which can fail, then
+// those that the node holds.
 func (n *node) collectMetrics(ctx context.Context) ([]metrics.Family, error) {
 	s := n.settings()
-	out := append(n.processFamilies(), n.certificateFamilies()...)
-	out = append(out, n.feedFamilies(s)...)
-	out = append(out, clusterFamilies()...)
+	var out []metrics.Family
 	for _, read := range []func(context.Context, *config.Settings) ([]metrics.Family, error){
 		n.storageFamilies, n.tokenFamilies, n.alertFamilies,
 	} {
@@ -83,7 +88,10 @@ func (n *node) collectMetrics(ctx context.Context) ([]metrics.Family, error) {
 		}
 		out = append(out, fams...)
 	}
-	return out, nil
+	out = append(out, n.processFamilies()...)
+	out = append(out, n.certificateFamilies()...)
+	out = append(out, n.feedFamilies(s)...)
+	return append(out, clusterFamilies()...), nil
 }
 
 // labelValue is the form of a label value from outside the code, such as the version of the build.
@@ -152,7 +160,13 @@ func (n *node) feedFamilies(s *config.Settings) []metrics.Family {
 	if n.feed == nil {
 		return out
 	}
-	read := n.feed.ReadTimes()
+	return append(out, readFamilies(n.feed.ReadTimes())...)
+}
+
+// readFamilies are the times of the last complete update of each package type that has one, of the fixed set of
+// package types only.
+func readFamilies(read map[string]time.Time) []metrics.Family {
+	var out []metrics.Family
 	f := metrics.Family{Name: "mirror_feed_read_timestamp_seconds", Type: metrics.Gauge, Unit: "seconds"}
 	for _, typ := range config.PackageTypes() {
 		if t, ok := read[typ]; ok {

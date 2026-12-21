@@ -7,14 +7,19 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"net/http"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tobias-nawa/mirror/internal/alerts"
+	"github.com/tobias-nawa/mirror/internal/audit"
 	"github.com/tobias-nawa/mirror/internal/auth"
 	"github.com/tobias-nawa/mirror/internal/metrics"
+	"github.com/tobias-nawa/mirror/internal/service"
 )
 
 // metricsToken creates a machine API token with the scopes, as the operator on the host does.
@@ -144,14 +149,85 @@ func checkRefusals(r *running, url, token string) {
 	}
 }
 
+// TestMetricsPortAtStart: a node that starts with the port on, with a cache limit, a token that ends within 14
+// days, and an active alert.
 func TestMetricsPortAtStart(t *testing.T) {
-	r := startServe(t, testConfig(t, t.TempDir(), "\n[metrics]\nenabled = true\n"), newFakeRegistry(t))
+	r := startServe(t, testConfig(t, t.TempDir(), "\n[metrics]\nenabled = true\n\n[cache]\nmax_size = \"50GB\"\n"),
+		newFakeRegistry(t))
+	operator := auth.LocalActor("test").From(auth.Origin{Notes: []auth.Note{{Name: "uid", Value: "0"},
+		{Name: "pid", Value: "1"}}})
+	if _, err := r.n.accounts.CreateToken(context.Background(), operator, auth.TokenRequest{Kind: auth.APIToken,
+		Name: "short", Machine: true, Scopes: []auth.Scope{auth.StatusRead}, Lifetime: 7 * 24 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.n.alerts.Raise(context.Background(), alerts.Event{Kind: "feed-update-failed",
+		Subject: alerts.Subject{Type: "npm"}}); err != nil {
+		t.Fatal(err)
+	}
 	resp, body := r.scrape(r.url("metrics", "/metrics"), r.metricsToken(auth.MetricsRead), "")
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "mirror_start_timestamp_seconds ") {
-		t.Errorf("scrape = %d:\n%s", resp.StatusCode, body)
+	text := string(body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("scrape = %d:\n%s", resp.StatusCode, body)
+	}
+	for _, want := range []string{"mirror_start_timestamp_seconds ", "mirror_cache_limit_bytes 50000000000\n",
+		"mirror_tokens_expiring 1\n", `mirror_check{check="feed",mirror_check="warning"} 1`,
+		`mirror_alerts{kind="feed-update-failed",severity="warning",scope="node"} 1`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the document lacks %q:\n%s", want, text)
+		}
 	}
 	if strings.Contains(r.stderr.String(), "metrics.enabled is false") {
 		t.Errorf("the log says the metrics port is off:\n%s", r.stderr)
+	}
+}
+
+// TestMetricsReadsFail: a scrape whose database read fails gets no document, and the failure names no value.
+func TestMetricsReadsFail(t *testing.T) {
+	n := openNode(t)
+	l, err := audit.New(context.Background(), n.st, n.nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.alerts, err = alerts.New(alerts.Options{Store: n.st, Audit: l, Node: n.nodeID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := n.collectMetrics(ctx); err == nil {
+		t.Error("collectMetrics without a database")
+	}
+	if _, err := n.tokenFamilies(ctx, n.settings()); err == nil {
+		t.Error("tokenFamilies without a database")
+	}
+	if _, err := n.alertFamilies(ctx, n.settings()); err == nil {
+		t.Error("alertFamilies without a database")
+	}
+	if got := n.certificateFamilies(); got != nil {
+		t.Errorf("certificates of a node without a CA and ports: %v", got)
+	}
+}
+
+func TestReadFamilies(t *testing.T) {
+	if got := readFamilies(map[string]time.Time{"cobol": time.Unix(1, 0)}); got != nil {
+		t.Errorf("a type outside the fixed set: %v", got)
+	}
+	got := readFamilies(map[string]time.Time{"npm": time.Unix(1700000000, 0), "cobol": time.Unix(1, 0)})
+	if len(got) != 1 || len(got[0].Samples) != 1 || got[0].Samples[0].Labels[0].Value != "npm" ||
+		got[0].Samples[0].Value != 1700000000 {
+		t.Errorf("readFamilies = %+v", got)
+	}
+}
+
+func TestRefusalOf(t *testing.T) {
+	if got := refusalOf(errors.New("database file /secret/path is locked")); got.Status != http.StatusInternalServerError ||
+		strings.Contains(got.Message, "secret") {
+		t.Errorf("a plain error: %+v", got)
+	}
+	p := &service.Problem{Code: service.ProblemRateLimited, RetryAfter: 7, Detail: "wait"}
+	if got := refusalOf(p); got.Status != http.StatusTooManyRequests || got.RetryAfter != 7 || got.Message != "wait" {
+		t.Errorf("a problem: %+v", got)
 	}
 }
 

@@ -363,3 +363,15 @@ func TestDatabaseWarnings(t *testing.T) {
 		t.Errorf("on loopback: %v", got)
 	}
 }
+
+// TestPackageTypes: the caller gets a copy, so the fixed set of the label type stays fixed.
+func TestPackageTypes(t *testing.T) {
+	got := PackageTypes()
+	if !reflect.DeepEqual(got, packageTypes) {
+		t.Fatalf("PackageTypes = %v", got)
+	}
+	got[0] = "changed"
+	if packageTypes[0] != "go" {
+		t.Error("PackageTypes returned the set itself")
+	}
+}

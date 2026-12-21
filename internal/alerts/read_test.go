@@ -400,3 +400,32 @@ func TestDamagedRowFoldsAndEnds(t *testing.T) {
 		}
 	}
 }
+
+// TestKindCounts: every kind of this version has a count, 0 without an active alert, sorted by name; a kind of
+// another version is left out.
+func TestKindCounts(t *testing.T) {
+	f := newFixture(t)
+	for i := range 2 {
+		f.raise(Event{Kind: "feed-update-failed", Subject: Subject{Type: strconv.Itoa(i)}})
+	}
+	f.insertRow(store.Alert{Kind: "from-a-newer-node", Severity: "warning", Subject: []byte(`{}`)})
+	counts, err := f.a.KindCounts(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(counts) != len(kinds) {
+		t.Fatalf("%d counts, want %d", len(counts), len(kinds))
+	}
+	for i, c := range counts {
+		if i > 0 && counts[i-1].Kind >= c.Kind {
+			t.Errorf("order: %s before %s", counts[i-1].Kind, c.Kind)
+		}
+		want := 0
+		if c.Kind == "feed-update-failed" {
+			want = 2
+		}
+		if c.Count != want || c.Severity != kinds[c.Kind].severity || c.Scope != kinds[c.Kind].scope {
+			t.Errorf("%+v, want count %d", c, want)
+		}
+	}
+}
