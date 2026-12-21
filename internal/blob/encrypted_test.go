@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -291,5 +292,54 @@ func TestEncryptedQuarantine(t *testing.T) {
 	defer func() { _ = f.Close() }()
 	if got, err := io.ReadAll(f); err != nil || !bytes.Equal(got, plain) {
 		t.Fatalf("export: %v", err)
+	}
+}
+
+func TestEncryptedMismatchText(t *testing.T) {
+	e := &MismatchError{Area: AreaBlobs, Want: sum([]byte("a")), Found: sum([]byte("b")), KeyFailed: true}
+	if !strings.Contains(e.Error(), "does not open with the key of this store") {
+		t.Fatalf("text: %s", e.Error())
+	}
+}
+
+func TestEncryptedFillCloseFails(t *testing.T) {
+	s, dir, _ := newKeyStore(t)
+	tmp, err := s.CreateEncryptedTemp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp.seal.index = maxChunks
+	if _, _, err := tmp.Fill(bytes.NewReader([]byte("x")), 10); !errors.Is(err, errTooManyChunks) {
+		t.Fatalf("Fill: %v", err)
+	}
+	if names := tmpEntries(t, dir); len(names) != 0 {
+		t.Fatalf("temp files left: %v", names)
+	}
+}
+
+func TestEncryptedTempWithoutTmp(t *testing.T) {
+	s, dir, _ := newKeyStore(t)
+	if err := os.RemoveAll(filepath.Join(dir, dirTmp)); err != nil {
+		t.Skipf("cannot remove tmp/ while the store holds it: %v", err)
+	}
+	if _, err := s.CreateEncryptedTemp(); err == nil {
+		t.Fatal("CreateEncryptedTemp without tmp/")
+	}
+}
+
+func TestScanFileReadError(t *testing.T) {
+	_, err := scanFile(context.Background(), &failingReader{n: 10, err: errDropped}, testKey(t), nil)
+	if !errors.Is(err, errDropped) {
+		t.Fatalf("scanFile: %v", err)
+	}
+}
+
+func TestPathless(t *testing.T) {
+	if err := pathless(errDropped); err != errDropped {
+		t.Fatalf("pathless: %v", err)
+	}
+	_, err := os.Open(filepath.Join(t.TempDir(), "missing"))
+	if err := pathless(err); !errors.Is(err, fs.ErrNotExist) || strings.Contains(err.Error(), "missing") {
+		t.Fatalf("pathless: %v", err)
 	}
 }
