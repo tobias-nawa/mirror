@@ -62,6 +62,7 @@ const (
 	ProblemNotFound             = service.ProblemNotFound
 	ProblemMethodNotAllowed     = service.ProblemMethodNotAllowed
 	ProblemUnauthenticated      = service.ProblemUnauthenticated
+	ProblemForbidden            = service.ProblemForbidden
 	ProblemRateLimited          = service.ProblemRateLimited
 	ProblemAlreadyExists        = service.ProblemAlreadyExists
 	ProblemJobRunning           = service.ProblemJobRunning

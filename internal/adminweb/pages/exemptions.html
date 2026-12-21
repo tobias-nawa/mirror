@@ -1,0 +1,50 @@
+{{define "content"}}{{with .Data}}
+<h1>{{t "exemptions.title"}}</h1>
+<section>
+<p class="line"><span class="label">{{template "msg" (m "exemptions.open" "count" (len .Open | print))}}</span>
+{{- if .CanAdd}} <a class="button" href="/exemptions/new">{{t "exemptions.add"}}</a>{{end}}</p>
+{{- if .Open}}
+<table>
+<thead><tr><th>{{t "exemptions.asked"}}</th><th>{{t "exemptions.requester"}}</th><th>{{t "exemptions.mirror"}}</th><th>{{t "exemptions.package"}}</th><th>{{t "exemptions.version"}}</th><th>{{t "exemptions.code"}}</th><th></th></tr></thead>
+<tbody>
+{{- range .Open}}
+<tr><td>{{minute .Asked}}</td><td><bdi>{{.Requester}}</bdi></td><td>{{.Mirror}}</td><td><bdi>{{.Package}}</bdi></td><td><bdi>{{.Version}}</bdi></td><td>{{.BlockCode}}</td>
+<td class="actions">{{if .Own}}<a href="/exemptions/requests/{{.ID}}">{{t "exemptions.own-request"}}</a>{{else}}<a class="button" href="/exemptions/requests/{{.ID}}">{{t "exemptions.decide"}}</a>{{end}}</td></tr>
+<tr><td></td><td colspan="6">"<bdi>{{.Reason}}</bdi>"</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- end}}
+</section>
+<section>
+<p class="line"><span class="label">{{template "msg" (m "exemptions.in-force" "count" (len .InForce | print))}}</span></p>
+{{- if .InForce}}
+<table>
+<thead><tr><th>{{t "exemptions.mirror"}}</th><th>{{t "exemptions.package"}}</th><th>{{t "exemptions.version"}}</th><th>{{t "exemptions.owner"}}</th><th>{{t "exemptions.expires"}}</th><th>{{t "exemptions.source"}}</th><th></th></tr></thead>
+<tbody>
+{{- range .InForce}}
+<tr><td>{{.Mirror}}</td><td><bdi>{{.Package}}</bdi></td><td><bdi>{{.Version}}</bdi></td><td><bdi>{{.Owner}}</bdi></td>
+<td>{{utc .Until}}{{if .Left}} <span class="muted">{{template "msg" (m "exemptions.left" "age" (age .Left))}}</span>{{end}}</td>
+<td>{{if eq .Source "file"}}{{t "exemptions.from-file"}}{{else}}{{t "exemptions.from-web"}}{{end}}</td>
+<td class="actions">{{if ne .Source "file"}}<a class="button" href="/exemptions/in-force/{{.ID}}/shorten">{{t "exemptions.shorten"}}</a> <a class="button" href="/exemptions/in-force/{{.ID}}/revoke">{{t "exemptions.revoke"}}</a>{{end}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- end}}
+</section>
+<section>
+<p class="line"><span class="label">{{template "msg" (m "exemptions.closed" "count" (len .Closed | print))}}</span>
+{{- if not .ShowClosed}} <a class="button" href="/exemptions?closed=1">{{t "exemptions.show"}}</a>{{end}}</p>
+{{- if and .ShowClosed .Closed}}
+<table>
+<thead><tr><th>{{t "exemptions.asked"}}</th><th>{{t "exemptions.requester"}}</th><th>{{t "exemptions.mirror"}}</th><th>{{t "exemptions.package"}}</th><th>{{t "exemptions.version"}}</th><th>{{t "exemptions.state"}}</th><th></th></tr></thead>
+<tbody>
+{{- range .Closed}}
+<tr><td>{{minute .Asked}}</td><td><bdi>{{.Requester}}</bdi></td><td>{{.Mirror}}</td><td><bdi>{{.Package}}</bdi></td><td><bdi>{{.Version}}</bdi></td><td>{{.State}}</td>
+<td>{{if .DecidedBy}}{{template "msg" (m "exemptions.by" "name" .DecidedBy)}}{{end}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- end}}
+</section>
+{{end}}{{end}}

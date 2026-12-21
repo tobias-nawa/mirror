@@ -135,3 +135,57 @@ button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
+section {
+  margin: 1.5em 0;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+th {
+  text-align: left;
+  font-weight: normal;
+  color: var(--muted);
+}
+th,
+td {
+  padding: 0.1em 1ch 0.1em 0;
+  vertical-align: top;
+}
+.actions form {
+  display: inline;
+}
+a.button {
+  display: inline-block;
+  padding: 0.1em 1ch;
+  border: 1px solid var(--line);
+  color: var(--text);
+  text-decoration: none;
+}
+a.button.primary {
+  color: #ffffff;
+  background: var(--primary);
+  border-color: var(--primary);
+}
+form.form .field,
+form.filter {
+  margin: 0.5em 0;
+}
+fieldset {
+  border: none;
+  padding: 0;
+}
+legend {
+  float: left;
+}
+input.wide {
+  width: 70ch;
+}
+input[type="radio"],
+input[type="checkbox"] {
+  width: auto;
+}
+code.secret {
+  user-select: all;
+  word-break: break-all;
+}

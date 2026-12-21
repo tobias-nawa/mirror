@@ -29,6 +29,14 @@ type (
 	UserRef     = service.UserRef
 )
 
+// The states of a token.
+const (
+	TokenActive  = service.TokenActive
+	TokenRotated = service.TokenRotated
+	TokenExpired = service.TokenExpired
+	TokenRevoked = service.TokenRevoked
+)
+
 // The ports of the user API: the user port, and the admin port, which serves the user API too.
 const (
 	UserPort  = service.UserAPIPort

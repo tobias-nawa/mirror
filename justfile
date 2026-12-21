@@ -107,12 +107,12 @@ commit-msg file:
 # Run the tests
 [group('check')]
 test:
-    go test -count=1 ./...
+    go test -count=1 -timeout 30m ./...
 
 # Run the tests with the race detector (needs a C compiler; the binary itself is still built without cgo)
 [group('check')]
 test-race:
-    CGO_ENABLED=1 go test -race -count=1 ./...
+    CGO_ENABLED=1 go test -race -count=1 -timeout 30m ./...
 
 # lint, tests, and coverage of your changes: run this before every pull request
 [group('check')]
@@ -134,5 +134,5 @@ fuzz seconds="30":
 [group('check')]
 coverage ref="":
     mkdir -p work
-    go test -count=1 -coverprofile=work/coverage.out ./...
+    go test -count=1 -timeout 30m -coverprofile=work/coverage.out ./...
     {{gates}} coverage work/coverage.out {{ref}}

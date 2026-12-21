@@ -11,6 +11,11 @@ mirror. Planned design.
 | Path | `/` on the admin port |
 | Width | web screen, 100 columns at most |
 
+Built so far: the active alerts with `Acknowledge`, the form that acknowledges them, and the version line. Not
+built yet: the lines of requests, blocks, feed, mirrors, and storage, and the newer version of the daily check.
+The button of the form reads `Acknowledge` without the count: the page runs no script that counts the checked
+alerts.
+
 ## Normal
 
 ```text
@@ -142,11 +147,15 @@ The page shows numbers of one node. What a cluster adds is in [cluster mode](../
 | `dashboard.ack.title` | Acknowledge alerts |
 | `dashboard.ack.note` | Note |
 | `dashboard.ack.note-hint` | required, at most 1,000 bytes |
-| `dashboard.ack.submit` | Acknowledge <count> |
-| `dashboard.ack.cancel` | Cancel |
 | `dashboard.ack.refused-own` | <kind>: you caused this event; another admin or the operator acknowledges it |
 | `dashboard.ack.refused-measured` | <kind> ends when its condition ends and cannot be acknowledged |
 | `dashboard.ack.refused-failover` | failover-address-conflict: another host answered <minutes> min ago; acknowledge after 10 min without an answer |
+| `dashboard.ack.refused-ended` | <kind>: the alert ended already |
+| `dashboard.ack.refused-not-found` | <kind>: no such alert |
+| `dashboard.ack.refused` | <kind>: not acknowledged |
+| `dashboard.ack.not-acknowledged` | not acknowledged: <reason> |
+| `dashboard.ack.choose` | Choose 1 to 100 alerts |
+| `dashboard.ack.nothing` | no alert needs an acknowledgment |
 | `dashboard.ack.note-required` | Write a note of what you checked, at most 1,000 bytes |
 | `dashboard.alert.update` | <version> available |
 | `dashboard.alert.feed-old` | <type>: feed <age> h old, max <max> h |
@@ -170,6 +179,6 @@ The page shows numbers of one node. What a cluster adds is in [cluster mode](../
 | `dashboard.version` | mirror |
 | `dashboard.version-available` | <version> available |
 | `dashboard.update-check-off` | update check off |
-| `dashboard.status-unavailable` | Status unavailable |
+| `dashboard.status-unavailable` | Status unavailable: <reason> |
 
 Reason codes and alert kinds stay as they are; they are not translated.

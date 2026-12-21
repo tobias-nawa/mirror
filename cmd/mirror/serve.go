@@ -15,6 +15,7 @@ import (
 
 	"github.com/tobias-nawa/mirror/internal/feed"
 	"github.com/tobias-nawa/mirror/internal/hostapi"
+	"github.com/tobias-nawa/mirror/internal/installer"
 	"github.com/tobias-nawa/mirror/internal/service"
 )
 
@@ -52,6 +53,12 @@ func runServe(args []string, _, stderr io.Writer) int {
 	flags := newFlagSet("mirror serve", stderr)
 	file := flags.String("config", "", "the config file `path`; default: $"+configEnv)
 	if code := parseFlags(flags, args, stderr); code >= 0 {
+		return code
+	}
+	// Under the service manager of Windows the error output goes to the event log.
+	if code, ok := installer.RunAsService(func(ctx context.Context, log io.Writer) int {
+		return serve(ctx, configPath(*file), log, startOptions{})
+	}, stderr); ok {
 		return code
 	}
 	// SIGTERM is what a service manager sends; on Windows Go delivers the console close and shutdown events as

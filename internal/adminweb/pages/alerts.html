@@ -1,0 +1,17 @@
+{{define "content"}}{{with .Data}}
+{{template "refused" .Unavailable}}
+{{- if not .Unavailable}}
+<p class="line"><span class="label">{{template "msg" (m "dashboard.alerts" "count" (len .Alerts | print))}}</span></p>
+{{- if .Alerts}}
+<table>
+<tbody>
+{{- range .Alerts}}
+<tr{{if .Critical}} class="danger"{{end}}><td>{{if .Critical}}! {{end}}{{.Kind}}</td><td><bdi>{{.Object}}</bdi></td><td>{{utc .Raised}}</td>
+<td class="actions">{{if .NeedsAck}}<a class="button" href="/alerts/acknowledge?id={{.ID}}">{{t "dashboard.acknowledge"}}</a>{{end}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- end}}
+{{- end}}
+<p class="line"><span class="label">{{t "dashboard.version"}}</span>{{.Version}}</p>
+{{end}}{{end}}
