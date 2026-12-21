@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/tobias-nawa/mirror/internal/service/admin"
+	"github.com/tobias-nawa/mirror/internal/service/user"
 )
 
 // entriesOps answers the entry operations from its fields and records the changes it got.
@@ -26,7 +27,25 @@ type entriesOps struct {
 	createdList admin.EntryList
 	deleteErr   error
 	deleted     []string
+	// view and config answer GetMirror and MirrorConfig of the head of mirror-detail.
+	view   admin.MirrorView
+	config admin.MirrorConfig
 }
+
+func (o *entriesOps) GetMirror(context.Context, admin.Caller, string) (admin.MirrorView, error) {
+	return o.view, nil
+}
+
+func (o *entriesOps) MirrorConfig(context.Context, admin.Caller, string) (admin.MirrorConfig, error) {
+	return o.config, nil
+}
+
+// entriesAccount is auditAccount with the settings of the mirror pages.
+type entriesAccount struct {
+	auditAccount
+}
+
+func (entriesAccount) MirrorForm() user.MirrorForm { return user.MirrorForm{RepositoryPort: 6477} }
 
 // ListEntries answers the entries of the level of the query: the package type or the mirror.
 func (o *entriesOps) ListEntries(_ context.Context, _ admin.Caller, list admin.EntryList, q admin.Query) (
@@ -71,7 +90,7 @@ func TestEntriesOfMirror(t *testing.T) {
 			Source: "database"},
 		{ID: "14", Type: "npm", Package: "left-pad", Reason: "type level", Source: "database"},
 	}, allow: []admin.EntryView{{ID: "13", Mirror: "npm-main", Package: "typescript", Source: "database"}}}
-	h := auditHandler(t, auditAccount{}, ops)
+	h := auditHandler(t, entriesAccount{}, ops)
 	w := auditSend(h, http.MethodGet, "/mirrors/npm-main", nil)
 	auditExpect(t, "the entries", w, http.StatusOK, "Mirrors &gt; npm-main", "Deny entries <bdi>3</bdi>",
 		"Allow entries <bdi>1</bdi>", "config file", "&lt;b&gt;axios&lt;/b&gt;", `href="/mirrors/npm-main/deny/12/remove"`,
@@ -89,14 +108,14 @@ func TestEntriesOfMirror(t *testing.T) {
 	ops.listErr = errors.New("database")
 	auditExpect(t, "a list that cannot be read", auditSend(h, http.MethodGet, "/mirrors/npm-main", nil),
 		http.StatusInternalServerError, "cannot read")
-	gone := auditHandler(t, auditAccount{noCaller: true}, ops)
+	gone := auditHandler(t, entriesAccount{auditAccount{noCaller: true}}, ops)
 	auditExpect(t, "no session", auditSend(gone, http.MethodGet, "/mirrors/npm-main", nil),
 		http.StatusUnauthorized, "cannot read")
 }
 
 func TestEntriesAdd(t *testing.T) {
 	ops := &entriesOps{}
-	h := auditHandler(t, auditAccount{}, ops)
+	h := auditHandler(t, entriesAccount{}, ops)
 	auditExpect(t, "the form", auditSend(h, http.MethodGet, "/mirrors/npm-main/deny/new", nil), http.StatusOK,
 		"Add deny entry", `action="/mirrors/npm-main/deny"`)
 	auditExpect(t, "the allow form", auditSend(h, http.MethodGet, "/mirrors/npm-main/allow/new", nil),
@@ -115,7 +134,7 @@ func TestEntriesAdd(t *testing.T) {
 		http.StatusBadRequest, "not added: <bdi>version: &lt;one exact version&gt;</bdi>", `value="axios"`)
 	auditExpect(t, "a post to no mirror", auditSend(h, http.MethodPost, "/mirrors/gone/deny", form),
 		http.StatusNotFound)
-	gone := auditHandler(t, auditAccount{noCaller: true}, ops)
+	gone := auditHandler(t, entriesAccount{auditAccount{noCaller: true}}, ops)
 	auditExpect(t, "no session", auditSend(gone, http.MethodPost, "/mirrors/npm-main/deny", form),
 		http.StatusUnauthorized, "not added")
 }
@@ -123,7 +142,7 @@ func TestEntriesAdd(t *testing.T) {
 func TestEntriesRemove(t *testing.T) {
 	ops := &entriesOps{entry: admin.EntryView{ID: "12", Mirror: "npm-main", Package: "axios", Reason: "malicious",
 		Source: "database", ETag: `"e1"`}}
-	h := auditHandler(t, auditAccount{}, ops)
+	h := auditHandler(t, entriesAccount{}, ops)
 	auditExpect(t, "the confirmation", auditSend(h, http.MethodGet, "/mirrors/npm-main/deny/12/remove", nil),
 		http.StatusOK, "decides nothing from the next request", `value="&#34;e1&#34;"`, ">every<")
 	auditExpect(t, "a removal", auditSend(h, http.MethodPost, "/mirrors/npm-main/deny/12/remove",
@@ -156,7 +175,7 @@ func TestEntriesRemove(t *testing.T) {
 
 // TestEntriesUnreadableForms sends forms over the limit of a page, which the changes answer with 400.
 func TestEntriesUnreadableForms(t *testing.T) {
-	h := auditHandler(t, auditAccount{}, &entriesOps{})
+	h := auditHandler(t, entriesAccount{}, &entriesOps{})
 	big := url.Values{"reason": {strings.Repeat("x", 70<<10)}}
 	for _, target := range []string{"/audit-log/verify", "/mirrors/npm-main/deny", "/mirrors/npm-main/deny/12/remove"} {
 		auditExpect(t, target, auditSend(h, http.MethodPost, target, big), http.StatusBadRequest)

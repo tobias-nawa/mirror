@@ -260,6 +260,17 @@ func TestWebForms(t *testing.T) {
 	}
 }
 
+func TestWebMirrorForm(t *testing.T) {
+	webs, _, _ := webChanges(t)
+	if m := webs[auth.AdminPort].MirrorForm(); m.RepositoryPort != 6477 || m.IgnoreSettings || m.OpenRepository ||
+		!slices.Contains(m.Types, "pacman") {
+		t.Errorf("the mirror form: %+v", m)
+	}
+	if m := (&Web{}).MirrorForm(); m.RepositoryPort != 0 || len(m.Types) == 0 {
+		t.Errorf("the mirror form without the API: %+v", m)
+	}
+}
+
 func TestWebTokenChanges(t *testing.T) {
 	webs, ctx, _ := webChanges(t)
 	w := webs[auth.AdminPort]

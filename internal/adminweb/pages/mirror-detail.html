@@ -1,0 +1,57 @@
+{{define "content"}}{{with .Data}}
+{{- with .Head}}
+<h1>{{t "common.nav.mirrors"}} &gt; {{.Name}}{{if .FromFile}} <span class="muted">{{t "mirror-detail.source-file"}}</span>{{end}}</h1>
+{{- if or .Edit .Remove}}
+<p class="actions">{{if .Edit}}<a class="button" href="/mirrors/{{.Name}}/edit">{{t "mirror-detail.edit"}}</a>{{end}}
+{{- if .Remove}} <a class="button" href="/mirrors/{{.Name}}/remove">{{t "mirror-detail.remove"}}</a>{{end}}</p>
+{{- end}}
+<p class="line"><span class="label">{{t "mirror-detail.type"}}</span>{{.Type}}</p>
+<p class="line"><span class="label">{{t "mirror-detail.path"}}</span>{{.Path}} <span class="muted">{{template "msg" (m "mirror-detail.path-port" "port" (print .Port))}}</span> <a href="/client-setup?mirror={{.Name}}">{{t "mirror-detail.client-setup"}} &gt;</a></p>
+<p class="line"><span class="label">{{t "mirror-detail.upstream"}}</span><bdi>{{.Upstream}}</bdi></p>
+{{template "upstreamstate" .State}}
+<p class="line"><span class="label">{{t "mirror-detail.pull-token"}}</span>{{if .Exposed}}<span class="danger">! {{t "mirror-detail.not-required"}}</span>{{else if .PullWithoutToken}}{{t "mirror-detail.not-required"}}{{else}}{{t "mirror-detail.required"}}{{end}}</p>
+<section>
+<p class="line"><span class="label">{{t "mirror-detail.policy"}}</span>{{if .EditPolicy}}<a class="button" href="/mirrors/{{.Name}}/policy">{{t "mirror-detail.edit-policy"}}</a>{{end}}</p>
+{{template "policyrows" .Policy}}
+</section>
+{{- end}}
+{{template "entrylist" .Deny}}
+{{template "entrylist" .Allow}}
+{{end}}{{end}}
+{{define "upstreamstate"}}
+{{- if eq .State "ok"}}
+<p class="line"><span class="label">{{t "mirror-detail.upstream-state"}}</span>{{t "mirror-detail.state-ok"}}{{if not .Last.IsZero}} <span class="muted">{{template "msg" (m "mirror-detail.last-fetch" "time" (utc .Last))}}</span>{{end}}</p>
+{{- else if eq .State "upstream-unavailable"}}
+<p class="line danger">! <span class="label">{{t "mirror-detail.upstream-state"}}</span>upstream-unavailable{{if not .Since.IsZero}} {{template "msg" (m "mirror-detail.down-since" "time" (utc .Since) "minutes" (print .Minutes))}}{{end}}</p>
+{{- else}}
+<p class="line"><span class="label">{{t "mirror-detail.upstream-state"}}</span>{{t "mirror-detail.no-request"}}</p>
+{{- end}}
+{{- end}}
+{{define "policyrows"}}
+{{- range .}}
+<p class="line"><span class="label">{{if eq .Key "cooldown"}}{{t "mirror-detail.cooldown"}}{{else if eq .Key "dry_run"}}{{t "mirror-detail.dry-run"}}{{else}}{{t "mirror-detail.install-scripts"}}{{end}}</span>{{template "policyvalue" .}} <span class="muted">{{.Level}}{{if .File}}, {{t "mirror-detail.source-file"}}{{end}}</span></p>
+{{- end}}
+{{- end}}
+{{define "policyvalue"}}
+{{- if eq .Key "cooldown"}}{{age .Cooldown}}
+{{- else if eq .Key "dry_run"}}{{if not .Dry}}{{t "mirror-detail.off"}}{{else if .Never}}{{t "mirror-detail.never"}}{{else}}{{template "msg" (m "mirror-detail.until" "time" (utc .Until))}}{{end}}
+{{- else}}<bdi>{{.Text}}</bdi>{{end}}
+{{- end}}
+{{define "entrylist"}}
+<section>
+<p class="line"><span class="label">{{if eq .List "deny"}}{{template "msg" (m "mirror-detail.deny-entries" "count" (len .Entries | print))}}{{else}}{{template "msg" (m "mirror-detail.allow-entries" "count" (len .Entries | print))}}{{end}}</span>
+<a class="button" href="/mirrors/{{.Mirror}}/{{.List}}/new">{{t "mirror-detail.add"}}</a></p>
+{{- if .Entries}}
+<table>
+<thead><tr><th>{{t "mirror-detail.package"}}</th><th>{{t "mirror-detail.version"}}</th><th>{{t "mirror-detail.level"}}</th><th>{{t "mirror-detail.reason"}}</th><th></th></tr></thead>
+<tbody>
+{{- $s := .}}
+{{- range .Entries}}
+<tr><td><bdi>{{.Package}}</bdi></td><td>{{if .Version}}<bdi>{{.Version}}</bdi>{{else}}{{t "mirror-detail.version-every"}}{{end}}</td><td>{{.Mirror}}{{.Type}}</td><td><bdi>{{.Reason}}</bdi></td>
+<td class="actions">{{if eq .Source "file"}}<span class="muted">{{t "mirror-detail.source-file"}}</span>{{else if .Type}}{{else}}<a class="button" href="/mirrors/{{$s.Mirror}}/{{$s.List}}/{{.ID}}/remove">{{t "mirror-detail.remove"}}</a>{{end}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- end}}
+</section>
+{{- end}}

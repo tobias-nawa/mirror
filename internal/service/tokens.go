@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -241,10 +242,12 @@ func (w *Web) ApproveOwnRequest() bool {
 }
 
 // MirrorForm is what the mirror pages show beside the operations: the package types a mirror may have, the port of
-// the repository, and whether database.ignore_settings keeps the mirrors of the database out.
+// the repository, whether the repository port listens on an address that is not loopback, and whether
+// database.ignore_settings keeps the mirrors of the database out.
 type MirrorForm struct {
 	Types          []string
 	RepositoryPort int
+	OpenRepository bool
 	IgnoreSettings bool
 }
 
@@ -254,6 +257,7 @@ func (w *Web) MirrorForm() MirrorForm {
 	if w.api != nil {
 		s := w.api.Settings()
 		f.RepositoryPort, f.IgnoreSettings = s.Repository.Port, s.Database.IgnoreSettings
+		f.OpenRepository = slices.ContainsFunc(s.Repository.Addresses, func(a netip.Addr) bool { return !a.IsLoopback() })
 	}
 	return f
 }

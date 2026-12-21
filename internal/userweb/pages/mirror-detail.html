@@ -1,0 +1,23 @@
+{{define "content"}}{{with .Data}}
+<h1><a href="/mirrors">{{t "common.nav.mirrors"}}</a> &gt; {{.Name}}</h1>
+<p class="line"><span class="label">{{t "mirror-detail.type"}}</span>{{.Type}}</p>
+<p class="line"><span class="label">{{t "mirror-detail.path"}}</span>{{.Path}} <span class="muted">{{template "msg" (m "mirror-detail.path-port" "port" (print .Port))}}</span> <a href="/client-setup?mirror={{.Name}}">{{t "mirror-detail.client-setup"}} &gt;</a></p>
+{{- if eq .UpstreamState.State "ok"}}
+<p class="line"><span class="label">{{t "mirror-detail.upstream-state"}}</span>{{t "mirror-detail.state-ok"}}{{if not .Last.IsZero}} <span class="muted">{{template "msg" (m "mirror-detail.last-fetch" "time" (utc .Last))}}</span>{{end}}</p>
+{{- else if eq .UpstreamState.State "upstream-unavailable"}}
+<p class="line danger">! <span class="label">{{t "mirror-detail.upstream-state"}}</span>upstream-unavailable{{if not .Since.IsZero}} {{template "msg" (m "mirror-detail.down-since" "time" (utc .Since) "minutes" (print .Minutes))}}{{end}}</p>
+{{- else}}
+<p class="line"><span class="label">{{t "mirror-detail.upstream-state"}}</span>{{t "mirror-detail.no-request"}}</p>
+{{- end}}
+<p class="line"><span class="label">{{t "mirror-detail.pull-token"}}</span>{{if .Exposed}}<span class="danger">! {{t "mirror-detail.not-required"}}</span>{{else if .PullWithoutToken}}{{t "mirror-detail.not-required"}}{{else}}{{t "mirror-detail.required"}}{{end}}</p>
+<section>
+<p class="line"><span class="label">{{t "mirror-detail.policy"}}</span></p>
+{{- if .Policy.Cooldown}}
+<p class="line"><span class="label">{{t "mirror-detail.cooldown"}}</span>{{age .Cooldown}}</p>
+<p class="line"><span class="label">{{t "mirror-detail.dry-run"}}</span>{{if not .Policy.DryRun}}{{t "mirror-detail.off"}}{{else if eq .Policy.DryRunUntil "never"}}{{t "mirror-detail.never"}}{{else}}{{template "msg" (m "mirror-detail.until" "time" (utc .Until))}}{{end}}</p>
+{{- end}}
+{{- if eq .Type "npm"}}
+<p class="line"><span class="label">{{t "mirror-detail.install-scripts"}}</span>{{.Policy.InstallScripts}}</p>
+{{- end}}
+</section>
+{{end}}{{end}}

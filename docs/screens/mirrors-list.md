@@ -1,7 +1,13 @@
 # mirrors-list
 
-Every mirror with its package type, cooldown, and state, and a search for a package across the mirrors. Planned
-design.
+Every mirror with its package type, cooldown, and state, and a search for a package across the mirrors.
+
+Built so far: both web UIs show the list at `/mirrors`, sorted by name, with the state of each row; the admin web UI
+adds the upstream host and `Add mirror` for an admin, off with `database.ignore_settings`. The page reads the mirrors
+with `listMirrors` and, on the admin web UI, the upstream of each with `getMirrorConfig`; it is also the start page
+of the user web UI. Not built yet: the package search and its results, the `Cache` column (no operation reads the
+size of the blobs of a mirror), and the file name next to the `database.ignore_settings` line. A list that cannot be read shows the notice `cannot read` with the reason of the core in place of
+`! Mirrors unavailable`.
 
 | | |
 |---|---|
@@ -127,7 +133,6 @@ The user web UI shows no upstream address and no cache size: a reader decides no
 | `mirrors-list.title` | Mirrors <count> |
 | `mirrors-list.add` | Add mirror |
 | `mirrors-list.add-off` | off |
-| `mirrors-list.package` | Package |
 | `mirrors-list.name` | Name |
 | `mirrors-list.type` | Type |
 | `mirrors-list.upstream` | Upstream |
@@ -135,8 +140,18 @@ The user web UI shows no upstream address and no cache size: a reader decides no
 | `mirrors-list.cache` | Cache |
 | `mirrors-list.state` | State |
 | `mirrors-list.state-ok` | ok |
+| `mirrors-list.no-request` | no request yet |
+| `mirrors-list.dry-run` | dry run |
 | `mirrors-list.dry-run-until` | dry run until <date> |
 | `mirrors-list.down-for` | upstream-unavailable <minutes> min |
+| `mirrors-list.days` | <days> days |
+| `mirrors-list.cooldown-none` | none |
+
+Planned with the package search and the error line:
+
+| Key | English |
+|---|---|
+| `mirrors-list.package` | Package |
 | `mirrors-list.mirror` | Mirror |
 | `mirrors-list.newest-served` | Newest served |
 | `mirrors-list.blocked` | Blocked |

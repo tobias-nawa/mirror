@@ -1,6 +1,16 @@
 # mirror-add
 
-The form that adds a mirror: package type, name, upstream, and the policy it starts with. Planned design.
+The form that adds a mirror: package type, name, upstream, and the policy it starts with.
+
+Built so far: the form at `/mirrors/new` for an admin, and `Edit` of [mirror-detail](mirror-detail.md) at
+`/mirrors/<name>/edit` with the same upstream fields and type and name fixed. The type is chosen with `Choose`, which
+loads the form again with the rows of that type, so the page needs no script. `Dry run` and `Install scripts` also
+offer `inherited`, which sets no key. An owner field starts with the name of the person. `Edit` sends the ETag the
+page read, so a change in between is refused. A message of the core that names a field shows under it, any other
+refusal in one line. Not built yet: the column `Effective` (no operation reads the policy of a mirror that does not
+exist yet), `Upload .pem` (it needs a script), the line `Upstream test running`, the field messages in German (they
+are the text of the core), and `Edit` of the keys that the config file leaves out on a mirror of the file: the core
+refuses every change of such a mirror, so its form is off.
 
 | | |
 |---|---|
@@ -170,8 +180,13 @@ inherited; they change on `storage`.
 | Key | English |
 |---|---|
 | `mirror-add.title` | Add mirror |
+| `mirror-add.edit-title` | Edit |
+| `mirror-add.admin-only` | only an admin adds or changes a mirror |
+| `mirror-add.off` | off: database.ignore_settings = true |
+| `mirror-add.edit-in-file` | the mirror is defined in the config file; change it there and reload |
 | `mirror-add.type` | Type |
 | `mirror-add.type-choose` | choose |
+| `mirror-add.choose` | Choose |
 | `mirror-add.name` | Name |
 | `mirror-add.name-rule` | a-z 0-9 -, 1 to 63 |
 | `mirror-add.path` | Path |
@@ -180,32 +195,24 @@ inherited; they change on `storage`.
 | `mirror-add.private` | Upstream on a private address |
 | `mirror-add.private-host` | Private host |
 | `mirror-add.ca-pem` | CA certificates |
-| `mirror-add.ca-upload` | Upload .pem |
 | `mirror-add.plain-http` | Plain HTTP |
 | `mirror-add.repository-port` | Repository port |
 | `mirror-add.pull-without-token` | Pulls without token |
+| `mirror-add.opened-reason` | Reason |
+| `mirror-add.opened-owner` | Owner |
 | `mirror-add.policy` | Policy |
-| `mirror-add.effective` | Effective |
-| `mirror-add.override` | Override |
 | `mirror-add.cooldown` | Cooldown |
+| `mirror-add.unit-days` | days |
+| `mirror-add.unit-hours` | hours |
+| `mirror-add.inherited-hint` | empty: inherited |
+| `mirror-add.inherited` | inherited |
+| `mirror-add.no-cooldown` | none for this package type |
 | `mirror-add.dry-run` | Dry run |
+| `mirror-add.dry-run-off` | off |
 | `mirror-add.dry-run-until` | until |
 | `mirror-add.dry-run-never` | never |
 | `mirror-add.install-scripts` | Install scripts |
 | `mirror-add.flag` | flag |
 | `mirror-add.block` | block |
 | `mirror-add.reason` | Reason |
-| `mirror-add.upstream-test` | Upstream test |
-| `mirror-add.test-running` | running |
-| `mirror-add.name-taken` | taken by the mirror <name> |
-| `mirror-add.name-invalid` | not a valid name |
-| `mirror-add.http-private-only` | http only for a private host |
-| `mirror-add.private-address` | <host> is on a private address; name it under Private host |
-| `mirror-add.reason-required` | required: <list> |
-| `mirror-add.reason-shorter` | cooldown <value> is shorter than <effective> |
-| `mirror-add.reason-dry-run` | dry run on |
-| `mirror-add.upstream-down` | upstream-unavailable: no answer from <host>. Nothing saved. |
-| `mirror-add.wrong-protocol` | the answer is not the <type> protocol. Nothing saved. |
-| `mirror-add.off` | off: database.ignore_settings = true |
-| `mirror-add.opened-reason` | Reason |
-| `mirror-add.opened-owner` | Owner |
+| `mirror-add.not-saved` | not saved: <reason> |

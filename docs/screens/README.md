@@ -3,8 +3,9 @@
 ASCII mockups of the pages of the user web UI and the admin web UI: one file per screen, with its elements, actions,
 states, and text keys. Built so far: the frame of every screen below (header, navigation, and the menu with
 `Language` and `Log out`), [login](login.md), [tokens](tokens.md), [exemptions](exemptions.md),
-[users-roles](users-roles.md), [audit-log](audit-log.md), the alerts of the [dashboard](dashboard.md), and the deny
-and allow entries of [mirror-detail](mirror-detail.md). Each of these files says what is not built yet. The other
+[users-roles](users-roles.md), [audit-log](audit-log.md), the alerts of the [dashboard](dashboard.md),
+[mirrors-list](mirrors-list.md), [mirror-add](mirror-add.md), [mirror-detail](mirror-detail.md), and
+[client-setup](client-setup.md). Each of these files says what is not built yet. The other
 screens are planned design.
 
 | Screen | Web UI and port | Roles | Flow of [user flows](../concepts/02-user-flows.md) |

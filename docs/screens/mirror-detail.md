@@ -3,11 +3,26 @@
 One mirror: its upstream, its effective policy with the level each value comes from, its entries, and the way to its
 packages.
 
-Built so far: the deny entries and the allow entries of a mirror on the admin web UI, at `/mirrors/<name>`, with
-`Add` and `Remove` (a confirmation that names the entry, and the ETag of the entry, so a change in between is
-refused). The rows show the entries of the package type first, without `Remove`, then those of this mirror. The
-upstream, the policy, the cache, the private namespaces, the exemptions line, `Find`, `Edit`, `Remove` of the
-mirror, and the page on the user web UI are planned design.
+Built so far, at `/mirrors/<name>` on both web UIs:
+
+- Admin web UI: type, path with the repository port and `Client setup >`, upstream, upstream state, pull token, and
+  the policy rows with the level of each value and `config file` for a value of the file. Then the deny and allow
+  entries with `Add` and `Remove` (a confirmation that names the entry and sends its ETag); the entries of the
+  package type come first, without `Remove`.
+- `Edit policy`, `Edit`, and `Remove` show for an admin on a mirror of the database while
+  `database.ignore_settings` is off. `updateMirror` and `deleteMirror` need `mirrors.write`, which a security admin
+  does not have, so a security admin gets none of the three, and a mirror of the file gets none. `Edit policy` sends
+  the cooldown, the dry run, and the install scripts as one change with the ETag the form read; a stale ETag gets
+  `412`. `Remove` asks for the name again before it calls the core.
+- User web UI: the same head without the upstream address and the levels, and without controls.
+- `Pull token` shows `not required` while `pull_without_token` is on, with `!` while the repository port also
+  listens on an address that is not loopback.
+- `Edit` at `/mirrors/<name>/edit` opens the fields of mirror-add with type and name fixed and changes the mirror
+  with the ETag the form read; see [mirror-add](mirror-add.md).
+
+Planned design: the cache line and `Storage >`, the private namespaces line and `Serve` on `Edit policy`, the
+exemptions line, `Find`, the entry counts on `Remove`, and the deny and allow entries on the user web UI, which no
+operation of the user side reads.
 
 | | |
 |---|---|
@@ -261,6 +276,20 @@ no entry of another mirror.
 | `mirror-detail.no-such-mirror` | no such mirror |
 | `mirror-detail.opened-reason` | Reason |
 | `mirror-detail.opened-owner` | Owner |
+| `mirror-detail.edit` | Edit |
+| `mirror-detail.off` | off |
+| `mirror-detail.never` | never |
+| `mirror-detail.until` | until <time> |
+| `mirror-detail.until-label` | until |
+| `mirror-detail.unit` | Unit |
+| `mirror-detail.unit-days` | days |
+| `mirror-detail.unit-hours` | hours |
+| `mirror-detail.from-file` | the mirror is set in the config file; change it there |
+| `mirror-detail.name-mismatch` | not removed: the name does not match |
+| `mirror-detail.not-changed` | not changed: <reason> |
+| `mirror-detail.cooldown-invalid` | not changed: cooldown: a whole number from 0 to 3650 in days or hours |
+| `mirror-detail.until-invalid` | not changed: dry run: off, never, or until a time such as 2026-12-31 00:00 |
+| `mirror-detail.install-scripts-invalid` | not changed: install scripts: flag or block |
 | `mirror-detail.add` | Add |
 | `mirror-detail.add-deny` | Add deny entry |
 | `mirror-detail.add-allow` | Add allow entry |

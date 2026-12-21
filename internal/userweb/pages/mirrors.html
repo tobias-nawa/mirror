@@ -1,0 +1,14 @@
+{{define "content"}}{{with .Data}}
+<h1>{{template "msg" (m "mirrors-list.title" "count" (len .Rows | print))}}</h1>
+{{- if .Rows}}
+<table>
+<thead><tr><th>{{t "mirrors-list.name"}}</th><th>{{t "mirrors-list.type"}}</th><th>{{t "mirrors-list.cooldown"}}</th><th>{{t "mirrors-list.state"}}</th></tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr{{if eq .State "down"}} class="danger"{{end}}><td>{{if eq .State "down"}}! {{end}}<a href="/mirrors/{{.Name}}"><bdi>{{.Name}}</bdi></a></td><td>{{.Type}}</td>
+<td>{{template "cooldown" .}}</td><td>{{template "mirrorstate" .}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- end}}
+{{end}}{{end}}

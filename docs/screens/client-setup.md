@@ -3,6 +3,14 @@
 Shows, for one mirror, the address, the config snippet for its package client, the token placeholder, and the CA
 certificate the client trusts.
 
+Built so far: both web UIs show the page at `/client-setup`, the mirror chosen with `?mirror=<name>` through a form
+without script, and the first mirror when none is chosen. The page reads the mirrors with `listMirrors` and the setup
+with `getClientSetup`; `Download ca.crt` sends the certificate of `getCaCertificate` from `/ca.crt` on the same port,
+behind the session. Each snippet is the text the core built for the format of its client, shown in a `pre` element
+with the HTML escaping of the page. The two error lines follow from the address: `plain HTTP` for an `http` address,
+`loopback only` for a host that only this machine reaches. Not built yet: `Copy`, which needs a script file of its
+own, and the mirror preset on the token form that `Create pull token` opens.
+
 | Property | Value |
 |---|---|
 | Web UI | both, the same page: user web UI on the user port 5477, admin web UI on the admin port 4477 ([decision 0038](../decisions/0038-port-numbers-by-first-digit.md)) |
@@ -269,3 +277,24 @@ export MAVEN_OPTS='-Djavax.net.ssl.trustStore=<path of mirror-trust.jks>'
 - The page changes nothing and writes no audit log entry.
 - The same snippets are in [flow 3](../concepts/02-user-flows.md#3-connect-a-client), with the mirror names of
   that flow.
+
+## Text keys
+
+| Key | English |
+|---|---|
+| `client-setup.title` | Client setup |
+| `client-setup.mirror` | Mirror |
+| `client-setup.show` | Show |
+| `client-setup.no-mirrors` | 0 mirrors |
+| `client-setup.address` | Address |
+| `client-setup.token` | Token |
+| `client-setup.pull-token` | pull token |
+| `client-setup.pull-token-role` | pull token, role developer |
+| `client-setup.create-token` | Create pull token |
+| `client-setup.token-none` | none |
+| `client-setup.token-none-audit` | audit log: client address only |
+| `client-setup.ca` | CA |
+| `client-setup.ca-download` | Download ca.crt |
+| `client-setup.ca-operator` | certificate of the operator |
+| `client-setup.plain-http` | repository port: plain HTTP; go sends no token over HTTP |
+| `client-setup.loopback` | address: <host>, loopback only; set repository.public_url or tls.names |

@@ -46,3 +46,17 @@ func TestUTC(t *testing.T) {
 		t.Errorf("age = %q", got)
 	}
 }
+
+func TestParseDuration(t *testing.T) {
+	for s, want := range map[string]time.Duration{"3d": 72 * time.Hour, "12h": 12 * time.Hour, "5m": 5 * time.Minute,
+		"9s": 9 * time.Second} {
+		if got, ok := ParseDuration(s); !ok || got != want {
+			t.Errorf("ParseDuration(%q) = %v %v", s, got, ok)
+		}
+	}
+	for _, s := range []string{"", "d", "3w", "-1d", "xd"} {
+		if _, ok := ParseDuration(s); ok {
+			t.Errorf("ParseDuration(%q) is ok", s)
+		}
+	}
+}

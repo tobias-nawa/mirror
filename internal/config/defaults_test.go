@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -361,5 +362,17 @@ func TestDatabaseWarnings(t *testing.T) {
 	s.Repository.Addresses = []netip.Addr{netip.IPv6Loopback()}
 	if got := s.DatabaseWarnings(); len(got) != 1 {
 		t.Errorf("on loopback: %v", got)
+	}
+}
+
+// TestPackageTypes: the list is a copy, so a caller cannot change the types the loader accepts.
+func TestPackageTypes(t *testing.T) {
+	got := PackageTypes()
+	if !slices.Equal(got, packageTypes) {
+		t.Fatalf("PackageTypes = %v", got)
+	}
+	got[0] = "changed"
+	if packageTypes[0] != "go" {
+		t.Error("PackageTypes returned the list of the loader")
 	}
 }

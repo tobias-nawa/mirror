@@ -33,12 +33,6 @@ type entrySection struct {
 	Entries []admin.EntryView
 }
 
-// mirrorEntries is the content of the entries part of mirror-detail.
-type mirrorEntries struct {
-	Mirror      string
-	Deny, Allow entrySection
-}
-
 // entryForm is the content of the form of a new entry.
 type entryForm struct {
 	Mirror, List string
@@ -53,7 +47,6 @@ type entryRemoval struct {
 }
 
 func (p pages) entries(mux *http.ServeMux) {
-	p.handle(mux, "GET "+mirrorsPath+"{name}", p.mirrorEntries)
 	p.handle(mux, "GET "+mirrorsPath+"{name}/{list}/new", p.entryForm)
 	p.handle(mux, "POST "+mirrorsPath+"{name}/{list}", p.addEntry)
 	p.handle(mux, "GET "+mirrorsPath+"{name}/{list}/{id}/remove", p.confirmEntry)
@@ -76,32 +69,22 @@ func (p pages) mirrorOf(w http.ResponseWriter, r *http.Request, withList bool) (
 	return name, list, true
 }
 
-func (p pages) mirrorEntries(w http.ResponseWriter, r *http.Request) {
-	name, _, ok := p.mirrorOf(w, r, false)
-	if !ok {
-		return
-	}
-	who, err := p.caller(r)
-	if err != nil {
-		p.refused(w, r, "common.cannot-read", "/", err)
-		return
-	}
-	out := mirrorEntries{Mirror: name, Deny: entrySection{Mirror: name, List: "deny"},
-		Allow: entrySection{Mirror: name, List: "allow"}}
-	// The entries of the package type come first; they change on security-defaults, so they have no Remove here.
+// mirrorEntries reads the deny and the allow entries of the mirror name: those of its package type first, which
+// change on security-defaults and so have no Remove here, then its own.
+func (p pages) mirrorEntries(r *http.Request, who user.Caller, name string) (deny, allow entrySection, err error) {
+	deny, allow = entrySection{Mirror: name, List: "deny"}, entrySection{Mirror: name, List: "allow"}
 	typ := p.acc.MirrorType(name)
-	for _, s := range []*entrySection{&out.Deny, &out.Allow} {
+	for _, s := range []*entrySection{&deny, &allow} {
 		for _, level := range [][]string{{"type", typ}, {"mirror", name}} {
 			page, err := p.ops.ListEntries(r.Context(), who, entryLists[s.List],
 				mustQuery(admin.EntryListParams, level[0], level[1], "limit", "500"))
 			if err != nil {
-				p.refused(w, r, "common.cannot-read", "/", err)
-				return
+				return deny, allow, err
 			}
 			s.Entries = append(s.Entries, page.Items...)
 		}
 	}
-	p.site.Render(w, r, "mirror-entries", 0, out)
+	return deny, allow, nil
 }
 
 func (p pages) entryForm(w http.ResponseWriter, r *http.Request) {

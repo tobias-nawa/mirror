@@ -1,0 +1,14 @@
+{{define "content"}}{{with .Data}}
+<h1>{{t "common.nav.mirrors"}} &gt; <a href="/mirrors/{{.Name}}">{{.Name}}</a> &gt; {{t "mirror-detail.remove-title"}}</h1>
+{{template "refused" .Refused}}
+<p class="line"><span class="label">{{t "mirror-detail.remove-clients"}}</span>{{template "msg" (m "mirror-detail.remove-clients-value" "path" .Path)}}</p>
+<p class="line"><span class="label">{{t "mirror-detail.cache"}}</span>{{template "msg" (m "mirror-detail.remove-cache-value" "name" .Name)}}</p>
+<p class="line"><span class="label">{{t "mirror-detail.hash-records"}}</span>{{t "mirror-detail.kept"}}</p>
+<p class="line"><span class="label">{{t "mirror-detail.audit-log"}}</span>{{t "mirror-detail.kept"}}</p>
+<form class="form" method="post" action="/mirrors/{{.Name}}/remove">
+<input type="hidden" name="etag" value="{{.ETag}}">
+<p class="field"><label class="label" for="name">{{t "mirror-detail.name-again"}}</label>
+<input id="name" name="name" value="{{.Again}}" required size="24" autocomplete="off"></p>
+<p class="actions"><a href="/mirrors/{{.Name}}">{{t "common.cancel"}}</a> <button class="primary" type="submit">{{t "mirror-detail.remove"}}</button></p>
+</form>
+{{end}}{{end}}

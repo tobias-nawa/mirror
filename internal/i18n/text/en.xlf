@@ -1271,5 +1271,570 @@
         <source>not created: expires: at most <ph id="max"/> days</source>
       </segment>
     </unit>
+    <unit id="mirrors-list.title">
+      <segment>
+        <source>Mirrors <ph id="count"/></source>
+      </segment>
+    </unit>
+    <unit id="mirrors-list.add">
+      <segment>
+        <source>Add mirror</source>
+      </segment>
+    </unit>
+    <unit id="mirrors-list.add-off">
+      <segment>
+        <source>off</source>
+      </segment>
+    </unit>
+    <unit id="mirrors-list.name">
+      <segment>
+        <source>Name</source>
+      </segment>
+    </unit>
+    <unit id="mirrors-list.type">
+      <segment>
+        <source>Type</source>
+      </segment>
+    </unit>
+    <unit id="mirrors-list.upstream">
+      <segment>
+        <source>Upstream</source>
+      </segment>
+    </unit>
+    <unit id="mirrors-list.cooldown">
+      <segment>
+        <source>Cooldown</source>
+      </segment>
+    </unit>
+    <unit id="mirrors-list.state">
+      <segment>
+        <source>State</source>
+      </segment>
+    </unit>
+    <unit id="mirrors-list.state-ok">
+      <segment>
+        <source>ok</source>
+      </segment>
+    </unit>
+    <unit id="mirrors-list.no-request">
+      <segment>
+        <source>no request yet</source>
+      </segment>
+    </unit>
+    <unit id="mirrors-list.dry-run">
+      <segment>
+        <source>dry run</source>
+      </segment>
+    </unit>
+    <unit id="mirrors-list.dry-run-until">
+      <segment>
+        <source>dry run until <ph id="date"/></source>
+      </segment>
+    </unit>
+    <unit id="mirrors-list.down-for">
+      <segment>
+        <source>upstream-unavailable <ph id="minutes"/> min</source>
+      </segment>
+    </unit>
+    <unit id="mirrors-list.days">
+      <segment>
+        <source><ph id="days"/> days</source>
+      </segment>
+    </unit>
+    <unit id="mirrors-list.cooldown-none">
+      <segment>
+        <source>none</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.title">
+      <segment>
+        <source>Client setup</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.mirror">
+      <segment>
+        <source>Mirror</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.show">
+      <segment>
+        <source>Show</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.no-mirrors">
+      <segment>
+        <source>0 mirrors</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.address">
+      <segment>
+        <source>Address</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.token">
+      <segment>
+        <source>Token</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.pull-token">
+      <segment>
+        <source>pull token</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.pull-token-role">
+      <segment>
+        <source>pull token, role developer</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.create-token">
+      <segment>
+        <source>Create pull token</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.token-none">
+      <segment>
+        <source>none</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.token-none-audit">
+      <segment>
+        <source>audit log: client address only</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.ca">
+      <segment>
+        <source>CA</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.ca-download">
+      <segment>
+        <source>Download ca.crt</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.ca-operator">
+      <segment>
+        <source>certificate of the operator</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.plain-http">
+      <segment>
+        <source>repository port: plain HTTP; go sends no token over HTTP</source>
+      </segment>
+    </unit>
+    <unit id="client-setup.loopback">
+      <segment>
+        <source>address: <ph id="host"/>, loopback only; set repository.public_url or tls.names</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.title">
+      <segment>
+        <source>Add mirror</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.edit-title">
+      <segment>
+        <source>Edit</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.admin-only">
+      <segment>
+        <source>only an admin adds or changes a mirror</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.off">
+      <segment>
+        <source>off: database.ignore_settings = true</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.edit-in-file">
+      <segment>
+        <source>the mirror is defined in the config file; change it there and reload</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.type">
+      <segment>
+        <source>Type</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.type-choose">
+      <segment>
+        <source>choose</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.choose">
+      <segment>
+        <source>Choose</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.name">
+      <segment>
+        <source>Name</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.name-rule">
+      <segment>
+        <source>a-z 0-9 -, 1 to 63</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.path">
+      <segment>
+        <source>Path</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.path-port">
+      <segment>
+        <source>repository port <ph id="port"/></source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.upstream">
+      <segment>
+        <source>Upstream</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.private">
+      <segment>
+        <source>Upstream on a private address</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.private-host">
+      <segment>
+        <source>Private host</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.opened-reason">
+      <segment>
+        <source>Reason</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.opened-owner">
+      <segment>
+        <source>Owner</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.ca-pem">
+      <segment>
+        <source>CA certificates</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.plain-http">
+      <segment>
+        <source>Plain HTTP</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.repository-port">
+      <segment>
+        <source>Repository port</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.pull-without-token">
+      <segment>
+        <source>Pulls without token</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.policy">
+      <segment>
+        <source>Policy</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.cooldown">
+      <segment>
+        <source>Cooldown</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.unit-days">
+      <segment>
+        <source>days</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.unit-hours">
+      <segment>
+        <source>hours</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.inherited-hint">
+      <segment>
+        <source>empty: inherited</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.inherited">
+      <segment>
+        <source>inherited</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.dry-run">
+      <segment>
+        <source>Dry run</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.dry-run-off">
+      <segment>
+        <source>off</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.dry-run-until">
+      <segment>
+        <source>until</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.dry-run-never">
+      <segment>
+        <source>never</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.no-cooldown">
+      <segment>
+        <source>none for this package type</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.install-scripts">
+      <segment>
+        <source>Install scripts</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.flag">
+      <segment>
+        <source>flag</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.block">
+      <segment>
+        <source>block</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.reason">
+      <segment>
+        <source>Reason</source>
+      </segment>
+    </unit>
+    <unit id="mirror-add.not-saved">
+      <segment>
+        <source>not saved: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.edit">
+      <segment>
+        <source>Edit</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.type">
+      <segment>
+        <source>Type</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.path">
+      <segment>
+        <source>Path</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.path-port">
+      <segment>
+        <source>repository port <ph id="port"/></source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.client-setup">
+      <segment>
+        <source>Client setup</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.upstream">
+      <segment>
+        <source>Upstream</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.upstream-state">
+      <segment>
+        <source>Upstream state</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.state-ok">
+      <segment>
+        <source>ok</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.last-fetch">
+      <segment>
+        <source>last fetch <ph id="time"/></source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.no-request">
+      <segment>
+        <source>no request yet</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.down-since">
+      <segment>
+        <source>since <ph id="time"/>, <ph id="minutes"/> min</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.pull-token">
+      <segment>
+        <source>Pull token</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.required">
+      <segment>
+        <source>required</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.not-required">
+      <segment>
+        <source>not required</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.cache">
+      <segment>
+        <source>Cache</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.policy">
+      <segment>
+        <source>Policy</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.edit-policy">
+      <segment>
+        <source>Edit policy</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.effective">
+      <segment>
+        <source>Effective</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.this-mirror">
+      <segment>
+        <source>This mirror</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.cooldown">
+      <segment>
+        <source>Cooldown</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.dry-run">
+      <segment>
+        <source>Dry run</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.install-scripts">
+      <segment>
+        <source>Install scripts</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.off">
+      <segment>
+        <source>off</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.never">
+      <segment>
+        <source>never</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.until">
+      <segment>
+        <source>until <ph id="time"/></source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.until-label">
+      <segment>
+        <source>until</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.unit">
+      <segment>
+        <source>Unit</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.unit-days">
+      <segment>
+        <source>days</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.unit-hours">
+      <segment>
+        <source>hours</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.opened-reason">
+      <segment>
+        <source>Reason</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.opened-owner">
+      <segment>
+        <source>Owner</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.remove-title">
+      <segment>
+        <source>Remove</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.remove-clients">
+      <segment>
+        <source>Clients</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.remove-clients-value">
+      <segment>
+        <source><ph id="path"/> answers not-found</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.remove-cache-value">
+      <segment>
+        <source>blobs only <ph id="name"/> uses: evicted at the next cleanup run</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.hash-records">
+      <segment>
+        <source>Hash records</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.audit-log">
+      <segment>
+        <source>Audit log</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.kept">
+      <segment>
+        <source>kept</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.name-again">
+      <segment>
+        <source>Name again</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.name-mismatch">
+      <segment>
+        <source>not removed: the name does not match</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.from-file">
+      <segment>
+        <source>the mirror is set in the config file; change it there</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.not-changed">
+      <segment>
+        <source>not changed: <ph id="reason"/></source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.cooldown-invalid">
+      <segment>
+        <source>not changed: cooldown: a whole number from 0 to 3650 in days or hours</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.until-invalid">
+      <segment>
+        <source>not changed: dry run: off, never, or until a time such as 2026-12-31 00:00</source>
+      </segment>
+    </unit>
+    <unit id="mirror-detail.install-scripts-invalid">
+      <segment>
+        <source>not changed: install scripts: flag or block</source>
+      </segment>
+    </unit>
   </file>
 </xliff>

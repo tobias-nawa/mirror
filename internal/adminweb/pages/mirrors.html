@@ -1,0 +1,21 @@
+{{define "content"}}{{with .Data}}
+<h1>{{template "msg" (m "mirrors-list.title" "count" (len .Rows | print))}}</h1>
+{{- if .AddMirror}}
+{{- if .AddOff}}
+<p class="line"><code>database.ignore_settings</code> <span class="muted">{{t "mirrors-list.add"}} {{t "mirrors-list.add-off"}}</span></p>
+{{- else}}
+<p class="line"><a class="button" href="/mirrors/new">{{t "mirrors-list.add"}}</a></p>
+{{- end}}
+{{- end}}
+{{- if .Rows}}
+<table>
+<thead><tr><th>{{t "mirrors-list.name"}}</th><th>{{t "mirrors-list.type"}}</th><th>{{t "mirrors-list.upstream"}}</th><th>{{t "mirrors-list.cooldown"}}</th><th>{{t "mirrors-list.state"}}</th></tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr{{if eq .State "down"}} class="danger"{{end}}><td>{{if eq .State "down"}}! {{end}}<a href="/mirrors/{{.Name}}"><bdi>{{.Name}}</bdi></a></td><td>{{.Type}}</td><td><bdi>{{.Upstream}}</bdi></td>
+<td>{{template "cooldown" .}}</td><td>{{template "mirrorstate" .}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- end}}
+{{end}}{{end}}

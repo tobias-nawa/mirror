@@ -4,6 +4,7 @@
 package admin
 
 import (
+	"bytes"
 	"testing"
 )
 
@@ -17,7 +18,10 @@ func TestMirrorsNeedACaller(t *testing.T) {
 	_, err2 := o.CreateMirror(ctx, Caller{}, func(*MirrorCreate) error { read = true; return nil })
 	_, err3 := o.UpdateMirror(ctx, Caller{}, "npm-main", nil, func(*MirrorPatch) error { read = true; return nil })
 	err4 := o.DeleteMirror(ctx, Caller{}, "npm-main", nil)
-	for i, err := range []error{err1, err2, err3, err4} {
+	_, err5 := o.ListMirrors(ctx, Caller{}, Query{})
+	_, err6 := o.GetMirror(ctx, Caller{}, "npm-main")
+	_, err7 := o.ClientSetup(ctx, Caller{}, "npm-main")
+	for i, err := range []error{err1, err2, err3, err4, err5, err6, err7} {
 		if err == nil {
 			t.Errorf("operation %d answered a call without a caller", i+1)
 		}
@@ -30,5 +34,14 @@ func TestMirrorsNeedACaller(t *testing.T) {
 	}{"https://a.example/"})
 	if err != nil || k["upstream"] != "https://a.example/" || MirrorConfigPath("m") != "/api/v1/mirrors/m/config" {
 		t.Errorf("keys %v %v", k, err)
+	}
+}
+
+// TestCACertificateOfTheAdminPort: the admin web UI hands out the same CA certificate as the user API.
+func TestCACertificateOfTheAdminPort(t *testing.T) {
+	pem := []byte("-----BEGIN CERTIFICATE-----\nMA==\n-----END CERTIFICATE-----\n")
+	got, err := New(freshAPI(t, pem)).CACertificate(addr())
+	if err != nil || !bytes.Equal(got, pem) || len(MirrorListParams) == 0 {
+		t.Errorf("CACertificate = %q, %v", got, err)
 	}
 }

@@ -94,17 +94,19 @@ func Handler(o Options) (http.Handler, error) {
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	// The start page of the user port is mirrors-list (docs/screens/README.md, "Navigation map").
-	//
-	// TODO(#31): the content of mirrors-list.
-	mux.Handle("GET /{$}", site.Page("home", nil))
+	// The start page of the user port is mirrors-list (docs/screens/README.md, "Navigation map"); without the
+	// mirror pages it is an empty page.
+	start := site.Page("home", nil)
+	if o.Account != nil && o.Mirrors != nil {
+		pages := mirrorPages{site: site, acc: o.Account, ops: o.Mirrors}
+		pages.register(mux)
+		start = pages.Start()
+	}
+	mux.Handle("GET /{$}", start)
 	if o.Account != nil {
 		site.Tokens(mux, tokenCore(o.Account))
 		if o.Exemptions != nil {
 			exemptionPages{site: site, acc: o.Account, ops: o.Exemptions}.register(mux)
-		}
-		if o.Mirrors != nil {
-			mirrorPages{site: site, acc: o.Account, ops: o.Mirrors}.register(mux)
 		}
 	}
 	return site.Handler(mux), nil

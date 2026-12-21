@@ -1,0 +1,44 @@
+{{define "content"}}{{with .Data}}
+<h1>{{t "client-setup.title"}}</h1>
+{{- if .Mirrors}}
+<form class="filter" method="get" action="/client-setup">
+<label class="label" for="mirror">{{t "client-setup.mirror"}}</label>
+<select id="mirror" name="mirror">
+{{- $chosen := .Chosen}}
+{{- range .Mirrors}}
+<option value="{{.Value}}"{{if eq .Value $chosen}} selected{{end}}>{{.Value}}</option>
+{{- end}}
+</select>
+<button type="submit">{{t "client-setup.show"}}</button>
+{{- with .Setup}} <span>{{.Type}}</span>{{end}}
+</form>
+{{- else}}
+<p class="line"><span class="label">{{t "client-setup.mirror"}}</span> {{t "client-setup.no-mirrors"}}
+{{- if .AddMirror}} <a class="button" href="/mirrors/new">{{t "mirrors-list.add"}}</a>{{end}}</p>
+{{- end}}
+{{- if .PlainHTTP}}
+<p class="line danger" role="alert">! {{t "client-setup.plain-http"}}</p>
+{{- end}}
+{{- if .Loopback}}
+<p class="line danger" role="alert">! {{template "msg" (m "client-setup.loopback" "host" .Loopback)}}</p>
+{{- end}}
+{{- $create := .CreateToken}}
+{{- with .Setup}}
+<p class="line"><span class="label">{{t "client-setup.address"}}</span> <code>{{.Address}}</code></p>
+<p class="line"><span class="label">{{t "client-setup.token"}}</span>
+{{- if .PullWithoutToken}} {{t "client-setup.token-none"}} <span class="muted">{{t "client-setup.token-none-audit"}}</span>
+{{- else if $create}} {{t "client-setup.pull-token"}} <a class="button" href="/tokens/new">{{t "client-setup.create-token"}}</a>
+{{- else}} {{t "client-setup.pull-token-role"}}
+{{- end}}</p>
+<p class="line"><span class="label">{{t "client-setup.ca"}}</span>
+{{- if .CANeeded}} <code>{{.Fingerprint}}</code> <a class="button" href="/ca.crt" download>{{t "client-setup.ca-download"}}</a>
+{{- else}} {{t "client-setup.ca-operator"}}
+{{- end}}</p>
+{{- range .Snippets}}
+<section>
+<p class="line"><span class="label">{{.File}}</span> <span class="muted">{{.Client}}</span></p>
+<pre><code>{{.Content}}</code></pre>
+</section>
+{{- end}}
+{{- end}}
+{{end}}{{end}}

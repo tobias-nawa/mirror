@@ -1,0 +1,110 @@
+{{define "fielderr"}}{{with .}}
+<p class="line danger" role="alert">! <bdi>{{.}}</bdi></p>
+{{- end}}{{end}}
+{{define "pair"}}
+<p class="field"><label class="label" for="{{.ID}}_reason">{{t "mirror-add.opened-reason"}}</label>
+<input id="{{.ID}}_reason" name="{{.ID}}_reason" value="{{.Reason}}" maxlength="1000" class="wide"{{if .Off}} disabled{{end}}></p>
+<p class="field"><label class="label" for="{{.ID}}_owner">{{t "mirror-add.opened-owner"}}</label>
+<input id="{{.ID}}_owner" name="{{.ID}}_owner" value="{{.Owner}}" maxlength="64"{{if .Off}} disabled{{end}}></p>
+{{- end}}
+{{define "content"}}{{with .Data}}
+{{- $off := or .Form.IgnoreSettings .InFile}}
+{{- if .Edit}}
+<h1><a href="/mirrors">{{t "common.nav.mirrors"}}</a> &gt; <a href="/mirrors/{{.In.Name}}">{{.In.Name}}</a> &gt; {{t "mirror-add.edit-title"}}</h1>
+{{- else}}
+<h1><a href="/mirrors">{{t "common.nav.mirrors"}}</a> &gt; {{t "mirror-add.title"}}</h1>
+{{- end}}
+{{- if .Form.IgnoreSettings}}
+<p class="line danger" role="alert"><span class="label">! {{if .Edit}}{{t "mirror-add.edit-title"}}{{else}}{{t "mirror-add.title"}}{{end}}</span>{{t "mirror-add.off"}}</p>
+{{- else if .InFile}}
+<p class="line danger" role="alert"><span class="label">! {{t "mirror-add.edit-title"}}</span>{{t "mirror-add.edit-in-file"}}</p>
+{{- end}}
+{{template "refused" .Refused}}
+{{- if not .Edit}}
+<form class="form" method="get" action="/mirrors/new">
+<p class="field"><label class="label" for="type">{{t "mirror-add.type"}}</label>
+<select id="type" name="type"{{if $off}} disabled{{end}}>
+<option value="">{{t "mirror-add.type-choose"}}</option>
+{{- $type := .In.Type}}
+{{- range .Form.Types}}
+<option value="{{.}}"{{if eq . $type}} selected{{end}}>{{.}}</option>
+{{- end}}
+</select>
+<input type="hidden" name="name" value="{{.In.Name}}"><input type="hidden" name="upstream" value="{{.In.Upstream}}">
+<button type="submit"{{if $off}} disabled{{end}}>{{t "mirror-add.choose"}}</button></p>
+{{template "fielderr" index .Errs "/type"}}
+</form>
+{{- end}}
+{{- if or .Chosen .Edit}}
+<form class="form" method="post" action="{{if .Edit}}/mirrors/{{.In.Name}}/edit{{else}}/mirrors{{end}}">
+{{- if .Edit}}
+<input type="hidden" name="etag" value="{{.ETag}}">
+<p class="line"><span class="label">{{t "mirror-add.type"}}</span>{{.In.Type}}</p>
+{{- else}}
+<input type="hidden" name="type" value="{{.In.Type}}">
+<p class="field"><label class="label" for="name">{{t "mirror-add.name"}}</label>
+<input id="name" name="name" value="{{.In.Name}}" required maxlength="63" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?"{{if $off}} disabled{{end}}>
+<span class="muted">{{t "mirror-add.name-rule"}}</span></p>
+{{template "fielderr" index .Errs "/name"}}
+{{- end}}
+<p class="line"><span class="label">{{t "mirror-add.path"}}</span><bdi>/{{.In.Type}}/{{if .In.Name}}{{.In.Name}}{{else}}&lt;name&gt;{{end}}/</bdi>
+<span class="muted">{{template "msg" (m "mirror-add.path-port" "port" .Port)}}</span></p>
+<p class="field"><label class="label" for="upstream">{{t "mirror-add.upstream"}}</label>
+<input id="upstream" name="upstream" value="{{.In.Upstream}}" required maxlength="2048" class="wide"{{if $off}} disabled{{end}}></p>
+{{template "fielderr" index .Errs "/upstream"}}
+<h2>{{t "mirror-add.private"}}</h2>
+<p class="field"><label class="label" for="private_host">{{t "mirror-add.private-host"}}</label>
+<input id="private_host" name="private_host" value="{{.In.PrivateHost}}" maxlength="253"{{if $off}} disabled{{end}}></p>
+{{template "fielderr" index .Errs "/upstream_private_host"}}
+{{template "pair" .PrivateHostPair}}
+<p class="field"><label class="label" for="ca_pem">{{t "mirror-add.ca-pem"}}</label>
+<textarea id="ca_pem" name="ca_pem" rows="6" cols="64" maxlength="65536"{{if $off}} disabled{{end}}>{{.In.CAPEM}}</textarea></p>
+{{template "fielderr" index .Errs "/upstream_ca_pem"}}
+<p class="field"><span class="label"></span><label><input type="checkbox" name="plain_http" value="1"{{if .In.PlainHTTP}} checked{{end}}{{if $off}} disabled{{end}}> {{t "mirror-add.plain-http"}}</label></p>
+{{template "fielderr" index .Errs "/upstream_plain_http"}}
+{{template "pair" .PlainHTTPPair}}
+<p class="field"><span class="label">{{t "mirror-add.repository-port"}}</span><label><input type="checkbox" name="pull_without_token" value="1"{{if .In.PullWithoutToken}} checked{{end}}{{if $off}} disabled{{end}}> {{t "mirror-add.pull-without-token"}}</label></p>
+{{template "fielderr" index .Errs "/pull_without_token"}}
+{{template "pair" .PullPair}}
+{{- if not .Edit}}
+<h2>{{t "mirror-add.policy"}}</h2>
+{{- if .Cooldown}}
+<p class="field"><label class="label" for="cooldown">{{t "mirror-add.cooldown"}}</label>
+<input id="cooldown" name="cooldown" value="{{.In.Cooldown}}" size="4" maxlength="6" inputmode="numeric" pattern="[0-9]*"{{if $off}} disabled{{end}}>
+<select name="cooldown_unit" aria-label="{{t "mirror-add.cooldown"}}"{{if $off}} disabled{{end}}>
+<option value="d"{{if ne .In.CooldownUnit "h"}} selected{{end}}>{{t "mirror-add.unit-days"}}</option>
+<option value="h"{{if eq .In.CooldownUnit "h"}} selected{{end}}>{{t "mirror-add.unit-hours"}}</option>
+</select> <span class="muted">{{t "mirror-add.inherited-hint"}}</span></p>
+{{template "fielderr" index .Errs "/policy/cooldown"}}
+<p class="field"><span class="label">{{t "mirror-add.dry-run"}}</span>
+{{- $dry := .In.DryRun}}
+<label><input type="radio" name="dry_run" value=""{{if eq $dry ""}} checked{{end}}{{if $off}} disabled{{end}}> {{t "mirror-add.inherited"}}</label>
+<label><input type="radio" name="dry_run" value="off"{{if eq $dry "off"}} checked{{end}}{{if $off}} disabled{{end}}> {{t "mirror-add.dry-run-off"}}</label>
+<label><input type="radio" name="dry_run" value="until"{{if eq $dry "until"}} checked{{end}}{{if $off}} disabled{{end}}> {{t "mirror-add.dry-run-until"}}</label>
+<input name="dry_run_until" value="{{.In.DryRunUntil}}" placeholder="2026-12-31 00:00" size="16" aria-label="{{t "mirror-add.dry-run-until"}}"{{if $off}} disabled{{end}}> UTC
+<label><input type="radio" name="dry_run" value="never"{{if eq $dry "never"}} checked{{end}}{{if $off}} disabled{{end}}> {{t "mirror-add.dry-run-never"}}</label></p>
+{{template "fielderr" index .Errs "/policy/dry_run"}}
+{{template "fielderr" index .Errs "/policy/dry_run_until"}}
+{{template "pair" .DryRunPair}}
+{{- else}}
+<p class="line muted"><span class="label">{{t "mirror-add.cooldown"}}</span>{{t "mirror-add.no-cooldown"}}</p>
+{{- end}}
+{{- if .NPM}}
+<p class="field"><label class="label" for="install_scripts">{{t "mirror-add.install-scripts"}}</label>
+<select id="install_scripts" name="install_scripts"{{if $off}} disabled{{end}}>
+{{- $is := .In.InstallScripts}}
+<option value="">{{t "mirror-add.inherited"}}</option>
+<option value="flag"{{if eq $is "flag"}} selected{{end}}>{{t "mirror-add.flag"}}</option>
+<option value="block"{{if eq $is "block"}} selected{{end}}>{{t "mirror-add.block"}}</option>
+</select></p>
+{{template "fielderr" index .Errs "/policy/install_scripts"}}
+{{- end}}
+<p class="field"><label class="label" for="reason">{{t "mirror-add.reason"}}</label>
+<input id="reason" name="reason" value="{{.In.Reason}}" maxlength="1000" class="wide"{{if $off}} disabled{{end}}></p>
+{{template "fielderr" index .Errs "/policy/reason"}}
+{{- end}}
+<p class="actions"><button class="primary" type="submit"{{if $off}} disabled{{end}}>{{t "common.save"}}</button>
+<a href="{{if .Edit}}/mirrors/{{.In.Name}}{{else}}/mirrors{{end}}">{{t "common.cancel"}}</a></p>
+</form>
+{{- end}}
+{{end}}{{end}}

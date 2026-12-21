@@ -34,3 +34,18 @@ func UTC(tx Text, t time.Time) string {
 	t = t.UTC()
 	return tx.T("common.time-utc", map[string]string{"date": t.Format(time.DateOnly), "time": t.Format("15:04")})
 }
+
+// ParseDuration reads a duration in the form of the config file, such as "3d" or "12h": a whole number and one of
+// the units d, h, m, s.
+func ParseDuration(s string) (time.Duration, bool) {
+	units := map[byte]time.Duration{'d': 24 * time.Hour, 'h': time.Hour, 'm': time.Minute, 's': time.Second}
+	if len(s) < 2 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(s[:len(s)-1], 10, 32)
+	unit, ok := units[s[len(s)-1]]
+	if err != nil || !ok || n < 0 {
+		return 0, false
+	}
+	return time.Duration(n) * unit, true
+}

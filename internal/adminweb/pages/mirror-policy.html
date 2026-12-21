@@ -1,0 +1,43 @@
+{{define "content"}}{{with .Data}}
+<h1>{{t "common.nav.mirrors"}} &gt; <a href="/mirrors/{{.Name}}">{{.Name}}</a> &gt; {{t "mirror-detail.policy"}}</h1>
+{{template "refused" .Refused}}
+<p class="line"><span class="label">{{t "mirror-detail.policy"}}</span><span class="label">{{t "mirror-detail.effective"}}</span></p>
+{{template "policyrows" .Rows}}
+<form class="form" method="post" action="/mirrors/{{.Name}}/policy">
+<input type="hidden" name="etag" value="{{.ETag}}">
+<p class="line"><span class="label">{{t "mirror-detail.this-mirror"}}</span></p>
+{{- with .In}}
+{{- if .HasCooldown}}
+<p class="field"><label class="label" for="cooldown">{{t "mirror-detail.cooldown"}}</label>
+<input id="cooldown" name="cooldown" value="{{.Cooldown}}" size="4" inputmode="numeric">
+<select name="unit" aria-label="{{t "mirror-detail.unit"}}"><option value="d"{{if eq .Unit "d"}} selected{{end}}>{{t "mirror-detail.unit-days"}}</option><option value="h"{{if eq .Unit "h"}} selected{{end}}>{{t "mirror-detail.unit-hours"}}</option></select></p>
+<fieldset class="field"><legend class="label">{{t "mirror-detail.dry-run"}}</legend>
+<label><input type="radio" name="dry_run" value="off"{{if eq .Dry "off"}} checked{{end}}> {{t "mirror-detail.off"}}</label>
+<label><input type="radio" name="dry_run" value="until"{{if eq .Dry "until"}} checked{{end}}> {{t "mirror-detail.until-label"}}</label>
+<input name="until" value="{{.Until}}" placeholder="2026-12-31 00:00" size="16" aria-label="{{t "mirror-detail.until-label"}}"> UTC
+<label><input type="radio" name="dry_run" value="never"{{if eq .Dry "never"}} checked{{end}}> {{t "mirror-detail.never"}}</label></fieldset>
+<p class="field"><label class="label" for="never_reason">{{t "mirror-detail.opened-reason"}}</label>
+<input id="never_reason" name="never_reason" value="{{.NeverReason}}" size="50"></p>
+<p class="field"><label class="label" for="owner">{{t "mirror-detail.opened-owner"}}</label>
+<input id="owner" name="owner" value="{{.Owner}}" size="24"></p>
+{{- end}}
+{{- if .HasNPM}}
+<p class="field"><label class="label" for="install_scripts">{{t "mirror-detail.install-scripts"}}</label>
+<select id="install_scripts" name="install_scripts"><option value="flag"{{if eq .InstallScripts "flag"}} selected{{end}}>flag</option><option value="block"{{if eq .InstallScripts "block"}} selected{{end}}>block</option></select></p>
+{{- end}}
+<p class="field"><label class="label" for="reason">{{t "mirror-detail.reason"}}</label>
+<input id="reason" name="reason" value="{{.Reason}}" size="50"></p>
+{{- end}}
+<p class="actions"><a href="/mirrors/{{.Name}}">{{t "common.cancel"}}</a> <button class="primary" type="submit">{{t "common.save"}}</button></p>
+</form>
+{{end}}{{end}}
+{{define "policyrows"}}
+{{- range .}}
+<p class="line"><span class="label">{{if eq .Key "cooldown"}}{{t "mirror-detail.cooldown"}}{{else if eq .Key "dry_run"}}{{t "mirror-detail.dry-run"}}{{else}}{{t "mirror-detail.install-scripts"}}{{end}}</span>{{template "policyvalue" .}} <span class="muted">{{.Level}}{{if .File}}, {{t "mirror-detail.source-file"}}{{end}}</span></p>
+{{- end}}
+{{- end}}
+{{define "policyvalue"}}
+{{- if eq .Key "cooldown"}}{{age .Cooldown}}
+{{- else if eq .Key "dry_run"}}{{if not .Dry}}{{t "mirror-detail.off"}}{{else if .Never}}{{t "mirror-detail.never"}}{{else}}{{template "msg" (m "mirror-detail.until" "time" (utc .Until))}}{{end}}
+{{- else}}<bdi>{{.Text}}</bdi>{{end}}
+{{- end}}

@@ -23,3 +23,5 @@
 </tbody>
 </table>
 {{- end}}{{end}}
+{{define "cooldown"}}{{if .CooldownDays}}{{template "msg" (m "mirrors-list.days" "days" .CooldownDays)}}{{else if .Cooldown}}{{.Cooldown}}{{else}}{{t "mirrors-list.cooldown-none"}}{{end}}{{end}}
+{{define "mirrorstate"}}{{if eq .State "down"}}{{template "msg" (m "mirrors-list.down-for" "minutes" .DownMinutes)}}{{else if eq .State "dry-run"}}{{if .Until}}{{template "msg" (m "mirrors-list.dry-run-until" "date" .Until)}}{{else}}{{t "mirrors-list.dry-run"}}{{end}}{{else if eq .State "no-request"}}{{t "mirrors-list.no-request"}}{{else}}{{t "mirrors-list.state-ok"}}{{end}}{{end}}
