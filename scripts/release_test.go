@@ -164,9 +164,9 @@ func newKeys(t *testing.T) keys {
 	return keys{main: newReleaseKey(t), spare: newReleaseKey(t), stamp: newReleaseKey(t)}
 }
 
-// release is a fake release server. It serves files by path and records each path asked for. A path in redirect
-// answers with a redirect to its URL; a path in endless sends data without a size and without an end, up to
-// endlessCap bytes, and sent counts what it wrote.
+// release is a fake release server. It serves files by path and records the path and the User-Agent of each request.
+// A path in redirect answers with a redirect to its URL; a path in endless sends data without a size and without an
+// end, up to endlessCap bytes, and sent counts what it wrote.
 type release struct {
 	srv      *httptest.Server
 	mu       sync.Mutex
@@ -174,6 +174,7 @@ type release struct {
 	redirect map[string]string
 	endless  map[string]bool
 	asked    []string
+	agents   []string
 	sent     int64
 }
 
@@ -186,6 +187,7 @@ func newRelease(t *testing.T) *release {
 	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		r.asked = append(r.asked, req.URL.Path)
+		r.agents = append(r.agents, req.UserAgent())
 		data, ok := r.files[req.URL.Path]
 		to, moved := r.redirect[req.URL.Path]
 		endless := r.endless[req.URL.Path]
@@ -217,6 +219,13 @@ func (r *release) stream(w http.ResponseWriter) {
 		r.sent += int64(len(chunk))
 		r.mu.Unlock()
 	}
+}
+
+// userAgents returns the User-Agent of each request.
+func (r *release) userAgents() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.agents...)
 }
 
 func (r *release) bytesSent() int64 {

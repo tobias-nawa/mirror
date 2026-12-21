@@ -50,6 +50,9 @@ func TestInstallRefusesSignaturesOutsideTheForm(t *testing.T) {
 			want: "the hash is not sha512"},
 		{name: "bytes in the reserved field", setup: withManifestSig(signWith(sigOpts{reserved: []byte("x")})),
 			want: "the reserved field is not empty"},
+		{name: "a NUL after the namespace", setup: withManifestSig(func(k keys, m []byte) []byte {
+			return k.main.sign(namespace+"\x00", m)
+		}), want: "the namespace is not mirror-release"},
 		{name: "spaces in the base64", setup: withManifestSig(signWith(sigOpts{spaces: 4, spacesAt: 20})), want: form},
 		{name: "CR LF line ends", setup: withManifestSig(armor(func(s string) string {
 			return strings.ReplaceAll(s, "\n", "\r\n")

@@ -41,8 +41,8 @@ Windows, in PowerShell:
 irm https://github.com/tobias-nawa/mirror/releases/latest/download/install.ps1 | iex
 ```
 
-The scripts need the OpenSSH client (`ssh-keygen`, OpenSSH 8.1 or later) to check the signature; if it is missing or
-too old, the script says how to install it. When the script cannot confirm that the release is the newest one, it
+The scripts need the OpenSSH client (`ssh-keygen`, OpenSSH 8.1 or later) to check the signature, and `install.sh`
+needs curl 7.63.0 or later; if one is missing or too old, the script says so. When the script cannot confirm that the release is the newest one, it
 says so and asks; without a terminal it stops. To install a given version, which skips that check, download the script
 and run `sh install.sh --version v0.3.0` or `powershell -File install.ps1 --version v0.3.0`; on Linux, `--user` sets
 mirror up as a service of your own account. How to check a release by hand: [SECURITY.md](SECURITY.md#verifying-a-release).

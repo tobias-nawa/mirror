@@ -98,6 +98,12 @@ pick_system() {
 
 check_tools() {
     command -v curl >/dev/null 2>&1 || die "curl is missing; install it and run this again. Nothing was written."
+    # get reads the final URL through -w %{stderr}, which curl has since 7.63.0 (curl(1), --write-out).
+    v=$(curl --version 2>/dev/null | awk 'NR == 1 { print $2 }')
+    major=${v%%.*} minor=${v#*.} && minor=${minor%%.*}
+    if ! printf '%s\n' "$v" | grep -Eq '^[0-9]+\.[0-9]+' || [ "$major" -lt 7 ] || { [ "$major" = 7 ] && [ "$minor" -lt 63 ]; }; then
+        die "curl $(clean "$v") is older than 7.63.0, which this script needs; update curl and run this again. Nothing was written."
+    fi
     if ! command -v ssh-keygen >/dev/null 2>&1; then
         die "ssh-keygen is missing, which checks the signature of the release; install the OpenSSH client (the package openssh-client or openssh) and run this again. Nothing was written."
     fi

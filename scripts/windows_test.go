@@ -86,3 +86,21 @@ func main() {
 
 // oldCurl changes nothing on Windows: install.ps1 counts the bytes itself.
 func oldCurl(*testing.T) []string { return nil }
+
+// TestDownloadsNameTheInstaller checks the User-Agent of install.ps1, which .NET would otherwise leave out.
+func TestDownloadsNameTheInstaller(t *testing.T) {
+	needSSHKeygen(t)
+	s, k, r := scriptForSystem(), newKeys(t), newRelease(t)
+	latest(r, k, fakeMirror(t))
+	path := copyScript(t, s, t.TempDir(), testEdits(s, r, k))
+	forShells(t, func(t *testing.T, sh shell) {
+		if res := runScript(t, sh, path, "--yes"); res.code != 0 {
+			t.Fatalf("install = %d:\n%s", res.code, res.output)
+		}
+	})
+	for _, a := range r.userAgents() {
+		if a != "mirror-install" {
+			t.Errorf("User-Agent %q, want mirror-install", a)
+		}
+	}
+}

@@ -34,9 +34,11 @@
     }
 
     # Get-Clean removes control characters, so text from the system cannot steer the terminal.
-    function Get-Clean([string]$Text) {
-        return ($Text -replace '[^\x20-\x7E]', '')
-    }
+    function Get-Clean([string]$Text) { return ($Text -replace '[^\x20-\x7E]', '') }
+
+    # Test-Same compares byte for byte. The operators -ceq and -cne compare by culture, where some characters weigh
+    # nothing, so a string with them could pass for another.
+    function Test-Same([string]$A, [string]$B) { return [string]::Equals($A, $B, [StringComparison]::Ordinal) }
 
     # Get-Arch returns the architecture of Windows, not of the PowerShell process, which may run emulated.
     function Get-Arch {
@@ -62,12 +64,13 @@
     # The daily check), or more than Limit bytes, counted as they come, also when the server sends no size.
     function Get-Download([string]$Uri, [string]$File, [long]$Limit) {
         $req = [Net.WebRequest]::Create($Uri)
-        $req.MaximumAutomaticRedirections = 10
+        $req.MaximumAutomaticRedirections, $req.UserAgent = 10, 'mirror-install'
         try { $resp = $req.GetResponse() } catch { return "cannot download $Uri" }
         try {
             $final = $resp.ResponseUri
-            if ($final.Scheme -cne $scheme) { return "the download of $Uri did not end over $scheme" }
-            if ($final.Authority -ne ([Uri]$releases).Authority -and $final.Host -ne 'release-assets.githubusercontent.com') {
+            if (-not (Test-Same $final.Scheme $scheme)) { return "the download of $Uri did not end over $scheme" }
+            if (-not (Test-Same $final.Authority ([Uri]$releases).Authority) -and
+                -not (Test-Same $final.Authority 'release-assets.githubusercontent.com')) {
                 return "the download of $Uri ended on the host $(Get-Clean $final.Authority), not on the release host"
             }
             $in, $out, $buf, $total = $resp.GetResponseStream(), [IO.File]::Create($File), (New-Object byte[] 65536), [long]0
@@ -126,9 +129,9 @@
     # the namespace.
     function Test-KeyLine([string]$Line, [string]$Ns, [bool]$Sk) {
         $f = $Line.Split(' ')
-        return ($f.Length -eq 4 -and $f[0] -ceq $Ns -and $f[1] -ceq "namespaces=`"$Ns`"" -and
+        return ($f.Length -eq 4 -and (Test-Same $f[0] $Ns) -and (Test-Same $f[1] "namespaces=`"$Ns`"") -and
             $f[3] -cmatch '\A[A-Za-z0-9+/]+=*\z' -and
-            ($f[2] -ceq 'ssh-ed25519' -or ($Sk -and $f[2] -cmatch '\Ask-ssh-ed25519@openssh\.com\z')))
+            ((Test-Same $f[2] 'ssh-ed25519') -or ($Sk -and $f[2] -cmatch '\Ask-ssh-ed25519@openssh\.com\z')))
     }
 
     # Get-KeyId returns the SHA-256 fingerprint of the key in a key line, as ssh-keygen -l prints it.
@@ -154,7 +157,7 @@
         $lines = [Text.Encoding]::ASCII.GetString($bytes, 0, $bytes.Length - 1).Split([char]10)
         for ($i = 0; $i -lt $lines.Length; $i++) {
             $l = $lines[$i]
-            if ($l -eq '' -or $l.StartsWith(' ') -or $l.EndsWith(' ') -or $l.Contains('  ')) {
+            if ($l.Length -eq 0 -or $l.StartsWith(' ', [StringComparison]::Ordinal) -or $l.EndsWith(' ', [StringComparison]::Ordinal) -or $l.Contains('  ')) {
                 throw "line $($i + 1): the line is empty or has a space too many"
             }
         }
@@ -165,7 +168,7 @@
     function Get-Fields([string[]]$Lines, [int]$I, [string]$Key, [int]$Count) {
         if ($I -ge $Lines.Length) { throw "line $($I + 1): a line is missing" }
         $f = $Lines[$I].Split(' ')
-        if ($f[0] -cne $Key -or $f.Length -ne $Count + 1) {
+        if (-not (Test-Same $f[0] $Key) -or $f.Length -ne $Count + 1) {
             throw "line $($I + 1): want the line `"$Key`" with $Count value(s)"
         }
         return , $f
@@ -189,45 +192,45 @@
     # its order, numbers without a leading zero and in range, and nothing else. It returns the version, the channel,
     # the sequence, the revocations, and the size and SHA-256 of the binary for this system.
     function Read-Manifest([string[]]$Lines, [string]$Goarch) {
-        if ((Get-Fields $Lines 0 'mirror-release-manifest' 1)[1] -cne '1') { throw 'line 1: format version is not 1' }
+        if (-not (Test-Same (Get-Fields $Lines 0 'mirror-release-manifest' 1)[1] '1')) { throw 'line 1: format version is not 1' }
         $m = @{ Version = (Get-Fields $Lines 1 'version' 1)[1]; Revoke = @(); Binary = $null }
         $part = '(0|[1-9][0-9]{0,8})'
         if ($m.Version -cnotmatch "\Av$part\.$part\.$part(-rc\.[1-9][0-9]{0,8})?\z") { throw 'line 2: bad version' }
         $m.Channel = (Get-Fields $Lines 2 'channel' 1)[1]
-        if ($m.Channel -cne $(if ($m.Version.Contains('-rc.')) { 'candidate' } else { 'stable' })) {
+        if (-not (Test-Same $m.Channel $(if ($m.Version.Contains('-rc.')) { 'candidate' } else { 'stable' }))) {
             throw 'line 3: the channel does not fit the version'
         }
         $m.Sequence = (Get-Fields $Lines 3 'sequence' 1)[1]
-        if ($m.Sequence -ceq '0' -or -not (Test-Upto $m.Sequence '9223372036854775807')) { throw 'line 4: bad sequence' }
+        if ((Test-Same $m.Sequence '0') -or -not (Test-Upto $m.Sequence '9223372036854775807')) { throw 'line 4: bad sequence' }
         if (-not (ConvertTo-Date (Get-Fields $Lines 4 'published' 1)[1])) { throw 'line 5: bad date' }
         if (-not (Test-Upto (Get-Fields $Lines 5 'schema' 1)[1] '2147483647')) { throw 'line 6: bad schema' }
         $i = 6
-        while ($i -lt $Lines.Length -and $Lines[$i].StartsWith('revoke ')) {
+        while ($i -lt $Lines.Length -and $Lines[$i].StartsWith('revoke ', [StringComparison]::Ordinal)) {
             $id = (Get-Fields $Lines $i 'revoke' 1)[1]
             if ($id -cnotmatch '\ASHA256:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]\z') {
                 throw "line $($i + 1): the revoke value is not a key id"
             }
-            if ($m.Revoke.Length -ge 2 -or $m.Revoke -ccontains $id) {
+            if ($m.Revoke.Length -ge 2 -or @($m.Revoke | Where-Object { Test-Same $_ $id }).Length) {
                 throw "line $($i + 1): more than 2 revoke lines, or one key twice"
             }
             $m.Revoke += $id
             $i++
         }
         if ($i -ge $Lines.Length) { throw "line $($i + 1): a line is missing" }
-        $seen = @{}
+        $seen = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
         $name = 'mirror_' + $m.Version + '_windows_' + $Goarch + '.exe'
         $files = 0
         for (; $i -lt $Lines.Length; $i++) {
             $f = Get-Fields $Lines $i 'file' 3
             $files++
             if ($files -gt 32) { throw "line $($i + 1): more than 32 files" }
-            if ($f[1] -cnotmatch '\A[a-z0-9._-]{1,128}\z' -or $f[1] -eq '.' -or $f[1] -eq '..' -or $seen[$f[1]]) {
+            if ($f[1] -cnotmatch '\A[a-z0-9._-]{1,128}\z' -or (Test-Same $f[1] '.') -or (Test-Same $f[1] '..') -or
+                -not $seen.Add($f[1])) {
                 throw "line $($i + 1): a bad or repeated file name"
             }
-            $seen[$f[1]] = $true
-            if ($f[2] -ceq '0' -or -not (Test-Upto $f[2] '268435456')) { throw "line $($i + 1): a file size out of range" }
+            if ((Test-Same $f[2] '0') -or -not (Test-Upto $f[2] '268435456')) { throw "line $($i + 1): a file size out of range" }
             if ($f[3] -cnotmatch '\A[0-9a-f]{64}\z') { throw "line $($i + 1): a hash that is not a SHA-256 in lowercase hex" }
-            if ($f[1] -ceq $name) { $m.Binary = @{ Name = $name; Size = [long]$f[2]; Hash = $f[3] } }
+            if (Test-Same $f[1] $name) { $m.Binary = @{ Name = $name; Size = [long]$f[2]; Hash = $f[3] } }
         }
         return $m
     }
@@ -235,9 +238,9 @@
     # Read-Timestamp reads a release timestamp by every rule of its format and returns its sequence, the SHA-256 of
     # the manifest it names, and its expiry.
     function Read-Timestamp([string[]]$Lines) {
-        if ((Get-Fields $Lines 0 'mirror-release-timestamp' 1)[1] -cne '1') { throw 'line 1: format version is not 1' }
+        if (-not (Test-Same (Get-Fields $Lines 0 'mirror-release-timestamp' 1)[1] '1')) { throw 'line 1: format version is not 1' }
         $t = @{ Sequence = (Get-Fields $Lines 1 'sequence' 1)[1]; Hash = (Get-Fields $Lines 2 'manifest' 1)[1] }
-        if ($t.Sequence -ceq '0' -or -not (Test-Upto $t.Sequence '9223372036854775807')) { throw 'line 2: bad sequence' }
+        if ((Test-Same $t.Sequence '0') -or -not (Test-Upto $t.Sequence '9223372036854775807')) { throw 'line 2: bad sequence' }
         if ($t.Hash -cnotmatch '\A[0-9a-f]{64}\z') { throw 'line 3: bad hash' }
         $issued = ConvertTo-Date (Get-Fields $Lines 3 'issued' 1)[1]
         if (-not $issued) { throw 'line 4: bad date' }
@@ -258,16 +261,17 @@
         if ($raw.Length -gt 4096) { return 'it has more than 4096 bytes' }
         # ASCII decoding turns every other byte into "?", which no rule below allows.
         $text = [Text.Encoding]::ASCII.GetString($raw)
-        if ($text.EndsWith("`n")) { $text = $text.Substring(0, $text.Length - 1) }
+        if ($text.EndsWith("`n", [StringComparison]::Ordinal)) { $text = $text.Substring(0, $text.Length - 1) }
         $rows = $text.Split([char]10)
-        if ($rows.Length -lt 3 -or $rows[0] -cne '-----BEGIN SSH SIGNATURE-----' -or $rows[-1] -cne '-----END SSH SIGNATURE-----') {
+        if ($rows.Length -lt 3 -or -not (Test-Same $rows[0] '-----BEGIN SSH SIGNATURE-----') -or
+            -not (Test-Same $rows[-1] '-----END SSH SIGNATURE-----')) {
             return 'the begin line, the end line, or the base64 lines are missing, or a line follows the end line'
         }
         $middle = $rows[1..($rows.Length - 2)]
         if (@($middle | Where-Object { $_ -cnotmatch '\A[A-Za-z0-9+/=]{1,76}\z' }).Length) { return 'a line is empty, longer than 76, or not base64' }
         $body = -join $middle
         try { $b = [Convert]::FromBase64String($body) } catch { return 'the base64 is not strict' }
-        if ([Convert]::ToBase64String($b) -cne $body) { return 'the base64 is not strict' }
+        if (-not (Test-Same ([Convert]::ToBase64String($b)) $body)) { return 'the base64 is not strict' }
         $at = @{ P = 0 }
         # Read-Field reads the SSH string at $at.P that must end by End and returns its start and length.
         function Read-Field([long]$End) {
@@ -279,15 +283,15 @@
             return , @(($p + 4), $n)
         }
         function Get-Text($f) { return [Text.Encoding]::ASCII.GetString($b, $f[0], $f[1]) }
-        if ($b.Length -lt 10 -or [Text.Encoding]::ASCII.GetString($b, 0, 10) -cne ('SSHSIG' + [char]0 + [char]0 + [char]0 + [char]1)) {
+        if ($b.Length -lt 10 -or -not (Test-Same ([Text.Encoding]::ASCII.GetString($b, 0, 10)) ('SSHSIG' + [char]0 + [char]0 + [char]0 + [char]1))) {
             return 'the blob does not start with SSHSIG version 1'
         }
         try {
             $at.P = 10
             $key = Read-Field $b.Length
-            if ((Get-Text (Read-Field $b.Length)) -cne $Ns) { return "the namespace is not $Ns" }
+            if (-not (Test-Same (Get-Text (Read-Field $b.Length)) $Ns)) { return "the namespace is not $Ns" }
             if ((Read-Field $b.Length)[1] -ne 0) { return 'the reserved field is not empty' }
-            if ((Get-Text (Read-Field $b.Length)) -cne 'sha512') { return 'the hash is not sha512' }
+            if (-not (Test-Same (Get-Text (Read-Field $b.Length)) 'sha512')) { return 'the hash is not sha512' }
             $sig = Read-Field $b.Length
             if ($at.P -ne $b.Length) { return 'bytes follow the last field' }
             $keyEnd = $key[0] + $key[1]
@@ -295,11 +299,11 @@
             $type = Get-Text (Read-Field $keyEnd)
             if ((Read-Field $keyEnd)[1] -ne 32) { return 'the public key is not 32 bytes' }
             $sk = $type -cmatch '\Ask-ssh-ed25519@openssh\.com\z'
-            if ($sk) { $null = Read-Field $keyEnd } elseif ($type -cne 'ssh-ed25519') { return 'the key is not an Ed25519 key' }
+            if ($sk) { $null = Read-Field $keyEnd } elseif (-not (Test-Same $type 'ssh-ed25519')) { return 'the key is not an Ed25519 key' }
             if ($at.P -ne $keyEnd) { return 'bytes follow the public key' }
             $sigEnd = $sig[0] + $sig[1]
             $at.P = $sig[0]
-            if ((Get-Text (Read-Field $sigEnd)) -cne $type) { return 'the signature and its key have different types' }
+            if (-not (Test-Same (Get-Text (Read-Field $sigEnd)) $type)) { return 'the signature and its key have different types' }
             if ((Read-Field $sigEnd)[1] -ne 64) { return 'the signature is not 64 bytes' }
             if ($sk) {
                 if ($at.P + 5 -gt $sigEnd) { return 'the flags of the security key are missing' }
@@ -342,20 +346,20 @@
         # A revoke line that names a key of this script is allowed only as the spare key revoking the main key
         # (docs/concepts/15-updates.md, Keys). A line that names another key has no effect.
         foreach ($id in $m.Revoke) {
-            if ($id -ceq (Get-KeyId $releaseMain)) {
+            if (Test-Same $id (Get-KeyId $releaseMain)) {
                 if (-not (Invoke-Verify $releaseSpare 'mirror-release' $sig $manifest)) {
                     Stop-Install ('the release manifest revokes the main key, but the spare key did not sign it. ' +
                         'Nothing was installed.')
                 }
-            } elseif ($id -ceq (Get-KeyId $releaseSpare) -or $id -ceq (Get-KeyId $releaseTimestamp)) {
+            } elseif ((Test-Same $id (Get-KeyId $releaseSpare)) -or (Test-Same $id (Get-KeyId $releaseTimestamp))) {
                 Stop-Install ('the release manifest revokes a key that only the spare key may revoke, and only the ' +
                     'main key. Nothing was installed.')
             }
         }
-        if ($version -ne 'latest' -and $m.Version -cne $version) {
+        if (-not (Test-Same $version 'latest') -and -not (Test-Same $m.Version $version)) {
             Stop-Install "the release manifest is for $($m.Version), not $version. Nothing was installed."
         }
-        if ($version -eq 'latest' -and $m.Channel -cne 'stable') {
+        if ((Test-Same $version 'latest') -and -not (Test-Same $m.Channel 'stable')) {
             Stop-Install "the newest release names the release candidate $($m.Version). Nothing was installed."
         }
         if (-not $m.Binary) {
@@ -388,16 +392,16 @@
         if ([string]::CompareOrdinal($now, $t.Expires) -ge 0) {
             return "the release timestamp fails a check: it expired on $($t.Expires)"
         }
-        if ($t.Sequence -cne $m.Sequence) {
+        if (-not (Test-Same $t.Sequence $m.Sequence)) {
             return "the release timestamp names the manifest with sequence $($t.Sequence), not this one with $($m.Sequence)"
         }
-        if ($t.Hash -cne $m.Hash) { return "the release timestamp names another manifest of sequence $($t.Sequence)" }
+        if (-not (Test-Same $t.Hash $m.Hash)) { return "the release timestamp names another manifest of sequence $($t.Sequence)" }
     }
 
     # Confirm-Newest asks before it installs a release that the timestamp does not confirm as the newest one. --yes
     # does not answer this question; a pinned --version skips the check.
     function Confirm-Newest($m) {
-        if ($version -ne 'latest') { return }
+        if (-not (Test-Same $version 'latest')) { return }
         $why = Get-FreshnessBreak $m
         if (-not $why) { return }
         [Console]::Error.WriteLine("mirror install script: the newest release is unknown: $why. The manifest of " +
@@ -408,28 +412,23 @@
                 'Nothing was installed.')
         }
         $reply = Read-Host "Install $($m.Version) anyway? [y/N]"
-        if ($reply -cne 'y' -and $reply -cne 'Y') { Stop-Install 'canceled. Nothing was installed.' }
+        if (-not (Test-Same $reply 'y') -and -not (Test-Same $reply 'Y')) { Stop-Install 'canceled. Nothing was installed.' }
     }
 
     $version = 'latest'
     $yes = $false
     $rest = @($args)
     for ($i = 0; $i -lt $rest.Length; $i++) {
-        switch -CaseSensitive ($rest[$i]) {
-            '--version' {
-                if ($i + 1 -ge $rest.Length) { Stop-Install '--version needs a value such as v0.3.0' }
-                $i++
-                $version = [string]$rest[$i]
-            }
-            '--yes' { $yes = $true }
-            default {
-                Stop-Install ('unknown argument "' + (Get-Clean ([string]$rest[$i])) +
-                    '"; the arguments are --version vX.Y.Z and --yes')
-            }
+        $word = [string]$rest[$i]
+        if (Test-Same $word '--yes') { $yes = $true; continue }
+        if (-not (Test-Same $word '--version')) {
+            Stop-Install ('unknown argument "' + (Get-Clean $word) + '"; the arguments are --version vX.Y.Z and --yes')
         }
+        if (++$i -ge $rest.Length) { Stop-Install '--version needs a value such as v0.3.0' }
+        $version = [string]$rest[$i]
     }
     $num = '(0|[1-9][0-9]*)'
-    if ($version -cne 'latest' -and $version -cnotmatch "\Av$num\.$num\.$num(-rc\.[1-9][0-9]*)?\z") {
+    if (-not (Test-Same $version 'latest') -and $version -cnotmatch "\Av$num\.$num\.$num(-rc\.[1-9][0-9]*)?\z") {
         Stop-Install ('--version "' + (Get-Clean $version) + '" is not a release such as v0.3.0 or v0.3.0-rc.1')
     }
 
@@ -445,13 +444,8 @@
         Stop-Install 'this script installs on Windows; on Linux and macOS use install.sh. Nothing was written.'
     }
     $arch = Get-Arch
-    switch ($arch) {
-        'X64' { $goarch = 'amd64' }
-        'Arm64' { $goarch = 'arm64' }
-        default {
-            Stop-Install ('unsupported architecture "' + (Get-Clean $arch) +
-                '"; releases have amd64 and arm64. Nothing was written.')
-        }
+    if (Test-Same $arch 'X64') { $goarch = 'amd64' } elseif (Test-Same $arch 'Arm64') { $goarch = 'arm64' } else {
+        Stop-Install ('unsupported architecture "' + (Get-Clean $arch) + '"; releases have amd64 and arm64. Nothing was written.')
     }
 
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor
@@ -461,7 +455,7 @@
     $rc = 0
     try {
         $sshKeygen = Find-SshKeygen $tmp
-        $base = if ($version -eq 'latest') { "$releases/latest/download" } else { "$releases/download/$version" }
+        $base = if (Test-Same $version 'latest') { "$releases/latest/download" } else { "$releases/download/$version" }
         $m = Read-CheckedManifest
         Confirm-Newest $m
         $asset = $m.Binary.Name
@@ -469,7 +463,7 @@
         # Save-Download stops past the size; a shorter file fails the SHA-256.
         Save-Download "$releases/download/$($m.Version)/$asset" $bin $m.Binary.Size
         $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $bin).Hash.ToLowerInvariant()
-        if ($actual -ne $m.Binary.Hash) {
+        if (-not (Test-Same $actual $m.Binary.Hash)) {
             Stop-Install ("the SHA-256 of $asset is $actual, but the release manifest says $($m.Binary.Hash). " +
                 'Nothing was installed.')
         }
@@ -485,7 +479,7 @@
                 Stop-Install 'no terminal to ask; run the script again with --yes to apply the changes. Nothing was installed.'
             }
             $reply = Read-Host "`nApply these changes? [y/N]"
-            if ($reply -cne 'y' -and $reply -cne 'Y') { Stop-Install 'canceled. Nothing was installed.' }
+            if (-not (Test-Same $reply 'y') -and -not (Test-Same $reply 'Y')) { Stop-Install 'canceled. Nothing was installed.' }
             $applyArgs = @('--apply')
         }
         & $bin install @applyArgs

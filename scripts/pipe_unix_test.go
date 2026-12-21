@@ -126,3 +126,33 @@ done
 exec '`+real+`' "$@"`)
 	return []string{"PATH=" + tools + string(os.PathListSeparator) + os.Getenv("PATH")}
 }
+
+// TestCurlVersion fakes the version that curl reports: the script needs 7.63.0 for -w %{stderr}.
+func TestCurlVersion(t *testing.T) {
+	needSSHKeygen(t)
+	real, err := exec.LookPath("curl")
+	if err != nil {
+		t.Skip("curl is missing")
+	}
+	s, k, bin := scriptForSystem(), newKeys(t), fakeMirror(t)
+	for _, c := range []struct{ version, want string }{
+		{"7.61.1", "curl 7.61.1 is older than 7.63.0"},
+		{"6.99.0", "older than 7.63.0"},
+		{"x", "older than 7.63.0"},
+		{"7.63.0", "matches the release manifest"},
+		{"8.0.0", "matches the release manifest"},
+	} {
+		t.Run(c.version, func(t *testing.T) {
+			r := newRelease(t)
+			latest(r, k, bin)
+			tools := t.TempDir()
+			writeTool(t, tools, "curl", `if [ "$1" = --version ]; then echo "curl `+c.version+` (fake)"; exit 0; fi
+exec '`+real+`' "$@"`)
+			res := start(t, shells()[0], invocation{path: copyScript(t, s, t.TempDir(), testEdits(s, r, k)),
+				args: []string{"--user", "--yes"}, env: []string{"PATH=" + tools + string(os.PathListSeparator) + os.Getenv("PATH")}})
+			if !strings.Contains(res.output, c.want) {
+				t.Fatalf("install = %d, want %q:\n%s", res.code, c.want, res.output)
+			}
+		})
+	}
+}
