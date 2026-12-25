@@ -46,7 +46,7 @@ jobs:
       - name: Go toolchain that go.mod pins
         if: matrix.language == 'go'
         run: echo "GOTOOLCHAIN=go$(awk '$1 == "go" {print $2}' go.mod)" >> "$GITHUB_ENV"
-      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -54,6 +54,6 @@ jobs:
       - name: Build
         if: matrix.language == 'go'
         run: go build ./...
-      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
